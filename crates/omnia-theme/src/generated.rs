@@ -3,7 +3,7 @@
 
 use crate::Rgba;
 
-/// One field per colour token: 22 from `design/omnia.figcraft`, 17 from the overlay.
+/// One field per colour token: 23 from `design/omnia.figcraft`, 17 from the overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// `accent/mint` (design/omnia.figcraft).
@@ -18,6 +18,8 @@ pub struct Theme {
     pub bg_panel: Rgba,
     /// `bg/raised` (design/omnia.figcraft).
     pub bg_raised: Rgba,
+    /// `bg/sheet` (design/omnia.figcraft).
+    pub bg_sheet: Rgba,
     /// `brand/mark` (canvas-tokens.toml).
     pub brand_mark: Rgba,
     /// `brand/tile` (canvas-tokens.toml).
@@ -88,7 +90,7 @@ pub struct Theme {
 
 impl Theme {
     /// The number of colour tokens.
-    pub const TOKEN_COUNT: usize = 39;
+    pub const TOKEN_COUNT: usize = 40;
 
     /// Every token as `(name, colour)`, sorted by name.
     pub fn tokens(&self) -> [(&'static str, Rgba); Self::TOKEN_COUNT] {
@@ -99,6 +101,7 @@ impl Theme {
             ("bg/inset", self.bg_inset),
             ("bg/panel", self.bg_panel),
             ("bg/raised", self.bg_raised),
+            ("bg/sheet", self.bg_sheet),
             ("brand/mark", self.brand_mark),
             ("brand/tile", self.brand_tile),
             ("button/on-primary", self.button_on_primary),
@@ -144,6 +147,7 @@ pub static GRAPHITE: Theme = Theme {
     bg_inset: Rgba::new(0.05882353, 0.05882353, 0.0627451, 1.0),
     bg_panel: Rgba::new(0.08627451, 0.08627451, 0.09019608, 1.0),
     bg_raised: Rgba::new(0.16470589, 0.16470589, 0.1764706, 1.0),
+    bg_sheet: Rgba::new(0.08627451, 0.08627451, 0.09803922, 1.0),
     brand_mark: Rgba::new(0.06666667, 0.06666667, 0.07058824, 1.0),
     brand_tile: Rgba::new(0.9490196, 0.9490196, 0.9490196, 1.0),
     button_on_primary: Rgba::new(0.06666667, 0.06666667, 0.07058824, 1.0),
@@ -187,6 +191,7 @@ pub static GRAY: Theme = Theme {
     bg_inset: Rgba::new(0.78431374, 0.78431374, 0.78431374, 1.0),
     bg_panel: Rgba::new(0.827451, 0.827451, 0.827451, 1.0),
     bg_raised: Rgba::new(0.9137255, 0.9254902, 0.91764706, 1.0),
+    bg_sheet: Rgba::new(0.95686275, 0.95686275, 0.9490196, 1.0),
     brand_mark: Rgba::new(0.06666667, 0.06666667, 0.07058824, 1.0),
     brand_tile: Rgba::new(0.9490196, 0.9490196, 0.9490196, 1.0),
     button_on_primary: Rgba::new(1.0, 1.0, 1.0, 1.0),

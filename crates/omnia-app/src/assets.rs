@@ -1,4 +1,12 @@
-//! Embedded Tabler icon assets served through GPUI's [`AssetSource`] (UD17, UG14).
+//! Embedded Tabler icon assets and the official Omnia brand marks served through GPUI's
+//! [`AssetSource`] (UD17, UG14, UK2, UK7).
+//!
+//! - `icons/<name>.svg`: vendored Tabler 3.19.0 outline icons (MIT).
+//! - `brand/<name>.svg`: the official globe mark and globe-O wordmark from `brand/` (trademarks
+//!   of Reid-Engineered, BRAND.md; served unmodified). Both draw in `currentColor`, so `svg()`
+//!   tints them with a theme token like any icon.
+//! - `ui/<name>.svg`: Omnia's own monoline glyphs where Tabler has no match (the outline
+//!   4-point Plugins star, UK8).
 
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
@@ -27,6 +35,7 @@ macro_rules! tabler_icons {
 }
 
 tabler_icons!(
+    "adjustments-horizontal",
     "alert-triangle",
     "arrow-back-up",
     "arrow-forward-up",
@@ -43,6 +52,7 @@ tabler_icons!(
     "chevron-down",
     "chevron-left",
     "chevron-right",
+    "circuit-ground",
     "clipboard",
     "clock",
     "components",
@@ -53,15 +63,20 @@ tabler_icons!(
     "device-floppy",
     "file",
     "file-plus",
+    "flip-vertical",
     "folder",
     "folder-open",
     "gauge",
+    "grid-dots",
+    "hand-stop",
     "home",
     "info-circle",
     "keyboard",
     "layout-bottombar",
     "layout-grid",
     "layout-sidebar",
+    "layout-sidebar-left-collapse",
+    "layout-sidebar-left-expand",
     "maximize",
     "minus",
     "needle",
@@ -70,8 +85,11 @@ tabler_icons!(
     "player-play",
     "player-stop",
     "plus",
+    "point",
+    "pointer",
     "printer",
     "restore",
+    "rotate-clockwise",
     "route",
     "scissors",
     "search",
@@ -79,7 +97,9 @@ tabler_icons!(
     "square",
     "stopwatch",
     "table",
+    "tag",
     "trash",
+    "typography",
     "user",
     "wave-saw-tool",
     "wave-sine",
@@ -89,6 +109,49 @@ tabler_icons!(
     "zoom-in-area",
     "zoom-out",
 );
+
+/// One embedded non-Tabler SVG: a brand mark or an Omnia glyph.
+struct NamedSvg {
+    path: &'static str,
+    bytes: &'static [u8],
+}
+
+/// Asset path of the bare globe mark (UK2: title bar; `brand/omnia-mark.svg`, viewBox 126x126).
+pub const BRAND_MARK: &str = "brand/omnia-mark.svg";
+/// Asset path of the globe-O `omnia` wordmark (UK8, UK9; `brand/omnia-wordmark.svg`).
+pub const BRAND_WORDMARK: &str = "brand/omnia-wordmark.svg";
+/// Width over height of the wordmark's viewBox (`290.85 x 82.93`).
+pub const WORDMARK_ASPECT: f32 = 290.85 / 82.93;
+/// Asset path of the outline 4-point Plugins star (UK8).
+pub const UI_STAR_4: &str = "ui/star-4.svg";
+
+/// Omnia's own outline 4-point star, drawn on the Tabler 24 px grid with its 2 px stroke so it
+/// sits beside Tabler icons (UK8 Plugins row).
+const STAR_4_SVG: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" "#,
+    r#"fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" "#,
+    r#"stroke-linejoin="round"><path d="M12 3c.6 4.6 2.6 7.6 9 9c-6.4 1.4 -8.4 4.4 -9 9"#,
+    r#"c-.6 -4.6 -2.6 -7.6 -9 -9c6.4 -1.4 8.4 -4.4 9 -9z"/></svg>"#
+);
+
+const NAMED_SVGS: &[NamedSvg] = &[
+    NamedSvg {
+        path: BRAND_MARK,
+        bytes: include_bytes!("../../../brand/omnia-mark.svg"),
+    },
+    NamedSvg {
+        path: BRAND_WORDMARK,
+        bytes: include_bytes!("../../../brand/omnia-wordmark.svg"),
+    },
+    NamedSvg {
+        path: UI_STAR_4,
+        bytes: STAR_4_SVG.as_bytes(),
+    },
+];
+
+fn find_named(path: &str) -> Option<&'static NamedSvg> {
+    NAMED_SVGS.iter().find(|entry| entry.path == path)
+}
 
 fn find_icon(name: &str) -> Option<&'static IconAsset> {
     ICON_ASSETS
@@ -102,10 +165,14 @@ pub fn icon_bytes(name: &str) -> Option<&'static [u8]> {
     find_icon(name).map(|entry| entry.bytes)
 }
 
-/// Returns the asset-source path for a Tabler icon name (`"icons/<name>.svg"`).
+/// Returns the asset-source path for a Tabler icon name (`"icons/<name>.svg"`), or a
+/// brand/Omnia glyph path such as [`UI_STAR_4`] unchanged.
 ///
 /// Known icon names return a static `SharedString` with no heap allocation.
 pub fn icon_asset_path(name: &str) -> SharedString {
+    if let Some(entry) = find_named(name) {
+        return SharedString::new_static(entry.path);
+    }
     if let Some(entry) = find_icon(name) {
         SharedString::new_static(entry.path)
     } else {
@@ -119,6 +186,9 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if let Some(entry) = find_named(path) {
+            return Ok(Some(Cow::Borrowed(entry.bytes)));
+        }
         let Some(name) = path
             .strip_prefix("icons/")
             .and_then(|rest| rest.strip_suffix(".svg"))
@@ -133,6 +203,14 @@ impl AssetSource for Assets {
         if prefix.is_empty() || prefix == "icons" {
             Ok(ICON_ASSETS
                 .iter()
+                .map(|entry| SharedString::new_static(entry.path))
+                .collect())
+        } else if prefix == "brand" || prefix == "ui" {
+            Ok(NAMED_SVGS
+                .iter()
+                .filter(|entry| {
+                    entry.path.starts_with(prefix) && entry.path[prefix.len()..].starts_with('/')
+                })
                 .map(|entry| SharedString::new_static(entry.path))
                 .collect())
         } else {
@@ -261,6 +339,51 @@ mod tests {
         assert_eq!(listed_root.len(), ICON_NAMES.len());
         assert_eq!(listed_icons, listed_root);
         assert!(assets.list("other").unwrap().is_empty());
+    }
+
+    /// UK2, UK8, UK9: the official brand marks and the Plugins star load and rasterise at the
+    /// sizes the shell draws them, unmodified from `brand/`.
+    #[test]
+    fn brand_marks_and_ui_glyphs_load_and_rasterize() {
+        let renderer = SvgRenderer::new(Arc::new(Assets));
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (path, on_disk) in [
+            (BRAND_MARK, Some("brand/omnia-mark.svg")),
+            (BRAND_WORDMARK, Some("brand/omnia-wordmark.svg")),
+            (UI_STAR_4, None),
+        ] {
+            let bytes = Assets
+                .load(path)
+                .unwrap()
+                .unwrap_or_else(|| panic!("{path}"));
+            if let Some(file) = on_disk {
+                assert_eq!(
+                    &*bytes,
+                    fs::read(root.join(file)).unwrap().as_slice(),
+                    "{path}"
+                );
+            }
+            let parsed = renderer
+                .parse_svg(&bytes)
+                .unwrap_or_else(|e| panic!("parse {path}: {e}"));
+            for (w, h) in [(20, 20), (24, 24), (120, 34)] {
+                let target = Size::new(DevicePixels(w * 2), DevicePixels(h * 2));
+                let image = renderer
+                    .render_parsed(&parsed, SvgSize::ExactSize(target))
+                    .unwrap_or_else(|e| panic!("render {path}: {e}"));
+                let raw = image.as_bytes(0).expect("frame 0 bytes");
+                assert!(
+                    raw.as_chunks::<4>().0.iter().any(|bgra| bgra[3] > 0),
+                    "{path} rasterized to an empty image"
+                );
+            }
+        }
+        assert_eq!(Assets.list("brand").unwrap().len(), 2);
+        assert_eq!(
+            Assets.list("ui").unwrap(),
+            vec![SharedString::from(UI_STAR_4)]
+        );
+        assert_eq!(Assets.load("brand/missing.svg").unwrap(), None);
     }
 
     #[test]

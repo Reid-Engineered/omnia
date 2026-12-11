@@ -1986,10 +1986,11 @@ impl Render for PartInspector {
             .items_center()
             .justify_between()
             .child(
+                // UK7: panel headers in Chakra Petch SemiBold.
                 div()
-                    .font_family("Inter")
+                    .font_family(crate::fonts::HEADER)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(12.5))
+                    .text_size(px(13.5))
                     .text_color(theme::color(active.text_primary))
                     .child("Inspector"),
             );

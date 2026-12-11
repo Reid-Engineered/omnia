@@ -186,7 +186,7 @@ pub fn color(c: Rgba) -> Hsla {
     .into()
 }
 
-/// Identifies one of the 39 colour tokens in [`omnia_theme::Theme`] (`UINV11`, `UD20`).
+/// Identifies one of the 40 colour tokens in [`omnia_theme::Theme`] (`UINV11`, `UD20`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeToken {
     AccentMint,
@@ -195,6 +195,7 @@ pub enum ThemeToken {
     BgInset,
     BgPanel,
     BgRaised,
+    BgSheet,
     BrandMark,
     BrandTile,
     ButtonOnPrimary,
@@ -240,6 +241,7 @@ impl ThemeToken {
             Self::BgInset => "bg/inset",
             Self::BgPanel => "bg/panel",
             Self::BgRaised => "bg/raised",
+            Self::BgSheet => "bg/sheet",
             Self::BrandMark => "brand/mark",
             Self::BrandTile => "brand/tile",
             Self::ButtonOnPrimary => "button/on-primary",
@@ -285,6 +287,7 @@ impl ThemeToken {
             Self::BgInset => theme.bg_inset,
             Self::BgPanel => theme.bg_panel,
             Self::BgRaised => theme.bg_raised,
+            Self::BgSheet => theme.bg_sheet,
             Self::BrandMark => theme.brand_mark,
             Self::BrandTile => theme.brand_tile,
             Self::ButtonOnPrimary => theme.button_on_primary,
@@ -471,12 +474,31 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::StageInk,
         ThemeToken::StagePaper,
     ),
+    // ---- chrome/dock.rs ----
+    ContrastPair::icon(
+        "chrome::dock",
+        "tool icon on the capsule (UK4)",
+        ThemeToken::RailIcon,
+        ThemeToken::RailBg,
+    ),
+    ContrastPair::icon(
+        "chrome::dock",
+        "hovered tool icon",
+        ThemeToken::RailIcon,
+        ThemeToken::RailActive,
+    ),
+    ContrastPair::icon(
+        "chrome::dock",
+        "active tool keycap icon",
+        ThemeToken::RailBg,
+        ThemeToken::RailIconActive,
+    ),
     // ---- chrome/title_bar.rs ----
-    ContrastPair::text(
+    ContrastPair::icon(
         "chrome::title_bar",
-        "brand mark",
-        ThemeToken::BrandMark,
-        ThemeToken::BrandTile,
+        "bare globe mark (UK2)",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgBackdrop,
     ),
     ContrastPair::text(
         "chrome::title_bar",
@@ -1114,10 +1136,16 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::BgBackdrop,
     ),
     ContrastPair::text(
+        "home::mod",
+        "Option B window fill text (UK8)",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
         "home::sidebar",
-        "brand mark",
-        ThemeToken::BrandMark,
-        ThemeToken::BrandTile,
+        "globe-O wordmark and rail globe mark (UK8)",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgPanel,
     ),
     ContrastPair::text(
         "home::sidebar",
@@ -1159,6 +1187,48 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         "home::sidebar",
         "count pill",
         ThemeToken::TextSecondary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::text(
+        "home::cards",
+        "sheet headings, segments, card titles (UK8 bg/sheet)",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgSheet,
+    ),
+    ContrastPair::text(
+        "home::cards",
+        "sheet secondary text and card metadata (UK8 bg/sheet)",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgSheet,
+    ),
+    ContrastPair::icon(
+        "home::cards",
+        "search and card icons on the sheet",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgSheet,
+    ),
+    ContrastPair::icon(
+        "home::cards",
+        "chirp waveform (UD15)",
+        ThemeToken::AccentMint,
+        ThemeToken::BgSheet,
+    ),
+    ContrastPair::text(
+        "home::plugins",
+        "popover title and bundle names",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "home::plugins",
+        "bundle detail and note",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "home::plugins",
+        "status pill label",
+        ThemeToken::TextPrimary,
         ThemeToken::BgRaised,
     ),
     ContrastPair::text(
@@ -1282,11 +1352,11 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::TextPrimary,
         ThemeToken::BgRaised,
     ),
-    ContrastPair::text(
+    ContrastPair::icon(
         "first_boot",
-        "brand mark",
-        ThemeToken::BrandMark,
-        ThemeToken::BrandTile,
+        "hero globe-O wordmark (UK9)",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgPanel,
     ),
     ContrastPair::text(
         "first_boot",
@@ -1315,12 +1385,6 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
     ContrastPair::text(
         "first_boot",
         "section badge number",
-        ThemeToken::TextPrimary,
-        ThemeToken::BgRaised,
-    ),
-    ContrastPair::icon(
-        "first_boot",
-        "promise icon",
         ThemeToken::TextPrimary,
         ThemeToken::BgRaised,
     ),
@@ -1667,6 +1731,7 @@ mod tests {
             ThemeToken::BgInset,
             ThemeToken::BgPanel,
             ThemeToken::BgRaised,
+            ThemeToken::BgSheet,
             ThemeToken::BrandMark,
             ThemeToken::BrandTile,
             ThemeToken::ButtonOnPrimary,

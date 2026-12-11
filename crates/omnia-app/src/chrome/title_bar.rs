@@ -1,6 +1,6 @@
 //! The 36 px title and menu bar row (UD1, UK2, US1).
 //!
-//! One client-drawn row holds the logo tile, the [`MenuBar`] (its own cached view, UD4), the
+//! One client-drawn row holds the bare globe mark, the [`MenuBar`] (its own cached view, UD4), the
 //! centred title and the window controls. There is no system title bar above it:
 //!
 //! - Windows: the window is opened with `TitlebarOptions { appears_transparent: true }`
@@ -20,19 +20,19 @@
 
 use super::menu_bar::MenuBar;
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::Icon;
+use crate::widgets::{BrandMark, Icon};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Decorations, Div, Element, ElementId, Entity,
-    FontWeight, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton,
-    Pixels, Point, Position, Render, ResizeEdge, Role, SharedString, Size, Stateful, Style,
-    StyleRefinement, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations,
-    WindowOptions, div, point, prelude::*, px, relative, size,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point,
+    Position, Render, ResizeEdge, Role, SharedString, Size, Stateful, Style, StyleRefinement,
+    TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowDecorations, WindowOptions,
+    div, point, prelude::*, px, relative, size,
 };
 use std::{cell::RefCell, rc::Rc};
 
 /// Height of the title and menu bar row (UK2).
 pub const TITLE_BAR_HEIGHT: f32 = 36.0;
-/// Logo tile size (UK2: 22x22).
+/// Logo slot size (UK2: 22x22); the bare globe mark is centred in it.
 pub const LOGO_SIZE: f32 = 22.0;
 /// Logo tile origin x on Windows/Linux (UK2: (12, 7)).
 pub const LOGO_X: f32 = 12.0;
@@ -43,11 +43,14 @@ pub const MACOS_TRAFFIC_LIGHT_X: f32 = 12.0;
 pub const MACOS_TRAFFIC_LIGHT_Y: f32 = 11.0;
 /// Left inset reserved for native macOS traffic lights when the window is not full screen.
 pub const MACOS_TRAFFIC_LIGHT_INSET: f32 = 78.0;
-/// Logo tile corner radius (UK2).
+/// Corner radius of the pre-0.1 logo tile (UQ6); the 0.1 mark has no tile (UK2).
 pub const LOGO_RADIUS: f32 = 6.0;
 /// Where the menu bar's first hit box starts: the first label's text sits at x = 48 (UK2),
 /// inside a box padded by half the 20 px label spacing.
 pub const MENU_BAR_X: f32 = 38.0;
+/// Space before the menu bar's hit box in the bare Home row: the first label's text sits 16 px
+/// from the main column's left edge (UK8 Option B, chosen).
+pub const BARE_MENU_INSET: f32 = 6.0;
 /// Window-control icon size (UK2: 16 px).
 pub const WINDOW_CONTROL_ICON: f32 = 16.0;
 /// Window-control pitch: icon centres are 30 apart (UK2); each control's hit box is that wide.
@@ -261,6 +264,9 @@ impl WindowControl {
 pub struct TitleBar {
     menu_bar: Entity<MenuBar>,
     title: SharedString,
+    /// Home (UK8 Option B): the row sits above the main sheet beside the unified sidebar, so it
+    /// draws no logo slot, reserves no traffic-light inset and fills with `bg/panel`.
+    bare: bool,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -272,8 +278,21 @@ impl TitleBar {
             theme_observer: ThemeObserver::default(),
             menu_bar,
             title: APP_NAME.into(),
+            bare: false,
             renders: 0,
         }
+    }
+
+    /// The Home variant of the row (UK8 Option B): no logo slot or traffic-light inset, on
+    /// `bg/panel`, with the menus starting [`LOGO_X`] from the row's left edge.
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
+        self
+    }
+
+    /// Whether this is the Home variant ([`Self::bare`]).
+    pub fn is_bare(&self) -> bool {
+        self.bare
     }
 
     /// The menu bar view (the `Shell` root attaches its F10 and Alt+letter actions).
@@ -351,7 +370,7 @@ impl Render for TitleBar {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
         let controls = draws_window_controls(window);
-        let mut row = div()
+        let row = div()
             .id("title-bar")
             .debug_selector(|| "title-bar".to_owned())
             .role(Role::TitleBar)
@@ -362,29 +381,33 @@ impl Render for TitleBar {
             .items_center()
             .w_full()
             .h(px(TITLE_BAR_HEIGHT))
-            .bg(theme::color(active.bg_backdrop))
-            .child(div().w(px(logo_x(window))).flex_none())
-            .child(
-                div()
-                    .id("title-logo")
-                    .debug_selector(|| "title-logo".to_owned())
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(LOGO_SIZE))
-                    .rounded(px(LOGO_RADIUS))
-                    .bg(theme::color(active.brand_tile))
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.0))
-                            .text_color(theme::color(active.brand_mark))
-                            .child("O"),
-                    ),
-            )
-            .child(div().w(px(MENU_BAR_X - LOGO_X - LOGO_SIZE)).flex_none())
+            .bg(theme::color(if self.bare {
+                active.bg_panel
+            } else {
+                active.bg_backdrop
+            }));
+        let mut row = if self.bare {
+            row.child(div().w(px(BARE_MENU_INSET)).flex_none())
+        } else {
+            row.child(div().w(px(logo_x(window))).flex_none())
+                .child(
+                    // UK2 (0.1): the bare globe mark, 20x19.4 in foreground ink with no tile,
+                    // centred in the 22x22 logo slot.
+                    div()
+                        .id("title-logo")
+                        .debug_selector(|| "title-logo".to_owned())
+                        .role(Role::Image)
+                        .aria_label(APP_NAME)
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(LOGO_SIZE))
+                        .child(BrandMark::new(active.text_primary)),
+                )
+                .child(div().w(px(MENU_BAR_X - LOGO_X - LOGO_SIZE)).flex_none())
+        };
+        row = row
             // The menu bar fills the middle; its space after the labels is the drag area.
             .child(
                 self.menu_bar.clone().cached(

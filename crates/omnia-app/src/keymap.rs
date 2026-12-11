@@ -266,6 +266,28 @@ pub fn tooltip_with_binding(
     }
 }
 
+/// The platform this build draws shortcuts for (UD2).
+pub const fn current_os() -> OperatingSystem {
+    if cfg!(target_os = "macos") {
+        OperatingSystem::Mac
+    } else if cfg!(target_os = "linux") {
+        OperatingSystem::Linux
+    } else {
+        OperatingSystem::Windows
+    }
+}
+
+/// The display shortcut of the registry action `id` from its last binding (UD2, UD3), or
+/// `None` when the action has no binding or no such action exists.
+pub fn shortcut_label(id: &str) -> Option<String> {
+    let spec = crate::actions::ACTIONS.iter().find(|spec| spec.id == id)?;
+    let binding = spec.bindings.last()?;
+    Some(format_keybinding(
+        &spec.key_binding(binding.keys, binding.context),
+        current_os(),
+    ))
+}
+
 /// Formats a tooltip string from a static [`crate::actions::ActionSpec`] (UD3).
 pub fn tooltip_for_action(spec: &crate::actions::ActionSpec, os: OperatingSystem) -> String {
     let binding = spec
@@ -395,6 +417,7 @@ mod tests {
             ("x", MirrorHorizontal.name()),
             ("y", MirrorVertical.name()),
             ("w", PlaceWire.name()),
+            ("v", crate::actions::SelectTool.name()),
         ] {
             let keystroke = Keystroke::parse(keys).unwrap();
             let bound: Vec<_> = bindings

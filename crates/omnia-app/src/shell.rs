@@ -1295,6 +1295,7 @@ impl Shell {
     fn on_home_event(&mut self, event: &HomeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ws = self.workspace.clone();
         match event {
+            HomeEvent::OpenSettings => self.open_preferences_dialog(window, cx),
             HomeEvent::NewDesign => {
                 ws.update(cx, |ws, cx| {
                     ws.new_document(window, cx);

@@ -40,8 +40,40 @@ use gpui::{App, AppContext as _, SharedString, WindowHandle};
 use std::{borrow::Cow, num::NonZeroU64, path::PathBuf};
 use theme::ActiveTheme;
 
+/// Font family names of the four bundled SIL OFL 1.1 faces (UK7, UD17).
+pub mod fonts {
+    /// UI chrome (Inter 400/500/600).
+    pub const UI: &str = "Inter";
+    /// Values, shortcuts, paths, readouts and counts (Source Code Pro 400/500/600).
+    pub const MONO: &str = "Source Code Pro";
+    /// View, panel and drawer headers (Chakra Petch 500/600).
+    pub const HEADER: &str = "Chakra Petch";
+    /// Brand moments: the Setup tagline and first-run welcome (Asimovian).
+    pub const BRAND: &str = "Asimovian";
+}
+
+/// Registers every bundled face (UK7, UD17): Inter and Source Code Pro, then the Chakra Petch
+/// headers and the Asimovian brand face.
 pub fn load_fonts(cx: &App) -> gpui::Result<()> {
-    load_fonts_with(cx, Cow::Borrowed)
+    load_fonts_with(cx, Cow::Borrowed)?;
+    load_brand_fonts(cx)
+}
+
+/// Registers the 0.1 header and brand faces (UK7, UD17): Chakra Petch Medium and SemiBold, and
+/// Asimovian Regular.
+pub fn load_brand_fonts(cx: &App) -> gpui::Result<()> {
+    cx.text_system().add_fonts(vec![
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/chakra-petch/ChakraPetch-Medium.ttf").as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/chakra-petch/ChakraPetch-SemiBold.ttf")
+                .as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/asimovian/fonts/ttf/Asimovian-Regular.ttf").as_slice(),
+        ),
+    ])
 }
 
 #[doc(hidden)]
@@ -202,6 +234,11 @@ fn open_shell_window(
             LaunchTarget::Home => cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx)),
             LaunchTarget::Workspace => cx.new(|cx| Shell::new(workspace, window, cx)),
         };
+        // UD15: the release's example circuits are Home's `Examples` and first-run starters.
+        let home = shell.read(cx).home().clone();
+        home.update(cx, |home, cx| {
+            home.set_templates(home::bundled_examples(), cx)
+        });
         agent_shell = Some(shell.clone());
         shell
     })?;

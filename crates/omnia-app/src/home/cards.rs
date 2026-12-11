@@ -1,35 +1,43 @@
-//! Home screen main panel: Grid/List switch, recovery cards, recent design cards, missing-file
-//! entries, template row, and responsive column layout (`UD12`, `UD15`, `UK8`, `UK13`).
+//! Home's inset main sheet (`UK8` Option B): the `+ New design` / `Open file…` header with the
+//! chirp, the first-run welcome, the `Recent | Examples` filter with search and `Grid | List`,
+//! framed recovery, recent and example cards, the Projects folders and the library summary
+//! (`UD12`, `UD15`, `UK8`, `UK13`).
 
 use super::{
-    HOME_PANEL_RADIUS, HomeEvent, HomeScreen, HomeSection, HomeViewMode, RecentCardData,
-    RecoveryCardData, TemplateItem, interactive_surface, preview::HomePreviewElement,
+    HOME_PANEL_RADIUS, HomeEvent, HomeFilter, HomeScreen, HomeSection, HomeViewMode,
+    RecentCardData, RecoveryCardData, interactive_surface,
+    preview::{self, HomePreviewElement},
     stop_card_click_propagation, toast_overlay,
 };
 use crate::{
-    theme,
-    widgets::{ButtonVariant, Icon, TextButton},
+    fonts, keymap, theme,
+    widgets::{ButtonVariant, Icon, TextButton, Wordmark},
 };
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, Role, SharedString, Toggled,
-    Window, div, prelude::*, px,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, PathBuilder, Role,
+    SharedString, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 use omnia_theme::Theme;
 
-/// Card height in Grid view (`UK8`).
-pub const HOME_CARD_HEIGHT: f32 = 236.0;
-/// Thumbnail height inside a Grid card (`UK8`).
-pub const HOME_THUMB_HEIGHT: f32 = 152.0;
+/// Card height in Grid view (`UK8`: framed `304x318` sheet cards at 1440 px).
+pub const HOME_CARD_HEIGHT: f32 = 300.0;
+/// Framed preview height inside a Grid card (`UK8`).
+pub const HOME_THUMB_HEIGHT: f32 = 208.0;
 /// Card corner radius (`UK8`).
-pub const HOME_CARD_RADIUS: f32 = 12.0;
+pub const HOME_CARD_RADIUS: f32 = 14.0;
 /// Gap between cards (`UK8`).
-pub const HOME_CARD_GAP: f32 = 16.0;
-/// Main panel inner horizontal padding (`design/build-omnia.mjs`: 28 px).
-pub const HOME_MAIN_PADDING: f32 = 28.0;
-/// Template tile height (`UK8`).
-pub const HOME_TEMPLATE_HEIGHT: f32 = 110.0;
+pub const HOME_CARD_GAP: f32 = 20.0;
+/// Main sheet inner padding (`UK8`).
+pub const HOME_MAIN_PADDING: f32 = 32.0;
+/// Template tile height (`UK8`): example cards share the Grid card shape.
+pub const HOME_TEMPLATE_HEIGHT: f32 = HOME_CARD_HEIGHT;
+/// The Home chirp waveform's size (`UD15`: single-colour windowed chirp in the header).
+pub const CHIRP_WIDTH: f32 = 420.0;
+pub const CHIRP_HEIGHT: f32 = 64.0;
+/// Main sheet width below which the chirp is left out of the header (chosen).
+pub const CHIRP_MIN_PANEL_WIDTH: f32 = 860.0;
 
-/// Responsive card column count (`UD12`: 3, 2, 1 as the main panel narrows).
+/// Responsive card column count (`UD12`: 3, 2, 1 as the main sheet narrows).
 pub fn grid_columns(panel_width: f32) -> usize {
     if panel_width >= 960.0 {
         3
@@ -40,18 +48,7 @@ pub fn grid_columns(panel_width: f32) -> usize {
     }
 }
 
-/// Responsive template tile column count (`UK8`: 6 per row at full width, wrapping cleanly).
-pub(crate) fn template_columns(panel_width: f32) -> usize {
-    if panel_width >= 960.0 {
-        6
-    } else if panel_width >= 680.0 {
-        3
-    } else {
-        2
-    }
-}
-
-/// Renders the Home main panel (`UK8`, `UD15`, `UD12`).
+/// Renders the Home main sheet (`UK8` Option B, `UD15`, `UD12`).
 pub(super) fn render_main_panel(
     home: &HomeScreen,
     panel_width: f32,
@@ -59,125 +56,13 @@ pub(super) fn render_main_panel(
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
-    let (recovery, recent) = home.filtered_cards();
-    let cols = grid_columns(panel_width);
-    let has_filter = home.selected_project.is_some() || !home.search_query.trim().is_empty();
-
-    let heading = if let Some(proj) = &home.selected_project {
-        let name = proj
-            .file_name()
-            .map(|s| s.to_string_lossy().into_owned())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| proj.display().to_string());
-        format!("Projects \u{b7} {name}")
-    } else {
-        match home.section {
-            HomeSection::Home => "Recent designs".to_owned(),
-            HomeSection::Recent => "All recent designs".to_owned(),
+    let content: AnyElement = match home.section {
+        HomeSection::Projects if home.selected_project.is_none() => {
+            render_projects(home, panel_width, active, window, cx).into_any_element()
         }
+        HomeSection::Library => render_library(home, active).into_any_element(),
+        _ => render_designs(home, panel_width, active, window, cx).into_any_element(),
     };
-
-    let subtitle = if has_filter {
-        let total = recovery.len() + recent.len();
-        if total == 1 {
-            "1 matching design".to_owned()
-        } else {
-            format!("{total} matching designs")
-        }
-    } else {
-        "Pick up where you left off, or start from a template.".to_owned()
-    };
-
-    let header = div()
-        .flex()
-        .flex_row()
-        .items_start()
-        .justify_between()
-        .gap(px(16.0))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .min_w_0()
-                .child(
-                    div()
-                        .font_family("Inter")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(22.0))
-                        .text_color(theme::color(active.text_primary))
-                        .child(heading),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .text_size(px(13.5))
-                                .text_color(theme::color(active.text_secondary))
-                                .child(subtitle),
-                        )
-                        .when(has_filter, |this| {
-                            this.child(
-                                TextButton::new("home-clear-filters", "Clear filter")
-                                    .variant(ButtonVariant::Plain)
-                                    .height(px(24.0))
-                                    .padding_x(px(8.0))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.clear_filters(window, cx);
-                                    })),
-                            )
-                        }),
-                ),
-        )
-        .child(view_switch(home.view_mode, active, window, cx));
-
-    let body_content: AnyElement = if recovery.is_empty() && recent.is_empty() {
-        empty_state(has_filter, active).into_any_element()
-    } else {
-        match home.view_mode {
-            HomeViewMode::Grid => {
-                let mut tiles: Vec<AnyElement> = Vec::with_capacity(recovery.len() + recent.len());
-                for (idx, card) in recovery.iter().enumerate() {
-                    tiles.push(recovery_grid_card(idx, card, active, window, cx));
-                }
-                for (idx, card) in recent.iter().enumerate() {
-                    tiles.push(recent_grid_card(idx, card, active, window, cx));
-                }
-                chunk_into_rows(tiles, cols, HOME_CARD_GAP).into_any_element()
-            }
-            HomeViewMode::List => {
-                let mut rows = div()
-                    .id("home-list-view")
-                    .debug_selector(|| "home-list-view".to_owned())
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0));
-                for (idx, card) in recovery.iter().enumerate() {
-                    rows = rows.child(recovery_list_row(idx, card, active, window, cx));
-                }
-                for (idx, card) in recent.iter().enumerate() {
-                    rows = rows.child(recent_list_row(idx, card, active, window, cx));
-                }
-                rows.into_any_element()
-            }
-        }
-    };
-
-    let show_templates = !home.templates.is_empty() && home.section == HomeSection::Home;
-    let templates_section = show_templates.then(|| {
-        render_templates_section(
-            &home.templates,
-            template_columns(panel_width),
-            active,
-            window,
-            cx,
-        )
-    });
 
     div()
         .id("home-main-panel")
@@ -187,7 +72,9 @@ pub(super) fn render_main_panel(
         .min_w_0()
         .h_full()
         .rounded(px(HOME_PANEL_RADIUS))
-        .bg(theme::color(active.bg_panel))
+        .bg(theme::color(active.bg_sheet))
+        .border_1()
+        .border_color(theme::color(active.rule))
         .overflow_hidden()
         .child(
             div()
@@ -198,11 +85,710 @@ pub(super) fn render_main_panel(
                 .gap(px(22.0))
                 .flex()
                 .flex_col()
-                .child(header)
-                .child(body_content)
-                .children(templates_section),
+                .child(render_header(panel_width, active, cx))
+                .when(
+                    home.section == HomeSection::Home && home.is_first_run(),
+                    |this| this.child(render_welcome(active)),
+                )
+                .child(content),
         )
         .children(toast_overlay(home.toast_layer.as_ref()))
+}
+
+/// `+ New design` and `Open file…` with their live shortcuts, and the chirp (`UK8`).
+fn render_header(
+    panel_width: f32,
+    active: &Theme,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
+    let mut new_design = TextButton::new("home-new-design", "+ New design")
+        .variant(ButtonVariant::Primary)
+        .height(px(36.0))
+        .padding_x(px(14.0))
+        .radius(px(9.0))
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::NewDesign)));
+    if let Some(shortcut) = keymap::shortcut_label("file.new") {
+        new_design = new_design.shortcut(shortcut);
+    }
+    let mut open = TextButton::new("home-open", "Open file\u{2026}")
+        .variant(ButtonVariant::Plain)
+        .height(px(36.0))
+        .padding_x(px(14.0))
+        .radius(px(9.0))
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::OpenPrompt)));
+    if let Some(shortcut) = keymap::shortcut_label("file.open") {
+        open = open.shortcut(shortcut);
+    }
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(new_design)
+        .child(open)
+        .child(div().flex_1())
+        .when(panel_width >= CHIRP_MIN_PANEL_WIDTH, |this| {
+            this.child(chirp(active))
+        })
+}
+
+/// The windowed chirp `y = A·sin²(πx/L)·sin(2π(f0·x + (f1 − f0)x²/2L))`, f0 = 2 and f1 = 20
+/// cycles across the width, in `accent/mint` over a `rule` baseline with ticks (`UD15`).
+fn chirp(active: &Theme) -> impl IntoElement {
+    let ink = theme::color(active.accent_mint);
+    let rule = theme::color(active.rule);
+    div()
+        .id("home-chirp")
+        .debug_selector(|| "home-chirp".to_owned())
+        .flex_none()
+        .w(px(CHIRP_WIDTH))
+        .h(px(CHIRP_HEIGHT))
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds, _, window, _| {
+                    let x0 = f32::from(bounds.origin.x);
+                    let w = f32::from(bounds.size.width);
+                    let h = f32::from(bounds.size.height);
+                    let mid = f32::from(bounds.origin.y) + h / 2.0;
+                    let mut base = PathBuilder::stroke(px(1.0));
+                    base.move_to(point(px(x0), px(mid)));
+                    base.line_to(point(px(x0 + w), px(mid)));
+                    for tick in 1..10 {
+                        let x = x0 + w * tick as f32 / 10.0;
+                        base.move_to(point(px(x), px(mid - 3.0)));
+                        base.line_to(point(px(x), px(mid + 3.0)));
+                    }
+                    if let Ok(path) = base.build() {
+                        window.paint_path(path, rule);
+                    }
+                    let (f0, f1, amp) = (2.0_f32, 20.0_f32, h * 0.46);
+                    let steps = 360;
+                    let mut wave = PathBuilder::stroke(px(1.5));
+                    for i in 0..=steps {
+                        let t = i as f32 / steps as f32;
+                        let window_fn = (std::f32::consts::PI * t).sin().powi(2);
+                        let phase = std::f32::consts::TAU * (f0 * t + (f1 - f0) * t * t / 2.0);
+                        let p = point(px(x0 + w * t), px(mid - amp * window_fn * phase.sin()));
+                        if i == 0 {
+                            wave.move_to(p);
+                        } else {
+                            wave.line_to(p);
+                        }
+                    }
+                    if let Ok(path) = wave.build() {
+                        window.paint_path(path, ink);
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// First-run heading (`UD15` `Home · blank`): `Welcome to` in Asimovian and the wordmark.
+fn render_welcome(active: &Theme) -> impl IntoElement {
+    div()
+        .id("home-welcome")
+        .debug_selector(|| "home-welcome".to_owned())
+        .role(Role::Heading)
+        .aria_label("Welcome to Omnia")
+        .flex()
+        .flex_row()
+        .items_end()
+        .gap(px(14.0))
+        .child(
+            div()
+                .font_family(fonts::BRAND)
+                .text_size(px(30.0))
+                .line_height(px(36.0))
+                .text_color(theme::color(active.text_primary))
+                .child("Welcome to"),
+        )
+        .child(
+            div()
+                .pb(px(2.0))
+                .child(Wordmark::new(px(34.0), active.text_primary)),
+        )
+}
+
+/// The `Recent | Examples` filter, search and `Grid | List` row with its hairline (`UK8`).
+fn render_filter_row(
+    home: &HomeScreen,
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
+    let recent_count = home.recent_entries.len() + home.recovery_entries.len();
+    let filter = div()
+        .id("home-filter")
+        .debug_selector(|| "home-filter".to_owned())
+        .role(Role::TabList)
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .h(px(36.0))
+        .p(px(3.0))
+        .rounded(px(10.0))
+        .bg(theme::color(active.bg_inset))
+        .child(segment(
+            Segment {
+                id: "home-filter-recent",
+                label: "Recent",
+                count: recent_count,
+                selected: home.filter == HomeFilter::Recent,
+                target: HomeFilter::Recent,
+            },
+            active,
+            window,
+            cx,
+        ))
+        .child(segment(
+            Segment {
+                id: "home-filter-examples",
+                label: "Examples",
+                count: home.templates.len(),
+                selected: home.filter == HomeFilter::Examples,
+                target: HomeFilter::Examples,
+            },
+            active,
+            window,
+            cx,
+        ));
+
+    let search = div()
+        .id("home-search")
+        .debug_selector(|| "home-search".to_owned())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0))
+        .w(px(240.0))
+        .h(px(36.0))
+        .pl(px(10.0))
+        .pr(px(2.0))
+        .rounded(px(10.0))
+        .bg(theme::color(active.bg_sheet))
+        .border_1()
+        .border_color(theme::color(active.rule))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                let focus = gpui::Focusable::focus_handle(this.search_field.read(cx), cx);
+                window.focus(&focus, cx);
+            }),
+        )
+        .child(
+            Icon::new("search")
+                .size(px(16.0))
+                .color(active.text_secondary),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(fonts::UI)
+                .text_size(px(13.0))
+                .child(home.search_field.clone()),
+        );
+
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(18.0))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(filter)
+                .child(div().flex_1())
+                .child(search)
+                .child(view_switch(home.view_mode, active, window, cx)),
+        )
+        .child(div().w_full().h(px(1.0)).bg(theme::color(active.rule)))
+}
+
+/// One segment of the `Recent | Examples` filter.
+struct Segment {
+    id: &'static str,
+    label: &'static str,
+    count: usize,
+    selected: bool,
+    target: HomeFilter,
+}
+
+fn segment(
+    spec: Segment,
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> AnyElement {
+    let Segment {
+        id,
+        label,
+        count,
+        selected,
+        target,
+    } = spec;
+    let home_entity = cx.entity();
+    interactive_surface(
+        id,
+        id,
+        move |_, cx| home_entity.update(cx, |this, cx| this.set_filter(target, cx)),
+        window,
+        cx,
+    )
+    .role(Role::Tab)
+    .aria_label(label)
+    .aria_selected(selected)
+    .flex()
+    .flex_row()
+    .items_center()
+    .gap(px(10.0))
+    .h_full()
+    .px(px(12.0))
+    .rounded(px(8.0))
+    .border_1()
+    .border_color(theme::color(if selected {
+        active.rule
+    } else {
+        active.bg_inset
+    }))
+    .when(selected, |this| this.bg(theme::color(active.bg_sheet)))
+    .child(
+        div()
+            .font_family(fonts::UI)
+            .font_weight(if selected {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .text_size(px(13.0))
+            .text_color(theme::color(active.text_primary))
+            .child(label),
+    )
+    .child(
+        div()
+            .font_family(fonts::MONO)
+            .text_size(px(11.0))
+            .text_color(theme::color(active.text_primary))
+            .child(SharedString::from(count.to_string())),
+    )
+    .into_any_element()
+}
+
+/// The Home section's designs: recent and recovery cards, bundled examples, or the folder-
+/// filtered designs of one project (`UD15`, `UK13`, `UQ3`).
+fn render_designs(
+    home: &HomeScreen,
+    panel_width: f32,
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
+    let (recovery, recent) = home.filtered_cards();
+    let cols = grid_columns(panel_width);
+    let has_filter = home.selected_project.is_some() || !home.search_query.trim().is_empty();
+    let examples = home.section == HomeSection::Home && home.filter == HomeFilter::Examples;
+
+    let mut column = div().flex().flex_col().gap(px(22.0));
+
+    if let Some(proj) = &home.selected_project {
+        let name = proj
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| proj.display().to_string());
+        column = column.child(section_header(
+            SharedString::from(format!("Projects \u{b7} {name}")),
+            None,
+            active,
+        ));
+    }
+    column = column.child(render_filter_row(home, active, window, cx));
+
+    if has_filter {
+        let (total, noun) = if examples {
+            (home.matching_templates().count(), "example")
+        } else {
+            (recovery.len() + recent.len(), "design")
+        };
+        let summary = if total == 1 {
+            format!("1 matching {noun}")
+        } else {
+            format!("{total} matching {noun}s")
+        };
+        column = column.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .font_family(fonts::UI)
+                        .text_size(px(13.0))
+                        .text_color(theme::color(active.text_secondary))
+                        .child(summary),
+                )
+                .child(
+                    TextButton::new("home-clear-filters", "Clear filter")
+                        .variant(ButtonVariant::Plain)
+                        .height(px(24.0))
+                        .padding_x(px(8.0))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.clear_filters(window, cx);
+                        })),
+                ),
+        );
+    }
+
+    if examples {
+        if home.matching_templates().next().is_none() {
+            return column.child(dashed_band(
+                "home-empty-state",
+                "No matching examples",
+                "Try a different search.",
+                active,
+            ));
+        }
+        return column.child(render_templates_section(home, cols, active, window, cx));
+    }
+
+    if recovery.is_empty() && recent.is_empty() {
+        if !has_filter && home.is_first_run() && !home.templates.is_empty() {
+            column = column.child(render_templates_section(home, cols, active, window, cx));
+        }
+        return column.child(empty_state(has_filter, active));
+    }
+
+    let body: AnyElement = match home.view_mode {
+        HomeViewMode::Grid => {
+            let mut tiles: Vec<AnyElement> = Vec::with_capacity(recovery.len() + recent.len() + 1);
+            for (idx, card) in recovery.iter().enumerate() {
+                tiles.push(recovery_grid_card(idx, card, active, window, cx));
+            }
+            for (idx, card) in recent.iter().enumerate() {
+                tiles.push(recent_grid_card(idx, card, active, window, cx));
+            }
+            if !has_filter && tiles.len() == 1 {
+                // `Home · first design`: a dashed `+ New blank sheet` companion card.
+                tiles.push(new_sheet_card(active, window, cx));
+            }
+            chunk_into_rows(tiles, cols, HOME_CARD_GAP).into_any_element()
+        }
+        HomeViewMode::List => {
+            let mut rows = div()
+                .id("home-list-view")
+                .debug_selector(|| "home-list-view".to_owned())
+                .flex()
+                .flex_col()
+                .gap(px(8.0));
+            for (idx, card) in recovery.iter().enumerate() {
+                rows = rows.child(recovery_list_row(idx, card, active, window, cx));
+            }
+            for (idx, card) in recent.iter().enumerate() {
+                rows = rows.child(recent_list_row(idx, card, active, window, cx));
+            }
+            rows.into_any_element()
+        }
+    };
+    column.child(body)
+}
+
+/// A Chakra Petch view header (`UK7`) with an optional secondary line.
+fn section_header(
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    active: &Theme,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(
+            div()
+                .font_family(fonts::HEADER)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(24.0))
+                .text_color(theme::color(active.text_primary))
+                .child(title),
+        )
+        .when_some(subtitle, |this, line| {
+            this.child(
+                div()
+                    .font_family(fonts::UI)
+                    .text_size(px(13.0))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(line),
+            )
+        })
+}
+
+/// `Projects` (`UQ3`): one card per folder of recent designs; a card filters Home to it.
+fn render_projects(
+    home: &HomeScreen,
+    panel_width: f32,
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
+    let header = section_header(
+        "Projects".into(),
+        Some("Folders of .omnia sheets you have opened.".into()),
+        active,
+    );
+    if home.projects.is_empty() {
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(22.0))
+            .child(header)
+            .child(dashed_band(
+                "home-projects-empty",
+                "No project folders yet",
+                "Save a design into a folder and it shows up here.",
+                active,
+            ));
+    }
+    let tiles: Vec<AnyElement> = home
+        .projects
+        .iter()
+        .enumerate()
+        .map(|(idx, project)| {
+            let folder_path = project.path.clone();
+            let view = cx.entity();
+            let count = if project.count == 1 {
+                "1 sheet".to_owned()
+            } else {
+                format!("{} sheets", project.count)
+            };
+            interactive_surface(
+                ("home-project", idx),
+                format!("home-project-{idx}"),
+                move |_, cx| {
+                    let path = folder_path.clone();
+                    view.update(cx, |h, cx| {
+                        h.section = HomeSection::Home;
+                        h.filter = HomeFilter::Recent;
+                        h.toggle_project_filter(path, cx);
+                    });
+                },
+                window,
+                cx,
+            )
+            .role(Role::Button)
+            .aria_label(project.name.clone())
+            .w_full()
+            .h(px(132.0))
+            .p(px(16.0))
+            .rounded(px(HOME_CARD_RADIUS))
+            .bg(theme::color(active.bg_sheet))
+            .border_1()
+            .border_color(theme::color(active.rule))
+            .hover(|style| style.bg(theme::color(active.bg_raised)))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(
+                Icon::new("folder")
+                    .size(px(22.0))
+                    .color(active.text_primary),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(fonts::UI)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(15.0))
+                            .text_color(theme::color(active.text_primary))
+                            .child(project.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(fonts::MONO)
+                            .text_size(px(11.5))
+                            .text_color(theme::color(active.text_secondary))
+                            .child(SharedString::from(count)),
+                    ),
+            )
+            .into_any_element()
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(22.0))
+        .child(header)
+        .child(chunk_into_rows(
+            tiles,
+            grid_columns(panel_width),
+            HOME_CARD_GAP,
+        ))
+}
+
+/// `Omnia basics` (the library row in the sidebar): what ships with the app.
+fn render_library(home: &HomeScreen, active: &Theme) -> impl IntoElement {
+    let count = home.library_count;
+    div()
+        .id("home-library")
+        .debug_selector(|| "home-library".to_owned())
+        .flex()
+        .flex_col()
+        .gap(px(22.0))
+        .child(section_header(
+            "Omnia basics".into(),
+            Some(SharedString::from(format!(
+                "{count} built-in symbols that ship with the app. Place them from the \
+                 workspace's Place strip or part picker."
+            ))),
+            active,
+        ))
+        .child(div().w_full().h(px(1.0)).bg(theme::color(active.rule)))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(HOME_CARD_GAP))
+                .child(library_fact(
+                    "Symbols",
+                    SharedString::from(count.to_string()),
+                    active,
+                ))
+                .child(library_fact("Styles", "IEEE \u{b7} IEC".into(), active))
+                .child(library_fact("Models", "ngspice".into(), active)),
+        )
+}
+
+fn library_fact(label: &'static str, value: SharedString, active: &Theme) -> impl IntoElement {
+    div()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .p(px(16.0))
+        .rounded(px(HOME_CARD_RADIUS))
+        .border_1()
+        .border_color(theme::color(active.rule))
+        .child(
+            div()
+                .font_family(fonts::UI)
+                .text_size(px(12.0))
+                .text_color(theme::color(active.text_secondary))
+                .child(label),
+        )
+        .child(
+            div()
+                .font_family(fonts::MONO)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(18.0))
+                .text_color(theme::color(active.text_primary))
+                .child(value),
+        )
+}
+
+fn dashed_band(
+    id: &'static str,
+    title: &'static str,
+    body: &'static str,
+    active: &Theme,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .w_full()
+        .py(px(40.0))
+        .px(px(24.0))
+        .rounded(px(HOME_CARD_RADIUS))
+        .border_1()
+        .border_dashed()
+        .border_color(theme::color(active.rule))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .child(
+            div()
+                .font_family(fonts::UI)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(14.5))
+                .text_color(theme::color(active.text_primary))
+                .child(title),
+        )
+        .child(
+            div()
+                .font_family(fonts::UI)
+                .text_size(px(13.0))
+                .text_color(theme::color(active.text_secondary))
+                .child(body),
+        )
+}
+
+/// The dashed `+ New blank sheet` companion card (`Home · first design`).
+fn new_sheet_card(active: &Theme, window: &mut Window, cx: &mut Context<HomeScreen>) -> AnyElement {
+    let home = cx.entity();
+    let shortcut: SharedString = keymap::shortcut_label("file.new")
+        .map(|keys| format!("Empty IEEE schematic \u{b7} {keys}"))
+        .unwrap_or_else(|| "Empty IEEE schematic".to_owned())
+        .into();
+    interactive_surface(
+        "home-new-sheet-card",
+        "home-new-sheet-card",
+        move |_, cx| home.update(cx, |_, cx| cx.emit(HomeEvent::NewDesign)),
+        window,
+        cx,
+    )
+    .role(Role::Button)
+    .aria_label("New blank sheet")
+    .w_full()
+    .h(px(HOME_CARD_HEIGHT))
+    .rounded(px(HOME_CARD_RADIUS))
+    .border_1()
+    .border_dashed()
+    .border_color(theme::color(active.rule))
+    .hover(|style| style.bg(theme::color(active.bg_raised)))
+    .flex()
+    .flex_col()
+    .items_center()
+    .justify_center()
+    .gap(px(10.0))
+    .child(
+        div()
+            .size(px(36.0))
+            .rounded(px(9.0))
+            .border_1()
+            .border_color(theme::color(active.rule))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new("plus").size(px(18.0)).color(active.text_primary)),
+    )
+    .child(
+        div()
+            .font_family(fonts::UI)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(14.0))
+            .text_color(theme::color(active.text_primary))
+            .child("New blank sheet"),
+    )
+    .child(
+        div()
+            .font_family(fonts::MONO)
+            .text_size(px(11.0))
+            .text_color(theme::color(active.text_secondary))
+            .child(shortcut),
+    )
+    .into_any_element()
 }
 
 fn view_switch(
@@ -217,15 +803,7 @@ fn view_switch(
                    target: HomeViewMode,
                    cx: &mut Context<HomeScreen>,
                    window: &mut Window| {
-        // UQ1/UD20: Gray `text/secondary` on `bg/inset` is 4.43:1 (< 4.5:1), so use
-        // `text/primary` for both segments and distinguish the active segment with
-        // `bg/raised` and Semibold weight.
-        let fg = active.text_primary;
-        let border = if selected {
-            active.bg_raised
-        } else {
-            active.bg_inset
-        };
+        // UQ1/UD20: `text/primary` for both segments; the active one is raised and Semibold.
         let home_entity = cx.entity();
         interactive_surface(
             id,
@@ -243,22 +821,27 @@ fn view_switch(
         } else {
             Toggled::False
         })
-        .w(px(71.0))
-        .h(px(26.0))
-        .rounded(px(7.0))
-        .border_color(theme::color(border))
-        .when(selected, |this| this.bg(theme::color(active.bg_raised)))
+        .w(px(52.0))
+        .h_full()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::color(if selected {
+            active.rule
+        } else {
+            active.bg_inset
+        }))
+        .when(selected, |this| this.bg(theme::color(active.bg_sheet)))
         .flex()
         .items_center()
         .justify_center()
-        .font_family("Inter")
+        .font_family(fonts::UI)
         .font_weight(if selected {
             FontWeight::SEMIBOLD
         } else {
             FontWeight::NORMAL
         })
-        .text_size(px(12.0))
-        .text_color(theme::color(fg))
+        .text_size(px(13.0))
+        .text_color(theme::color(active.text_primary))
         .child(label)
     };
 
@@ -286,10 +869,9 @@ fn view_switch(
         .flex_row()
         .flex_none()
         .items_center()
-        .w(px(148.0))
-        .h(px(32.0))
+        .h(px(36.0))
         .p(px(3.0))
-        .rounded(px(9.0))
+        .rounded(px(10.0))
         .bg(theme::color(active.bg_inset))
         .child(grid_btn)
         .child(list_btn)
@@ -331,8 +913,10 @@ fn recovery_grid_card(
     let thumb = div()
         .w_full()
         .h(px(HOME_THUMB_HEIGHT))
-        .rounded(px(8.0))
+        .rounded(px(9.0))
         .bg(theme::color(active.stage_paper))
+        .border_1()
+        .border_color(theme::color(active.rule))
         .p(px(10.0))
         .flex()
         .flex_col()
@@ -400,7 +984,7 @@ fn recovery_grid_card(
     .p(px(8.0))
     .gap(px(8.0))
     .rounded(px(HOME_CARD_RADIUS))
-    .bg(theme::color(active.bg_card))
+    .bg(theme::color(active.bg_sheet))
     .border_1()
     .border_color(theme::color(active.rule))
     .hover(|style| style.bg(theme::color(active.bg_raised)))
@@ -483,10 +1067,13 @@ fn recent_grid_card(
     let thumb = if !card.missing
         && let Some(preview) = card.preview.as_ref().filter(|p| !p.is_empty())
     {
+        // The preview fills the thumbnail (U4.6's geometry); the frame is an overlay so it
+        // does not inset the drawing.
         div()
+            .relative()
             .w_full()
             .h(px(HOME_THUMB_HEIGHT))
-            .rounded(px(8.0))
+            .rounded(px(9.0))
             .bg(theme::color(active.stage_paper))
             .overflow_hidden()
             .child(
@@ -499,12 +1086,15 @@ fn recent_grid_card(
                         theme::color(active.stage_ink),
                     )),
             )
+            .child(preview_frame(active))
     } else {
         div()
             .w_full()
             .h(px(HOME_THUMB_HEIGHT))
-            .rounded(px(8.0))
+            .rounded(px(9.0))
             .bg(theme::color(active.stage_paper))
+            .border_1()
+            .border_color(theme::color(active.rule))
             .p(px(10.0))
             .flex()
             .flex_col()
@@ -614,7 +1204,7 @@ fn recent_grid_card(
     .p(px(8.0))
     .gap(px(10.0))
     .rounded(px(HOME_CARD_RADIUS))
-    .bg(theme::color(active.bg_card))
+    .bg(theme::color(active.bg_sheet))
     .border_1()
     .border_color(theme::color(active.rule))
     .hover(|style| style.bg(theme::color(active.bg_raised)))
@@ -629,15 +1219,34 @@ fn recent_grid_card(
             .gap(px(4.0))
             .child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .font_family("Inter")
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(14.0))
-                    .text_color(theme::color(title_color))
-                    .child(card.name.clone()),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .font_family(fonts::UI)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(14.5))
+                            .text_color(theme::color(title_color))
+                            .child(card.name.clone()),
+                    )
+                    .when(!card.missing, |this| {
+                        this.child(
+                            div()
+                                .flex_none()
+                                .font_family(fonts::MONO)
+                                .text_size(px(11.0))
+                                .text_color(theme::color(active.text_secondary))
+                                .child(parts_text.clone()),
+                        )
+                    }),
             )
             .child(footer),
     )
@@ -704,7 +1313,7 @@ fn recovery_list_row(
     .px(px(14.0))
     .py(px(8.0))
     .rounded(px(10.0))
-    .bg(theme::color(active.bg_card))
+    .bg(theme::color(active.bg_sheet))
     .border_1()
     .border_color(theme::color(active.rule))
     .hover(|style| style.bg(theme::color(active.bg_raised)))
@@ -850,7 +1459,7 @@ fn recent_list_row(
     .px(px(14.0))
     .py(px(8.0))
     .rounded(px(10.0))
-    .bg(theme::color(active.bg_card))
+    .bg(theme::color(active.bg_sheet))
     .border_1()
     .border_color(theme::color(active.rule))
     .hover(|style| style.bg(theme::color(active.bg_raised)))
@@ -898,19 +1507,25 @@ fn recent_list_row(
 }
 
 fn render_templates_section(
-    templates: &[TemplateItem],
+    home: &HomeScreen,
     cols: usize,
     active: &Theme,
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
-    let tiles: Vec<AnyElement> = templates
-        .iter()
-        .enumerate()
+    // Indices stay those of `home.templates`, so selectors and previews follow the item.
+    let tiles: Vec<AnyElement> = home
+        .matching_templates()
         .map(|(idx, tpl)| {
             let item = tpl.clone();
             let selector = format!("home-template-{idx}");
             let home_entity = cx.entity();
+            let thumb = framed_preview(
+                ("home-template-preview", idx),
+                home.template_preview(idx),
+                tpl.badge.clone(),
+                active,
+            );
             interactive_surface(
                 ("home-template", idx),
                 selector,
@@ -925,56 +1540,23 @@ fn render_templates_section(
             .aria_label(tpl.title.clone())
             .w_full()
             .h(px(HOME_TEMPLATE_HEIGHT))
-            .p(px(14.0))
+            .p(px(8.0))
             .gap(px(10.0))
             .rounded(px(HOME_CARD_RADIUS))
-            .bg(theme::color(active.bg_inset))
+            .bg(theme::color(active.bg_sheet))
             .border_1()
             .border_color(theme::color(active.rule))
             .hover(|style| style.bg(theme::color(active.bg_raised)))
             .flex()
             .flex_col()
-            .justify_between()
-            .child(
-                div()
-                    .size(px(36.0))
-                    .rounded(px(9.0))
-                    .bg(theme::color(active.bg_raised))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new(tpl.icon)
-                            .size(px(18.0))
-                            .color(active.text_primary),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_family("Inter")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.5))
-                            .text_color(theme::color(active.text_primary))
-                            .child(tpl.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .font_family("Source Code Pro")
-                            .text_size(px(10.5))
-                            // UQ1/UD20: `text/primary` on `bg/inset` clears >= 4.5:1 in all themes.
-                            .text_color(theme::color(active.text_primary))
-                            .child(tpl.subtitle.clone()),
-                    ),
-            )
+            .child(thumb)
+            .child(card_text(
+                tpl.title.clone(),
+                None,
+                tpl.subtitle.clone(),
+                None,
+                active,
+            ))
             .into_any_element()
         })
         .collect();
@@ -984,62 +1566,171 @@ fn render_templates_section(
         .debug_selector(|| "home-templates-section".to_owned())
         .flex()
         .flex_col()
-        .gap(px(12.0))
-        .pt(px(8.0))
+        .gap(px(14.0))
+        .when(
+            home.is_first_run() && home.filter == HomeFilter::Recent,
+            |this| {
+                this.child(
+                    div()
+                        .font_family(fonts::UI)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(14.5))
+                        .text_color(theme::color(active.text_primary))
+                        .child("Start from an example"),
+                )
+            },
+        )
+        .child(chunk_into_rows(tiles, cols, HOME_CARD_GAP))
+}
+
+/// A card's framed drafting-paper preview with an optional status pill (`UK8`).
+fn framed_preview(
+    id: impl Into<gpui::ElementId>,
+    preview: Option<&preview::PreviewSummary>,
+    badge: Option<SharedString>,
+    active: &Theme,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .h(px(HOME_THUMB_HEIGHT))
+        .rounded(px(9.0))
+        .bg(theme::color(active.stage_paper))
+        .overflow_hidden()
+        .when_some(
+            preview.filter(|p| !p.is_empty()).cloned(),
+            |this, preview| {
+                this.child(div().size_full().child(HomePreviewElement::new(
+                    preview,
+                    theme::color(active.stage_ink),
+                )))
+            },
+        )
+        .child(preview_frame(active))
+        .when_some(badge, |this, label| {
+            this.child(
+                div()
+                    .absolute()
+                    .top(px(10.0))
+                    .right(px(10.0))
+                    .child(status_pill(label, active.accent_mint, active)),
+            )
+        })
+}
+
+/// The `rule` hairline around a card's drafting-paper preview (`UK8`), drawn over it.
+fn preview_frame(active: &Theme) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(px(9.0))
+        .border_1()
+        .border_color(theme::color(active.rule))
+}
+
+/// Title and part count over folder and time: the two text rows under a card (`UK8`).
+fn card_text(
+    title: SharedString,
+    title_note: Option<SharedString>,
+    line: SharedString,
+    line_note: Option<SharedString>,
+    active: &Theme,
+) -> impl IntoElement {
+    let row = |left: AnyElement, right: Option<SharedString>| {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(left)
+            .when_some(right, |this, note| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .font_family(fonts::MONO)
+                        .text_size(px(11.0))
+                        .text_color(theme::color(active.text_secondary))
+                        .child(note),
+                )
+            })
+    };
+    div()
+        .px(px(6.0))
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .child(row(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(fonts::UI)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(14.5))
+                .text_color(theme::color(active.text_primary))
+                .child(title)
+                .into_any_element(),
+            title_note,
+        ))
+        .child(row(
+            div()
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .font_family(fonts::UI)
+                .text_size(px(12.5))
+                .text_color(theme::color(active.text_secondary))
+                .child(line)
+                .into_any_element(),
+            line_note,
+        ))
+}
+
+/// A quiet neutral pill with a 5 px status dot (`UD15`: colour only in the dot).
+fn status_pill(label: SharedString, dot: omnia_theme::Rgba, active: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .h(px(22.0))
+        .px(px(8.0))
+        .rounded(px(11.0))
+        .bg(theme::color(active.stage_tag_bg))
+        .child(div().size(px(5.0)).rounded(px(2.5)).bg(theme::color(dot)))
         .child(
             div()
-                .font_family("Inter")
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(15.0))
-                .text_color(theme::color(active.text_primary))
-                .child("Start from a template"),
+                .font_family(fonts::MONO)
+                .text_size(px(10.5))
+                .text_color(theme::color(active.stage_tag_text))
+                .child(label),
         )
-        .child(chunk_into_rows(tiles, cols, 12.0))
 }
 
 fn empty_state(filtered: bool, active: &Theme) -> impl IntoElement {
-    let (title, body) = if filtered {
-        (
+    if filtered {
+        dashed_band(
+            "home-empty-state",
             "No matching designs",
             "Try a different search or clear the project folder filter.",
+            active,
         )
     } else {
-        (
+        dashed_band(
+            "home-empty-state",
             "No recent designs yet",
             "Create a new design or open an existing .omnia schematic to get started.",
+            active,
         )
-    };
-    div()
-        .id("home-empty-state")
-        .debug_selector(|| "home-empty-state".to_owned())
-        .w_full()
-        .py(px(48.0))
-        .px(px(24.0))
-        .rounded(px(HOME_CARD_RADIUS))
-        .bg(theme::color(active.bg_inset))
-        .border_1()
-        .border_color(theme::color(active.rule))
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(6.0))
-        .child(
-            div()
-                .font_family("Inter")
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(15.0))
-                .text_color(theme::color(active.text_primary))
-                .child(title),
-        )
-        .child(
-            div()
-                .font_family("Inter")
-                .text_size(px(13.0))
-                // UQ1/UD20: `text/primary` on `bg/inset` clears >= 4.5:1 in all themes.
-                .text_color(theme::color(active.text_primary))
-                .child(body),
-        )
+    }
 }
 
 fn recovered_badge(active: &Theme) -> impl IntoElement {
@@ -1110,14 +1801,7 @@ mod tests {
         assert_eq!(grid_columns(960.0), 3);
         assert_eq!(grid_columns(959.0), 2);
         assert_eq!(grid_columns(680.0), 2);
-        assert_eq!(grid_columns(636.0), 1);
+        assert_eq!(grid_columns(664.0), 1);
         assert_eq!(grid_columns(400.0), 1);
-    }
-
-    #[test]
-    fn template_columns_follow_panel_width() {
-        assert_eq!(template_columns(1116.0), 6);
-        assert_eq!(template_columns(796.0), 3);
-        assert_eq!(template_columns(636.0), 2);
     }
 }

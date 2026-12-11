@@ -10,14 +10,16 @@
 use crate::{
     actions::{
         self, AcSweepAnalysis, AnalysisChoice, CanvasEdits, CloseTab, CommandState, Cut,
-        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, EngineChoice, InstrumentKind,
-        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlacePart, PreviousTab,
-        Redo, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, ShowHome, StopSimulation,
-        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, TransientAnalysis, Undo,
-        ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
+        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, DockTool, EngineChoice,
+        InstrumentKind, NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlacePart,
+        PreviousTab, Redo, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool,
+        ShowHome, StopSimulation, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
+        ToggleToolbox, TransientAnalysis, Undo, ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
     },
     chrome::{
-        MenuBar, TitleBar, Toolbar, tab_order,
+        DraftingDock, MenuBar, TitleBar, Toolbar,
+        dock::{DOCK_BOTTOM_GAP, DOCK_HEIGHT, DOCK_WIDTH},
+        tab_order,
         tab_strip::{TAB_ROW_HEIGHT, TabInfo, TabStrip, TabStripEvent},
         title_bar::TITLE_BAR_HEIGHT,
         toolbar::TOOLBAR_HEIGHT,
@@ -222,6 +224,8 @@ struct Sheet {
     toolbar: Entity<Toolbar>,
     canvas: Option<Entity<SheetCanvas>>,
     strip: Entity<InstrumentStrip>,
+    /// The floating wire and drafting dock over the sheet (`UK4`).
+    dock: Entity<DraftingDock>,
     instruments: Entity<InstrumentLayer>,
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
@@ -386,6 +390,7 @@ impl Workspace {
         let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()));
         let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
         let strip = cx.new(|_| InstrumentStrip::new());
+        let dock = cx.new(|cx| DraftingDock::new(state.clone(), cx));
         let instruments = cx.new(|_| InstrumentLayer::new(&strip));
         let tab_strip = cx.new(|_| TabStrip::with_doc_tabs(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
@@ -508,6 +513,7 @@ impl Workspace {
             toolbar,
             canvas,
             strip,
+            dock,
             instruments,
             tab_strip,
             panels,
@@ -3447,6 +3453,27 @@ impl Workspace {
         self.sheet.as_ref().map(|sheet| &sheet.strip)
     }
 
+    /// The floating wire and drafting dock (`UK4`).
+    pub fn drafting_dock(&self) -> Option<&Entity<DraftingDock>> {
+        self.sheet.as_ref().map(|sheet| &sheet.dock)
+    }
+
+    /// `Place > Select` (V): the active sheet's select tool, through `SheetCanvas::set_tool`
+    /// (`UINV14`). Focus moves to the sheet only when it is elsewhere (UQ14).
+    fn select_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("place.select", cx) {
+            return;
+        }
+        let Some(canvas) = self.canvas().cloned() else {
+            return;
+        };
+        canvas.update(cx, |canvas, cx| canvas.set_tool(Tool::Select, cx));
+        let focus = canvas.read(cx).focus_handle().clone();
+        if !focus.contains_focused(window, cx) {
+            window.focus(&focus, cx);
+        }
+    }
+
     pub fn instrument_layer(&self) -> Option<&Entity<InstrumentLayer>> {
         self.sheet.as_ref().map(|sheet| &sheet.instruments)
     }
@@ -4615,6 +4642,23 @@ impl Render for Workspace {
         let sheet_focus_visible = sheet.canvas.as_ref().is_some_and(|canvas| {
             canvas.read(cx).focus_handle().is_focused(window) && window.last_input_was_keyboard()
         });
+        // UK4: the dock shows the active canvas tool. `Workspace` renders on every drawn frame
+        // (UG19), so it compares here and notifies the dock only when the tool flips.
+        // Placing a part shows no dock tool: the dock has no place tool yet (rule 14).
+        let dock_tool = sheet
+            .canvas
+            .as_ref()
+            .and_then(|canvas| match canvas.read(cx).tool(cx) {
+                Tool::Select | Tool::ZoomArea => Some(DockTool::Select),
+                Tool::Wire => Some(DockTool::Wire),
+                Tool::Label => Some(DockTool::Label),
+                Tool::Place(_) => None,
+            });
+        if sheet.dock.read(cx).tool() != dock_tool {
+            sheet
+                .dock
+                .update(cx, |dock, cx| dock.set_tool(dock_tool, cx));
+        }
         let inspector_for_sheet = sheet.inspector.clone();
         let sheet_area = div()
             .id("sheet-area")
@@ -4678,6 +4722,25 @@ impl Render for Workspace {
                         .border_color(theme::color(active.focus_ring)),
                 )
             })
+            // UK4: the dock floats centred 14 px above the sheet's bottom edge, under the
+            // instrument frames and toasts.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(DOCK_BOTTOM_GAP))
+                    .flex()
+                    .justify_center()
+                    .child(
+                        sheet.dock.clone().cached(
+                            StyleRefinement::default()
+                                .w(px(DOCK_WIDTH))
+                                .h(px(DOCK_HEIGHT))
+                                .flex_none(),
+                        ),
+                    ),
+            )
             .child(
                 sheet.instruments.clone().cached(
                     StyleRefinement::default()
@@ -4866,6 +4929,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, action: &PlacePart, window, cx| {
                 this.place_part(action.symbol, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &SelectTool, window, cx| {
+                this.select_tool(window, cx);
             }))
             .on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
                 this.toggle_instrument(action.kind, window, cx);

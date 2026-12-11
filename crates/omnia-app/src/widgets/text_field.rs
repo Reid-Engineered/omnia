@@ -44,6 +44,9 @@ pub struct TextField {
     /// Inline validation failed: the border shows `mark/conflict` (a 3:1 non-text cue; the
     /// message itself is drawn by the owner in `text/primary`, UD20).
     invalid: bool,
+    /// Drawn inside a box its owner draws (Home search, UK8): no fill and no resting border,
+    /// only the focus ring.
+    chromeless: bool,
     theme_observer: ThemeObserver,
 }
 
@@ -103,7 +106,15 @@ impl TextField {
             viewport: None,
             scroll_x: px(0.),
             invalid: false,
+            chromeless: false,
         }
+    }
+
+    /// Draws the field without its own fill or resting border, inside a box its owner draws
+    /// (UK8 Home search). The focus ring stays (UD20).
+    pub fn chromeless(mut self) -> Self {
+        self.chromeless = true;
+        self
     }
 
     /// The current field contents, including any in-progress IME composition.
@@ -557,13 +568,19 @@ impl Render for TextField {
                                 inset: false,
                             }])
                         })
+                } else if self.chromeless {
+                    field
+                        .border_color(gpui::transparent_black())
+                        .focus(|style| style.border_color(theme::color(active.focus_ring)))
                 } else {
                     field
                         .border_color(theme::color(active.rule))
                         .focus(|style| style.border_color(theme::color(active.focus_ring)))
                 }
             })
-            .bg(theme::color(active.bg_inset))
+            .when(!self.chromeless, |field| {
+                field.bg(theme::color(active.bg_inset))
+            })
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .child(child)
