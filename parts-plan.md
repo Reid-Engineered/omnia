@@ -509,11 +509,23 @@ amended decision:
   - `UpdatePartDef { from: PartDefId, to: Arc<EmbeddedPartDef> }` validates `to`, interns it and
     moves every part referencing `from` onto it. It is refused if any of those parts' pin
     geometry or overrides would become invalid. `from` becomes retained.
+  - `SetPartDef { part: PartId, to: Arc<EmbeddedPartDef> }` (added 2026-12-09, Toolbox part
+    inspector) is the single-instance switch: it validates `to` (`PD10`), interns it (`PD8`) and
+    moves only `part` onto it; other parts sharing the old definition keep it. Overrides that `to`
+    still declares, whose value passes `to`'s kind and bounds and differs from `to`'s default, are
+    kept; all others are dropped (the parameter resets to `to`'s default). `Part::value` is
+    refreshed from `to`'s resolved primary parameter, or kept when `to` declares none (`SD10`
+    rail names). The part is then checked with the instance validator against its placed
+    geometry, so a definition for another symbol or pin layout is refused with
+    `InvalidInstance`; a missing part is `MissingItem`. A `to` equal to the current definition is
+    a validated no-op. The inverse restores the old definition id, value and overrides of that
+    one part; `Change::modified` (and `edited_parts` when the value changed) lists only it.
 - **Instance validation** (amended again 2026-11-23, re-review of #85). One function,
   `omnia_doc::part_def::validate_instance(def, symbol, local_pins, local_bounds, value, params)`,
   checks one part against its definition, and every path that creates or changes a part's
   definition or overrides calls it: v3 load (each part record), `PlacePart`, `SetParam` (on the
-  resulting override map) and `UpdatePartDef` (each moved part against `to`). It checks:
+  resulting override map), `UpdatePartDef` (each moved part against `to`) and `SetPartDef` (the
+  one moved part against `to`). It checks:
   - `symbol == def.symbol`;
   - `local_pins == def.local_pins` element by element, in order, and
     `local_bounds == def.local_bounds`. Equal count is not enough: the same pins in another
@@ -562,8 +574,8 @@ amended decision:
   state (including retained records), not a save/load round trip, because a save cannot
   represent retained records or, before `P2.3`, modelled definitions.
 - **Change visibility** (`XD7`). `Change` gains `modified: Vec<PartId>`: the parts whose
-  `params` or `def` changed. `SetParam` lists its part and `UpdatePartDef` lists every instance
-  it moved, even when geometry, text and topology are unchanged; the revision advances and
+  `params` or `def` changed. `SetParam` and `SetPartDef` list their part and `UpdatePartDef`
+  lists every instance it moved, even when geometry, text and topology are unchanged; the revision advances and
   `dirty` covers those parts' bounds. Undo and redo report the same parts. Context invalidation,
   `since` deltas and the simulator's stale-result handling (`SD11`) consume this.
 - **Persistent equality.** `PartialEq for Doc` compares the persistent state: revision, every
@@ -768,7 +780,7 @@ Each invariant has an automated test; the owning task is named in `parts-roadmap
 | PINV4 | **Self-contained `.omnia`** (amended 2026-11-23). For any `doc`, `load(save(doc)) == doc` under the persistent equality of `PD8`, and `save(load(save(doc)))` is byte-identical to `save(doc)`. With no library mounted, every referenced definition, parameter override, pin table and SPICE block survives byte for byte, and definition ids are unchanged. |
 | PINV5 | **Deduplication.** Placing `N` instances of the same part definition creates exactly 1 referenced record in the definition table. |
 | PINV6 | **Lean primitives.** An `EmbeddedPartDef` whose binding is `Primitive(_)` or `None` stores zero SPICE deck bytes. |
-| PINV7 | **Transactional edits (`INV4`)** (amended 2026-11-23). A refused `PlacePart`, `SetParam`, `UpdatePartDef` or batch containing one leaves the `Doc` equal under `PartialEq`, with the same definition-arena length, retained records and history. After an accepted command `c`: `undo` restores `content_eq` with the state before `c` (exact live item ids, the same `def` id per part resolving to an equal record, equal `params`) and `redo` restores `content_eq` with the state after `c`; revision advances on each step. Every such step reports the touched parts in `Change::modified` (`XD7`). |
+| PINV7 | **Transactional edits (`INV4`)** (amended 2026-11-23). A refused `PlacePart`, `SetParam`, `UpdatePartDef`, `SetPartDef` or batch containing one leaves the `Doc` equal under `PartialEq`, with the same definition-arena length, retained records and history. After an accepted command `c`: `undo` restores `content_eq` with the state before `c` (exact live item ids, the same `def` id per part resolving to an equal record, equal `params`) and `redo` restores `content_eq` with the state after `c`; revision advances on each step. Every such step reports the touched parts in `Change::modified` (`XD7`). |
 | PINV8 | **Archive safety (`PK3`).** No malformed, truncated, path-traversal, symlink or ZIP-bomb `.opart` / `.olib` file causes a panic or allocation beyond `PK3` caps; every such input returns a typed `LibraryError`. |
 | PINV9 | **SPICE hygiene (`PK10`).** No definition containing `.control`, shell escapes or an unresolved `.include`/`.lib` is admitted through any ingress (archive, folder, v3 load, `PlacePart`, `UpdatePartDef`); every embedded SPICE block has zero external file references. |
 | PINV10 | **Built-in zero-I/O start (`PB1`).** Constructing `Catalog::builtin()` executes zero filesystem calls and parses zero TOML at runtime. |
@@ -1078,6 +1090,7 @@ pub enum PlaceDef { Unmodelled, Existing(PartDefId), Embed(Arc<EmbeddedPartDef>)
 //   PlacePart { part: Part, local_pins: Vec<Pt>, local_bounds: Rect, def: PlaceDef, params: Params }
 //   SetParam { part: PartId, name: Arc<str>, value: Option<ParamValue> }
 //   UpdatePartDef { from: PartDefId, to: Arc<EmbeddedPartDef> }
+//   SetPartDef { part: PartId, to: Arc<EmbeddedPartDef> }   (2026-12-09, one part only)
 //   Change gains `modified: Vec<PartId>` (XD7)
 //   CommandError gains InvalidParam { part, name }, InvalidDef(DefError),
 //   InvalidInstance(InstanceError), MissingDef(PartDefId)

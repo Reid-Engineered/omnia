@@ -159,6 +159,13 @@ fn is_rail_def(embedded: &EmbeddedPartDef) -> bool {
     )
 }
 
+/// The preset `SD10` net name a rail definition places with (`"+5V"`, `"-12V"`), or `None` for
+/// a definition that is not a rail. The inspector uses it to carry an untouched rail name over
+/// a variant switch.
+pub fn rail_default_name(embedded: &EmbeddedPartDef) -> Option<Arc<str>> {
+    is_rail_def(embedded).then(|| default_rail_display_name(embedded))
+}
+
 fn default_rail_display_name(embedded: &EmbeddedPartDef) -> Arc<str> {
     if let Some(spec) = embedded.param("dc")
         && let ParamValue::Real { raw, value } = &spec.default

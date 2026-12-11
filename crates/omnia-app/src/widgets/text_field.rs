@@ -9,8 +9,8 @@ use crate::{
     widgets::button::FOCUS_RING_WIDTH,
 };
 use gpui::{
-    App, Bounds, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    App, Bounds, BoxShadow, ClipboardItem, ContentMask, Context, CursorStyle, DispatchPhase,
+    Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, Font, GlobalElementId, Hsla, InputPreference, InspectorElementId, Keystroke,
     LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
     Role, ShapedLine, SharedString, Style, Subscription, TextAlign, TextRun, UTF16Selection,
@@ -41,6 +41,9 @@ pub struct TextField {
     cached: Option<CachedLine>,
     viewport: Option<Bounds<Pixels>>,
     scroll_x: Pixels,
+    /// Inline validation failed: the border shows `mark/conflict` (a 3:1 non-text cue; the
+    /// message itself is drawn by the owner in `text/primary`, UD20).
+    invalid: bool,
     theme_observer: ThemeObserver,
 }
 
@@ -99,6 +102,7 @@ impl TextField {
             cached: None,
             viewport: None,
             scroll_x: px(0.),
+            invalid: false,
         }
     }
 
@@ -107,12 +111,37 @@ impl TextField {
         &self.text
     }
 
+    /// Marks the field as failing validation (or clears it); notifies only on a change.
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid != invalid {
+            self.invalid = invalid;
+            cx.notify();
+        }
+    }
+
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
+    }
+
     /// Load a value and place the caret at the end without emitting Changed.
     pub fn set_text(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
+        self.set_text_in(text, Some(window), cx);
+    }
+
+    pub(crate) fn set_text_in(
+        &mut self,
+        text: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
         let text = single_line(text);
         self.replace(0..self.text.len(), &text);
         self.marked = None;
-        self.input_changed(window, cx);
+        if let Some(window) = window {
+            self.input_changed(window, cx);
+        } else {
+            cx.notify();
+        }
     }
 
     fn selection(&self) -> Range<usize> {
@@ -317,7 +346,7 @@ fn utf16_to_byte(text: &str, offset: usize) -> usize {
     text.len()
 }
 
-fn single_line(text: &str) -> Cow<'_, str> {
+pub(crate) fn single_line(text: &str) -> Cow<'_, str> {
     // Each substitute has the same UTF-16 length as the original separator.
     // Native selections inside marked text therefore keep their offsets.
     const BREAKS: [char; 7] = [
@@ -515,8 +544,25 @@ impl Render for TextField {
             .py(px(4.))
             .rounded(px(6.))
             .border(px(FOCUS_RING_WIDTH))
-            .border_color(theme::color(active.rule))
-            .focus(|style| style.border_color(theme::color(active.focus_ring)))
+            .map(|field| {
+                if self.invalid {
+                    field
+                        .border_color(theme::color(active.mark_conflict))
+                        .focus(|style| {
+                            style.shadow(vec![BoxShadow {
+                                color: theme::color(active.focus_ring),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(0.),
+                                spread_radius: px(FOCUS_RING_WIDTH),
+                                inset: false,
+                            }])
+                        })
+                } else {
+                    field
+                        .border_color(theme::color(active.rule))
+                        .focus(|style| style.border_color(theme::color(active.focus_ring)))
+                }
+            })
             .bg(theme::color(active.bg_inset))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))

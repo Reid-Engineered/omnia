@@ -594,7 +594,7 @@ impl std::error::Error for InstanceError {}
 
 /// Checks `value` against `spec`'s kind, bounds, variants and `PK7` caps; a real must also
 /// satisfy `parse_value(raw, unit) == value` (`PD6`).
-fn check_value(kind: &ParamKind, value: &ParamValue) -> Result<(), ParamFault> {
+pub(crate) fn check_value(kind: &ParamKind, value: &ParamValue) -> Result<(), ParamFault> {
     let mismatch = |expected| ParamFault::Kind {
         expected,
         actual: value.kind_name(),
