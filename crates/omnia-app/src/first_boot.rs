@@ -27,7 +27,7 @@ use crate::{
     persist::{Prefs, SimEngineFile, SymbolStyle},
     sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
-    widgets::{BrandMark, ButtonVariant, Icon, TextButton, Wordmark, button::no_pointer_focus},
+    widgets::{ButtonVariant, Icon, TextButton, Wordmark, button::no_pointer_focus},
 };
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
@@ -641,7 +641,7 @@ impl FirstBootScreen {
     }
 
     /// The `Setup · verified 0.1` hero (UK9): the official globe-O `omnia` wordmark, a hairline,
-    /// the Asimovian tagline, a large globe watermark in `rule`, and the version.
+    /// the Asimovian tagline, the hairline woven-rings watermark in `rule`, and the version.
     fn render_hero(
         &self,
         hero_width: f32,
@@ -657,7 +657,6 @@ impl FirstBootScreen {
             HERO_WORDMARK_HEIGHT
         };
         let version_label: SharedString = format!("v{}", env!("CARGO_PKG_VERSION")).into();
-        let watermark = hero_width * 0.92;
 
         div()
             .id("first-boot-hero")
@@ -676,14 +675,6 @@ impl FirstBootScreen {
             .pt(px(pad_top))
             .pb(px(pad_bottom))
             .px(px(pad_x))
-            // A large globe in `rule`, anchored low and right and clipped by the panel.
-            .child(
-                div()
-                    .absolute()
-                    .right(px(-watermark * 0.18))
-                    .bottom(px(-watermark * 0.16))
-                    .child(BrandMark::new(active.rule).size(px(watermark))),
-            )
             .child(
                 div()
                     .flex()
@@ -711,7 +702,7 @@ impl FirstBootScreen {
                             .child("Schematic capture and simulation."),
                     ),
             )
-            .child(div().flex_1().min_h(px(8.0)))
+            .child(render_hero_watermark(active))
             .child(
                 div()
                     .flex_none()
@@ -1542,6 +1533,50 @@ fn render_symbol_thumbnail(
             )
             .size_full(),
         )
+}
+
+/// Subtle decorative woven-rings motif in the hero panel spacer, using only `active.rule`
+/// (`UINV1`). Collapses cleanly when the window is short (`UK1` 600 px height).
+fn render_hero_watermark(active: &'static Theme) -> Div {
+    let stroke = theme::color(active.rule);
+    div().flex_1().min_h(px(8.0)).w_full().child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let w = f32::from(bounds.size.width);
+                let h = f32::from(bounds.size.height);
+                if w < 120.0 || h < 80.0 {
+                    return;
+                }
+                let cx = f32::from(bounds.origin.x) + w * 0.54;
+                let cy = f32::from(bounds.origin.y) + h * 0.5;
+                let rx = (w * 0.36).min(h * 0.44);
+                let ry = rx * 0.58;
+                let steps = 36usize;
+                for ring in 0..3 {
+                    let angle = ring as f32 * (std::f32::consts::PI / 3.0);
+                    let (sa, ca) = angle.sin_cos();
+                    let mut p = PathBuilder::stroke(px(1.5));
+                    for i in 0..=steps {
+                        let t = i as f32 / steps as f32 * std::f32::consts::TAU;
+                        let lx = t.cos() * rx;
+                        let ly = t.sin() * ry;
+                        let x = cx + lx * ca - ly * sa;
+                        let y = cy + lx * sa + ly * ca;
+                        if i == 0 {
+                            p.move_to(point(px(x), px(y)));
+                        } else {
+                            p.line_to(point(px(x), px(y)));
+                        }
+                    }
+                    if let Ok(path) = p.build() {
+                        window.paint_path(path, stroke);
+                    }
+                }
+            },
+        )
+        .size_full(),
+    )
 }
 
 #[cfg(test)]

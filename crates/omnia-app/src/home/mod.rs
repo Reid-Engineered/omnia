@@ -217,10 +217,11 @@ impl HomeScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let library = SymbolLibrary::builtin();
-        let library_count = library.iter().count();
+        let library_count = library.len();
         let menu_bar = cx.new(|cx| MenuBar::new(command_state, library, cx));
         let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()).bare());
-        let search_field = cx.new(|cx| TextField::new("Search designs", "Search designs", cx));
+        let search_field =
+            cx.new(|cx| TextField::new("Search designs", "Search\u{2026}", cx).chromeless());
 
         let search_subscription = cx.subscribe(
             &search_field,

@@ -417,6 +417,7 @@ mod tests {
             ("x", MirrorHorizontal.name()),
             ("y", MirrorVertical.name()),
             ("w", PlaceWire.name()),
+            ("v", crate::actions::SelectTool.name()),
         ] {
             let keystroke = Keystroke::parse(keys).unwrap();
             let bound: Vec<_> = bindings

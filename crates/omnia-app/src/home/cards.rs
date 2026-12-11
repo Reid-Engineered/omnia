@@ -265,7 +265,8 @@ fn render_filter_row(
         .gap(px(8.0))
         .w(px(240.0))
         .h(px(36.0))
-        .px(px(10.0))
+        .pl(px(10.0))
+        .pr(px(2.0))
         .rounded(px(10.0))
         .bg(theme::color(active.bg_sheet))
         .border_1()
@@ -282,7 +283,14 @@ fn render_filter_row(
                 .size(px(16.0))
                 .color(active.text_secondary),
         )
-        .child(div().flex_1().min_w_0().child(home.search_field.clone()));
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .font_family(fonts::UI)
+                .text_size(px(13.0))
+                .child(home.search_field.clone()),
+        );
 
     div()
         .flex()
@@ -628,7 +636,7 @@ fn render_library(home: &HomeScreen, active: &Theme) -> impl IntoElement {
         .child(section_header(
             "Omnia basics".into(),
             Some(SharedString::from(format!(
-                "{count} IEEE and IEC symbols that ship with the app. Place them from the \
+                "{count} built-in symbols that ship with the app. Place them from the \
                  workspace's Place strip or part picker."
             ))),
             active,

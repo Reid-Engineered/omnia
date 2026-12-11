@@ -35,8 +35,7 @@ pub(super) fn render_plugins_overlay(
     let bundles = [
         Bundle {
             name: "Omnia basics",
-            detail: format!("{library_count} IEEE and IEC symbols \u{b7} ships with the app")
-                .into(),
+            detail: format!("{library_count} built-in symbols \u{b7} ships with the app").into(),
         },
         Bundle {
             name: "ngspice analog models",
