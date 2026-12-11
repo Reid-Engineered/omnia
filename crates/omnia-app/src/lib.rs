@@ -234,6 +234,11 @@ fn open_shell_window(
             LaunchTarget::Home => cx.new(|cx| Shell::new_on_home(workspace, frames, window, cx)),
             LaunchTarget::Workspace => cx.new(|cx| Shell::new(workspace, window, cx)),
         };
+        // UD15: the release's example circuits are Home's `Examples` and first-run starters.
+        let home = shell.read(cx).home().clone();
+        home.update(cx, |home, cx| {
+            home.set_templates(home::bundled_examples(), cx)
+        });
         agent_shell = Some(shell.clone());
         shell
     })?;

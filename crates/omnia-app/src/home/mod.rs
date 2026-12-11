@@ -1,4 +1,5 @@
-//! Home screen: recent designs, project folders, recovery cards, search and templates (`UD15`,
+//! Home screen: the unified Option B sidebar beside an inset main sheet of recent designs,
+//! bundled examples, project folders and recovery cards, with search and Grid/List (`UD15`,
 //! `UK8`, `UK13`, `UD12`, `UQ3`, `UQ7`).
 //!
 //! `HomeScreen` sits inside `Shell` when active and reuses the `Shell`-hosted
@@ -6,6 +7,7 @@
 //! (`U3.1`). All colours come from [`crate::theme`] tokens (`UINV1`).
 
 pub mod cards;
+pub mod plugins;
 pub mod preview;
 pub mod sidebar;
 
@@ -36,25 +38,36 @@ use std::{
     time::SystemTime,
 };
 
-/// Sidebar width in logical pixels (`UK8`).
-pub const SIDEBAR_WIDTH: f32 = 288.0;
-/// Outer corner radius of the Home sidebar and main panel (`UK8`).
+pub use sidebar::{SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_WIDTH};
+
+/// Corner radius of the inset main sheet (`UK8`).
 pub const HOME_PANEL_RADIUS: f32 = 14.0;
-/// Outer horizontal and bottom margin around the Home panels (`UK8`).
-pub const HOME_EDGE_INSET: f32 = 12.0;
-/// Gap below the 36 px title bar so panels start at `y = 44` (`UK8`).
-pub const HOME_TOP_GAP: f32 = 8.0;
-/// Gap between the sidebar and main panel (`UK8`: `12 + 288 + 12 = 312`).
-pub const HOME_PANEL_GAP: f32 = 12.0;
+/// Right and bottom margin around the main sheet (`UK8` Option B: the sheet is inset 8 px into
+/// the `bg/panel` window, below the 36 px menu row of the main column).
+pub const HOME_EDGE_INSET: f32 = 8.0;
 /// Maximum number of cards shown on the unfiltered Home grid (`UK13`, `UD15`: recovery first).
 pub(crate) const MAX_HOME_GRID_RECENT: usize = 6;
 
 /// Active navigation section in the Home sidebar (`UD15`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HomeSection {
+    /// Recent designs and bundled examples (the `Recent | Examples` filter).
     #[default]
     Home,
+    /// Every recent design, uncapped (`UK13`).
     Recent,
+    /// Project folders derived from recent files (`UQ3`).
+    Projects,
+    /// The built-in `Omnia basics` library.
+    Library,
+}
+
+/// The `Recent | Examples` filter of the Home section (`UK8`, `UD15`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HomeFilter {
+    #[default]
+    Recent,
+    Examples,
 }
 
 /// Layout mode of the Home main panel (`UD15`, `UK13`).
@@ -81,6 +94,39 @@ pub struct TemplateItem {
     pub subtitle: SharedString,
     pub icon: &'static str,
     pub bytes: &'static [u8],
+    /// The analysis the example is set up for, shown as its status pill (`UK8`).
+    pub badge: Option<SharedString>,
+}
+
+/// The example circuits shipped in `examples/circuits/` (checked by `release_examples.rs`),
+/// offered under `Examples` and as first-run starters (`UD15`).
+pub fn bundled_examples() -> Vec<TemplateItem> {
+    vec![
+        TemplateItem {
+            id: "rc-lowpass".into(),
+            title: "RC low-pass".into(),
+            subtitle: "1 k\u{3a9} \u{b7} 159 nF \u{b7} \u{2212}3 dB at 1 kHz".into(),
+            icon: "wave-sine",
+            bytes: include_bytes!("../../../../examples/circuits/rc-lowpass.omnia"),
+            badge: Some("AC sweep".into()),
+        },
+        TemplateItem {
+            id: "resistor-bridge".into(),
+            title: "Resistor bridge".into(),
+            subtitle: "10 V across 1k/2k and 3k/4k".into(),
+            icon: "bolt",
+            bytes: include_bytes!("../../../../examples/circuits/resistor-bridge.omnia"),
+            badge: Some("DC op".into()),
+        },
+        TemplateItem {
+            id: "wien-bridge-oscillator".into(),
+            title: "Wien bridge oscillator".into(),
+            subtitle: "Op-amp \u{b7} 10 k\u{3a9} \u{b7} 22 nF \u{b7} ~720 Hz".into(),
+            icon: "wave-sine",
+            bytes: include_bytes!("../../../../examples/circuits/wien-bridge-oscillator.omnia"),
+            badge: Some("Tran".into()),
+        },
+    ]
 }
 
 /// One recent design card/row model derived from [`RecentFiles`].
@@ -118,6 +164,8 @@ pub enum HomeEvent {
     DiscardRecovery(RecoveryEntry),
     RemoveRecent(PathBuf),
     OpenTemplate(TemplateItem),
+    /// The sidebar's Settings row (`UK8`): the Preferences dialog (`UD14`).
+    OpenSettings,
 }
 
 impl EventEmitter<HomeEvent> for HomeScreen {}
@@ -129,6 +177,12 @@ pub struct HomeScreen {
     search_field: Entity<TextField>,
     search_query: String,
     section: HomeSection,
+    filter: HomeFilter,
+    sidebar_collapsed: bool,
+    plugins_open: bool,
+    library_count: usize,
+    /// Preview of each template, built the first time `Examples` is drawn (`UB1`).
+    template_previews: Option<Vec<Option<preview::PreviewSummary>>>,
     view_mode: HomeViewMode,
     selected_project: Option<PathBuf>,
     recent_entries: Vec<RecentCardData>,
@@ -163,8 +217,9 @@ impl HomeScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let library = SymbolLibrary::builtin();
+        let library_count = library.iter().count();
         let menu_bar = cx.new(|cx| MenuBar::new(command_state, library, cx));
-        let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()));
+        let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()).bare());
         let search_field = cx.new(|cx| TextField::new("Search designs", "Search designs", cx));
 
         let search_subscription = cx.subscribe(
@@ -193,6 +248,11 @@ impl HomeScreen {
             search_field,
             search_query: String::new(),
             section: HomeSection::Home,
+            filter: HomeFilter::Recent,
+            sidebar_collapsed: false,
+            plugins_open: false,
+            library_count,
+            template_previews: None,
             view_mode: HomeViewMode::Grid,
             selected_project: None,
             recent_entries: Vec::new(),
@@ -227,6 +287,77 @@ impl HomeScreen {
         self.view_mode
     }
 
+    pub fn filter(&self) -> HomeFilter {
+        self.filter
+    }
+
+    /// Whether the sidebar is the compact icon rail (`UK8`).
+    pub fn sidebar_collapsed(&self) -> bool {
+        self.sidebar_collapsed
+    }
+
+    /// Whether the Plugins popover is open (`UD15`).
+    pub fn plugins_open(&self) -> bool {
+        self.plugins_open
+    }
+
+    /// Symbols in the built-in `Omnia basics` library (the sidebar count).
+    pub fn library_count(&self) -> usize {
+        self.library_count
+    }
+
+    /// Collapses the sidebar to the icon rail or expands it again (`UK8`).
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        if self.sidebar_collapsed != collapsed {
+            self.sidebar_collapsed = collapsed;
+            cx.notify();
+        }
+    }
+
+    /// Flips [`Self::sidebar_collapsed`].
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.set_sidebar_collapsed(!self.sidebar_collapsed, cx);
+    }
+
+    /// Opens or closes the Plugins popover (`UD15`).
+    pub fn set_plugins_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.plugins_open != open {
+            self.plugins_open = open;
+            cx.notify();
+        }
+    }
+
+    /// Switches the `Recent | Examples` filter (`UK8`).
+    pub fn set_filter(&mut self, filter: HomeFilter, cx: &mut Context<Self>) {
+        if self.filter != filter || self.section != HomeSection::Home {
+            self.filter = filter;
+            self.section = HomeSection::Home;
+            cx.notify();
+        }
+    }
+
+    /// The template previews, built once on first use (`UB1`: no parsing at startup).
+    pub(crate) fn ensure_template_previews(&mut self) {
+        if self.template_previews.as_ref().map(Vec::len) != Some(self.templates.len()) {
+            let library = SymbolLibrary::builtin();
+            self.template_previews = Some(
+                self.templates
+                    .iter()
+                    .map(|tpl| {
+                        crate::files::load_doc_from_bytes(tpl.bytes, &library)
+                            .ok()
+                            .and_then(|doc| preview::PreviewSummary::from_doc(&doc))
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    /// The preview of template `idx`, once [`Self::ensure_template_previews`] has run.
+    pub(crate) fn template_preview(&self, idx: usize) -> Option<&preview::PreviewSummary> {
+        self.template_previews.as_ref()?.get(idx)?.as_ref()
+    }
+
     pub fn selected_project(&self) -> Option<&Path> {
         self.selected_project.as_deref()
     }
@@ -254,11 +385,13 @@ impl HomeScreen {
     /// Sets bundled sample templates (`UD15`); empty hides the template row.
     pub fn set_templates(&mut self, templates: Vec<TemplateItem>, cx: &mut Context<Self>) {
         self.templates = templates;
+        self.template_previews = None;
         cx.notify();
     }
 
-    /// Closes any open menu popover on Home's menu bar (`UD2`).
+    /// Closes any open menu popover on Home's menu bar (`UD2`) and the Plugins popover.
     pub(crate) fn close_overlays(&mut self, cx: &mut Context<Self>) {
+        self.set_plugins_open(false, cx);
         self.menu_bar.update(cx, |bar, cx| bar.close(cx));
     }
 
@@ -285,7 +418,7 @@ impl HomeScreen {
         }
     }
 
-    /// Switches between [`HomeSection::Home`] and [`HomeSection::Recent`], clearing folder filter.
+    /// Switches the primary section (`UK8`), clearing the folder filter.
     pub fn set_section(&mut self, section: HomeSection, cx: &mut Context<Self>) {
         if self.section != section || self.selected_project.is_some() {
             self.section = section;
@@ -420,47 +553,75 @@ impl Render for HomeScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
+        let showing_examples = self.section == HomeSection::Home
+            && (self.filter == HomeFilter::Examples || self.is_first_run());
+        if showing_examples {
+            self.ensure_template_previews();
+        }
         let viewport = window.viewport_size();
         let inset = if cfg!(target_os = "linux") {
             f32::from(window.client_inset().unwrap_or_default()) * 2.0
         } else {
             0.0
         };
+        let sidebar_width = if self.sidebar_collapsed {
+            SIDEBAR_COLLAPSED_WIDTH
+        } else {
+            SIDEBAR_WIDTH
+        };
         let total_width = (f32::from(viewport.width) - inset).max(0.0);
-        let main_panel_width =
-            (total_width - 2.0 * HOME_EDGE_INSET - SIDEBAR_WIDTH - HOME_PANEL_GAP).max(0.0);
+        let main_panel_width = (total_width - sidebar_width - HOME_EDGE_INSET).max(0.0);
+
+        // UK8 Option B: the sidebar runs the full height (its top row holds the traffic lights);
+        // the main column carries the drawn menus and window controls above the inset sheet.
+        let main_column = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(
+                self.title_bar.clone().cached(
+                    StyleRefinement::default()
+                        .w_full()
+                        .h(px(TITLE_BAR_HEIGHT))
+                        .flex_none(),
+                ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .pr(px(HOME_EDGE_INSET))
+                    .pb(px(HOME_EDGE_INSET))
+                    .child(cards::render_main_panel(
+                        self,
+                        main_panel_width,
+                        active,
+                        window,
+                        cx,
+                    )),
+            );
 
         let body = div()
             .tab_group()
             .tab_index(crate::chrome::tab_order::TOOLBAR_FILE)
             .flex()
             .flex_row()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .pt(px(HOME_TOP_GAP))
-            .px(px(HOME_EDGE_INSET))
-            .pb(px(HOME_EDGE_INSET))
-            .gap(px(HOME_PANEL_GAP))
+            .size_full()
             .child(sidebar::render_sidebar(self, active, window, cx))
-            .child(cards::render_main_panel(
-                self,
-                main_panel_width,
-                active,
-                window,
-                cx,
-            ));
+            .child(main_column);
 
         div()
             .id("home-screen")
             .debug_selector(|| "home-screen".to_owned())
             .track_focus(&self.focus_handle)
             .key_context(KeyContext::Home.as_str())
+            .relative()
             .size_full()
-            .bg(theme::color(active.bg_backdrop))
+            .bg(theme::color(active.bg_panel))
             .text_color(theme::color(active.text_primary))
-            .flex()
-            .flex_col()
             .on_drop::<ExternalPaths>(cx.listener(|_, paths: &ExternalPaths, _, cx| {
                 cx.emit(HomeEvent::OpenPaths(paths.paths().to_vec()));
             }))
@@ -473,15 +634,22 @@ impl Render for HomeScreen {
             .on_action(cx.listener(|_, action: &OpenRecent, _, cx| {
                 cx.emit(HomeEvent::OpenRecentIndex(action.index));
             }))
-            .child(
-                self.title_bar.clone().cached(
-                    StyleRefinement::default()
-                        .w_full()
-                        .h(px(TITLE_BAR_HEIGHT))
-                        .flex_none(),
-                ),
-            )
             .child(body)
+            .when(self.plugins_open, |this| {
+                this.child(plugins::render_plugins_overlay(
+                    sidebar_width,
+                    self.library_count,
+                    active,
+                    cx,
+                ))
+            })
+    }
+}
+
+impl HomeScreen {
+    /// First run (`UD15`, `Home · blank`): nothing recent and nothing to recover.
+    pub fn is_first_run(&self) -> bool {
+        self.recent_entries.is_empty() && self.recovery_entries.is_empty()
     }
 }
 
@@ -570,11 +738,28 @@ fn folder_label(folder: &Path) -> SharedString {
         .into()
 }
 
+/// `folder` for a card footer (`UK8`): the full path, with the home directory shown as `~`.
+fn folder_display(folder: &Path) -> SharedString {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    if let Some(home) = home.map(PathBuf::from)
+        && !home.as_os_str().is_empty()
+        && let Ok(rest) = folder.strip_prefix(&home)
+    {
+        let rest = rest.display().to_string();
+        return if rest.is_empty() {
+            "~".into()
+        } else {
+            format!("~{}{rest}", std::path::MAIN_SEPARATOR).into()
+        };
+    }
+    folder.display().to_string().into()
+}
+
 fn build_recent_card(entry: &RecentEntry, now: SystemTime) -> RecentCardData {
     let parent = entry.path.parent().map(Path::to_path_buf);
     let folder_name = parent
         .as_deref()
-        .map(folder_label)
+        .map(folder_display)
         .unwrap_or_else(|| SharedString::from(""));
     let missing = !entry.path.is_file();
     RecentCardData {
@@ -795,6 +980,188 @@ mod tests {
         (shell, home, cx)
     }
 
+    fn recent_with(dir: &HomeTempDir, names: &[&str]) -> RecentFiles {
+        let mut recent = RecentFiles::new();
+        for name in names {
+            let p = dir.path.join("lab").join(format!("{name}.omnia"));
+            write_sample_omnia(&p, 1);
+            recent.record(RecentEntry {
+                path: p,
+                opened: SystemTime::now(),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: 1,
+                preview: None,
+            });
+        }
+        recent
+    }
+
+    /// UK8 Option B: one sidebar that collapses into the compact icon rail and expands again;
+    /// the expanded sidebar and the rail are never drawn together, and the main sheet follows.
+    #[gpui::test]
+    fn uk8_option_b_sidebar_collapses_to_icon_rail_and_expands(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("collapse");
+        let recent = recent_with(&dir, &["low-pass-filter"]);
+        let (_shell, home, cx) = open_on_home(cx, recent, None);
+
+        assert_eq!(rect(bounds(cx, "home-sidebar")).2, SIDEBAR_WIDTH);
+        assert!(cx.debug_bounds("home-sidebar-wordmark").is_some());
+        assert!(cx.debug_bounds("home-sidebar-recent-0").is_some());
+        assert!(cx.debug_bounds("home-sidebar-footer").is_some());
+        assert!(cx.debug_bounds("home-sidebar-mark").is_none());
+        // `New design` and `Open` live only in the main sheet's header.
+        assert!(cx.debug_bounds("home-new-design").is_some());
+        assert!(cx.debug_bounds("home-open").is_some());
+
+        // The toggle sits on the top row's right, clear of the traffic lights at (12, 11).
+        let toggle = rect(bounds(cx, "home-sidebar-collapse"));
+        assert!(toggle.0 > 160.0 && toggle.1 + toggle.3 <= sidebar::SIDEBAR_TOP_ROW);
+
+        click_on(cx, "home-sidebar-collapse");
+        cx.update(|_, cx| assert!(home.read(cx).sidebar_collapsed()));
+        assert_eq!(
+            rect(bounds(cx, "home-sidebar")),
+            (0.0, 0.0, SIDEBAR_COLLAPSED_WIDTH, 900.0)
+        );
+        assert!(cx.debug_bounds("home-sidebar-wordmark").is_none());
+        assert!(cx.debug_bounds("home-sidebar-recent-0").is_none());
+        assert!(cx.debug_bounds("home-sidebar-footer").is_none());
+        assert!(cx.debug_bounds("home-sidebar-mark").is_some());
+        assert_eq!(
+            rect(bounds(cx, "home-main-panel")).0,
+            SIDEBAR_COLLAPSED_WIDTH
+        );
+        // The rail keeps every destination as an icon.
+        for sel in [
+            "home-nav-home",
+            "home-nav-projects",
+            "home-nav-library",
+            "home-sidebar-plugins",
+            "home-sidebar-settings",
+        ] {
+            let r = rect(bounds(cx, sel));
+            assert!(
+                r.0 >= 0.0 && r.0 + r.2 <= SIDEBAR_COLLAPSED_WIDTH,
+                "{sel}: {r:?}"
+            );
+        }
+        // Below the traffic lights' row.
+        assert!(rect(bounds(cx, "home-sidebar-expand")).1 >= sidebar::SIDEBAR_TOP_ROW);
+
+        click_on(cx, "home-sidebar-expand");
+        cx.update(|_, cx| assert!(!home.read(cx).sidebar_collapsed()));
+        assert_eq!(rect(bounds(cx, "home-sidebar")).2, SIDEBAR_WIDTH);
+        assert_eq!(rect(bounds(cx, "home-main-panel")).0, SIDEBAR_WIDTH);
+        assert!(cx.debug_bounds("home-sidebar-mark").is_none());
+    }
+
+    /// UK8, UD15: Settings opens Preferences (UD14); Plugins opens the popover, and the press
+    /// that closes it (on the Plugins row itself) does not reopen it.
+    #[gpui::test]
+    fn uk8_settings_and_plugins_rows_open_their_surfaces(cx: &mut TestAppContext) {
+        let (shell, home, cx) = open_on_home(cx, RecentFiles::new(), None);
+
+        click_on(cx, "home-sidebar-settings");
+        assert!(cx.debug_bounds("dialog-prefs-title").is_some());
+        keys(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs-title").is_none());
+
+        assert!(cx.debug_bounds("home-plugins-popover").is_none());
+        click_on(cx, "home-sidebar-plugins");
+        cx.update(|_, cx| assert!(home.read(cx).plugins_open()));
+        assert!(cx.debug_bounds("home-plugins-popover").is_some());
+        assert!(cx.debug_bounds("home-plugins-bundle-0").is_some());
+        assert!(cx.debug_bounds("home-plugins-bundle-1").is_some());
+
+        // A press inside the panel keeps it open.
+        click_on(cx, "home-plugins-note");
+        assert!(cx.debug_bounds("home-plugins-popover").is_some());
+
+        // Pressing the Plugins row again lands on the scrim: closed, not reopened.
+        click_on(cx, "home-sidebar-plugins");
+        cx.update(|_, cx| assert!(!home.read(cx).plugins_open()));
+        assert!(cx.debug_bounds("home-plugins-popover").is_none());
+
+        // The same rows work from the collapsed rail.
+        click_on(cx, "home-sidebar-collapse");
+        click_on(cx, "home-sidebar-plugins");
+        assert!(cx.debug_bounds("home-plugins-popover").is_some());
+        let popover = rect(bounds(cx, "home-plugins-popover"));
+        assert!(popover.0 >= SIDEBAR_COLLAPSED_WIDTH);
+        cx.update(|_, cx| {
+            shell.update(cx, |s, cx| {
+                s.home().update(cx, |h, cx| h.close_overlays(cx))
+            })
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-plugins-popover").is_none());
+        click_on(cx, "home-sidebar-settings");
+        assert!(cx.debug_bounds("dialog-prefs-title").is_some());
+    }
+
+    /// UD15 `Home · blank`: first run shows `Welcome to [omnia]`, the starter examples and the
+    /// empty band; once a design exists the welcome goes and Recent fills the space.
+    #[gpui::test]
+    fn ud15_first_run_welcome_starters_and_examples_filter(cx: &mut TestAppContext) {
+        let (shell, home, cx) = open_on_home(cx, RecentFiles::new(), None);
+        cx.update(|_, cx| home.update(cx, |h, cx| h.set_templates(bundled_examples(), cx)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-welcome").is_some());
+        assert!(cx.debug_bounds("home-templates-section").is_some());
+        assert!(cx.debug_bounds("home-template-2").is_some());
+        assert!(cx.debug_bounds("home-empty-state").is_some());
+        // Example previews are built from the bundled files (`UB1`: on first draw).
+        cx.update(|_, cx| {
+            let h = home.read(cx);
+            for idx in 0..3 {
+                assert!(h.template_preview(idx).is_some(), "example {idx} preview");
+            }
+        });
+
+        click_on(cx, "home-filter-examples");
+        cx.update(|_, cx| assert_eq!(home.read(cx).filter(), HomeFilter::Examples));
+        assert!(cx.debug_bounds("home-template-0").is_some());
+        assert!(cx.debug_bounds("home-empty-state").is_none());
+
+        click_on(cx, "home-template-0");
+        cx.update(|_, cx| {
+            let ws = shell
+                .read(cx)
+                .workspace()
+                .expect("workspace after opening an example");
+            assert!(!ws.read(cx).documents().is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn ud15_returning_home_has_no_welcome_and_recent_quick_jump_opens(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("quickjump");
+        let recent = recent_with(&dir, &["diode-clipper", "preamp"]);
+        let (shell, _home, cx) = open_on_home(cx, recent, None);
+        assert!(cx.debug_bounds("home-welcome").is_none());
+        assert!(cx.debug_bounds("home-sidebar-recent-1").is_some());
+        click_on(cx, "home-sidebar-recent-0");
+        cx.update(|_, cx| assert!(shell.read(cx).workspace().is_some()));
+    }
+
+    #[test]
+    fn ud15_bundled_examples_load_and_preview() {
+        let library = SymbolLibrary::builtin();
+        let examples = bundled_examples();
+        assert_eq!(examples.len(), 3);
+        for tpl in examples {
+            let doc = files::load_doc_from_bytes(tpl.bytes, &library)
+                .unwrap_or_else(|e| panic!("{}: {e:?}", tpl.id));
+            assert!(
+                preview::PreviewSummary::from_doc(&doc).is_some(),
+                "{}",
+                tpl.id
+            );
+            assert!(tpl.badge.is_some());
+        }
+    }
+
     #[test]
     fn project_folders_and_relative_time_are_deterministic() {
         let now = UNIX_EPOCH + Duration::from_secs(10_000);
@@ -967,8 +1334,10 @@ mod tests {
         assert!(cx.debug_bounds("home-recent-card-0").is_some());
         assert!(cx.debug_bounds("home-recent-card-1").is_none());
 
-        // Project folder filter works as well (`UQ3`, `UD15`).
+        // Project folder filter works as well (`UQ3`, `UD15`): Projects lists folder cards and
+        // one filters Home's designs to that folder.
         click_on(cx, "home-clear-filters");
+        click_on(cx, "home-nav-projects");
         click_on(cx, "home-project-0");
         cx.update(|_, cx| {
             let (_, visible_recent) = home.read(cx).filtered_cards();
@@ -1114,11 +1483,12 @@ mod tests {
 
         let (_shell, _home, cx) = open_on_home(cx, recent, None);
 
-        // 1440x900 -> UK8 sidebar (12, 44, 288, 844), main panel (312, 44, 1116, 844), 3 columns.
-        assert_eq!(rect(bounds(cx, "home-sidebar")), (12.0, 44.0, 288.0, 844.0));
+        // 1440x900 -> UK8 Option B: full-height sidebar (0, 0, 288, 900); the main sheet sits
+        // below the 36 px menu row, inset 8 on the right and bottom (288, 36, 1144, 856).
+        assert_eq!(rect(bounds(cx, "home-sidebar")), (0.0, 0.0, 288.0, 900.0));
         assert_eq!(
             rect(bounds(cx, "home-main-panel")),
-            (312.0, 44.0, 1116.0, 844.0)
+            (288.0, 36.0, 1144.0, 856.0)
         );
         let c0 = rect(bounds(cx, "home-recent-card-0"));
         let c1 = rect(bounds(cx, "home-recent-card-1"));
@@ -1198,6 +1568,7 @@ mod tests {
                         subtitle: "template".into(),
                         icon: "wave-sine",
                         bytes: sample_bytes,
+                        badge: None,
                     }],
                     cx,
                 );

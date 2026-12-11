@@ -165,10 +165,14 @@ pub fn icon_bytes(name: &str) -> Option<&'static [u8]> {
     find_icon(name).map(|entry| entry.bytes)
 }
 
-/// Returns the asset-source path for a Tabler icon name (`"icons/<name>.svg"`).
+/// Returns the asset-source path for a Tabler icon name (`"icons/<name>.svg"`), or a
+/// brand/Omnia glyph path such as [`UI_STAR_4`] unchanged.
 ///
 /// Known icon names return a static `SharedString` with no heap allocation.
 pub fn icon_asset_path(name: &str) -> SharedString {
+    if let Some(entry) = find_named(name) {
+        return SharedString::new_static(entry.path);
+    }
     if let Some(entry) = find_icon(name) {
         SharedString::new_static(entry.path)
     } else {
