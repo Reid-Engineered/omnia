@@ -11,6 +11,8 @@
 //!
 //! The panels are stubs until their owning tasks fill them: each is its own cached view (UD4).
 
+pub mod inspector;
+
 use crate::{
     actions::KeyContext,
     theme::{self, ThemeObserver},

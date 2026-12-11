@@ -41,15 +41,47 @@ pub enum HistoryMark {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DocumentEvent {
     Modified(bool),
-    HistoryChanged { can_undo: bool, can_redo: bool },
-    CountsChanged { parts: usize, nets: usize },
+    HistoryChanged {
+        can_undo: bool,
+        can_redo: bool,
+    },
+    CountsChanged {
+        parts: usize,
+        nets: usize,
+    },
     SelectionChanged(bool),
+    /// The single selected part or the selection size changed. Emitted only while
+    /// [`Document::set_track_selection_target`] is on (the Toolbox inspector is open), so a
+    /// closed inspector adds no work to selecting (UB5).
+    SelectionTargetChanged(SelectionTarget),
     PartActivated(omnia_doc::PartId),
     Changed,
     Renamed,
     Saved,
     Loaded,
     Failed(FileError),
+}
+
+/// What the Toolbox inspector shows for a selection: its size and, when exactly one part is
+/// selected, that part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SelectionTarget {
+    pub count: usize,
+    pub part: Option<omnia_doc::PartId>,
+}
+
+impl SelectionTarget {
+    /// Reads `selection` without allocating.
+    pub fn of(selection: &[omnia_doc::ItemId]) -> Self {
+        let part = match selection {
+            [omnia_doc::ItemId::Part(id)] => Some(*id),
+            _ => None,
+        };
+        Self {
+            count: selection.len(),
+            part,
+        }
+    }
 }
 
 /// An open document and its canvas (UD4, UD6).
@@ -66,6 +98,8 @@ pub struct Document {
     last_can_redo: bool,
     last_counts: (usize, usize),
     last_has_selection: bool,
+    track_selection_target: bool,
+    last_selection_target: SelectionTarget,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -162,6 +196,8 @@ impl Document {
             last_can_redo: false,
             last_counts: (0, 0),
             last_has_selection: false,
+            track_selection_target: false,
+            last_selection_target: SelectionTarget::default(),
             _subscriptions: Vec::new(),
         }
     }
@@ -211,6 +247,8 @@ impl Document {
             last_can_redo: mounted.can_redo,
             last_counts: mounted.counts,
             last_has_selection: mounted.has_selection,
+            track_selection_target: false,
+            last_selection_target: SelectionTarget::default(),
             _subscriptions: mounted.subscriptions,
         }
     }
@@ -316,10 +354,18 @@ impl Document {
                 &overlay,
                 |this, overlay, event: &OverlayEvent, cx| match *event {
                     OverlayEvent::SelectionChanged => {
-                        let has_selection = !overlay.read(cx).selection().is_empty();
+                        let selection = overlay.read(cx).selection();
+                        let has_selection = !selection.is_empty();
+                        let target = SelectionTarget::of(selection);
+                        // `CommandState` follows only `has_selection`, so moving the selection
+                        // from one part to another re-renders no menu or toolbar.
                         if has_selection != this.last_has_selection {
                             this.last_has_selection = has_selection;
                             cx.emit(DocumentEvent::SelectionChanged(has_selection));
+                        }
+                        if this.track_selection_target && target != this.last_selection_target {
+                            this.last_selection_target = target;
+                            cx.emit(DocumentEvent::SelectionTargetChanged(target));
                         }
                     }
                     OverlayEvent::PartActivated(part_id) => {
@@ -406,6 +452,25 @@ impl Document {
             .is_some_and(|overlay| !overlay.read(cx).selection().is_empty())
     }
 
+    /// The current selection as the inspector sees it.
+    pub fn selection_target(&self, cx: &App) -> SelectionTarget {
+        self.canvas
+            .read(cx)
+            .overlay()
+            .map_or_else(SelectionTarget::default, |overlay| {
+                SelectionTarget::of(overlay.read(cx).selection())
+            })
+    }
+
+    /// Turns [`DocumentEvent::SelectionTargetChanged`] on or off. Turning it on records the
+    /// current target without emitting, since the caller syncs explicitly.
+    pub fn set_track_selection_target(&mut self, track: bool, cx: &App) {
+        self.track_selection_target = track;
+        if track {
+            self.last_selection_target = self.selection_target(cx);
+        }
+    }
+
     pub fn tab_info(&self, cx: &App) -> TabInfo {
         TabInfo {
             title: self.name.clone(),
@@ -415,7 +480,9 @@ impl Document {
 
     fn apply_loaded(&mut self, spec: MountedDoc, cx: &mut Context<Self>) {
         let recovered = spec.recovered;
+        let track = self.track_selection_target;
         *self = Self::from_mounted(spec, cx);
+        self.set_track_selection_target(track, cx);
         cx.emit(DocumentEvent::Loaded);
         if recovered {
             cx.emit(DocumentEvent::Modified(true));

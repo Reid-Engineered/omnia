@@ -98,6 +98,16 @@ pub enum Command {
         from: PartDefId,
         to: Arc<EmbeddedPartDef>,
     },
+    /// PD8/PD10: validate and intern `to` and move only `part` onto it (a single-instance model
+    /// or variant switch; every other part sharing the old definition keeps it). Overrides that
+    /// stay valid under `to` and differ from its default are kept; overrides whose parameter
+    /// disappeared, changed kind or no longer validate are dropped (reset to `to`'s default).
+    /// `Part::value` is refreshed from `to`'s resolved primary parameter, or kept when `to`
+    /// declares none. A `to` equal to the part's current definition is a validated no-op.
+    SetPartDef {
+        part: PartId,
+        to: Arc<EmbeddedPartDef>,
+    },
     Paste {
         clip: crate::Clip,
         at: Pt,
@@ -769,6 +779,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
         Command::SetText { item, field, text } => apply_set_text(doc, item, field, text, acc),
         Command::SetParam { part, name, value } => apply_set_param(doc, part, name, value, acc),
         Command::UpdatePartDef { from, to } => apply_update_part_def(doc, from, to, acc),
+        Command::SetPartDef { part, to } => apply_set_part_def(doc, part, to, acc),
         Command::Paste { clip, at } => crate::clip::apply_paste(doc, clip, at, acc),
         Command::PluginPatch {
             namespace,
@@ -1165,6 +1176,78 @@ fn apply_update_part_def(
         from: to_id,
         to: from,
         parts: undo_parts,
+    })
+}
+
+fn apply_set_part_def(
+    doc: &mut Doc,
+    part: PartId,
+    to: Arc<EmbeddedPartDef>,
+    acc: &mut ChangeAcc,
+) -> Result<UndoOp, CommandError> {
+    let stored = doc
+        .parts
+        .get(part.0)
+        .ok_or(CommandError::MissingItem(ItemId::Part(part)))?;
+    validate(&to).map_err(CommandError::InvalidDef)?;
+    let from = stored.def;
+    let from_def = doc
+        .part_defs
+        .get(from)
+        .expect("live part must reference a definition");
+    if *from_def == *to {
+        return Ok(UndoOp::Batch(Vec::new()));
+    }
+    // PD6/PINV12: keep only overrides `to` still declares with a value of the right kind that
+    // passes its bounds and differs from its default; everything else resets to `to`'s default.
+    let mut new_params = stored.params.clone();
+    new_params.retain(|name, value| {
+        to.param(name).is_some_and(|spec| {
+            *value != spec.default && crate::part_def::check_value(&spec.kind, value).is_ok()
+        })
+    });
+    // PD8: refresh `Part::value` from `to`'s resolved primary parameter; keep it when `to`
+    // declares none (free display text, `SD10` rail names).
+    let new_value = if let Some(primary) = &to.primary_param {
+        let resolved = new_params.get(primary).unwrap_or_else(|| {
+            &to.param(primary)
+                .expect("validated definition has declared primary_param")
+                .default
+        });
+        param_display_arc(resolved)
+    } else {
+        Arc::clone(&stored.part.value)
+    };
+    // Geometry must match the part as placed: a definition for another symbol or pin layout is
+    // refused before anything is interned or mutated (`PD8`).
+    validate_instance(
+        &to,
+        stored.part.symbol,
+        &from_def.local_pins,
+        stored.local_bounds,
+        &new_value,
+        &new_params,
+    )
+    .map_err(CommandError::InvalidInstance)?;
+
+    let to_id = doc.part_defs.intern(to);
+    debug_assert_ne!(to_id, from);
+    acc.snapshot_part_before(doc, part, true);
+    doc.part_defs.release(from);
+    doc.part_defs.acquire(to_id);
+    let stored = doc.parts.get_mut(part.0).expect("validated part exists");
+    stored.def = to_id;
+    let old_value = std::mem::replace(&mut stored.part.value, new_value);
+    let old_params = std::mem::replace(&mut stored.params, new_params);
+    let bounds = doc
+        .index
+        .bounds(ItemId::Part(part))
+        .expect("live part must exist in index");
+    acc.record_dirty(bounds);
+    Ok(UndoOp::UpdatePartDef {
+        from: to_id,
+        to: from,
+        parts: vec![(part, old_value, old_params)],
     })
 }
 
@@ -7478,5 +7561,327 @@ mod tests {
         assert_eq!(c.modified, vec![p0]);
         assert_eq!(&*doc.part(p0).unwrap().value, "8");
         assert_doc_consistent(&doc);
+    }
+
+    // ---- SetPartDef (single-instance model/variant switch; PD8, PD10, INV1) ----
+
+    /// Every live part satisfies `PINV12` against its own definition.
+    fn set_part_def_assert_instances_valid(doc: &Doc) {
+        for (id, part) in doc.parts() {
+            let stored = doc.parts.get(id.0).unwrap();
+            let def = doc.part_def(stored.def).unwrap();
+            crate::part_def::validate_instance(
+                def,
+                part.symbol,
+                &def.local_pins,
+                stored.local_bounds,
+                &part.value,
+                &stored.params,
+            )
+            .unwrap_or_else(|err| panic!("PINV12 for {id:?}: {err}"));
+        }
+    }
+
+    fn set_part_def_variant(
+        source_id: &str,
+        default_raw: &str,
+        min_raw: Option<&str>,
+        keep_tc1: bool,
+    ) -> Arc<EmbeddedPartDef> {
+        let mut def = p2_2_resistor_def(
+            source_id,
+            default_raw,
+            vec![Pt { x: -10, y: 0 }, Pt { x: 10, y: 0 }],
+            rect(-10, -5, 10, 5),
+        );
+        if let Some(min_raw) = min_raw
+            && let ParamKind::Real { min, .. } = &mut def.params[0].kind
+        {
+            *min = Some(crate::parse_value(min_raw, Some("ohm")).unwrap());
+        }
+        if !keep_tc1 {
+            def.params.retain(|spec| &*spec.name != "tc1");
+        }
+        Arc::new(def)
+    }
+
+    fn set_part_def_place(
+        doc: &mut Doc,
+        x: i32,
+        des: &str,
+        value: &str,
+        def: &Arc<EmbeddedPartDef>,
+        params: Params,
+    ) -> PartId {
+        let ItemId::Part(id) = p2_2_place_resistor(
+            doc,
+            Pt { x, y: 0 },
+            des,
+            value,
+            PlaceDef::Embed(Arc::clone(def)),
+            params,
+        )
+        .unwrap()
+        .added[0] else {
+            unreachable!();
+        };
+        id
+    }
+
+    /// `SetPartDef` moves only the targeted part even when another part shares its
+    /// definition (unlike `UpdatePartDef`), keeps compatible overrides, drops overrides whose
+    /// spec disappeared, reports only the target in `modified`, and round-trips (INV1, PD8).
+    #[test]
+    fn set_part_def_changes_only_the_target_and_round_trips() {
+        let mut doc = Doc::new();
+        let def_a = set_part_def_variant("omnia:res-a", "10k", None, true);
+        let def_b = set_part_def_variant("omnia:res-b", "22k", None, false);
+        let mut r1_params = Params::new();
+        r1_params.insert("resistance".into(), p2_2_real("4.7k", Some("ohm")));
+        r1_params.insert("tc1".into(), p2_2_real("0.01", Some("1/K")));
+        let r1 = set_part_def_place(&mut doc, 0, "R1", "4.7k", &def_a, r1_params);
+        let r2 = set_part_def_place(&mut doc, 50, "R2", "10k", &def_a, Params::new());
+        let id_a = doc.part_def_id(r1).unwrap();
+        assert_eq!(
+            doc.part_def_id(r2),
+            Some(id_a),
+            "both parts share one definition"
+        );
+        let before = doc.fork();
+        let revision = doc.revision();
+
+        let c = doc
+            .apply(Command::SetPartDef {
+                part: r1,
+                to: Arc::clone(&def_b),
+            })
+            .unwrap();
+        assert_eq!(c.modified, vec![r1]);
+        assert!(c.edited_parts.is_empty(), "value 4.7k is unchanged");
+        assert!(c.dirty.is_some());
+        assert!(c.added.is_empty() && c.removed.is_empty());
+        assert_eq!(doc.revision(), revision + 1);
+        let id_b = doc.part_def_id(r1).unwrap();
+        assert_ne!(id_b, id_a);
+        assert_eq!(
+            doc.part_def(id_b).unwrap().source_id.as_ref(),
+            "omnia:res-b"
+        );
+        assert_eq!(doc.part_def_id(r2), Some(id_a), "R2 keeps its definition");
+        let params = doc.part_params(r1).unwrap();
+        assert_eq!(
+            params.get("resistance"),
+            Some(&p2_2_real("4.7k", Some("ohm")))
+        );
+        assert!(params.get("tc1").is_none(), "tc1 disappeared from `to`");
+        assert_eq!(&*doc.part(r1).unwrap().value, "4.7k");
+        assert_eq!(&*doc.part(r2).unwrap().value, "10k");
+        set_part_def_assert_instances_valid(&doc);
+        assert_doc_consistent(&doc);
+        let after = doc.fork();
+
+        let u = doc.undo().unwrap();
+        assert_eq!(u.modified, vec![r1]);
+        assert!(doc.content_eq(&before));
+        assert_eq!(doc.part_def_id(r1), Some(id_a));
+        let r = doc.redo().unwrap();
+        assert_eq!(r.modified, vec![r1]);
+        assert!(doc.content_eq(&after));
+
+        // A part without overrides picks up `to`'s default as its value (PD8), reported in
+        // `edited_parts` as well as `modified`.
+        let c2 = doc
+            .apply(Command::SetPartDef {
+                part: r2,
+                to: Arc::clone(&def_b),
+            })
+            .unwrap();
+        assert_eq!(c2.modified, vec![r2]);
+        assert_eq!(c2.edited_parts, vec![r2]);
+        assert_eq!(&*doc.part(r2).unwrap().value, "22k");
+        assert_eq!(
+            doc.part_def_id(r2),
+            doc.part_def_id(r1),
+            "interned onto R1's def"
+        );
+        doc.undo().unwrap();
+        assert_eq!(&*doc.part(r2).unwrap().value, "10k");
+        assert!(doc.content_eq(&after));
+        set_part_def_assert_instances_valid(&doc);
+    }
+
+    /// Overrides that fail `to`'s bounds or kind, or that equal `to`'s default, are dropped;
+    /// the value follows `to`'s resolved primary parameter (PD6, PD8, PINV12).
+    #[test]
+    fn set_part_def_drops_incompatible_and_default_overrides() {
+        let mut doc = Doc::new();
+        let def_a = set_part_def_variant("omnia:res-a", "10k", None, true);
+        let mut r1_params = Params::new();
+        r1_params.insert("resistance".into(), p2_2_real("4.7k", Some("ohm")));
+        r1_params.insert("tc1".into(), p2_2_real("0.01", Some("1/K")));
+        let r1 = set_part_def_place(&mut doc, 0, "R1", "4.7k", &def_a, r1_params);
+
+        // `resistance` now has a 10k minimum and `tc1` became an integer.
+        let mut strict =
+            (*set_part_def_variant("omnia:res-strict", "22k", Some("10k"), true)).clone();
+        strict.params[1].kind = ParamKind::Int {
+            min: None,
+            max: None,
+        };
+        strict.params[1].default = ParamValue::Int(0);
+        let c = doc
+            .apply(Command::SetPartDef {
+                part: r1,
+                to: Arc::new(strict),
+            })
+            .unwrap();
+        assert_eq!(c.modified, vec![r1]);
+        assert_eq!(c.edited_parts, vec![r1]);
+        assert!(doc.part_params(r1).unwrap().is_empty());
+        assert_eq!(&*doc.part(r1).unwrap().value, "22k");
+        set_part_def_assert_instances_valid(&doc);
+
+        // An override equal to `to`'s default is dropped to stay canonical.
+        let mut doc = Doc::new();
+        let mut p = Params::new();
+        p.insert("resistance".into(), p2_2_real("22k", Some("ohm")));
+        let r = set_part_def_place(&mut doc, 0, "R1", "22k", &def_a, p);
+        doc.apply(Command::SetPartDef {
+            part: r,
+            to: set_part_def_variant("omnia:res-b", "22k", None, true),
+        })
+        .unwrap();
+        assert!(doc.part_params(r).unwrap().is_empty());
+        assert_eq!(&*doc.part(r).unwrap().value, "22k");
+        set_part_def_assert_instances_valid(&doc);
+    }
+
+    /// Refusals leave the document unchanged (INV1, PD10): an invalid definition, a definition
+    /// for other geometry, and a missing part. Re-applying the current definition is a
+    /// validated no-op with no dirty region and no revision bump.
+    #[test]
+    fn set_part_def_refusals_and_no_op_leave_doc_unchanged() {
+        let mut doc = Doc::new();
+        let def_a = set_part_def_variant("omnia:res-a", "10k", None, true);
+        let r1 = set_part_def_place(&mut doc, 0, "R1", "10k", &def_a, Params::new());
+        let before = doc.fork();
+        let revision = doc.revision();
+        let defs_len = doc.part_defs.len();
+        let assert_unchanged = |doc: &Doc| {
+            assert!(doc.content_eq(&before));
+            assert_eq!(doc.revision(), revision);
+            assert_eq!(doc.part_defs.len(), defs_len);
+            assert!(!doc.can_redo());
+        };
+
+        let mut invalid = (*def_a).clone();
+        invalid.source_id = "  ".into();
+        assert!(matches!(
+            doc.apply(Command::SetPartDef {
+                part: r1,
+                to: Arc::new(invalid),
+            }),
+            Err(CommandError::InvalidDef(_))
+        ));
+        assert_unchanged(&doc);
+
+        let other_geometry = Arc::new(p2_2_resistor_def(
+            "omnia:res-wide",
+            "10k",
+            vec![Pt { x: -20, y: 0 }, Pt { x: 20, y: 0 }],
+            rect(-20, -5, 20, 5),
+        ));
+        assert!(matches!(
+            doc.apply(Command::SetPartDef {
+                part: r1,
+                to: other_geometry,
+            }),
+            Err(CommandError::InvalidInstance(_))
+        ));
+        assert_unchanged(&doc);
+
+        assert_eq!(
+            doc.apply(Command::SetPartDef {
+                part: PartId(99),
+                to: Arc::clone(&def_a),
+            }),
+            Err(CommandError::MissingItem(ItemId::Part(PartId(99))))
+        );
+        assert_unchanged(&doc);
+
+        let c = doc
+            .apply(Command::SetPartDef {
+                part: r1,
+                to: Arc::new((*def_a).clone()),
+            })
+            .unwrap();
+        assert!(c.dirty.is_none() && c.modified.is_empty() && c.edited_parts.is_empty());
+        assert_unchanged(&doc);
+    }
+
+    proptest! {
+        #![proptest_config(crate::proptest_config(64))]
+
+        /// INV1/PD8/PINV12 property: any sequence of single-part definition switches and
+        /// parameter edits keeps every instance valid, touches only the targeted part, and
+        /// undoes back to the start and redoes back to the end exactly.
+        #[test]
+        fn set_part_def_sequences_keep_instances_valid_and_round_trip(
+            steps in proptest::collection::vec((0usize..3, 0usize..4, 0usize..4), 1..24),
+        ) {
+            let variants = [
+                set_part_def_variant("omnia:res-a", "10k", None, true),
+                set_part_def_variant("omnia:res-b", "22k", None, false),
+                set_part_def_variant("omnia:res-c", "47k", Some("10k"), true),
+                set_part_def_variant("omnia:res-d", "1k", Some("1k"), false),
+            ];
+            let raws = ["4.7k", "15k", "100k", "1k"];
+            let mut doc = Doc::new();
+            let parts: Vec<PartId> = (0..3)
+                .map(|i| set_part_def_place(&mut doc, i * 50, &format!("R{}", i + 1), "10k", &variants[0], Params::new()))
+                .collect();
+            let start = doc.fork();
+            let mut applied = 0usize;
+            for (pick, variant, raw) in steps {
+                let part = parts[pick];
+                let others: Vec<_> = parts
+                    .iter()
+                    .filter(|&&p| p != part)
+                    .map(|&p| (p, doc.part_def_id(p), doc.part_params(p).cloned(), doc.part(p).cloned()))
+                    .collect();
+                let change = if raw == 3 {
+                    doc.apply(Command::SetPartDef { part, to: Arc::clone(&variants[variant]) })
+                } else {
+                    doc.apply(Command::SetParam {
+                        part,
+                        name: "resistance".into(),
+                        value: Some(p2_2_real(raws[raw], Some("ohm"))),
+                    })
+                };
+                if let Ok(change) = change {
+                    prop_assert!(change.modified.iter().all(|&p| p == part));
+                    prop_assert!(change.edited_parts.iter().all(|&p| p == part));
+                    if change.dirty.is_some() {
+                        applied += 1;
+                    }
+                }
+                for (p, def, params, value) in others {
+                    prop_assert_eq!(doc.part_def_id(p), def);
+                    prop_assert_eq!(doc.part_params(p).cloned(), params);
+                    prop_assert_eq!(doc.part(p).cloned(), value);
+                }
+                set_part_def_assert_instances_valid(&doc);
+            }
+            let end = doc.fork();
+            for _ in 0..applied {
+                doc.undo().unwrap();
+            }
+            prop_assert!(doc.content_eq(&start));
+            for _ in 0..applied {
+                doc.redo().unwrap();
+            }
+            prop_assert!(doc.content_eq(&end));
+            assert_doc_consistent(&doc);
+        }
     }
 }

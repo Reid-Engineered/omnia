@@ -33,7 +33,9 @@ use crate::{
         compute_transfer_from_result, strip::STRIP_WIDTH,
     },
     key_target::KeyTargetRouter,
-    panels::{BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel},
+    panels::{
+        BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel, inspector::PartInspector,
+    },
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
@@ -230,6 +232,8 @@ struct Sheet {
     last_pref_engine: EngineChoice,
     erc_bar: Entity<ErcBar>,
     results_panel: Entity<ResultsPanel>,
+    /// The Toolbox dock's part inspector; fed only while the Toolbox is open (UB5).
+    inspector: Entity<PartInspector>,
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
     last_erc_version: Option<u64>,
@@ -396,6 +400,11 @@ impl Workspace {
         panels[Panel::Results as usize].update(cx, |panel, cx| {
             panel.set_content(results_panel.clone(), cx);
         });
+        // The part inspector replaces the Toolbox placeholder (`ui-plan.md` Toolbox inspector).
+        let inspector = cx.new(|_| PartInspector::new());
+        panels[Panel::Toolbox as usize].update(cx, |panel, cx| {
+            panel.set_content(inspector.clone(), cx);
+        });
         status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
         let sim_subscription = cx.subscribe(
             &sim_controller,
@@ -507,6 +516,7 @@ impl Workspace {
             last_pref_engine: default_engine,
             erc_bar,
             results_panel,
+            inspector,
             last_erc_version: None,
             scope_view: None,
             multimeter_view: None,
@@ -778,6 +788,10 @@ impl Workspace {
                 this.on_document_event(emitter, event, Some(window), cx);
             },
         );
+        let track = sheet.docks.toolbox;
+        document.update(cx, |document, cx| {
+            document.set_track_selection_target(track, cx)
+        });
         sheet.documents.push(document);
         sheet.doc_subscriptions.push(sub);
         let index = sheet.documents.len() - 1;
@@ -1298,6 +1312,12 @@ impl Workspace {
             self.cancel_pending_close_flow_for(&doc_handle);
             return;
         }
+        // Commit any valid pending inspector drafts for this document before serializing so
+        // Save (Ctrl+S, Save As, or Save in an unsaved-changes prompt) writes them to disk.
+        let inspector = sheet.inspector.clone();
+        inspector.update(cx, |inspector, cx| {
+            inspector.flush_valid_drafts_for(doc_handle.entity_id(), Some(window), cx);
+        });
         let serialized = {
             let doc_entity = doc_handle.read(cx).doc().clone();
             let doc_ref = doc_entity.read(cx);
@@ -1404,12 +1424,12 @@ impl Workspace {
                     .and_then(|sheet| sheet.pending_close_flow.take());
                 match flow {
                     Some(PendingCloseFlow::CloseTabAfterSave(_))
-                        if !doc_handle.read(cx).is_modified(cx) =>
+                        if !self.document_has_unsaved_changes(doc_handle, cx) =>
                     {
                         self.force_close_document(doc_handle, window, cx);
                     }
                     Some(PendingCloseFlow::QuitAfterSaveAll { queue, .. })
-                        if !doc_handle.read(cx).is_modified(cx) =>
+                        if !self.document_has_unsaved_changes(doc_handle, cx) =>
                     {
                         if let Some(sheet) = &mut self.sheet {
                             sheet.pending_close_flow = Some(PendingCloseFlow::QuitAfterSaveAll {
@@ -1462,13 +1482,13 @@ impl Workspace {
         else {
             return;
         };
-        let dirty = {
-            let doc = doc_handle.read(cx);
-            doc.state() != DocState::Loading && doc.is_modified(cx)
-        };
+        let dirty = self.document_has_unsaved_changes(&doc_handle, cx);
         if dirty {
             if let Some(sheet) = &mut self.sheet {
                 sheet.pending_close_dirty = Some(doc_handle.clone());
+                sheet
+                    .inspector
+                    .update(cx, |inspector, _| inspector.set_defer_blur_commit(true));
             }
             cx.emit(WorkspaceEvent::CloseDirty(doc_handle));
             return;
@@ -1488,6 +1508,10 @@ impl Workspace {
             && sheet.pending_close_dirty.as_ref() == Some(doc_handle)
         {
             sheet.pending_close_dirty = None;
+            let defer = sheet.pending_quit;
+            sheet
+                .inspector
+                .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
             true
         } else {
             false
@@ -1522,6 +1546,9 @@ impl Workspace {
             };
             sheet.documents.remove(index);
             let _ = sheet.doc_subscriptions.remove(index);
+            sheet.inspector.update(cx, |inspector, _| {
+                inspector.release_document(doc_handle.entity_id());
+            });
             let docs = sheet.documents.clone();
             sheet
                 .recovery
@@ -1663,16 +1690,30 @@ impl Workspace {
         }
     }
 
-    /// All open documents with unsaved changes (`UD7`).
+    /// Whether `doc` has committed unsaved edits or a valid pending inspector draft (`UINV7`).
+    fn document_has_unsaved_changes(&self, doc: &Entity<Document>, cx: &App) -> bool {
+        let d = doc.read(cx);
+        if d.state() == DocState::Loading {
+            return false;
+        }
+        if d.is_modified(cx) {
+            return true;
+        }
+        self.sheet.as_ref().is_some_and(|sheet| {
+            sheet
+                .inspector
+                .read(cx)
+                .has_pending_valid_draft(doc.entity_id(), cx)
+        })
+    }
+
+    /// All open documents with unsaved changes, including valid pending inspector drafts (`UD7`, `UINV7`).
     pub fn dirty_documents(&self, cx: &App) -> Vec<Entity<Document>> {
         self.sheet.as_ref().map_or_else(Vec::new, |sheet| {
             sheet
                 .documents
                 .iter()
-                .filter(|doc| {
-                    let d = doc.read(cx);
-                    d.state() != DocState::Loading && d.is_modified(cx)
-                })
+                .filter(|doc| self.document_has_unsaved_changes(doc, cx))
                 .cloned()
                 .collect()
         })
@@ -1719,6 +1760,9 @@ impl Workspace {
         let items = self.unsaved_items(dirty, cx);
         if let Some(sheet) = &mut self.sheet {
             sheet.pending_quit = true;
+            sheet
+                .inspector
+                .update(cx, |inspector, _| inspector.set_defer_blur_commit(true));
         }
         cx.emit(WorkspaceEvent::QuitDirty(items));
     }
@@ -1737,13 +1781,31 @@ impl Workspace {
         else {
             return;
         };
+        let defer = self.sheet.as_ref().is_some_and(|sheet| sheet.pending_quit);
         match choice {
-            UnsavedChoice::Cancel => self.cancel_pending_close_flow_for(&doc_handle),
+            UnsavedChoice::Cancel => {
+                self.cancel_pending_close_flow_for(&doc_handle);
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
+            }
             UnsavedChoice::DontSave => {
                 self.cancel_pending_close_flow_for(&doc_handle);
                 self.force_close_document(&doc_handle, window, cx);
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
             }
             UnsavedChoice::Save => {
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
                 let state = self.sheet.as_ref().and_then(|sheet| {
                     sheet
                         .documents
@@ -1779,15 +1841,34 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.clear_pending_quit();
+        let defer = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.pending_close_dirty.is_some());
         match choice {
             UnsavedChoice::Cancel => {
                 self.cancel_pending_close_flow();
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
             }
             UnsavedChoice::DontSave => {
                 self.cancel_pending_close_flow();
                 self.finish_quit(window, cx);
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
             }
             UnsavedChoice::Save => {
+                if let Some(sheet) = &self.sheet {
+                    sheet
+                        .inspector
+                        .update(cx, |inspector, _| inspector.set_defer_blur_commit(defer));
+                }
                 let dirty = self.dirty_documents(cx);
                 if dirty.is_empty() {
                     self.finish_quit(window, cx);
@@ -1876,7 +1957,7 @@ impl Workspace {
             };
             let doc_state = self.sheet.as_ref().and_then(|sheet| {
                 (sheet.documents.iter().any(|d| d == &doc_handle)
-                    && doc_handle.read(cx).is_modified(cx))
+                    && self.document_has_unsaved_changes(&doc_handle, cx))
                 .then(|| doc_handle.read(cx).state())
             });
             match doc_state {
@@ -2138,6 +2219,12 @@ impl Workspace {
             return;
         };
         let is_active = sheet.active == Some(index);
+        if let DocumentEvent::SelectionTargetChanged(_) = event {
+            if is_active {
+                self.sync_inspector(cx);
+            }
+            return;
+        }
         if let DocumentEvent::PartActivated(part_id) = event {
             let kind = is_active
                 .then(|| {
@@ -2156,10 +2243,17 @@ impl Workspace {
                         })
                 })
                 .flatten();
-            if let (Some(kind), Some(window)) = (kind, window)
-                && self.action_enabled(crate::instruments::strip::spec_for(kind).id, cx)
-            {
-                self.open_live_instrument(kind, window, cx);
+            match (kind, window) {
+                (Some(kind), Some(window)) => {
+                    if self.action_enabled(crate::instruments::strip::spec_for(kind).id, cx) {
+                        self.open_live_instrument(kind, window, cx);
+                    }
+                }
+                // Any other part opens the Toolbox inspector on it and focuses its main field.
+                (None, Some(window)) if is_active => {
+                    self.inspect_part(*part_id, window, cx);
+                }
+                _ => {}
             }
             return;
         }
@@ -2306,6 +2400,59 @@ impl Workspace {
                     .update(cx, |bar, cx| bar.set_document(None, false, window, cx));
             }
         }
+        self.sync_inspector(cx);
+    }
+
+    /// Hands the active document to the Toolbox inspector. Does nothing while the Toolbox is
+    /// closed, so a closed inspector never renders (UB5); opening it syncs. If a closed tab
+    /// was still held by the inspector, its handle is released without notifying.
+    fn sync_inspector(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.docks.toolbox {
+            let docs = &sheet.documents;
+            sheet.inspector.update(cx, |inspector, _| {
+                inspector.release_closed_documents(docs);
+            });
+            return;
+        }
+        let document = sheet
+            .active
+            .and_then(|index| sheet.documents.get(index))
+            .cloned();
+        sheet
+            .inspector
+            .update(cx, |inspector, cx| inspector.set_document(document, cx));
+    }
+
+    /// Opens the Toolbox (when closed), shows `part` in the inspector and focuses its primary
+    /// parameter, or its designator when it has none.
+    fn inspect_part(
+        &mut self,
+        part: omnia_doc::PartId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self.sheet.as_ref().is_some_and(|sheet| sheet.docks.toolbox);
+        if !open {
+            self.toggle_panel(Panel::Toolbox, cx);
+        }
+        self.sync_inspector(cx);
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.docks.toolbox {
+            return;
+        }
+        sheet.inspector.update(cx, |inspector, cx| {
+            inspector.focus_primary(part, window, cx)
+        });
+    }
+
+    /// The Toolbox part inspector (tests and the agent host read it).
+    pub fn inspector(&self) -> Option<&Entity<PartInspector>> {
+        self.sheet.as_ref().map(|sheet| &sheet.inspector)
     }
 
     fn action_enabled(&self, id: &str, cx: &App) -> bool {
@@ -3122,6 +3269,20 @@ impl Workspace {
             state.results = docks.results;
             cx.notify();
         });
+        if panel == Panel::Toolbox {
+            if !docks.toolbox {
+                sheet
+                    .inspector
+                    .update(cx, |inspector, cx| inspector.flush_valid_drafts(None, cx));
+            }
+            // Selection-target events flow only while the inspector can show them (UB5).
+            for document in sheet.documents.clone() {
+                document.update(cx, |document, cx| {
+                    document.set_track_selection_target(docks.toolbox, cx);
+                });
+            }
+            self.sync_inspector(cx);
+        }
         cx.notify();
     }
 
@@ -3582,10 +3743,11 @@ impl Workspace {
                 if let RecoveryOrigin::Path(orig_path) = &entry.meta.origin {
                     let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
                         sheet.documents.iter().any(|other| {
-                            let dup = other.read(cx);
-                            dup.path().is_some_and(|p| files::paths_match(p, orig_path))
-                                && dup.state() != DocState::Loading
-                                && dup.is_modified(cx)
+                            other
+                                .read(cx)
+                                .path()
+                                .is_some_and(|p| files::paths_match(p, orig_path))
+                                && self.document_has_unsaved_changes(other, cx)
                         })
                     });
                     if dup_dirty {
@@ -3837,8 +3999,7 @@ impl Workspace {
                         });
                         if let Some(dup_idx) = existing_idx {
                             let dup_dirty = self.sheet.as_ref().is_some_and(|sheet| {
-                                let dup = sheet.documents[dup_idx].read(cx);
-                                dup.state() != DocState::Loading && dup.is_modified(cx)
+                                self.document_has_unsaved_changes(&sheet.documents[dup_idx], cx)
                             });
                             if dup_dirty {
                                 let conflict_path = orig_path.clone();
@@ -4454,9 +4615,17 @@ impl Render for Workspace {
         let sheet_focus_visible = sheet.canvas.as_ref().is_some_and(|canvas| {
             canvas.read(cx).focus_handle().is_focused(window) && window.last_input_was_keyboard()
         });
+        let inspector_for_sheet = sheet.inspector.clone();
         let sheet_area = div()
             .id("sheet-area")
             .debug_selector(|| "sheet-area".to_owned())
+            .capture_any_mouse_down(move |event, window, cx| {
+                if event.button == gpui::MouseButton::Left {
+                    inspector_for_sheet.update(cx, |inspector, cx| {
+                        inspector.flush_valid_drafts(Some(window), cx);
+                    });
+                }
+            })
             .relative()
             .flex_1()
             .min_w_0()
