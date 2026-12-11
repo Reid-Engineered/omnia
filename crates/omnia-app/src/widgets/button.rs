@@ -44,7 +44,7 @@ pub const TEXT_BUTTON_ICON_SIZE: f32 = 14.0;
 /// Focus-ring stroke width (UD20).
 pub const FOCUS_RING_WIDTH: f32 = 2.0;
 
-type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// Suppresses GPUI's automatic mouse-down focus (and any pressed-state refresh) for presses
 /// on `element`, in the capture phase, before any bubble listener runs (UG15, UQ14).
@@ -60,7 +60,7 @@ pub fn no_pointer_focus<E: InteractiveElement>(element: E) -> E {
 /// without mouse-down focus (UG15): the press is recorded on mouse-down, the click fires on a
 /// mouse-up over the button, and Enter or Space on the focused button fire it too. The pressed
 /// state lives in element state keyed by `id`, which notifies no view.
-fn activation(
+pub(crate) fn activation(
     base: Stateful<Div>,
     id: &ElementId,
     handler: Option<ClickHandler>,

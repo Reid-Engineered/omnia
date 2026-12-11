@@ -533,10 +533,13 @@ fn locate_card_0_thumbnail(
     scale_factor: f32,
     paper: omnia_theme::Rgba,
 ) -> Option<PixelBox> {
-    let sx0 = (335.0 * scale_factor).round() as u32;
-    let sx1 = (690.0 * scale_factor).round() as u32;
-    let sy0 = (130.0 * scale_factor).round() as u32;
-    let sy1 = (350.0 * scale_factor).round() as u32;
+    // UK8 Option B (0.1 visual pass): card 0 sits in the inset main sheet at x = 288 + 32,
+    // below the header and the `Recent | Examples` row; card 1 starts right of x = 700 and the
+    // second row below y = 520.
+    let sx0 = (300.0 * scale_factor).round() as u32;
+    let sx1 = (700.0 * scale_factor).round() as u32;
+    let sy0 = (150.0 * scale_factor).round() as u32;
+    let sy1 = (500.0 * scale_factor).round() as u32;
     let mut left = u32::MAX;
     let mut top = u32::MAX;
     let mut right = 0u32;

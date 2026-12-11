@@ -461,6 +461,9 @@ fn main() {
                     scp_alias.as_ref(),
                     "Inter",
                     "Source Code Pro",
+                    // UK7, UD17: the 0.1 header and brand faces.
+                    "Chakra Petch",
+                    "Asimovian",
                 ] {
                     if !font_names.iter().any(|n| n == expected) {
                         return Err(format!(

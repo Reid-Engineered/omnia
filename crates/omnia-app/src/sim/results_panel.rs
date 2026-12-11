@@ -1072,7 +1072,7 @@ impl ResultsPanel {
                     .gap(px(10.0))
                     .child(
                         div()
-                            .font_family("Chakra Petch")
+                            .font_family(crate::fonts::HEADER)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(12.5))
                             .text_color(theme::color(active.text_primary))

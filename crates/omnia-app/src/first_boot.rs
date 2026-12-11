@@ -22,11 +22,12 @@ use crate::{
         self, TITLE_BAR_HEIGHT, WINDOW_CONTROL_ICON, WINDOW_CONTROL_MARGIN, WINDOW_CONTROL_PITCH,
         WindowControl,
     },
+    fonts,
     keymap::{NavConfirm, NavLeft, NavRight},
     persist::{Prefs, SimEngineFile, SymbolStyle},
     sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
-    widgets::{ButtonVariant, Icon, TextButton, button::no_pointer_focus},
+    widgets::{ButtonVariant, Icon, TextButton, Wordmark, button::no_pointer_focus},
 };
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
@@ -45,6 +46,8 @@ pub const HERO_WIDTH: f32 = 588.0;
 pub const HERO_INSET: f32 = 12.0;
 /// Corner radius of the hero panel (`UK9`).
 pub const HERO_RADIUS: f32 = 18.0;
+/// Height of the hero's globe-O `omnia` wordmark (`UK9`).
+pub const HERO_WORDMARK_HEIGHT: f32 = 52.0;
 /// Horizontal origin of the setup column at 1440x900 (`UK9`: `12 + 588 + 40 = 640`).
 pub const SETUP_X: f32 = 640.0;
 /// Width of the setup column at 1440x900 (`UK9`: `640 + 760 + 40 = 1440`).
@@ -637,6 +640,8 @@ impl FirstBootScreen {
         )
     }
 
+    /// The `Setup · verified 0.1` hero (UK9): the official globe-O `omnia` wordmark, a hairline,
+    /// the Asimovian tagline, the hairline woven-rings watermark in `rule`, and the version.
     fn render_hero(
         &self,
         hero_width: f32,
@@ -644,14 +649,19 @@ impl FirstBootScreen {
         active: &'static Theme,
     ) -> Stateful<Div> {
         let pad_x = if hero_width < 420.0 { 24.0 } else { 44.0 };
-        let pad_top = if compact_h { 44.0 } else { 56.0 };
+        let pad_top = if compact_h { 44.0 } else { 64.0 };
         let pad_bottom = if compact_h { 20.0 } else { 28.0 };
-        let version_label: SharedString =
-            format!("v{} \u{b7} first run", env!("CARGO_PKG_VERSION")).into();
+        let wordmark_h = if hero_width < 420.0 {
+            HERO_WORDMARK_HEIGHT * 0.75
+        } else {
+            HERO_WORDMARK_HEIGHT
+        };
+        let version_label: SharedString = format!("v{}", env!("CARGO_PKG_VERSION")).into();
 
         div()
             .id("first-boot-hero")
             .debug_selector(|| "first-boot-hero".to_owned())
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
@@ -670,97 +680,36 @@ impl FirstBootScreen {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .gap(px(if compact_h { 10.0 } else { 14.0 }))
+                    .gap(px(if compact_h { 12.0 } else { 18.0 }))
                     .child(
                         div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(12.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(38.0))
-                                    .rounded(px(10.0))
-                                    .bg(theme::color(active.brand_tile))
-                                    .child(
-                                        div()
-                                            .font_family("Inter")
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(21.0))
-                                            .text_color(theme::color(active.brand_mark))
-                                            .child("O"),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Inter")
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(30.0))
-                                    .text_color(theme::color(active.text_primary))
-                                    .child("Omnia"),
-                            ),
+                            .id("first-boot-wordmark")
+                            .debug_selector(|| "first-boot-wordmark".to_owned())
+                            .role(Role::Image)
+                            .aria_label("Omnia")
+                            // UK9: the globe sits 3 px lower than the letters' cap line.
+                            .pt(px(3.0))
+                            .child(Wordmark::new(px(wordmark_h), active.text_primary)),
                     )
+                    .child(div().w_full().h(px(1.0)).bg(theme::color(active.rule)))
                     .child(
                         div()
-                            .font_family("Inter")
-                            .text_size(px(if compact_h { 13.5 } else { 14.0 }))
-                            .text_color(theme::color(active.text_secondary))
-                            .child("Capture, simulate and measure circuits."),
+                            .id("first-boot-tagline")
+                            .debug_selector(|| "first-boot-tagline".to_owned())
+                            .font_family(fonts::BRAND)
+                            .text_size(px(if compact_h { 15.0 } else { 17.0 }))
+                            .text_color(theme::color(active.text_primary))
+                            .child("Schematic capture and simulation."),
                     ),
             )
             .child(render_hero_watermark(active))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
                     .flex_none()
-                    .gap(px(if compact_h { 10.0 } else { 16.0 }))
-                    .child(promise_row(
-                        "route",
-                        "Draw with real symbols",
-                        "IEEE or IEC parts, wires that snap to pins, live ERC.",
-                        active,
-                    ))
-                    .child(promise_row(
-                        "device-desktop-analytics",
-                        "Simulate as you draw",
-                        "Transient, AC and DC runs with virtual instruments on the sheet.",
-                        active,
-                    ))
-                    .child(promise_row(
-                        "gauge",
-                        "Measure against the model",
-                        "Compare bench readings to the simulation, part by part.",
-                        active,
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .when(hero_width < 420.0, |d| d.flex_col().gap(px(2.0)))
-                    .when(hero_width >= 420.0, |d| {
-                        d.flex_row().items_center().justify_between().gap(px(12.0))
-                    })
-                    .flex_none()
-                    .pt(px(if compact_h { 14.0 } else { 24.0 }))
-                    .child(
-                        div()
-                            .font_family("Source Code Pro")
-                            .text_size(px(11.0))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(version_label),
-                    )
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .text_size(px(11.0))
-                            .text_color(theme::color(active.text_secondary))
-                            .child("Local \u{b7} nothing leaves this machine"),
-                    ),
+                    .font_family(fonts::MONO)
+                    .text_size(px(11.0))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(version_label),
             )
     }
 
@@ -1230,55 +1179,6 @@ fn status_pill(label: &'static str, active: &'static Theme) -> Div {
         .text_size(px(11.0))
         .text_color(theme::color(active.text_secondary))
         .child(label)
-}
-
-fn promise_row(
-    icon: &'static str,
-    title: &'static str,
-    body: &'static str,
-    active: &'static Theme,
-) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(14.0))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(40.0))
-                .rounded(px(10.0))
-                .bg(theme::color(active.bg_raised))
-                .border_1()
-                .border_color(theme::color(active.rule))
-                .child(Icon::new(icon).size(px(18.0)).color(active.text_primary)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .font_family("Inter")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(13.5))
-                        .text_color(theme::color(active.text_primary))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .font_family("Inter")
-                        .text_size(px(12.0))
-                        .text_color(theme::color(active.text_secondary))
-                        .child(body),
-                ),
-        )
 }
 
 fn radio_dot(selected: bool, active: &'static Theme) -> Div {

@@ -920,9 +920,10 @@ impl Render for PreferencesDialog {
                             .role(Role::Heading)
                             .aria_level(1)
                             .aria_label("Preferences")
-                            .font_family("Inter")
+                            // UK7: view headers in Chakra Petch SemiBold.
+                            .font_family(crate::fonts::HEADER)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15.0))
+                            .text_size(px(16.0))
                             .text_color(theme::color(active.text_primary))
                             .child("Preferences"),
                     ),

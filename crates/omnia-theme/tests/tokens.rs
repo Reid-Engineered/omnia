@@ -1,11 +1,11 @@
-//! The generated themes: 22 colour tokens from omnia.figcraft plus the 17 overlay tokens
-//! (13 from Q2 and 4 from UQ6).
+//! The generated themes: 23 colour tokens from omnia.figcraft (22, plus `bg/sheet` from the
+//! 0.1 Home Option B sheet, UK8) plus the 17 overlay tokens (13 from Q2 and 4 from UQ6).
 
 use omnia_theme::{GRAPHITE, GRAY, Rgba, Theme};
 
 #[test]
 fn both_themes_have_every_token() {
-    assert_eq!(Theme::TOKEN_COUNT, 39);
+    assert_eq!(Theme::TOKEN_COUNT, 40);
     for theme in [&GRAPHITE, &GRAY] {
         let tokens = theme.tokens();
         assert!(tokens.windows(2).all(|pair| pair[0].0 < pair[1].0));
@@ -51,4 +51,15 @@ fn overlay_values_follow_uq6() {
         assert_eq!(theme.instrument_screen, hex(0x0E0F11, 0xFF));
         assert_eq!(theme.focus_ring, theme.stage_select);
     }
+}
+
+/// UK8: the Home main sheet is `#161619` in Graphite and `#F4F4F2` in Gray.
+#[test]
+fn uk8_home_sheet_token_matches_the_locked_design() {
+    let hex = |rgb: u32| {
+        let byte = |shift: u32| f32::from(((rgb >> shift) & 0xff) as u8) / 255.0;
+        Rgba::new(byte(16), byte(8), byte(0), 1.0)
+    };
+    assert_eq!(GRAPHITE.bg_sheet, hex(0x161619));
+    assert_eq!(GRAY.bg_sheet, hex(0xF4F4F2));
 }

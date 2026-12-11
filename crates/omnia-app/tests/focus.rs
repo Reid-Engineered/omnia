@@ -14,7 +14,7 @@ use omnia_app::{
         MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open, OpenRecent, Paste,
         PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab, Print,
         Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll,
-        SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
+        SelectTool, SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
         ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ToolbarGroup,
         ToolsUnavailable, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn, ZoomOut,
         action_spec, toolbar_actions,
@@ -734,6 +734,7 @@ impl Render for SpyRoot {
         root = on_spy::<ToggleSpreadsheet>(root, &self.executed);
         root = on_spy::<ToggleResults>(root, &self.executed);
         root = on_spy::<PlaceWire>(root, &self.executed);
+        root = on_spy::<SelectTool>(root, &self.executed);
         root = on_spy::<PlaceNetLabel>(root, &self.executed);
         root = on_spy::<PlacePart>(root, &self.executed);
         root = on_spy::<TransientAnalysis>(root, &self.executed);
