@@ -118,14 +118,14 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
-| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo slot 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11) (`UD1`, `title_bar.rs`); current shell draws the 22x22 logo tile (`radius 6`, `UQ6`), and the locked 2026-12-07 `Screens · 0.1` design target replaces the tile with the bare Omnia globe mark (20x19.4, stroke 1.35 in foreground ink, no background tile) in the follow-up 0.1 visual pass. Menu labels Inter 13 starting 4 px after the logo slot (`x = 48` on Windows/Linux; `MENU_BAR_X = 38`, `MENU_LABEL_PADDING = 10`), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
+| UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo slot 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11) (`UD1`, `title_bar.rs`); the slot holds the bare Omnia globe mark (`brand/omnia-mark.svg`, 20x19.4, `text/primary`, no background tile; locked 2026-12-07 on `Screens · 0.1`, applied in the 0.1 visual pass). The SVG is served unmodified, so its stroke is the asset's own (about 1.1 px at 20 px) rather than the mockup's 1.35. On Home the row is drawn bare (`TitleBar::bare`, `UK8`): no logo slot and no traffic-light inset, on `bg/panel` above the main sheet, the first menu label 16 px into the column (`BARE_MENU_INSET = 6`). Menu labels Inter 13 starting 4 px after the logo slot (`x = 48` on Windows/Linux; `MENU_BAR_X = 38`, `MENU_LABEL_PADDING = 10`), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
 | UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35. 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
-| UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`498x44`, radius 13, dark capsule `#1C1C20`, centered 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by hairlines — Select (V), Wire (W), Junction (J), Net label (L), Ground (G) \| Place part (A), Rotate (R), Mirror (F), Text (T) \| Probe (P), Pan (H), Snap grid — with a high-contrast monochrome active keycap. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
+| UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`chrome/dock.rs`, `498x44`, radius 13, dark capsule drawn with the `rail/*` tokens in both themes (`rail/bg` fill, `rail/active` border, hover and hairlines, `rail/icon` icons), centred 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by 1x20 hairlines with 8 px each side — Select, Wire, Junction, Net label, Ground \| Place part, Rotate, Mirror, Text \| Probe, Pan, Snap grid — buttons 35x32 radius 8, 3 apart, icons 18; the active tool is a high-contrast monochrome keycap (`rail/icon-active` fill, `rail/bg` icon). The buttons are the registry's `DOCK_ITEMS` (`UD3`); keys and tooltips come from the live keymap (Select V, Wire W, Rotate R, Mirror X). Junction, Ground, Place part, Text, Pan and Snap grid have no canvas method yet and are drawn disabled (roadmap rule 14); Net label follows `place.net_label`, still disabled. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; divider then the probe item. |
 | UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + stronger neutral border), label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
 | UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 96 is kept for the ERC indicator (`ERC_RESERVE`), so the hint is drawn in a status bar at least 476 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 96). |
-| UK7 | Type | Four SIL OFL 1.1 faces (locked 2026-12-07): **Asimovian** for brand moments (`omnia` wordmark, Setup tagline, first-run `Welcome to Omnia`); **Chakra Petch** (500 Medium / 600 SemiBold) for utilitarian view, panel and drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`, `Toolbox`, `Spreadsheet`, `Transient`); **Inter** 400/500/600 at 11 to 14.5 px for UI chrome; **Source Code Pro** 400/500/600 at 9.5 to 11.5 px for values, shortcuts, paths, readouts and counts. |
-| UK8 | Home & Projects | Locked 2026-12-07 (`Screens · 0.1` in `design/omnia.figcraft`): floating two-piece left rail at x = 16 (top `64x452` r=20 holding dark `52x300` capsule with bare Omnia globe Settings button + Home, Projects, New design, Open, Library + vertical `OMNIA · 0.1`; bottom `64x160` r=20 with vertical `PLUGINS` + 4-point star), beside `1328x868` `Window panel` (r=24) containing an aligned sidebar (`296` wide, no duplicate wordmark, `v0.1.0 · local library` footer at y=832) and an open Option B main sheet (`#F4F4F2` Gray / `#161619` Graphite) with compact top toolbar, chirp wave, and 3-column `304x318` framed sheet cards (or `304x306` multi-sheet folder mosaic cards on `Projects`). |
-| UK9 | First boot (Setup) | Locked 2026-12-03 (`Setup · verified 0.1`). Frameless except macOS native traffic lights. Hero panel 588 wide at (12, 12), radius 18, bare `omnia` wordmark (globe stroke 2.6 px, lowered 3 px) and outlined Asimovian tagline `Schematic capture and simulation.`. Setup column at x = 640, 760 wide with 4 sections (Appearance, Schematic symbols, Part libraries, Simulator) using strict monochrome cards, radio rings and toggles; primary `Start designing ↵` button. |
+| UK7 | Type | Four SIL OFL 1.1 faces (locked 2026-12-07, all loaded by `load_fonts`; family names in `omnia_app::fonts`): **Asimovian** for brand moments (Setup tagline, first-run `Welcome to`; the `omnia` wordmark itself is the official `brand/omnia-wordmark.svg`); **Chakra Petch** (500 Medium / 600 SemiBold) for utilitarian view, panel and drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`, `Toolbox`, `Spreadsheet`, `Transient`); **Inter** 400/500/600 at 11 to 14.5 px for UI chrome; **Source Code Pro** 400/500/600 at 9.5 to 11.5 px for values, shortcuts, paths, readouts and counts. |
+| UK8 | Home & Projects | Option B unified sidebar (owner decision 2026-12-09, `home-ui-direction` notes; supersedes the floating two-piece rail locked 2026-12-07). One full-height sidebar inside the window, 288 wide (`SIDEBAR_WIDTH`) on `bg/panel`: a 36 px top row that clears the native macOS traffic lights at (12, 11) with the collapse toggle (30x30) on its right; the official globe-O `omnia` wordmark (`brand/omnia-wordmark.svg`, 26 high, no version badge); primary nav rows 38 high, radius 10 — Home, Projects (folder count), Omnia basics (built-in symbol count); a hairline, then `Recent` quick-jump rows (at most 8, `SIDEBAR_RECENT_MAX`); a hairline, then the utility dock — Plugins (outline 4-point star) and Settings (`adjustments-horizontal`, shortcut from the live keymap) — above the `v0.1.0 · local library` footer. `New design` and `Open` are not in the sidebar. Collapsed it is a 76 px icon rail (`SIDEBAR_COLLAPSED_WIDTH`, wide enough for the traffic lights) with the expand toggle below the traffic-light row, the bare globe mark and the same rows as icons; the sidebar and the rail are never shown together. The main column holds the bare menu row (`UK2`) above the inset main sheet: `bg/sheet` (`#F4F4F2` Gray / `#161619` Graphite, a `Theme` variable in `design/omnia.figcraft`), 1 px `rule`, radius 14, 8 from the window's right and bottom, padding 32: `+ New design` (primary) and `Open file…` with live shortcuts and the chirp wave (420x64, left out below an 860 wide sheet); `Recent N \| Examples N` segments, `Search…` (240 wide) and `Grid \| List`; a hairline; then 3-column framed cards (`300` high, 20 apart; the preview frame `208` high on `stage/paper` with a `rule` border; title and part count over folder path and time), dropping to 2 and 1 columns at 960 and 680 wide sheets (`UD12`). `Projects` shows one folder card per project folder (132 high). |
+| UK9 | First boot (Setup) | Locked 2026-12-03 (`Setup · verified 0.1`). Frameless except macOS native traffic lights. Hero panel 588 wide at (12, 12), radius 18: the official globe-O `omnia` wordmark (52 high, `HERO_WORDMARK_HEIGHT`, 3 px top inset for the lowered globe), a `rule` hairline, the Asimovian tagline `Schematic capture and simulation.` (17 px, `text/primary`; GPUI draws no outlined text, so it is filled), the hairline woven-rings watermark in `rule`, and the version in Source Code Pro. Setup column at x = 640, 760 wide with 4 sections (Appearance, Schematic symbols, Part libraries, Simulator) using strict monochrome cards, radio rings and toggles; primary `Start designing ↵` button. |
 | UK10 | Floating instrument frame | `bg/card`, 1 px `rule`, radius 12, drop shadow offset (0, 14) blur 36 in `shadow`. Header 38 high: designator Source Code Pro 11, title Inter SemiBold 13, close button. Default size per instrument; the oscilloscope is 576x468. |
 | UK11 | Docks (chosen) | Toolbox: left of the sheet, default 260 wide, 200 to 480. Bottom dock (Spreadsheet, Results): default 240 high, 120 to 60% of the body. Sheet area never below 320x240: a dock that would push it below collapses. Splitter hit area 6 px, drawn as 1 px `rule`. |
 | UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
@@ -242,7 +242,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - macOS: `TitlebarOptions { appears_transparent: true, traffic_light_position: Some((12, 11)) }`.
   The system draws the native left-side traffic lights inside the 36 px row and handles dragging
   and double-click title-bar actions, so the shell omits its right-hand `Min`/`Max`/`Close`
-  buttons and reserves a 78 px left inset before the logo tile while windowed, collapsing back to
+  buttons and reserves a 78 px left inset before the globe mark while windowed, collapsing back to
   12 px in full screen when the traffic lights hide (UK2).
 - Narrow widths: the title stays centred on the whole row whenever it fits without overlapping the
   menu labels or right-hand controls; when the available band is narrower (for example at 960x600),
@@ -651,22 +651,32 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   workspace when files were passed on the command line; otherwise on Home. File > Home
   (`Ctrl+Shift+H` / `⇧⌘H`) shows Home with the documents still open; opening or creating a document
   returns to the workspace. Home is also shown when the last tab closes.
-- Home & Projects navigation (`UK8`): floating two-piece left rail (bare Omnia globe Settings button,
-  Home, Projects, New design, Open, Library; separate bottom Plugins star capsule) beside an aligned
-  sidebar (Start, Recent, Library, `v0.1.0 · local library` footer; no duplicate wordmark, no
-  account footer). Clicking the bottom-left star opens the anchored `Plugins` (`0.1 preview`)
-  popover listing built-in bundles (`Omnia basics`, `ngspice analog models`) and a `.opart`/`.olib`/
-  bundle dropzone. The floating rail does **not** transfer into Workspace; opening a sheet enters
-  the classic toolbar/instruments Workspace shell (`UK2`–`UK6`).
+- Home & Projects navigation (`UK8`, Option B decided 2026-12-09, superseding the floating
+  two-piece rail): one unified sidebar inside the window — collapse toggle beside the traffic
+  lights, globe-O wordmark, Home / Projects / Omnia basics, a `Recent` quick-jump list, and
+  Plugins and Settings rows above the `v0.1.0 · local library` footer — that collapses to a
+  compact icon rail. No navigation item is duplicated and there is one active state. Settings
+  opens Preferences (`UD14`). Plugins opens the `Plugins` (`0.1 preview`) popover on a transparent
+  scrim (so the press that closes it never reopens it) listing the built-in bundles (`Omnia
+  basics`, `ngspice analog models`) with quiet `● Active` pills; installing `.opart`/`.olib`
+  bundles from Home is not available in 0.1 and the popover says so instead of drawing a
+  dropzone. The sidebar does **not** transfer into Workspace; opening a sheet enters the classic
+  toolbar/instruments Workspace shell (`UK2`–`UK6`).
 - Home main panel (Option B open sheet):
   - First-run (`Home · blank` + `Home · first use tips` overlay pointing to Settings and Plugins):
-    `Welcome to Omnia` in outlined Asimovian + windowed chirp wave, `+ New design ⌘N`, `Open file…
-    ⌘O`, `Recent | Examples`, three starter circuits (`RC low-pass`, `Diode clipper`, `Inverting
-    amplifier`), and a dashed empty band.
+    `Welcome to` in Asimovian followed by the globe-O wordmark, the windowed chirp wave,
+    `+ New design`, `Open file…`, `Recent | Examples`, the starter circuits, and a dashed empty
+    band. The starters are the three release examples in `examples/circuits/` (`RC low-pass`,
+    `Resistor bridge`, `Wien bridge oscillator`, embedded and checked by `release_examples.rs`)
+    rather than the mockup's diode clipper and inverting amplifier, which do not ship; their
+    previews are built the first time they are drawn (`UB1`). The `Home · first use tips` overlay
+    is not built in 0.1.
   - Returning / first design (`Home · first design`, `Home · returning`): compact top bar (no slogan
     line) with `+ New design ⌘N`, `Open file… ⌘O`, chirp wave, `Recent | Examples`, search, and
     `Grid | List` over `304x318` framed drafting-paper cards (with a dashed `+ New blank sheet`
-    companion card when only one design exists).
+    companion card when only one design exists). Status pills show only what is known: an
+    example's analysis, `Recovered`, `Missing`; recent files carry no ERC or simulation result
+    yet, so their cards have no status pill.
   - `Projects` (`UQ3`, folders of standalone `.omnia` sheets): Chakra Petch `Projects` header,
     `+ New project ⇧⌘N`, `Add folder…`, multi-sheet mosaic folder cards, and a dashed `+ New
     project` card.
@@ -686,7 +696,16 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Tabler icons (MIT) are embedded with `include_bytes!` behind an `AssetSource` (UG14) and drawn
   with `svg()` tinted by a token. Icons not yet vendored are added from the same release, 3.19.0:
   `chevron-right`, `chevron-left`, `check`, `alert-triangle`, `info-circle`, `settings`,
-  `keyboard`, `file`, `trash`, `restore`, `layout-sidebar`, `layout-bottombar`, `table`.
+  `keyboard`, `file`, `trash`, `restore`, `layout-sidebar`, `layout-bottombar`, `table`. The 0.1
+  visual pass adds 12 more from 3.19.0: `pointer`, `point`, `tag`, `circuit-ground`,
+  `rotate-clockwise`, `flip-vertical`, `typography`, `hand-stop`, `grid-dots` (drafting dock),
+  `adjustments-horizontal` (Settings), `layout-sidebar-left-collapse` and
+  `layout-sidebar-left-expand` (Home sidebar toggle). Tabler has no single outline 4-point star,
+  so the Plugins star is Omnia's own `ui/star-4.svg` on the Tabler grid.
+- Brand marks (`UK2`, `UK8`, `UK9`): `brand/omnia-mark.svg` and `brand/omnia-wordmark.svg` are
+  served unmodified through the same `AssetSource` under `brand/` and tinted by a token
+  (`widgets/brand.rs`: `BrandMark`, `Wordmark`). They are trademarks (BRAND.md), not covered by
+  the code licence.
 - Fonts (all SIL OFL 1.1, loaded once at start; updated 2026-12-07): Inter and Source Code Pro
   (`T0.2`), **Chakra Petch** (Medium & SemiBold, vendored in `vendor/fonts/chakra-petch/`) for
   utilitarian view/panel/drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`,
@@ -849,7 +868,8 @@ crates/omnia-app/src/
   recovery.rs          autosave timer, recovery files                                (U2.7)
   key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5, U4.5)
   chrome/mod.rs        tab_order constants and sheet-focus helper                    (U4.5)
-  chrome/title_bar.rs  TitleBar, window controls                                     (U1.5)
+  chrome/title_bar.rs  TitleBar (bare Home row), window controls                     (U1.5, 0.1)
+  chrome/dock.rs       DraftingDock: floating wire & drafting dock                   (0.1 pass)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
   chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
   chrome/tab_strip.rs  TabStrip, panel toggles, scrolling                            (U1.7, U4.3)
@@ -860,9 +880,9 @@ crates/omnia-app/src/
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
   panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
-  home/                mod.rs, sidebar.rs, cards.rs, preview.rs                      (U3.4, U4.6)
+  home/                mod.rs, sidebar.rs, cards.rs, plugins.rs, preview.rs          (U3.4, U4.6)
   first_boot.rs        FirstBootScreen                                               (U3.5)
-  widgets/             button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
+  widgets/             brand.rs, button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
                        text_field.rs                                                 (U1.3, U3.1)
 crates/omnia-app/tests/  shell_*.rs: UTC tests (headless), golden_shell.rs (Windows),
                          small_sizes_golden.rs: 960x600 goldens (Windows, U4.3)
@@ -896,7 +916,8 @@ pub fn theme(cx: &gpui::App) -> &'static omnia_theme::Theme;
 gpui::actions!(omnia, [NewDocument, Open, Save, SaveAs, CloseTab, Quit, ShowHome, Preferences,
     Undo, Redo, Cut, Copy, Paste, Delete, SelectAll, ZoomIn, ZoomOut, ZoomArea, ZoomFit,
     ToggleFullScreen, ToggleToolbox, ToggleSpreadsheet, ToggleResults, NextTab, PreviousTab,
-    RunSimulation, PauseSimulation, StopSimulation, ShowShortcuts, About, FocusMenuBar]);
+    RunSimulation, PauseSimulation, StopSimulation, ShowShortcuts, About, FocusMenuBar,
+    SelectTool]);                          // SelectTool: Place > Select, V in Sheet (0.1 pass, UK4)
 #[derive(Clone, PartialEq, gpui::Action)] pub struct OpenRecent { pub index: usize }
 #[derive(Clone, PartialEq, gpui::Action)] pub struct SetTheme { pub choice: ThemeChoice }
 #[derive(Clone, PartialEq, gpui::Action)] pub struct ToggleInstrument { pub kind: InstrumentKind }
@@ -916,6 +937,10 @@ pub struct ActionSpec {
     pub checked: fn(&CommandState) -> bool,
 }
 pub static ACTIONS: &[ActionSpec];
+pub enum DockTool { Select, Wire, Label, Place }                          // UK4
+pub struct DockItem { pub key: &'static str, pub label: &'static str, pub icon: &'static str,
+                      pub action: Option<&'static str>, pub tool: Option<DockTool>, pub cluster: u8 }
+pub static DOCK_ITEMS: &[DockItem];                // the drafting dock's 12 buttons (UK4, UD3)
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct CommandState {
@@ -1273,15 +1298,20 @@ impl PreviewSummary {
 pub struct HomePreviewElement { /* summary: PreviewSummary, ink: Hsla */ }
 impl HomePreviewElement { pub fn new(summary: PreviewSummary, ink: Hsla) -> Self; }
 impl gpui::Element for HomePreviewElement { /* device-snapped stage/ink quads (D4, D5, INV6) */ }
-pub enum HomeSection { Home, Recent }
+pub const SIDEBAR_WIDTH: f32 = 288.0;                                     // UK8
+pub const SIDEBAR_COLLAPSED_WIDTH: f32 = 76.0;                            // UK8
+pub enum HomeSection { Home, Recent, Projects, Library }
+pub enum HomeFilter { Recent, Examples }                                  // UK8
 pub enum HomeViewMode { Grid, List }
 pub struct ProjectFolder { pub path: PathBuf, pub name: SharedString, pub count: usize }
 pub struct TemplateItem { pub id: SharedString, pub title: SharedString, pub subtitle: SharedString,
-                          pub icon: &'static str, pub bytes: &'static [u8] }
+                          pub icon: &'static str, pub bytes: &'static [u8],
+                          pub badge: Option<SharedString> }
+pub fn bundled_examples() -> Vec<TemplateItem>;                           // UD15
 pub enum HomeEvent {
     NewDesign, OpenPrompt, OpenPaths(Vec<PathBuf>), OpenRecent(PathBuf), OpenRecentIndex(usize),
     RestoreRecovery(RecoveryEntry), DiscardRecovery(RecoveryEntry), RemoveRecent(PathBuf),
-    OpenTemplate(TemplateItem),
+    OpenTemplate(TemplateItem), OpenSettings,
 }
 impl EventEmitter<HomeEvent> for HomeScreen {}
 impl HomeScreen {
@@ -1292,6 +1322,11 @@ impl HomeScreen {
     pub fn set_section(&mut self, section: HomeSection, cx: &mut Context<Self>);
     pub fn toggle_project_filter(&mut self, path: PathBuf, cx: &mut Context<Self>);
     pub fn set_templates(&mut self, templates: Vec<TemplateItem>, cx: &mut Context<Self>);
+    pub fn set_filter(&mut self, filter: HomeFilter, cx: &mut Context<Self>);
+    pub fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>);
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>);
+    pub fn set_plugins_open(&mut self, open: bool, cx: &mut Context<Self>);
+    pub fn is_first_run(&self) -> bool;
 }
 pub fn grid_columns(panel_width: f32) -> usize;                           // UD12: 3, 2, 1
 
@@ -1532,7 +1567,8 @@ workspace `omnia-parts` crate for catalog-backed placement.
 | `gpui`, `gpui_platform` (pinned) | Everything drawn, actions, pickers, tests | Apache-2.0 |
 | `serde`, `ron` (already in the workspace) | `prefs.ron`, `recent.ron`, `window.ron`, recovery metadata | MIT or Apache-2.0 |
 | `omnia-doc`, `omnia-canvas`, `omnia-theme`, `omnia-symbols` | Documents, sheet, tokens, part list | This repository |
-| Tabler Icons 3.19.0, outline (the 13 icons in UD17 added to `vendor/tabler-icons/outline/`) | Icons | MIT |
+| Tabler Icons 3.19.0, outline (the 13 icons in UD17 and the 12 of the 0.1 visual pass, added to `vendor/tabler-icons/outline/`) | Icons | MIT |
+| Chakra Petch, Asimovian (already vendored, `vendor/fonts/chakra-petch/`, `vendor/asimovian/`) | Headers and brand moments (UK7) | SIL OFL 1.1 |
 | Inter, Source Code Pro (already vendored) | UI and readouts | SIL OFL 1.1 |
 | Code adapted from GPUI's `examples/input.rs` | `TextField` (UD16) | Apache-2.0; attribution added to `THIRD_PARTY.md` |
 
@@ -1571,7 +1607,7 @@ kept every default and approved section 14 as written.
 | UQ3 | Standalone files or a project container (ROADMAP open decision)? | Standalone `.omnia` files, one sheet each. Home's "Projects" are folders. | Default kept (UH0, 2026-11-23). |
 | UQ4 | Tab label: file name or a design title stored in the file? | File name without extension. | Default kept (UH0, 2026-11-23). |
 | UQ5 | Autosave recovery copies on by default, every 60 s? | Yes. | Default kept (UH0, 2026-11-23). |
-| UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). Updated 2026-12-07 (`Screens · 0.1`): locked 0.1 design removes the `brand/tile` background and draws the bare Omnia globe mark in foreground ink (`text/primary`); applied in the follow-up 0.1 visual shell pass (`UK2`). |
+| UQ6 | Shell colours not in the `Theme` collection: logo tile, mark, oscilloscope screen, "running" pill, focus ring. | Add to the overlay token file, same value in both themes: `brand/tile` `#F2F2F2`, `brand/mark` `#111112`, `instrument/screen` `#0E0F11`, `focus/ring` = `stage/select`; the pill uses `stage/tag-bg`, `stage/tag-text`, `accent/mint`. A token that appears in `omnia.figcraft` wins. | Default kept (UH0, 2026-11-23). Updated 2026-12-07 (`Screens · 0.1`): locked 0.1 design removes the `brand/tile` background and draws the bare Omnia globe mark in foreground ink (`text/primary`); applied in the 0.1 visual pass (`UK2`): `brand/tile` and `brand/mark` stay in the overlay for the canvas plugin tier but the shell no longer draws them. |
 | UQ7 | Home sidebar items for features that do not exist (Templates, Part libraries, Simulation results, account footer)? | Shown disabled with "Not available yet"; the footer omitted. | 2026-12-07, owner (`Screens · 0.1` lock): omit unshipped sidebar entries and the account footer altogether. Home/Projects sidebar shows only live 0.1 sections (`Start`: Home, Projects, New design, Open; `Recent`; `Library`: Omnia basics 116; `v0.1.0 · local library` footer), with `Plugins` (`0.1 preview`) behind the bottom-left star capsule (`UK8`, `UD15`). |
 | UQ8 | Keep T1.5's cursor readout, which the mockup's status bar does not show? | Keep it, before grid. | Default kept (UH0, 2026-11-23). |
 | UQ9 | First boot sections 3 and 4 (libraries, simulator) before those features exist? | Reserved rows listing only what this build has. | 2026-12-03 & 2026-12-07, owner (`Setup · verified 0.1` lock): keep all four sections live in First boot — Appearance, Schematic symbols (`IEEE · ANSI`, `IEC 60617`), Part libraries (`Omnia basics` installed, plus library import rows), and Simulator (`ngspice` stable / `RIS-C` preview), in strict monochrome (`UK9`, `UD15`). |

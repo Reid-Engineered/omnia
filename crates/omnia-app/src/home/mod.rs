@@ -591,6 +591,8 @@ impl Render for HomeScreen {
             )
             .child(
                 div()
+                    .tab_group()
+                    .tab_index(crate::chrome::tab_order::TOOLBAR_EDIT)
                     .flex()
                     .flex_1()
                     .min_h_0()
@@ -605,13 +607,20 @@ impl Render for HomeScreen {
                     )),
             );
 
+        // Tab order (UINV12): the menu bar (its own `MENU_BAR` stop), then the sidebar, then the
+        // main sheet; the menu row sits inside the main column, so each region is its own group.
         let body = div()
-            .tab_group()
-            .tab_index(crate::chrome::tab_order::TOOLBAR_FILE)
             .flex()
             .flex_row()
             .size_full()
-            .child(sidebar::render_sidebar(self, active, window, cx))
+            .child(
+                div()
+                    .tab_group()
+                    .tab_index(crate::chrome::tab_order::TOOLBAR_FILE)
+                    .flex_none()
+                    .h_full()
+                    .child(sidebar::render_sidebar(self, active, window, cx)),
+            )
             .child(main_column);
 
         div()

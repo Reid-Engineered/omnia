@@ -491,7 +491,7 @@ impl RegisteredTheme {
     }
 }
 
-/// Returns `true` if every one of the 39 tokens on `theme` has finite `Rgba` channels within
+/// Returns `true` if every one of the `Theme::TOKEN_COUNT` tokens on `theme` has finite `Rgba` channels within
 /// `0.0..=1.0`.
 pub fn validate_theme_colors(theme: &Theme) -> bool {
     theme.tokens().into_iter().all(|(_, c)| {
@@ -827,6 +827,7 @@ fn set_theme_token(theme: &mut Theme, name: &str, color: Rgba) -> bool {
         "bg/inset" => theme.bg_inset = color,
         "bg/panel" => theme.bg_panel = color,
         "bg/raised" => theme.bg_raised = color,
+        "bg/sheet" => theme.bg_sheet = color,
         "brand/mark" => theme.brand_mark = color,
         "brand/tile" => theme.brand_tile = color,
         "button/on-primary" => theme.button_on_primary = color,

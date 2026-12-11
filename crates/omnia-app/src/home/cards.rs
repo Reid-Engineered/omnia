@@ -1055,25 +1055,26 @@ fn recent_grid_card(
     let thumb = if !card.missing
         && let Some(preview) = card.preview.as_ref().filter(|p| !p.is_empty())
     {
+        // The preview fills the thumbnail (U4.6's geometry); the frame is an overlay so it
+        // does not inset the drawing.
         div()
+            .relative()
             .w_full()
             .h(px(HOME_THUMB_HEIGHT))
             .rounded(px(9.0))
             .bg(theme::color(active.stage_paper))
-            .border_1()
-            .border_color(theme::color(active.rule))
             .overflow_hidden()
             .child(
                 div()
                     .id(("home-recent-preview", idx))
                     .debug_selector(move || format!("home-recent-preview-{idx}"))
                     .size_full()
-                    .p(px(14.0))
                     .child(HomePreviewElement::new(
                         preview.clone(),
                         theme::color(active.stage_ink),
                     )),
             )
+            .child(preview_frame(active))
     } else {
         div()
             .w_full()
@@ -1585,18 +1586,17 @@ fn framed_preview(
         .h(px(HOME_THUMB_HEIGHT))
         .rounded(px(9.0))
         .bg(theme::color(active.stage_paper))
-        .border_1()
-        .border_color(theme::color(active.rule))
         .overflow_hidden()
         .when_some(
             preview.filter(|p| !p.is_empty()).cloned(),
             |this, preview| {
-                this.child(div().size_full().p(px(14.0)).child(HomePreviewElement::new(
+                this.child(div().size_full().child(HomePreviewElement::new(
                     preview,
                     theme::color(active.stage_ink),
                 )))
             },
         )
+        .child(preview_frame(active))
         .when_some(badge, |this, label| {
             this.child(
                 div()
@@ -1606,6 +1606,18 @@ fn framed_preview(
                     .child(status_pill(label, active.accent_mint, active)),
             )
         })
+}
+
+/// The `rule` hairline around a card's drafting-paper preview (`UK8`), drawn over it.
+fn preview_frame(active: &Theme) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .rounded(px(9.0))
+        .border_1()
+        .border_color(theme::color(active.rule))
 }
 
 /// Title and part count over folder and time: the two text rows under a card (`UK8`).
