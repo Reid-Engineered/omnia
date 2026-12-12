@@ -108,9 +108,9 @@ pub fn dock_area(viewport: (f32, f32)) -> (f32, f32) {
     (width.max(0.0), height.max(0.0))
 }
 
-/// Instruments with a sheet symbol in UK4 strip order, placed by the strip, Window > Instruments and
-/// [`ToggleInstrument`] (S3.2) when no floating frame for that instrument is open yet; all other
-/// instruments (and already-open frames) open or raise in [`InstrumentLayer`] (U4.1).
+/// Instruments with a sheet symbol in UK4 strip order, placed by the strip, Window > Instruments
+/// and [`ToggleInstrument`] (S3.2) when no floating frame for that instrument is open yet; all
+/// other instruments (and already-open frames) open or raise in [`InstrumentLayer`] (U4.1).
 pub const SHEET_INSTRUMENTS: [(InstrumentKind, &str, &str); 3] = [
     (
         InstrumentKind::Multimeter,

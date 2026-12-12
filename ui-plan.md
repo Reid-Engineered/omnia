@@ -571,10 +571,10 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Below the mockup's width, the toolbar gives way right to left in this order: the place strip
   collapses into one "Place" popover button, then the "In use" picker into it, then the zoom
   group into an overflow menu. The analysis and run controls stay. Tabs scroll horizontally with
-  chevrons once they overflow. The three instrument buttons fit without scrolling at the minimum window size. In the bottom row, the
-  two `.cached()` sibling views give way independently so cursor updates never re-render the
-  status bar (UINV2) and `StatusBar` keeps its right-aligned ERC slot beside the fixed `600 px`
-  `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the status bar drops the
+  chevrons once they overflow. The three instrument buttons fit without scrolling at the minimum
+  window size. In the bottom row, the two `.cached()` sibling views give way independently so
+  cursor updates never re-render the status bar (UINV2) and `StatusBar` keeps its right-aligned
+  ERC slot beside the fixed `600 px` `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the status bar drops the
   context hint, and the readouts view drops the counts then the simulation time (owner update,
   2026-12-04). Docks collapse before the sheet area goes below 320x240.
 - Each step is taken when the one before no longer fits with 8 between the left controls and the
