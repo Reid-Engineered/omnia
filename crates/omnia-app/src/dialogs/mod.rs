@@ -184,12 +184,13 @@ struct DialogTextCacheKey {
     font_family: SharedString,
     font_weight_bits: u32,
     font_style: u8,
+    text_align: u8,
     font_size_bits: u32,
     line_height_bits: u32,
     wrap_width_bits: Option<u32>,
     white_space_normal: bool,
     line_clamp: Option<usize>,
-    color_bits: u64,
+    color_bits: [u32; 4],
     scale_factor_bits: u32,
 }
 
@@ -252,10 +253,12 @@ impl Element for CachedStaticText {
         );
         let scale_factor = window.scale_factor();
         let color = text_style.color;
-        let color_bits = ((color.h.to_bits() as u64) << 48)
-            ^ ((color.s.to_bits() as u64) << 32)
-            ^ ((color.l.to_bits() as u64) << 16)
-            ^ (color.a.to_bits() as u64);
+        let color_bits = [
+            color.h.to_bits(),
+            color.s.to_bits(),
+            color.l.to_bits(),
+            color.a.to_bits(),
+        ];
         let font_family = text_style.font_family.clone();
         let font_weight_bits = text_style.font_weight.0.to_bits();
         let font_style = match text_style.font_style {
@@ -264,10 +267,14 @@ impl Element for CachedStaticText {
             FontStyle::Oblique => 2,
         };
         let text_align = text_style.text_align;
+        let text_align_key = match text_align {
+            TextAlign::Left => 0,
+            TextAlign::Center => 1,
+            TextAlign::Right => 2,
+        };
         let text = self.text.clone();
         let text_ptr = text.as_ptr() as usize;
         let text_len = text.len();
-        let runs = vec![text_style.to_run(text.len())];
         let white_space_normal = text_style.white_space == WhiteSpace::Normal;
         let line_clamp = text_style.line_clamp;
         let state: Self::RequestLayoutState = Rc::default();
@@ -286,7 +293,7 @@ impl Element for CachedStaticText {
                 };
 
                 if let Some(cached) = layout_state.borrow().as_ref()
-                    && (wrap_width.is_none() || cached.wrap_width == wrap_width)
+                    && cached.wrap_width == wrap_width
                 {
                     return cached.size;
                 }
@@ -297,6 +304,7 @@ impl Element for CachedStaticText {
                     font_family: font_family.clone(),
                     font_weight_bits,
                     font_style,
+                    text_align: text_align_key,
                     font_size_bits: f32::from(font_size).to_bits(),
                     line_height_bits: f32::from(line_height).to_bits(),
                     wrap_width_bits: wrap_width.map(|w| f32::from(w).to_bits()),
@@ -315,6 +323,7 @@ impl Element for CachedStaticText {
                     return size;
                 }
 
+                let runs = [text_style.to_run(text.len())];
                 let lines: Vec<WrappedLine> = window
                     .text_system()
                     .shape_text(text.clone(), font_size, &runs, wrap_width, line_clamp)
@@ -400,7 +409,7 @@ mod tests {
     use super::*;
     use crate::theme::ActiveTheme;
     use gpui::{
-        Context, FontWeight, IntoElement, ParentElement as _, Render, TestAppContext, size,
+        Context, FontWeight, Hsla, IntoElement, ParentElement as _, Render, TestAppContext, size,
     };
 
     struct ParityView {
@@ -501,5 +510,129 @@ mod tests {
                 .map_or(0, |c| c.entries.len())
         });
         assert!(entries_after_color > entries_after_second);
+    }
+
+    struct AlignColorView {
+        text: SharedString,
+        text_align: TextAlign,
+        color: Hsla,
+    }
+
+    impl Render for AlignColorView {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .w(px(320.0))
+                    .font_family("Inter")
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.0))
+                    .text_color(self.color)
+                    .text_align(self.text_align)
+                    .child(CachedStaticText::new(self.text.clone())),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn cached_static_text_distinguishes_text_align_and_exact_color(cx: &mut TestAppContext) {
+        cx.update(ActiveTheme::install);
+        let (primary_color, accent_color) = cx.update(|cx| {
+            let active = theme::theme(cx);
+            (
+                theme::color(active.text_primary),
+                theme::color(active.accent_mint),
+            )
+        });
+        // Two distinct colors whose shifted 64-bit XOR would have collided before [u32; 4].
+        let mut colliding_accent = accent_color;
+        colliding_accent.h = f32::from_bits(accent_color.h.to_bits() ^ 0x0000_0001);
+        colliding_accent.s = f32::from_bits(accent_color.s.to_bits() ^ 0x0001_0000);
+        let xor_bits = |c: Hsla| {
+            ((c.h.to_bits() as u64) << 48)
+                ^ ((c.s.to_bits() as u64) << 32)
+                ^ ((c.l.to_bits() as u64) << 16)
+                ^ (c.a.to_bits() as u64)
+        };
+        assert_eq!(xor_bits(accent_color), xor_bits(colliding_accent));
+        let exact_bits = |c: Hsla| [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()];
+
+        let sample = SharedString::new_static("Cached static text alignment and color");
+        let (view, view_cx) = cx.add_window_view(|_, _| AlignColorView {
+            text: sample.clone(),
+            text_align: TextAlign::Left,
+            color: primary_color,
+        });
+        view_cx.simulate_resize(size(px(800.0), px(600.0)));
+        view_cx.run_until_parked();
+
+        let snapshot = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                cx.global::<DialogTextCache>()
+                    .entries
+                    .iter()
+                    .map(|(k, v)| (k.text_align, k.color_bits, v.text_align))
+                    .collect::<Vec<_>>()
+            })
+        };
+
+        let entries = snapshot(view_cx);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0], (0, exact_bits(primary_color), TextAlign::Left));
+
+        view_cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.text_align = TextAlign::Center;
+                cx.notify();
+            });
+        });
+        view_cx.run_until_parked();
+        let entries = snapshot(view_cx);
+        assert_eq!(entries.len(), 2);
+        assert!(entries.contains(&(0, exact_bits(primary_color), TextAlign::Left)));
+        assert!(entries.contains(&(1, exact_bits(primary_color), TextAlign::Center)));
+
+        view_cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.text_align = TextAlign::Right;
+                cx.notify();
+            });
+        });
+        view_cx.run_until_parked();
+        let entries = snapshot(view_cx);
+        assert_eq!(entries.len(), 3);
+        assert!(entries.contains(&(2, exact_bits(primary_color), TextAlign::Right)));
+
+        view_cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.color = accent_color;
+                cx.notify();
+            });
+        });
+        view_cx.run_until_parked();
+        let entries = snapshot(view_cx);
+        assert_eq!(entries.len(), 4);
+        assert!(entries.contains(&(2, exact_bits(accent_color), TextAlign::Right)));
+
+        view_cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.color = colliding_accent;
+                cx.notify();
+            });
+        });
+        view_cx.run_until_parked();
+        let entries = snapshot(view_cx);
+        assert_eq!(entries.len(), 5);
+        assert!(entries.contains(&(2, exact_bits(colliding_accent), TextAlign::Right)));
+
+        // Returning to an earlier (alignment, color) pair must hit the existing cache entry.
+        view_cx.update(|_, cx| {
+            view.update(cx, |v, cx| {
+                v.text_align = TextAlign::Center;
+                v.color = primary_color;
+                cx.notify();
+            });
+        });
+        view_cx.run_until_parked();
+        assert_eq!(snapshot(view_cx).len(), 5);
     }
 }
