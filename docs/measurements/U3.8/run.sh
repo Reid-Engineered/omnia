@@ -259,6 +259,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     local scale=$1 size=$2 tag=$3 name=$4 result=0
     local args
     check_power
+    check_baloo
     conditions > "$attempt/$tag.before.txt"
     printf '%s\n' "$tag" >> "$attempt/order.txt"
     case $name in
@@ -271,6 +272,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
         > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" || result=$?
     conditions > "$attempt/$tag.after.txt"
     check_power
+    check_baloo
     (( result == 0 )) || {
         printf 'Invocation failed (%s): %s; incomplete campaign\n' "$result" "$tag" >&2
         exit "$result"
@@ -288,6 +290,8 @@ for scale in 100 125; do
     fi
     kscreen-doctor "output.eDP-1.scale.$factor"
     sleep 3
+    actual_scale=$(read_edp_scale) || fail "failed to read back eDP-1 scale after setting $factor"
+    scale_matches "$actual_scale" "$factor" || fail "eDP-1 scale did not apply (expected $factor, got $actual_scale)"
     mkdir -p "$attempt/s$scale"
     for rep in $(seq 1 10); do
         for slot in "${!cases[@]}"; do
