@@ -6,7 +6,7 @@
 //!   of Reid-Engineered, BRAND.md; served unmodified). Both draw in `currentColor`, so `svg()`
 //!   tints them with a theme token like any icon.
 //! - `ui/<name>.svg`: Omnia's own monoline glyphs where Tabler has no match (the outline
-//!   4-point Plugins star, UK8).
+//!   4-point Plugins star, UK8, and sheet instruments, UK4).
 
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
@@ -125,6 +125,13 @@ pub const WORDMARK_ASPECT: f32 = 290.85 / 82.93;
 /// Asset path of the outline 4-point Plugins star (UK8).
 pub const UI_STAR_4: &str = "ui/star-4.svg";
 
+/// Sheet instrument glyphs (UK4, SD4), designed on a 20 px grid.
+pub const UI_MULTIMETER: &str = "ui/multimeter.svg";
+/// Two-channel oscilloscope (UK4).
+pub const UI_OSCILLOSCOPE: &str = "ui/oscilloscope.svg";
+/// Bode plotter (UK4).
+pub const UI_BODE_PLOTTER: &str = "ui/bode-plotter.svg";
+
 /// Omnia's own outline 4-point star, drawn on the Tabler 24 px grid with its 2 px stroke so it
 /// sits beside Tabler icons (UK8 Plugins row).
 const STAR_4_SVG: &str = concat!(
@@ -147,6 +154,18 @@ const NAMED_SVGS: &[NamedSvg] = &[
         path: UI_STAR_4,
         bytes: STAR_4_SVG.as_bytes(),
     },
+    NamedSvg {
+        path: UI_MULTIMETER,
+        bytes: include_bytes!("../assets/ui/multimeter.svg"),
+    },
+    NamedSvg {
+        path: UI_OSCILLOSCOPE,
+        bytes: include_bytes!("../assets/ui/oscilloscope.svg"),
+    },
+    NamedSvg {
+        path: UI_BODE_PLOTTER,
+        bytes: include_bytes!("../assets/ui/bode-plotter.svg"),
+    },
 ];
 
 fn find_named(path: &str) -> Option<&'static NamedSvg> {
@@ -160,9 +179,11 @@ fn find_icon(name: &str) -> Option<&'static IconAsset> {
         .map(|idx| &ICON_ASSETS[idx])
 }
 
-/// Returns the embedded SVG bytes for a Tabler icon name, if present.
+/// Resolves the same Tabler names and Omnia paths as [`icon_asset_path`].
 pub fn icon_bytes(name: &str) -> Option<&'static [u8]> {
-    find_icon(name).map(|entry| entry.bytes)
+    find_named(name)
+        .map(|entry| entry.bytes)
+        .or_else(|| find_icon(name).map(|entry| entry.bytes))
 }
 
 /// Returns the asset-source path for a Tabler icon name (`"icons/<name>.svg"`), or a
@@ -195,7 +216,7 @@ impl AssetSource for Assets {
         else {
             return Ok(None);
         };
-        Ok(icon_bytes(name).map(Cow::Borrowed))
+        Ok(find_icon(name).map(|entry| Cow::Borrowed(entry.bytes)))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
@@ -341,8 +362,7 @@ mod tests {
         assert!(assets.list("other").unwrap().is_empty());
     }
 
-    /// UK2, UK8, UK9: the official brand marks and the Plugins star load and rasterise at the
-    /// sizes the shell draws them, unmodified from `brand/`.
+    /// UK2, UK4, UK8, UK9: brand marks and native glyphs load and rasterise at shell sizes.
     #[test]
     fn brand_marks_and_ui_glyphs_load_and_rasterize() {
         let renderer = SvgRenderer::new(Arc::new(Assets));
@@ -351,6 +371,18 @@ mod tests {
             (BRAND_MARK, Some("brand/omnia-mark.svg")),
             (BRAND_WORDMARK, Some("brand/omnia-wordmark.svg")),
             (UI_STAR_4, None),
+            (
+                UI_MULTIMETER,
+                Some("crates/omnia-app/assets/ui/multimeter.svg"),
+            ),
+            (
+                UI_OSCILLOSCOPE,
+                Some("crates/omnia-app/assets/ui/oscilloscope.svg"),
+            ),
+            (
+                UI_BODE_PLOTTER,
+                Some("crates/omnia-app/assets/ui/bode-plotter.svg"),
+            ),
         ] {
             let bytes = Assets
                 .load(path)
@@ -381,9 +413,26 @@ mod tests {
         assert_eq!(Assets.list("brand").unwrap().len(), 2);
         assert_eq!(
             Assets.list("ui").unwrap(),
-            vec![SharedString::from(UI_STAR_4)]
+            [UI_STAR_4, UI_MULTIMETER, UI_OSCILLOSCOPE, UI_BODE_PLOTTER].map(SharedString::from)
         );
         assert_eq!(Assets.load("brand/missing.svg").unwrap(), None);
+    }
+
+    /// UK4, UD17: the registry must resolve each sheet instrument to its own drawing.
+    #[test]
+    fn sheet_instrument_icons_match_their_embedded_glyphs() {
+        for (id, path) in [
+            ("window.instrument.multimeter", "ui/multimeter.svg"),
+            ("window.instrument.oscilloscope", "ui/oscilloscope.svg"),
+            ("window.instrument.bode_plotter", "ui/bode-plotter.svg"),
+        ] {
+            let icon = crate::actions::action_spec(id).unwrap().icon.unwrap();
+            assert_eq!(icon_asset_path(icon).as_ref(), path);
+            assert_eq!(
+                icon_bytes(icon).unwrap(),
+                Assets.load(path).unwrap().unwrap().as_ref()
+            );
+        }
     }
 
     #[test]

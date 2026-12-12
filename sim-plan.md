@@ -73,9 +73,9 @@ Out of scope for this plan (candidates for post-v1 milestones):
 - Digital / mixed-mode simulation (logic gates, MCU co-simulation, XSPICE codemodels).
 - Nested two-source DC sweeps, parametric, temperature, noise, sensitivity, Fourier/distortion,
   and Monte Carlo sweeps.
-- Additional strip instruments beyond the four above (function generator, wattmeter, 4-channel
+- Additional instruments beyond the four above (function generator, wattmeter, 4-channel
   scope, frequency counter, word generator, logic analyzer, logic converter, IV analyzer,
-  distortion analyzer — their strip icons stay reserved per `ui-plan.md`).
+  distortion analyzer, spectrum analyzer, network analyzer). These remain menu entries only (UK4).
 - Live edit-while-running re-simulation without stopping (SQ7 default: stop and mark stale).
 - External netlist import (SPICE `.cir`/`.asc` import) and vendor encrypted models.
 - Sub-circuit hierarchy / multi-sheet designs (out of scope per `ui-plan.md` UQ3).
