@@ -1621,4 +1621,48 @@ mod tests {
             "UQ15: {modality_paints} modality paints for {modality_switches} switches"
         );
     }
+
+    #[gpui::test]
+    fn in_use_popover_keyboard_open_close_cycles_leave_sheet_paints_at_zero(
+        cx: &mut TestAppContext,
+    ) {
+        // UB2 / UQ14 / UINV2: repeated Enter/Esc cycles on the focused "In use" trigger (matching
+        // the `popovers` bench script) keep focus on the trigger and never re-render the sheet.
+        let (h, cx) = harness(cx, true);
+        let sym = h.library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        place(&mut doc, &h.library, sym, 0);
+        cx.update(|_, cx| {
+            h.picker
+                .update(cx, |p, cx| p.follow_document(&doc, &h.library, cx));
+        });
+        cx.run_until_parked();
+
+        press_key(cx, "f19");
+        focus_trigger(cx, &h, PickerPopover::InUse);
+        let sibling = h.sibling.clone();
+        let sheet_before = cx.update(|_, cx| sibling.read(cx).renders);
+
+        for cycle in 0..10 {
+            press_key(cx, "enter");
+            assert_eq!(
+                open(cx, &h),
+                Some(PickerPopover::InUse),
+                "cycle {cycle}: Enter must open InUse popover"
+            );
+            assert!(trigger_focused(cx, &h, PickerPopover::InUse));
+            press_key(cx, "escape");
+            assert_eq!(
+                open(cx, &h),
+                None,
+                "cycle {cycle}: Esc must close InUse popover"
+            );
+            assert!(trigger_focused(cx, &h, PickerPopover::InUse));
+        }
+        assert_eq!(
+            cx.update(|_, cx| sibling.read(cx).renders) - sheet_before,
+            0,
+            "repeated InUse popover cycles must cause 0 sheet paints"
+        );
+    }
 }
