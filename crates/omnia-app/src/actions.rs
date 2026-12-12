@@ -1201,7 +1201,7 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "window.instrument.multimeter",
         label: "Multimeter",
-        icon: Some("gauge"),
+        icon: Some(crate::assets::UI_MULTIMETER),
         menu: MenuPlace::Submenu {
             menu: TopMenu::Window,
             submenu: "Instruments",
@@ -1255,7 +1255,7 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "window.instrument.oscilloscope",
         label: "Oscilloscope",
-        icon: Some("device-desktop-analytics"),
+        icon: Some(crate::assets::UI_OSCILLOSCOPE),
         menu: MenuPlace::Submenu {
             menu: TopMenu::Window,
             submenu: "Instruments",
@@ -1291,7 +1291,7 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "window.instrument.bode_plotter",
         label: "Bode Plotter",
-        icon: Some("chart-ppf"),
+        icon: Some(crate::assets::UI_BODE_PLOTTER),
         menu: MenuPlace::Submenu {
             menu: TopMenu::Window,
             submenu: "Instruments",

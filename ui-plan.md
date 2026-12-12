@@ -703,6 +703,9 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   `adjustments-horizontal` (Settings), `layout-sidebar-left-collapse` and
   `layout-sidebar-left-expand` (Home sidebar toggle). Tabler has no single outline 4-point star,
   so the Plugins star is Omnia's own `ui/star-4.svg` on the Tabler grid.
+- The three sheet instruments (`UK4`, `SD4`) use Omnia SVGs from `crates/omnia-app/assets/ui/`:
+  `multimeter.svg`, `oscilloscope.svg` and `bode-plotter.svg`. The registry supplies their
+  `ui/` paths. Each has a 20 × 20 viewBox and a 1.5 px rounded stroke tinted by the icon token.
 - Brand marks (`UK2`, `UK8`, `UK9`): `brand/omnia-mark.svg` and `brand/omnia-wordmark.svg` are
   served unmodified through the same `AssetSource` under `brand/` and tinted by a token
   (`widgets/brand.rs`: `BrandMark`, `Wordmark`). They are trademarks (BRAND.md), not covered by
