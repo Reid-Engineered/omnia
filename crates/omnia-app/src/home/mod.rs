@@ -32,7 +32,7 @@ use gpui::{
 };
 use omnia_symbols::SymbolLibrary;
 use std::{
-    collections::HashMap,
+    cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -196,6 +196,7 @@ pub struct HomeScreen {
     templates: Vec<TemplateItem>,
     toast_layer: Option<Entity<ToastLayer>>,
     focus_handle: FocusHandle,
+    chirp_cache: cards::ChirpCache,
     renders: u64,
     _search_subscription: Subscription,
     theme_observer: ThemeObserver,
@@ -268,6 +269,7 @@ impl HomeScreen {
             templates: Vec::new(),
             toast_layer,
             focus_handle: cx.focus_handle(),
+            chirp_cache: Rc::new(RefCell::new(None)),
             renders: 0,
             _search_subscription: search_subscription,
             theme_observer: ThemeObserver::default(),
@@ -507,18 +509,19 @@ impl HomeScreen {
         let now = SystemTime::now();
         let raw_recent = cx
             .try_global::<RecentFiles>()
-            .map(|recent| recent.entries().to_vec())
-            .unwrap_or_default();
-        self.projects = build_project_folders(&raw_recent);
+            .map(RecentFiles::entries)
+            .unwrap_or(&[]);
+        self.projects = build_project_folders(raw_recent);
         if let Some(selected) = &self.selected_project
             && !self.projects.iter().any(|p| p.path == *selected)
         {
             self.selected_project = None;
         }
+        let home_dir = home_dir_path();
         self.recent_entries = raw_recent
             .iter()
             .take(RECENT_FILES_MAX)
-            .map(|entry| build_recent_card(entry, now))
+            .map(|entry| build_recent_card(entry, now, home_dir.as_deref()))
             .collect();
 
         let scanned = cx
@@ -796,12 +799,17 @@ fn folder_label(folder: &Path) -> SharedString {
         .into()
 }
 
+fn home_dir_path() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+}
+
 /// `folder` for a card footer (`UK8`): the full path, with the home directory shown as `~`.
-fn folder_display(folder: &Path) -> SharedString {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    if let Some(home) = home.map(PathBuf::from)
-        && !home.as_os_str().is_empty()
-        && let Ok(rest) = folder.strip_prefix(&home)
+fn folder_display(folder: &Path, home: Option<&Path>) -> SharedString {
+    if let Some(home) = home
+        && let Ok(rest) = folder.strip_prefix(home)
     {
         let rest = rest.display().to_string();
         return if rest.is_empty() {
@@ -813,11 +821,11 @@ fn folder_display(folder: &Path) -> SharedString {
     folder.display().to_string().into()
 }
 
-fn build_recent_card(entry: &RecentEntry, now: SystemTime) -> RecentCardData {
+fn build_recent_card(entry: &RecentEntry, now: SystemTime, home: Option<&Path>) -> RecentCardData {
     let parent = entry.path.parent().map(Path::to_path_buf);
     let folder_name = parent
         .as_deref()
-        .map(folder_display)
+        .map(|p| folder_display(p, home))
         .unwrap_or_else(|| SharedString::from(""));
     let missing = !entry.path.is_file();
     RecentCardData {
@@ -858,8 +866,7 @@ fn build_recovery_card(entry: RecoveryEntry, now: SystemTime) -> RecoveryCardDat
 /// Extracts unique parent project folders from `entries` in order of most recent appearance (`UD15`,
 /// `UQ3`).
 pub fn build_project_folders(entries: &[RecentEntry]) -> Vec<ProjectFolder> {
-    let mut order: Vec<PathBuf> = Vec::new();
-    let mut counts: HashMap<PathBuf, usize> = HashMap::new();
+    let mut folders: Vec<ProjectFolder> = Vec::new();
     for entry in entries {
         let Some(parent) = entry.path.parent() else {
             continue;
@@ -867,21 +874,17 @@ pub fn build_project_folders(entries: &[RecentEntry]) -> Vec<ProjectFolder> {
         if parent.as_os_str().is_empty() {
             continue;
         }
-        let parent_buf = parent.to_path_buf();
-        let count = counts.entry(parent_buf.clone()).or_insert(0);
-        if *count == 0 {
-            order.push(parent_buf);
+        if let Some(existing) = folders.iter_mut().find(|f| f.path == parent) {
+            existing.count += 1;
+        } else {
+            folders.push(ProjectFolder {
+                path: parent.to_path_buf(),
+                name: folder_label(parent),
+                count: 1,
+            });
         }
-        *count += 1;
     }
-    order
-        .into_iter()
-        .map(|path| {
-            let count = counts[&path];
-            let name = folder_label(&path);
-            ProjectFolder { path, name, count }
-        })
-        .collect()
+    folders
 }
 
 /// Formats `then` relative to `now` deterministically (`UD15`).
@@ -2032,5 +2035,90 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("home-recent-card-0").is_some());
         assert!(cx.debug_bounds("home-recent-preview-0").is_some());
+    }
+
+    #[gpui::test]
+    fn u3_8_home_20_recent_entries_dedup_chirp_cache_and_new_design_transition(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = HomeTempDir::new("u3_8_home_20");
+        let recent_path = dir.path.join("recent.ron");
+        let big_preview = preview::PreviewSummary {
+            bounds: preview::PreviewBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 20_000_000,
+                max_y: 20_000_000,
+            },
+            boxes: Arc::from(
+                (0..1000)
+                    .map(|i| preview::PreviewBox {
+                        min_x: (i % 40) * 400_000,
+                        min_y: (i / 40) * 400_000,
+                        max_x: (i % 40) * 400_000 + 200_000,
+                        max_y: (i / 40) * 400_000 + 200_000,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            wires: Arc::from(
+                (0..1000)
+                    .map(|i| preview::PreviewWire {
+                        vertical: i % 2 == 0,
+                        line: (i % 40) * 400_000,
+                        start: 0,
+                        end: 10_000_000,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        let mut recent = RecentFiles::new();
+        for idx in 0..RECENT_FILES_MAX {
+            let folder = dir.path.join(format!("proj-{}", idx % 4));
+            let path = folder.join(format!("design-{idx:02}.omnia"));
+            write_sample_omnia(&path, 2);
+            recent.record(RecentEntry {
+                path,
+                opened: SystemTime::now(),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: 2,
+                preview: Some(big_preview.clone()),
+            });
+        }
+        let parsed =
+            RecentFiles::from_ron_str(&recent.to_ron_string().expect("serialize 20 entries"))
+                .expect("reload 20 entries");
+        assert_eq!(parsed.len(), RECENT_FILES_MAX);
+        std::fs::write(&recent_path, parsed.to_ron_string().unwrap()).expect("write recent.ron");
+        let reloaded = RecentFiles::load_or_default(&recent_path).into_value();
+        assert_eq!(reloaded.len(), RECENT_FILES_MAX);
+
+        let folders = build_project_folders(reloaded.entries());
+        assert_eq!(folders.len(), 4);
+        assert!(folders.iter().all(|f| f.count == 5));
+
+        let (shell, home, vcx) = open_on_home(cx, reloaded, None);
+        vcx.update(|_, cx| {
+            let h = home.read(cx);
+            assert_eq!(h.recent_entries().len(), RECENT_FILES_MAX);
+            assert_eq!(h.projects().len(), 4);
+            let (_, vis_recent) = h.filtered_cards();
+            assert_eq!(vis_recent.len(), MAX_HOME_GRID_RECENT);
+            assert!(h.chirp_cache.borrow().is_some());
+        });
+
+        // Re-rendering Home reuses cached chirp geometry and transitions cleanly to Workspace.
+        let prev_renders = vcx.update(|_, cx| home.read(cx).render_count());
+        vcx.update(|_, cx| home.update(cx, |_, cx| cx.notify()));
+        vcx.run_until_parked();
+        vcx.update(|_, cx| assert!(home.read(cx).render_count() > prev_renders));
+
+        keys(vcx, "ctrl-n");
+        vcx.run_until_parked();
+        vcx.update(|_, cx| {
+            let s = shell.read(cx);
+            assert!(matches!(s.screen(), crate::shell::Screen::Workspace(_)));
+            assert_eq!(s.workspace_entity().read(cx).documents().len(), 1);
+        });
     }
 }

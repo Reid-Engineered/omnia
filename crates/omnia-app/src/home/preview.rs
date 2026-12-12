@@ -441,8 +441,10 @@ impl Element for HomePreviewElement {
         _cx: &mut App,
     ) {
         let sf = window.scale_factor();
-        self.summary
-            .paint_quads(bounds, sf, self.ink, |quad| window.paint_quad(quad));
+        window.paint_layer(|window| {
+            self.summary
+                .paint_quads(bounds, sf, self.ink, |quad| window.paint_quad(quad));
+        });
     }
 }
 
@@ -528,6 +530,16 @@ fn select_wires(wires: &mut Vec<PreviewWire>, cap: usize) -> Vec<PreviewWire> {
 // ---- Compact RFC 4648 base64 codecs for RON serialization (`UINV10`, `UB1`) -----------------
 
 const BASE64_ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_INV: u8 = 0xff;
+const BASE64_LUT: [u8; 256] = {
+    let mut lut = [BASE64_INV; 256];
+    let mut i = 0usize;
+    while i < 64 {
+        lut[BASE64_ALPHA[i] as usize] = i as u8;
+        i += 1;
+    }
+    lut
+};
 const BOX_BYTES: usize = 16;
 const WIRE_BYTES: usize = 13;
 
@@ -554,18 +566,21 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
+#[inline]
 fn decode_base64_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
-    }
+    let v = BASE64_LUT[usize::from(byte)];
+    (v != BASE64_INV).then_some(v)
 }
 
-fn decode_base64(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, String> {
+/// Validates and streams RFC 4648 base64 directly into fixed-size records without allocating an
+/// intermediate `String` or `Vec<u8>` (`UB1`).
+fn decode_base64_records<const RECORD_BYTES: usize, T>(
+    input: &str,
+    max_decoded_bytes: usize,
+    len_err: &str,
+    mut parse: impl FnMut(&[u8; RECORD_BYTES]) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    const { assert!(RECORD_BYTES > 0 && RECORD_BYTES <= 32) };
     let bytes = input.as_bytes();
     if !bytes.len().is_multiple_of(4) {
         return Err("preview base64 length must be a multiple of 4".to_owned());
@@ -586,8 +601,25 @@ fn decode_base64(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, Strin
             "preview payload exceeds maximum of {max_decoded_bytes} bytes"
         ));
     }
+    if !decoded_len.is_multiple_of(RECORD_BYTES) {
+        return Err(len_err.to_owned());
+    }
 
-    let mut out = Vec::with_capacity(decoded_len);
+    let mut out = Vec::with_capacity(decoded_len / RECORD_BYTES);
+    let mut buf = [0u8; 32];
+    let mut buf_len = 0usize;
+    let mut push_byte = |byte: u8| -> Result<(), String> {
+        buf[buf_len] = byte;
+        buf_len += 1;
+        if buf_len == RECORD_BYTES {
+            let record: &[u8; RECORD_BYTES] =
+                buf[..RECORD_BYTES].try_into().expect("exact record width");
+            out.push(parse(record)?);
+            buf_len = 0;
+        }
+        Ok(())
+    };
+
     let (chunks, _) = bytes.as_chunks::<4>();
     let last_idx = chunks.len() - 1;
     for (idx, chunk) in chunks.iter().enumerate() {
@@ -601,7 +633,7 @@ fn decode_base64(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, Strin
             if (b & 0x0f) != 0 {
                 return Err("non-canonical base64 padding bits".to_owned());
             }
-            out.push((a << 2) | (b >> 4));
+            push_byte((a << 2) | (b >> 4))?;
             continue;
         } else {
             decode_base64_value(chunk[2]).ok_or("invalid base64 character")?
@@ -610,18 +642,53 @@ fn decode_base64(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, Strin
             if (c & 0x03) != 0 {
                 return Err("non-canonical base64 padding bits".to_owned());
             }
-            out.push((a << 2) | (b >> 4));
-            out.push((b << 4) | (c >> 2));
+            push_byte((a << 2) | (b >> 4))?;
+            push_byte((b << 4) | (c >> 2))?;
             continue;
         }
         let d = decode_base64_value(chunk[3]).ok_or("invalid base64 character")?;
         let triple =
             (u32::from(a) << 18) | (u32::from(b) << 12) | (u32::from(c) << 6) | u32::from(d);
-        out.push(((triple >> 16) & 0xff) as u8);
-        out.push(((triple >> 8) & 0xff) as u8);
-        out.push((triple & 0xff) as u8);
+        push_byte(((triple >> 16) & 0xff) as u8)?;
+        push_byte(((triple >> 8) & 0xff) as u8)?;
+        push_byte((triple & 0xff) as u8)?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+fn decode_base64(input: &str, max_decoded_bytes: usize) -> Result<Vec<u8>, String> {
+    decode_base64_records::<1, u8>(input, max_decoded_bytes, "", |byte| Ok(byte[0]))
+}
+
+struct Base64RecordsVisitor<const RECORD_BYTES: usize, T, F> {
+    max_decoded_bytes: usize,
+    len_err: &'static str,
+    parse: F,
+    _marker: std::marker::PhantomData<T>,
+}
+
+impl<'de, const RECORD_BYTES: usize, T, F> de::Visitor<'de>
+    for Base64RecordsVisitor<RECORD_BYTES, T, F>
+where
+    F: FnMut(&[u8; RECORD_BYTES]) -> Result<T, String>,
+{
+    type Value = Arc<[T]>;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a base64-encoded preview payload string")
+    }
+
+    fn visit_str<E: de::Error>(mut self, v: &str) -> Result<Self::Value, E> {
+        let out = decode_base64_records::<RECORD_BYTES, T>(
+            v,
+            self.max_decoded_bytes,
+            self.len_err,
+            &mut self.parse,
+        )
+        .map_err(de::Error::custom)?;
+        Ok(Arc::from(out))
+    }
 }
 
 mod boxes_base64 {
@@ -644,23 +711,19 @@ mod boxes_base64 {
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Arc<[PreviewBox]>, D::Error> {
-        let encoded = String::deserialize(deserializer)?;
-        let raw = decode_base64(&encoded, MAX_PREVIEW_PRIMITIVES * BOX_BYTES)
-            .map_err(de::Error::custom)?;
-        if !raw.len().is_multiple_of(BOX_BYTES) {
-            return Err(de::Error::custom("invalid preview box byte length"));
-        }
-        let (chunks, _) = raw.as_chunks::<BOX_BYTES>();
-        let mut out = Vec::with_capacity(chunks.len());
-        for chunk in chunks {
-            out.push(PreviewBox {
-                min_x: i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
-                min_y: i32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]),
-                max_x: i32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]),
-                max_y: i32::from_le_bytes([chunk[12], chunk[13], chunk[14], chunk[15]]),
-            });
-        }
-        Ok(Arc::from(out))
+        deserializer.deserialize_str(Base64RecordsVisitor::<BOX_BYTES, PreviewBox, _> {
+            max_decoded_bytes: MAX_PREVIEW_PRIMITIVES * BOX_BYTES,
+            len_err: "invalid preview box byte length",
+            parse: |chunk: &[u8; BOX_BYTES]| {
+                Ok(PreviewBox {
+                    min_x: i32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]),
+                    min_y: i32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]),
+                    max_x: i32::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11]]),
+                    max_y: i32::from_le_bytes([chunk[12], chunk[13], chunk[14], chunk[15]]),
+                })
+            },
+            _marker: std::marker::PhantomData,
+        })
     }
 }
 
@@ -684,32 +747,24 @@ mod wires_base64 {
     pub fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Arc<[PreviewWire]>, D::Error> {
-        let encoded = String::deserialize(deserializer)?;
-        let raw = decode_base64(&encoded, MAX_PREVIEW_PRIMITIVES * WIRE_BYTES)
-            .map_err(de::Error::custom)?;
-        if !raw.len().is_multiple_of(WIRE_BYTES) {
-            return Err(de::Error::custom("invalid preview wire byte length"));
-        }
-        let (chunks, _) = raw.as_chunks::<WIRE_BYTES>();
-        let mut out = Vec::with_capacity(chunks.len());
-        for chunk in chunks {
-            let vertical = match chunk[0] {
-                0 => false,
-                1 => true,
-                other => {
-                    return Err(de::Error::custom(format!(
-                        "invalid preview wire orientation byte {other}"
-                    )));
-                }
-            };
-            out.push(PreviewWire {
-                vertical,
-                line: i32::from_le_bytes([chunk[1], chunk[2], chunk[3], chunk[4]]),
-                start: i32::from_le_bytes([chunk[5], chunk[6], chunk[7], chunk[8]]),
-                end: i32::from_le_bytes([chunk[9], chunk[10], chunk[11], chunk[12]]),
-            });
-        }
-        Ok(Arc::from(out))
+        deserializer.deserialize_str(Base64RecordsVisitor::<WIRE_BYTES, PreviewWire, _> {
+            max_decoded_bytes: MAX_PREVIEW_PRIMITIVES * WIRE_BYTES,
+            len_err: "invalid preview wire byte length",
+            parse: |chunk: &[u8; WIRE_BYTES]| {
+                let vertical = match chunk[0] {
+                    0 => false,
+                    1 => true,
+                    other => return Err(format!("invalid preview wire orientation byte {other}")),
+                };
+                Ok(PreviewWire {
+                    vertical,
+                    line: i32::from_le_bytes([chunk[1], chunk[2], chunk[3], chunk[4]]),
+                    start: i32::from_le_bytes([chunk[5], chunk[6], chunk[7], chunk[8]]),
+                    end: i32::from_le_bytes([chunk[9], chunk[10], chunk[11], chunk[12]]),
+                })
+            },
+            _marker: std::marker::PhantomData,
+        })
     }
 }
 
@@ -1105,5 +1160,152 @@ mod tests {
         with_wire
             .validate()
             .expect("collapsed boxes skipped cleanly");
+    }
+
+    #[test]
+    fn u4_6_base64_visitor_matches_decoder_and_preserves_rejections() {
+        let max_summary = PreviewSummary {
+            bounds: PreviewBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 20_000_000,
+                max_y: 20_000_000,
+            },
+            boxes: Arc::from(
+                (0..1200)
+                    .map(|i| PreviewBox {
+                        min_x: i * 10_000,
+                        min_y: 0,
+                        max_x: i * 10_000 + 5_000,
+                        max_y: 5_000,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            wires: Arc::from(
+                (0..800)
+                    .map(|i| PreviewWire {
+                        vertical: i % 2 == 1,
+                        line: i * 5_000,
+                        start: 0,
+                        end: 10_000,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        let ron_text = ron::to_string(&max_summary).expect("serialize max summary");
+        let roundtrip: PreviewSummary = ron::from_str(&ron_text).expect("roundtrip max summary");
+        assert_eq!(roundtrip, max_summary);
+        roundtrip.validate().expect("valid 2000-primitive summary");
+
+        // Odd byte counts for wires (13 bytes, 26 bytes) exercise both `=` and `==` padding paths.
+        let one_wire = PreviewSummary {
+            bounds: PreviewBox {
+                min_x: 0,
+                min_y: -1_000,
+                max_x: 10_000,
+                max_y: 1_000,
+            },
+            boxes: Arc::from([]),
+            wires: Arc::from([PreviewWire {
+                vertical: false,
+                line: 0,
+                start: 0,
+                end: 10_000,
+            }]),
+        };
+        let wire_ron = ron::to_string(&one_wire).expect("serialize one wire");
+        let decoded_wire: PreviewSummary = ron::from_str(&wire_ron).expect("roundtrip one wire");
+        assert_eq!(decoded_wire, one_wire);
+
+        // `decode_base64` shares the streaming decoder and agrees byte-for-byte on encoded payloads.
+        let raw_wires: Vec<u8> = [0u8]
+            .into_iter()
+            .chain(0i32.to_le_bytes())
+            .chain(0i32.to_le_bytes())
+            .chain(10_000i32.to_le_bytes())
+            .collect();
+        let encoded_wires = encode_base64(&raw_wires);
+        assert_eq!(
+            decode_base64(&encoded_wires, WIRE_BYTES).expect("decode_base64"),
+            raw_wires
+        );
+
+        let empty_ron = "(bounds:(min_x:0,min_y:0,max_x:100,max_y:100),boxes:\"\",wires:\"\")";
+        let empty: PreviewSummary = ron::from_str(empty_ron).expect("empty base64");
+        assert!(empty.boxes.is_empty());
+        assert!(empty.wires.is_empty());
+
+        for bad_boxes in ["abc", "!!!!", "AB=A", "AB==", "AAAA"] {
+            let bad = format!(
+                "(bounds:(min_x:0,min_y:0,max_x:100,max_y:100),boxes:\"{bad_boxes}\",wires:\"\")"
+            );
+            assert!(
+                ron::from_str::<PreviewSummary>(&bad).is_err(),
+                "expected rejection for bad boxes payload {bad_boxes:?}"
+            );
+        }
+        // Wire orientation byte `2` must be rejected by the visitor.
+        let bad_orient = encode_base64(&[2, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0]);
+        let bad_wire_ron = format!(
+            "(bounds:(min_x:0,min_y:0,max_x:100,max_y:100),boxes:\"\",wires:\"{bad_orient}\")"
+        );
+        assert!(ron::from_str::<PreviewSummary>(&bad_wire_ron).is_err());
+    }
+
+    #[gpui::test]
+    fn u4_6_paint_quads_and_home_preview_element_paint_layer_stay_deterministic(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let summary = PreviewSummary {
+            bounds: PreviewBox {
+                min_x: 0,
+                min_y: 0,
+                max_x: 20_000_000,
+                max_y: 20_000_000,
+            },
+            boxes: Arc::from(
+                (0..1000)
+                    .map(|i| PreviewBox {
+                        min_x: (i % 40) * 400_000,
+                        min_y: (i / 40) * 400_000,
+                        max_x: (i % 40) * 400_000 + 200_000,
+                        max_y: (i / 40) * 400_000 + 200_000,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            wires: Arc::from(
+                (0..1000)
+                    .map(|i| PreviewWire {
+                        vertical: i % 2 == 0,
+                        line: (i % 40) * 400_000,
+                        start: 0,
+                        end: 10_000_000,
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        let bounds = Bounds::new(point(px(12.0), px(24.0)), size(px(260.0), px(176.0)));
+        let ink = Hsla::default();
+        let mut first = Vec::new();
+        summary.paint_quads(bounds, 1.25, ink, |q| first.push(q.bounds));
+        let mut second = Vec::new();
+        summary.paint_quads(bounds, 1.25, ink, |q| second.push(q.bounds));
+        assert!(!first.is_empty());
+        assert_eq!(first, second);
+
+        let (_, vcx) = cx.add_window_view(|_, _| PreviewHarness(summary.clone()));
+        vcx.run_until_parked();
+
+        struct PreviewHarness(PreviewSummary);
+        impl gpui::Render for PreviewHarness {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                use gpui::IntoElement as _;
+                HomePreviewElement::new(self.0.clone(), Hsla::default()).into_any_element()
+            }
+        }
     }
 }

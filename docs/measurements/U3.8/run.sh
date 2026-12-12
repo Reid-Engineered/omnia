@@ -2,7 +2,7 @@
 # One-command U3.8 reference campaign (Milestone U3 gate: UB1 Home start with 20 recent entries,
 # UB7 theme switching at 1k and 10k, and the UINV11 and UINV1 tests)
 # for the Orion reference laptop, following canvas-plan.md section 2.1:
-#   - Orion (Linux, Wayland), AC power, `performance` governor, other user apps closed
+#   - Orion (Linux, Wayland), AC power, `performance` governor, Baloo idle/suspended/disabled
 #   - native eDP-1 1920x1080 @ 60 Hz at 100% (1920x1080) and 125% (1536x864), fullscreen
 #   - 10 interleaved, rotating repetitions over the frozen 3-case list at each scale
 #   - binary built once from a clean checkout and hashed before and after
@@ -10,9 +10,13 @@
 #
 # Usage (from repository root, in a local Wayland session on Orion):
 #   bash docs/measurements/U3.8/run.sh --check   # preflight only; writes nothing
-#   bash docs/measurements/U3.8/run.sh           # full section 2.1 campaign (~10 min)
+#   kde-inhibit --power --screenSaver --colorCorrect --notifications bash docs/measurements/U3.8/run.sh
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
+
+if [[ -d "${HOME:-}/.cargo/bin" ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
 
 check_only=0
 for arg in "$@"; do
@@ -25,11 +29,24 @@ done
 phase=Preflight
 fail() { printf '%s refused: %s\n' "$phase" "$*" >&2; exit 1; }
 
-for tool in date cat ps uname lscpu free rustc cargo sha256sum git timeout python3 tar mktemp seq kscreen-doctor sleep; do
+for tool in awk date cat cmp ps uname lscpu free grep rustc cargo sha256sum git timeout python3 tar mktemp seq kscreen-doctor sleep; do
     command -v "$tool" >/dev/null || fail "missing tool: $tool"
 done
 [[ $(uname -s) == Linux ]] || fail 'requires Linux on Orion (only the reference machine certifies budgets)'
 grep -q 'i5-7300U' /proc/cpuinfo || fail 'not Orion (expected reference CPU i5-7300U)'
+
+pinned_channel=$(python3 -B -c '
+import tomllib, sys
+with open(sys.argv[1], "rb") as f:
+    print(tomllib.load(f)["toolchain"]["channel"])
+' rust-toolchain.toml 2>/dev/null || true)
+rustc_v=$(rustc --version 2>/dev/null || true)
+if [[ -n ${RUSTC-} || -n ${CARGO_BUILD_RUSTC-} ]]; then
+    fail 'unset RUSTC and CARGO_BUILD_RUSTC so Cargo uses the pinned rustc'
+fi
+if [[ -n $pinned_channel && $rustc_v != "rustc $pinned_channel "* ]]; then
+    fail "expected rustc $pinned_channel from rust-toolchain.toml, got '$rustc_v'"
+fi
 
 shopt -s nullglob
 supplies=(/sys/class/power_supply/*)
@@ -49,12 +66,56 @@ check_power() {
         [[ $(cat "$governor") == performance ]] || fail "performance governor required: $governor"
     done
 }
+baloo_state="not installed"
+check_baloo() {
+    local active_extr baloo_cmd="" status baloo_rc=0
+    active_extr=$(ps -eo comm= | awk '$1 == "baloo_file_extr" { print $1 }' || true)
+    [[ -z $active_extr ]] || fail 'Baloo content extractor (baloo_file_extr) is running'
+    if command -v balooctl6 >/dev/null; then
+        baloo_cmd=balooctl6
+    elif command -v balooctl >/dev/null; then
+        baloo_cmd=balooctl
+    else
+        return 0
+    fi
+    status=$(LC_ALL=C "$baloo_cmd" status 2>&1) || baloo_rc=$?
+    if grep -q -E 'is (currently )?disabled|is not running|Indexer state: Suspended' <<< "$status"; then
+        baloo_state=inactive
+        return 0
+    fi
+    if (( baloo_rc != 0 )); then
+        fail "failed to query $baloo_cmd status (exit $baloo_rc): ${status//$'\n'/; }"
+    fi
+    if ! grep -q -x 'Baloo File Indexer is running' <<< "$status" \
+        || ! grep -q -x 'Indexer state: Idle' <<< "$status" \
+        || ! grep -q -x 'Files waiting for content indexing: 0' <<< "$status"; then
+        fail "$baloo_cmd is active (wait for idle or run '$baloo_cmd suspend'): ${status//$'\n'/; }"
+    fi
+    baloo_state=idle
+}
+
 check_power
+check_baloo
+
+read_edp_scale() {
+    kscreen-doctor --json | python3 -B -c '
+import json, sys
+outputs = json.load(sys.stdin).get("outputs", [])
+edp = next((o for o in outputs if o.get("name") == "eDP-1"), None)
+if edp is None or not edp.get("enabled"):
+    raise SystemExit(1)
+print(edp.get("scale", ""))'
+}
+
+scale_matches() {
+    python3 -B -c '
+import math, sys
+a, b = float(sys.argv[1]), float(sys.argv[2])
+raise SystemExit(0 if math.isfinite(a) and math.isfinite(b) and abs(a - b) < 1e-4 else 1)' "$1" "$2"
+}
 
 [[ ${XDG_SESSION_TYPE:-} == wayland && -n ${WAYLAND_DISPLAY:-} ]] || fail 'requires the local Wayland session'
-original_scale=$(kscreen-doctor --json | python3 -B -c '
-import json, sys
-print(next(o["scale"] for o in json.load(sys.stdin)["outputs"] if o["name"] == "eDP-1"))')
+original_scale=$(read_edp_scale) || fail 'eDP-1 panel missing or disabled'
 [[ $original_scale =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail 'invalid eDP-1 panel scale'
 
 check_checkout_clean() {
@@ -65,7 +126,8 @@ check_checkout_clean() {
 check_checkout_clean
 
 if (( check_only )); then
-    printf 'Preflight ok (Orion, AC, performance governor, Wayland eDP-1 scale=%s, clean tree)\n' "$original_scale"
+    printf 'Preflight ok (Orion, rustc=%s, AC, performance governor, baloo=%s, Wayland eDP-1 scale=%s, clean tree)\n' \
+        "${pinned_channel:-unknown}" "$baloo_state" "$original_scale"
     exit 0
 fi
 
@@ -104,13 +166,20 @@ bench_bin=$(printf '%s\n' "$bench_json" | extract_exe omnia-bench)
 
 base=docs/measurements/U3.8
 attempt=$(mktemp -d "$base/attempt-XXXXXXXX")
-mkdir -p "$attempt/tmp"
-export TMPDIR="$attempt/tmp"
+tmp_root=$(mktemp -d "${TMPDIR:-/tmp}/omnia-u3-8-tmp.XXXXXXXX")
+export TMPDIR="$tmp_root"
 complete=0
 phase=Campaign
 cleanup() {
-    kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || true
-    rm -rf "$attempt/tmp" >/dev/null 2>&1 || true
+    local restore_rc=0 restored_scale=""
+    kscreen-doctor "output.eDP-1.scale.$original_scale" >/dev/null 2>&1 || restore_rc=$?
+    sleep 1
+    restored_scale=$(read_edp_scale 2>/dev/null || true)
+    if (( restore_rc != 0 )) || [[ -z $restored_scale ]] || ! scale_matches "$restored_scale" "$original_scale"; then
+        printf 'WARNING: failed to restore eDP-1 scale to %s (exit=%s, observed=%s); reset Display Scale manually\n' \
+            "$original_scale" "$restore_rc" "${restored_scale:-unknown}" >&2
+    fi
+    rm -rf "$tmp_root" >/dev/null 2>&1 || true
     if (( complete == 0 )); then
         printf 'INCOMPLETE\n' > "$attempt/status.txt"
         printf 'Campaign incomplete; retained in %s\n' "$attempt" >&2
@@ -141,8 +210,13 @@ conditions() {
     else
         printf 'power profile: unavailable\n'
     fi
+    if command -v balooctl6 >/dev/null; then
+        LC_ALL=C balooctl6 status 2>&1 || true
+    elif command -v balooctl >/dev/null; then
+        LC_ALL=C balooctl status 2>&1 || true
+    fi
     cat /proc/loadavg
-    ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+    ps -eo pid,ppid,comm,pcpu --sort=-pcpu
 }
 
 sha256sum "$bench_bin" > "$attempt/binary-before.sha256"
@@ -185,6 +259,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     local scale=$1 size=$2 tag=$3 name=$4 result=0
     local args
     check_power
+    check_baloo
     conditions > "$attempt/$tag.before.txt"
     printf '%s\n' "$tag" >> "$attempt/order.txt"
     case $name in
@@ -197,6 +272,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
         > "$attempt/$tag.stdout.txt" 2> "$attempt/$tag.stderr.txt" || result=$?
     conditions > "$attempt/$tag.after.txt"
     check_power
+    check_baloo
     (( result == 0 )) || {
         printf 'Invocation failed (%s): %s; incomplete campaign\n' "$result" "$tag" >&2
         exit "$result"
@@ -214,6 +290,8 @@ for scale in 100 125; do
     fi
     kscreen-doctor "output.eDP-1.scale.$factor"
     sleep 3
+    actual_scale=$(read_edp_scale) || fail "failed to read back eDP-1 scale after setting $factor"
+    scale_matches "$actual_scale" "$factor" || fail "eDP-1 scale did not apply (expected $factor, got $actual_scale)"
     mkdir -p "$attempt/s$scale"
     for rep in $(seq 1 10); do
         for slot in "${!cases[@]}"; do
