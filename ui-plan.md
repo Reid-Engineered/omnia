@@ -572,11 +572,11 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   collapses into one "Place" popover button, then the "In use" picker into it, then the zoom
   group into an overflow menu. The analysis and run controls stay. Tabs scroll horizontally with
   chevrons once they overflow. The three instrument buttons fit without scrolling at the minimum
-  window size. In the bottom row, the two `.cached()` sibling views give way independently so
-  cursor updates never re-render the status bar (UINV2) and `StatusBar` keeps its right-aligned
-  ERC slot beside the fixed `600 px` `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the status bar drops the
-  context hint, and the readouts view drops the counts then the simulation time (owner update,
-  2026-12-04). Docks collapse before the sheet area goes below 320x240.
+  window size. In the bottom row, the two `.cached()` sibling views give way independently so cursor
+  updates never re-render the status bar (UINV2) and `StatusBar` keeps its right-aligned ERC slot
+  beside the fixed `600 px` `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the
+  status bar drops the context hint, and the readouts view drops the counts then the simulation time
+  (owner update, 2026-12-04). Docks collapse before the sheet area goes below 320x240.
 - Each step is taken when the one before no longer fits with 8 between the left controls and the
   analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
   "Place" from 936, the "Zoom" button below 936. At the 960 minimum, and at 948 inside a 6 px
