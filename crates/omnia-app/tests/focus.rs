@@ -124,6 +124,17 @@ fn click_on(cx: &mut VisualTestContext, selector: &str) {
     cx.run_until_parked();
 }
 
+// S3.2: exercise the real placement path before testing a strip press that opens a frame.
+fn place_symbol(cx: &mut VisualTestContext, kind: InstrumentKind, at: Point<Pixels>) {
+    click_on(cx, &item_selector(kind));
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    press(cx, "escape");
+    cx.simulate_mouse_move(SHEET_POINT, None, Modifiers::none());
+    cx.run_until_parked();
+}
+
 fn move_to(cx: &mut VisualTestContext, selector: &str) {
     let at = bounds(cx, selector).center();
     cx.simulate_mouse_move(at, None, Modifiers::none());
@@ -233,7 +244,7 @@ fn collect_expected_tab_stops(
         }
 
         // 5. Docked instrument strip (`UINV12`).
-        for kind in InstrumentKind::ALL {
+        for (kind, _, _) in omnia_app::workspace::SHEET_INSTRUMENTS {
             let handle = strip.item_focus(kind).expect("strip item focus").clone();
             enabled.push(("instrument-strip-item", handle));
         }
@@ -562,12 +573,13 @@ fn uq14_pointer_activation_keeps_focus_and_zero_shell_paints(cx: &mut TestAppCon
 
     to_mouse(&h, cx);
 
+    place_symbol(cx, InstrumentKind::Multimeter, SHEET_POINT);
     // Instrument strip + frame click + Esc (`UTC-instrument`).
     let paints_before = h.sheet_paints(cx);
-    click_on(cx, &item_selector(InstrumentKind::FunctionGenerator));
+    click_on(cx, &item_selector(InstrumentKind::Multimeter));
     assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
     assert!(h.sheet_focused(cx));
-    click_on(cx, "instrument-frame-function_generator");
+    click_on(cx, "instrument-frame-multimeter");
     assert!(h.sheet_focused(cx));
     assert_eq!(h.sheet_paints(cx), paints_before);
     let before_esc = h.sheet_paints(cx);
@@ -996,7 +1008,7 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
             format!("menu-{}", menu.label().to_lowercase()).into_boxed_str(),
         ));
     }
-    for kind in InstrumentKind::ALL {
+    for (kind, _, _) in omnia_app::workspace::SHEET_INSTRUMENTS {
         expected_ids.push(Box::leak(item_selector(kind).into_boxed_str()));
     }
     for spec in ACTIONS {
@@ -1230,45 +1242,50 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
 fn u4_5_instrument_key_target_allows_enter_and_arrows_on_focused_chrome(cx: &mut TestAppContext) {
     let (h, cx) = open_shell(cx);
 
-    // Open FunctionGenerator from the strip with Enter -> `KeyTarget::Instrument(_)` is active.
-    let gen_strip = cx.update(|_, cx| {
+    place_symbol(cx, InstrumentKind::Multimeter, SHEET_POINT);
+    place_symbol(cx, InstrumentKind::BodePlotter, point(px(940.0), px(360.0)));
+    // Open Multimeter from the strip with Enter -> `KeyTarget::Instrument(_)` is active.
+    let meter_strip = cx.update(|_, cx| {
         h.workspace
             .read(cx)
             .instrument_strip()
             .unwrap()
             .read(cx)
-            .item_focus(InstrumentKind::FunctionGenerator)
+            .item_focus(InstrumentKind::Multimeter)
             .unwrap()
             .clone()
     });
-    tab_until(cx, &h, &gen_strip, 80);
+    tab_until(cx, &h, &meter_strip, 80);
     press(cx, "enter");
     assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
 
     // Without pressing Esc, Enter activates another strip item, `tab-new`, and a frame close button.
-    let (watt_strip, tab_new, menu_focus, menu_entity, layer) = cx.update(|_, cx| {
+    let (bode_strip, tab_new, menu_focus, menu_entity, layer) = cx.update(|_, cx| {
         let ws = h.workspace.read(cx);
         let strip = ws.instrument_strip().unwrap().read(cx);
         let tabs = ws.tab_strip().unwrap().read(cx);
         let menu = ws.menu_bar().unwrap().clone();
         let menu_focus = menu.read(cx).focus_handle().clone();
         (
-            strip.item_focus(InstrumentKind::Wattmeter).unwrap().clone(),
+            strip
+                .item_focus(InstrumentKind::BodePlotter)
+                .unwrap()
+                .clone(),
             tabs.new_tab_focus().unwrap().clone(),
             menu_focus,
             menu,
             ws.instrument_layer().unwrap().clone(),
         )
     });
-    tab_until(cx, &h, &watt_strip, 80);
+    tab_until(cx, &h, &bode_strip, 80);
     press(cx, "enter");
-    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::Wattmeter)));
+    assert!(cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::BodePlotter)));
 
     tab_until(cx, &h, &tab_new, 80);
     press(cx, "enter");
     assert_eq!(cx.update(|_, cx| h.workspace.read(cx).documents().len()), 2);
 
-    // With Wattmeter still the key target, Down on focused menu bar opens File, and Left on
+    // With BodePlotter still the key target, Down on focused menu bar opens File, and Left on
     // closed focused menu bar arms Help cleanly once the menu closes.
     assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
 
@@ -1294,17 +1311,17 @@ fn u4_5_instrument_key_target_allows_enter_and_arrows_on_focused_chrome(cx: &mut
         MenuBarMode::Closed
     );
 
-    // Still with Wattmeter as key target, Tab onto its close button and activate with Enter.
+    // Still with BodePlotter as key target, Tab onto its close button and activate with Enter.
     assert!(matches!(h.router_target(cx), KeyTarget::Instrument(_)));
-    let watt_close = cx.update(|_, cx| {
+    let bode_close = cx.update(|_, cx| {
         layer
             .read(cx)
-            .close_button_focus(InstrumentKind::Wattmeter, cx)
+            .close_button_focus(InstrumentKind::BodePlotter, cx)
             .unwrap()
     });
-    tab_until(cx, &h, &watt_close, 80);
+    tab_until(cx, &h, &bode_close, 80);
     press(cx, "enter");
-    assert!(!cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::Wattmeter)));
+    assert!(!cx.update(|_, cx| layer.read(cx).is_open(InstrumentKind::BodePlotter)));
 }
 
 #[gpui::test]

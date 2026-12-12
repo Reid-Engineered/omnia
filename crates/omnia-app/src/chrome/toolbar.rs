@@ -2394,7 +2394,6 @@ mod tests {
 mod utc_small {
     use super::*;
     use crate::{
-        actions::InstrumentKind,
         chrome::{
             tab_strip::{chevron_selector, tab_selector, toggle_selector},
             title_bar::{MIN_WINDOW_SIZE, WindowControl, window_options},
@@ -2404,6 +2403,7 @@ mod utc_small {
         readout::READOUTS_WIDTH,
         shell::test_support::*,
         status_bar::STATUS_BAR_HEIGHT,
+        workspace::SHEET_INSTRUMENTS,
     };
     use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, size};
     use omnia_canvas::tool::Tool;
@@ -2539,9 +2539,9 @@ mod utc_small {
         }
 
         let strip = bounds(cx, "instruments-strip");
-        let mut items: Vec<(String, Bounds<Pixels>)> = InstrumentKind::ALL
+        let mut items: Vec<(String, Bounds<Pixels>)> = SHEET_INSTRUMENTS
             .into_iter()
-            .filter_map(|kind| {
+            .filter_map(|(kind, _, _)| {
                 let selector = item_selector(kind);
                 visible(bounds(cx, &selector), strip).map(|seen| (selector, seen))
             })
@@ -2760,25 +2760,19 @@ mod utc_small {
         assert_eq!(h.sheet_paints(cx) - paints, 0);
     }
 
-    /// UD12: the instruments strip scrolls vertically at the minimum height.
+    /// UK4, UD12: all three sheet instruments fit at minimum height without scrolling.
     #[gpui::test]
-    fn utc_small_instruments_strip_scrolls_to_the_probe(cx: &mut TestAppContext) {
+    fn utc_small_instruments_strip_fits_all_sheet_instruments(cx: &mut TestAppContext) {
         let (_h, cx) = open(cx);
         resize(cx, 960.0, 600.0);
         let strip = bounds(cx, "instruments-strip");
-        let probe = item_selector(InstrumentKind::Probe);
-        assert!(bounds(cx, &probe).bottom() > strip.bottom());
-        cx.simulate_event(ScrollEvent {
-            position: strip.center(),
-            delta: ScrollDelta::Pixels(point(px(0.0), px(-2000.0))),
-            ..Default::default()
-        });
-        cx.run_until_parked();
-        let seen = bounds(cx, &probe);
-        assert!(
-            seen.top() >= strip.top() && seen.bottom() <= strip.bottom(),
-            "probe {seen:?} inside {strip:?}"
-        );
+        for (kind, _, _) in SHEET_INSTRUMENTS {
+            let item = bounds(cx, &item_selector(kind));
+            assert!(
+                item.top() >= strip.top() && item.bottom() <= strip.bottom(),
+                "{kind:?} {item:?} inside {strip:?}"
+            );
+        }
     }
 
     /// The collapsed "Place" popover reaches every part and "In use" row, stays inside the

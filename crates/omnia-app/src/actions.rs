@@ -1641,7 +1641,7 @@ pub fn toolbar_actions(group: ToolbarGroup) -> Vec<&'static ActionSpec> {
     items
 }
 
-/// Returns all registered instrument actions in strip order.
+/// Returns all registered instrument actions in Window menu order.
 pub fn instrument_actions() -> Vec<&'static ActionSpec> {
     let mut items: Vec<&'static ActionSpec> = ACTIONS
         .iter()

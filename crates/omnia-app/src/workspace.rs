@@ -108,19 +108,19 @@ pub fn dock_area(viewport: (f32, f32)) -> (f32, f32) {
     (width.max(0.0), height.max(0.0))
 }
 
-/// Instruments with a sheet symbol, placed by the strip, Window > Instruments and
+/// Instruments with a sheet symbol in UK4 strip order, placed by the strip, Window > Instruments and
 /// [`ToggleInstrument`] (S3.2) when no floating frame for that instrument is open yet; all other
 /// instruments (and already-open frames) open or raise in [`InstrumentLayer`] (U4.1).
 pub const SHEET_INSTRUMENTS: [(InstrumentKind, &str, &str); 3] = [
     (
-        InstrumentKind::Oscilloscope,
-        "Instrument-Omnia-XSC",
-        "window.instrument.oscilloscope",
-    ),
-    (
         InstrumentKind::Multimeter,
         "Instrument-Omnia-XMM",
         "window.instrument.multimeter",
+    ),
+    (
+        InstrumentKind::Oscilloscope,
+        "Instrument-Omnia-XSC",
+        "window.instrument.oscilloscope",
     ),
     (
         InstrumentKind::BodePlotter,
@@ -5044,8 +5044,7 @@ mod tests {
             NEW_TAB_SIZE, TAB_EXTRA_WIDTH, TAB_GAP, tab_selector, toggle_selector,
         },
         instruments::strip::{
-            DIVIDER_INSET, DIVIDER_WIDTH, STRIP_ITEM_INSET, STRIP_ITEM_PITCH, STRIP_ITEM_SIZE,
-            STRIP_PADDING_TOP, item_selector,
+            STRIP_ITEM_INSET, STRIP_ITEM_PITCH, STRIP_ITEM_SIZE, STRIP_PADDING_TOP, item_selector,
         },
         panels::{BOTTOM_DEFAULT_HEIGHT, SHEET_MIN_HEIGHT, SHEET_MIN_WIDTH, TOOLBOX_DEFAULT_WIDTH},
         shell::test_support::*,
@@ -5072,11 +5071,12 @@ mod tests {
             "8 from the right edge"
         );
 
-        // Items 36x36 every 44 from 10 below the strip's top; a divider, then the probe.
-        let instruments: Vec<_> = InstrumentKind::ALL
-            .into_iter()
-            .filter(|kind| *kind != InstrumentKind::Probe)
-            .collect();
+        // UK4: exactly three 36x36 buttons on a 44 px pitch.
+        let instruments = [
+            InstrumentKind::Multimeter,
+            InstrumentKind::Oscilloscope,
+            InstrumentKind::BodePlotter,
+        ];
         for (index, kind) in instruments.iter().enumerate() {
             let item = rect(bounds(cx, &item_selector(*kind)));
             let y = strip.1 + STRIP_PADDING_TOP + STRIP_ITEM_PITCH * index as f32;
@@ -5091,22 +5091,16 @@ mod tests {
                 "{kind:?}"
             );
         }
-        let slots_end = strip.1 + STRIP_PADDING_TOP + STRIP_ITEM_PITCH * instruments.len() as f32;
-        assert_eq!(
-            rect(bounds(cx, "strip-divider")),
-            (strip.0 + DIVIDER_INSET, slots_end + 2.0, DIVIDER_WIDTH, 1.0),
-            "divider (mockup: 2 below the last slot)"
-        );
-        assert_eq!(
-            rect(bounds(cx, &item_selector(InstrumentKind::Probe))),
-            (
-                strip.0 + STRIP_ITEM_INSET,
-                slots_end + 10.0,
-                STRIP_ITEM_SIZE,
-                STRIP_ITEM_SIZE
-            ),
-            "probe (mockup: 10 below the last slot)"
-        );
+        assert!(cx.debug_bounds("strip-divider").is_none());
+        for kind in InstrumentKind::ALL {
+            if !instruments.contains(&kind) {
+                assert!(
+                    cx.debug_bounds(Box::leak(item_selector(kind).into_boxed_str()))
+                        .is_none(),
+                    "{kind:?} must not appear in the strip"
+                );
+            }
+        }
     }
 
     /// UK6 status slots (U1.8): message at x = 14, hint at x = 220, ERC ending at the
@@ -8704,6 +8698,19 @@ mod tests {
             "each window resize renders the layer once for its new bounds with 0 extra clamp_to notifies"
         );
 
+        // S3.2: a strip press opens a frame when its symbol is already on the sheet.
+        let doc = doc_at(&h, 0, cx);
+        cx.update(|_, cx| {
+            let raw = doc.read(cx).doc().clone();
+            raw.update(cx, |doc, cx| {
+                doc.apply(place_symbol_cmd("Instrument-Omnia-XMM", "XMM1", 0))
+                    .unwrap();
+                doc.apply(place_symbol_cmd("Instrument-Omnia-XBP", "XBP1", 20))
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
         let strip_renders_before_open = cx.update(|_, cx| strip.read(cx).render_count());
 
         fn click_selector(cx: &mut VisualTestContext, selector: &str) {
@@ -8715,8 +8722,8 @@ mod tests {
 
         // 1. Open two instruments from the strip; GPUI focus stays on the sheet, 0 sheet paints.
         let paints_before_open = h.sheet_paints(cx);
-        click_selector(cx, &item_selector(InstrumentKind::FunctionGenerator));
-        click_selector(cx, &item_selector(InstrumentKind::Wattmeter));
+        click_selector(cx, &item_selector(InstrumentKind::Multimeter));
+        click_selector(cx, &item_selector(InstrumentKind::BodePlotter));
         assert_eq!(
             h.sheet_paints(cx),
             paints_before_open,
@@ -8726,18 +8733,18 @@ mod tests {
         cx.update(|_, cx| {
             let l = layer.read(cx);
             assert_eq!(l.open_count(), 2);
-            assert_eq!(l.top_kind(), Some(InstrumentKind::Wattmeter));
+            assert_eq!(l.top_kind(), Some(InstrumentKind::BodePlotter));
             assert_eq!(
-                l.frame_origin(InstrumentKind::FunctionGenerator),
+                l.frame_origin(InstrumentKind::Multimeter),
                 Some(point(px(24.0), px(24.0)))
             );
             assert_eq!(
-                l.frame_origin(InstrumentKind::Wattmeter),
+                l.frame_origin(InstrumentKind::BodePlotter),
                 Some(point(px(48.0), px(48.0)))
             );
             assert_eq!(
                 router.read(cx).target(),
-                instrument_key_target(InstrumentKind::Wattmeter)
+                instrument_key_target(InstrumentKind::BodePlotter)
             );
             assert!(
                 strip.read(cx).render_count() > strip_renders_before_open,
@@ -8746,10 +8753,13 @@ mod tests {
         });
 
         // 2. Drag the first instrument 200 px over 30 frames via its exposed header top edge.
-        let fg_header = cx
-            .debug_bounds("instrument-frame-function_generator-header")
+        let meter_header = cx
+            .debug_bounds("instrument-frame-multimeter-header")
             .unwrap();
-        let drag_start = point(fg_header.origin.x + px(16.0), fg_header.origin.y + px(12.0));
+        let drag_start = point(
+            meter_header.origin.x + px(16.0),
+            meter_header.origin.y + px(12.0),
+        );
         let paints_before_drag = h.sheet_paints(cx);
         cx.simulate_mouse_down(drag_start, MouseButton::Left, Modifiers::none());
         for step in 1..=30 {
@@ -8772,26 +8782,26 @@ mod tests {
         assert!(h.sheet_focused(cx), "GPUI focus stays on sheet after drag");
         cx.update(|_, cx| {
             let l = layer.read(cx);
-            assert_eq!(l.top_kind(), Some(InstrumentKind::FunctionGenerator));
+            assert_eq!(l.top_kind(), Some(InstrumentKind::Multimeter));
             assert_eq!(
-                l.frame_origin(InstrumentKind::FunctionGenerator),
+                l.frame_origin(InstrumentKind::Multimeter),
                 Some(point(px(224.0), px(24.0)))
             );
             assert_eq!(
                 router.read(cx).target(),
-                instrument_key_target(InstrumentKind::FunctionGenerator)
+                instrument_key_target(InstrumentKind::Multimeter)
             );
         });
 
         // 3. Click the second instrument: raises it on top and makes it the key target (0 paints).
-        let wm_bounds = cx.debug_bounds("instrument-frame-wattmeter").unwrap();
-        let wm_click = point(
-            wm_bounds.origin.x + px(24.0),
-            wm_bounds.origin.y + px(120.0),
+        let bode_bounds = cx.debug_bounds("instrument-frame-bode_plotter").unwrap();
+        let bode_click = point(
+            bode_bounds.origin.x + px(24.0),
+            bode_bounds.origin.y + px(120.0),
         );
         let paints_before_click = h.sheet_paints(cx);
-        cx.simulate_mouse_down(wm_click, MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_up(wm_click, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_down(bode_click, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(bode_click, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
         assert_eq!(
             h.sheet_paints(cx),
@@ -8800,10 +8810,10 @@ mod tests {
         );
         assert!(h.sheet_focused(cx), "GPUI focus stays on sheet after click");
         cx.update(|_, cx| {
-            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::Wattmeter));
+            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::BodePlotter));
             assert_eq!(
                 router.read(cx).target(),
-                instrument_key_target(InstrumentKind::Wattmeter)
+                instrument_key_target(InstrumentKind::BodePlotter)
             );
         });
 
@@ -8811,7 +8821,7 @@ mod tests {
         let zoom_before_scroll = cx.update(|_, cx| h.canvas.read(cx).camera().zoom());
         let paints_before_scroll = h.sheet_paints(cx);
         cx.simulate_event(ScrollEvent {
-            position: wm_click,
+            position: bode_click,
             delta: ScrollDelta::Lines(point(0.0, 3.0)),
             modifiers: Modifiers::none(),
             ..Default::default()
@@ -8836,32 +8846,29 @@ mod tests {
         cx.update(|_, cx| {
             assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
             assert_eq!(layer.read(cx).open_count(), 2);
-            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::Wattmeter));
+            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::BodePlotter));
         });
 
         // 6. Clicking an already-open instrument's strip button raises it (UD5).
         // First click switches modality back from keyboard to mouse (at most 1 modality paint).
         let paints_before_strip_raise = h.sheet_paints(cx);
-        click_selector(cx, &item_selector(InstrumentKind::FunctionGenerator));
+        click_selector(cx, &item_selector(InstrumentKind::Multimeter));
         assert!(
             h.sheet_paints(cx) - paints_before_strip_raise <= 1,
             "returning to mouse modality may trigger at most 1 modality paint (UQ15)"
         );
         cx.update(|_, cx| {
-            assert_eq!(
-                layer.read(cx).top_kind(),
-                Some(InstrumentKind::FunctionGenerator)
-            );
+            assert_eq!(layer.read(cx).top_kind(), Some(InstrumentKind::Multimeter));
             assert_eq!(
                 router.read(cx).target(),
-                instrument_key_target(InstrumentKind::FunctionGenerator)
+                instrument_key_target(InstrumentKind::Multimeter)
             );
         });
 
         // 7. Close button closes only that frame without dragging and returns key target to Sheet.
         let paints_before_close = h.sheet_paints(cx);
         let strip_renders_before_close = cx.update(|_, cx| strip.read(cx).render_count());
-        click_selector(cx, "instrument-frame-function_generator-close");
+        click_selector(cx, "instrument-frame-multimeter-close");
         assert_eq!(
             h.sheet_paints(cx),
             paints_before_close,
@@ -8870,8 +8877,8 @@ mod tests {
         cx.update(|_, cx| {
             let l = layer.read(cx);
             assert_eq!(l.open_count(), 1);
-            assert!(!l.is_open(InstrumentKind::FunctionGenerator));
-            assert_eq!(l.top_kind(), Some(InstrumentKind::Wattmeter));
+            assert!(!l.is_open(InstrumentKind::Multimeter));
+            assert_eq!(l.top_kind(), Some(InstrumentKind::BodePlotter));
             assert_eq!(router.read(cx).target(), KeyTarget::Sheet);
             assert!(
                 strip.read(cx).render_count() > strip_renders_before_close,
@@ -8880,10 +8887,10 @@ mod tests {
         });
 
         // 8. Resizing the window clamps open frames so their headers stay inside sheet-area (UD5).
-        let wm_hdr = cx
-            .debug_bounds("instrument-frame-wattmeter-header")
+        let bode_hdr = cx
+            .debug_bounds("instrument-frame-bode_plotter-header")
             .unwrap();
-        let drag_right_start = point(wm_hdr.origin.x + px(16.0), wm_hdr.origin.y + px(12.0));
+        let drag_right_start = point(bode_hdr.origin.x + px(16.0), bode_hdr.origin.y + px(12.0));
         cx.simulate_mouse_down(drag_right_start, MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_move(
             point(
@@ -8906,7 +8913,7 @@ mod tests {
         cx.run_until_parked();
         let sheet_rect = bounds(cx, "sheet-area");
         let clamped_hdr = cx
-            .debug_bounds("instrument-frame-wattmeter-header")
+            .debug_bounds("instrument-frame-bode_plotter-header")
             .unwrap();
         assert!(
             clamped_hdr.origin.x >= sheet_rect.origin.x
@@ -8922,7 +8929,7 @@ mod tests {
         keys(cx, "ctrl-1 ctrl-2");
         let docked_sheet = bounds(cx, "sheet-area");
         let docked_hdr = cx
-            .debug_bounds("instrument-frame-wattmeter-header")
+            .debug_bounds("instrument-frame-bode_plotter-header")
             .unwrap();
         assert!(
             docked_hdr.origin.x >= docked_sheet.origin.x

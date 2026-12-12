@@ -1,5 +1,4 @@
-//! The instruments strip right of the sheet (UK4): one button per registry instrument, a
-//! divider, then the probe.
+//! The right strip contains only the three sheet instruments (UK4, SD4).
 //!
 //! A cached view (UD4): hovering a button notifies only this view, never the sheet (UINV2).
 //! A press dispatches the instrument's registry action ([`ToggleInstrument`]) from the focused
@@ -34,16 +33,6 @@ pub const STRIP_PADDING_TOP: f32 = 10.0;
 pub const STRIP_ITEM_INSET: f32 = 8.0;
 /// The "placed" dot (UK4).
 pub const PLACED_DOT_SIZE: f32 = 6.0;
-/// The divider before the probe: 24x1 (mockup).
-pub const DIVIDER_WIDTH: f32 = 24.0;
-/// The divider's inset from the strip's left edge (mockup).
-pub const DIVIDER_INSET: f32 = 14.0;
-/// The divider's offset below the last instrument's 44 px slot (mockup).
-pub const DIVIDER_GAP: f32 = 2.0;
-/// The probe's offset below the divider's top edge (mockup: the divider 2 and the probe 10
-/// below the last slot).
-pub const PROBE_GAP: f32 = 8.0;
-
 /// The strip's selector for an instrument button.
 pub fn item_selector(kind: InstrumentKind) -> String {
     format!(
@@ -77,9 +66,9 @@ impl Default for InstrumentStrip {
 
 impl InstrumentStrip {
     pub fn new() -> Self {
-        let items = InstrumentKind::ALL
+        let items = crate::workspace::SHEET_INSTRUMENTS
             .into_iter()
-            .map(|kind| (kind, spec_for(kind)))
+            .map(|(kind, _, _)| (kind, spec_for(kind)))
             .collect();
         Self {
             theme_observer: ThemeObserver::default(),
@@ -111,6 +100,9 @@ impl InstrumentStrip {
 
     /// Shows or hides the placed dot for `kind`; notifies only on a change.
     pub fn set_placed(&mut self, kind: InstrumentKind, placed: bool, cx: &mut Context<Self>) {
+        if !self.items.iter().any(|(item, _)| *item == kind) {
+            return;
+        }
         let has = self.placed.contains(&kind);
         if has == placed {
             return;
@@ -193,28 +185,12 @@ impl Render for InstrumentStrip {
             .bg(theme::color(active.bg_panel));
         for (index, &(kind, spec)) in self.items.iter().enumerate() {
             let item = self.item(index, kind, spec, cx);
-            column = if kind == InstrumentKind::Probe {
-                column
-                    .child(
-                        div()
-                            .id("strip-divider")
-                            .debug_selector(|| "strip-divider".to_owned())
-                            .flex_none()
-                            .ml(px(DIVIDER_INSET - STRIP_ITEM_INSET))
-                            .mt(px(DIVIDER_GAP))
-                            .w(px(DIVIDER_WIDTH))
-                            .h(px(1.0))
-                            .bg(theme::color(active.rule)),
-                    )
-                    .child(div().flex_none().mt(px(PROBE_GAP - 1.0)).child(item))
-            } else {
-                column.child(
-                    div()
-                        .flex_none()
-                        .mb(px(STRIP_ITEM_PITCH - STRIP_ITEM_SIZE))
-                        .child(item),
-                )
-            };
+            column = column.child(
+                div()
+                    .flex_none()
+                    .mb(px(STRIP_ITEM_PITCH - STRIP_ITEM_SIZE))
+                    .child(item),
+            );
         }
         column
     }
@@ -225,11 +201,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn uk4_strip_lists_every_instrument_with_the_probe_last() {
+    fn uk4_strip_lists_only_the_three_sheet_instruments_in_order() {
         let strip = InstrumentStrip::new();
         let kinds: Vec<_> = strip.items.iter().map(|(kind, _)| *kind).collect();
-        assert_eq!(kinds.len(), InstrumentKind::ALL.len());
-        assert_eq!(kinds.last(), Some(&InstrumentKind::Probe));
+        assert_eq!(
+            kinds,
+            [
+                InstrumentKind::Multimeter,
+                InstrumentKind::Oscilloscope,
+                InstrumentKind::BodePlotter
+            ]
+        );
         for (kind, spec) in &strip.items {
             assert!(spec.icon.is_some(), "{kind:?} has an icon");
             assert!(item_selector(*kind).starts_with("strip-"));
