@@ -647,8 +647,7 @@ impl Render for FloatingFrame {
 mod tests {
     use super::*;
     use crate::{
-        actions::SetTheme,
-        instruments::strip::item_selector,
+        actions::{SetTheme, ToggleInstrument},
         shell::test_support::{bounds, open as open_shell, to_mouse},
         theme::{ThemeChoice, follow_appearance, set_choice},
     };
@@ -1062,8 +1061,11 @@ mod tests {
             cx.run_until_parked();
         }
 
-        // Open FunctionGenerator via the strip button and Oscilloscope in InstrumentLayer.
-        click_selector(cx, &item_selector(InstrumentKind::FunctionGenerator));
+        // Open FunctionGenerator via its registry action and Oscilloscope in InstrumentLayer.
+        cx.dispatch_action(ToggleInstrument {
+            kind: InstrumentKind::FunctionGenerator,
+        });
+        cx.run_until_parked();
         cx.update(|window, cx| {
             layer.update(cx, |layer, cx| {
                 layer.open(InstrumentKind::Oscilloscope, window, cx);
@@ -1346,9 +1348,12 @@ mod tests {
         );
         cx.update(|_, cx| assert_eq!(layer.read(cx).open_count(), 0));
 
-        // Reopen FunctionGenerator from the strip: starts fresh on active Gray theme with 0 sheet paints.
+        // Reopen FunctionGenerator via its action: starts fresh on active Gray theme with 0 sheet paints.
         let paints_before_reopen = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
-        click_selector(cx, &item_selector(InstrumentKind::FunctionGenerator));
+        cx.dispatch_action(ToggleInstrument {
+            kind: InstrumentKind::FunctionGenerator,
+        });
+        cx.run_until_parked();
         let reopened = cx.update(|_, cx| {
             let stub = layer
                 .read(cx)

@@ -1881,7 +1881,7 @@ mod tests {
             targets.extend(WindowControl::ALL.map(|control| control.selector().to_owned()));
         }
         targets.extend(Panel::ALL.map(|panel| toggle_selector(panel).to_owned()));
-        targets.extend(InstrumentKind::ALL.map(item_selector));
+        targets.extend(crate::workspace::SHEET_INSTRUMENTS.map(|(kind, _, _)| item_selector(kind)));
         let tab_renders = cx.update(|_, cx| tab_strip.read(cx).render_count());
         let strip_renders = cx.update(|_, cx| strip.read(cx).render_count());
         for target in &targets {
