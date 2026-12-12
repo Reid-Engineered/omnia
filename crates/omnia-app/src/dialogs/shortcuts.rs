@@ -1,7 +1,7 @@
 //! Modal Keyboard Shortcuts reference dialog generated from the action registry (`UD3`, `UD5`,
 //! `UQ1`, `UQ11`, `UINV1`, `UINV13`).
 
-use super::{attach_dialog_nav, attach_scroll_keys, dialog_card};
+use super::{CachedStaticText, attach_dialog_nav, attach_scroll_keys, dialog_card};
 use crate::{
     actions::{ACTIONS, MenuPlace, TopMenu, menu_actions},
     keymap,
@@ -10,8 +10,9 @@ use crate::{
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, IntoElement, OperatingSystem,
-    ParentElement as _, Render, Role, ScrollHandle, Window, div, prelude::*, px,
+    ParentElement as _, Render, Role, ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
+use std::sync::OnceLock;
 
 /// Modal width for Keyboard Shortcuts (`UD5`).
 pub const SHORTCUTS_DIALOG_WIDTH: f32 = 500.0;
@@ -66,12 +67,7 @@ fn row_for_spec(
     })
 }
 
-/// Generates the grouped keyboard shortcuts list directly from the action registry (`UD3`, `UQ11`).
-///
-/// Groups follow [`TopMenu::ALL`] and [`menu_actions`] order; any bound action outside a top menu
-/// (`MenuPlace::None`) is collected in a trailing `"General"` group. Actions with no bindings and
-/// empty groups are omitted.
-pub fn registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup> {
+fn build_registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup> {
     let mut groups = Vec::new();
     for menu in TopMenu::ALL {
         let rows: Vec<ShortcutRow> = menu_actions(menu)
@@ -101,9 +97,102 @@ pub fn registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup> {
     groups
 }
 
+struct RenderShortcutRow {
+    row_id: SharedString,
+    label: SharedString,
+    bindings: Vec<SharedString>,
+}
+
+struct RenderShortcutGroup {
+    title: SharedString,
+    rows: Vec<RenderShortcutRow>,
+}
+
+struct CachedShortcuts {
+    groups: Vec<ShortcutGroup>,
+    render_groups: Vec<RenderShortcutGroup>,
+}
+
+fn build_render_groups(groups: &[ShortcutGroup]) -> Vec<RenderShortcutGroup> {
+    groups
+        .iter()
+        .map(|group| RenderShortcutGroup {
+            title: SharedString::new_static(group.title),
+            rows: group
+                .rows
+                .iter()
+                .map(|row| RenderShortcutRow {
+                    row_id: SharedString::from(format!("dialog-shortcut-{}", row.action_id)),
+                    label: SharedString::new_static(row.label),
+                    bindings: row
+                        .bindings
+                        .iter()
+                        .map(|b| SharedString::from(b.clone()))
+                        .collect(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+fn build_cached_shortcuts(os: OperatingSystem) -> CachedShortcuts {
+    let groups = build_registry_shortcuts(os);
+    let render_groups = build_render_groups(&groups);
+    CachedShortcuts {
+        groups,
+        render_groups,
+    }
+}
+
+static CACHE_MAC: OnceLock<CachedShortcuts> = OnceLock::new();
+static CACHE_WINDOWS: OnceLock<CachedShortcuts> = OnceLock::new();
+static CACHE_LINUX: OnceLock<CachedShortcuts> = OnceLock::new();
+
+fn cached_shortcuts(os: OperatingSystem) -> Option<&'static CachedShortcuts> {
+    match os {
+        OperatingSystem::Mac => Some(CACHE_MAC.get_or_init(|| build_cached_shortcuts(os))),
+        OperatingSystem::Windows => Some(CACHE_WINDOWS.get_or_init(|| build_cached_shortcuts(os))),
+        OperatingSystem::Linux => Some(CACHE_LINUX.get_or_init(|| build_cached_shortcuts(os))),
+        _ => None,
+    }
+}
+
+/// Generates the grouped keyboard shortcuts list directly from the action registry (`UD3`, `UQ11`).
+///
+/// Groups follow [`TopMenu::ALL`] and [`menu_actions`] order; any bound action outside a top menu
+/// (`MenuPlace::None`) is collected in a trailing `"General"` group. Actions with no bindings and
+/// empty groups are omitted.
+pub fn registry_shortcuts(os: OperatingSystem) -> Vec<ShortcutGroup> {
+    match cached_shortcuts(os) {
+        Some(cached) => cached.groups.clone(),
+        None => build_registry_shortcuts(os),
+    }
+}
+
+enum ShortcutData {
+    Static(&'static CachedShortcuts),
+    Owned(CachedShortcuts),
+}
+
+impl ShortcutData {
+    fn groups(&self) -> &[ShortcutGroup] {
+        match self {
+            Self::Static(cached) => &cached.groups,
+            Self::Owned(cached) => &cached.groups,
+        }
+    }
+
+    fn render_groups(&self) -> &[RenderShortcutGroup] {
+        match self {
+            Self::Static(cached) => &cached.render_groups,
+            Self::Owned(cached) => &cached.render_groups,
+        }
+    }
+}
+
 /// Modal dialog listing every keyboard shortcut registered in [`crate::actions::ACTIONS`] (`UD3`).
 pub struct ShortcutsDialog {
-    groups: Vec<ShortcutGroup>,
+    data: ShortcutData,
     scroll_handle: ScrollHandle,
     scroll_focus: FocusHandle,
     close_focus: FocusHandle,
@@ -121,9 +210,13 @@ impl ShortcutsDialog {
 
     /// Builds the Keyboard Shortcuts dialog formatted for a specific [`OperatingSystem`].
     pub fn for_os(os: OperatingSystem, cx: &mut Context<Self>) -> Self {
+        let data = match cached_shortcuts(os) {
+            Some(cached) => ShortcutData::Static(cached),
+            None => ShortcutData::Owned(build_cached_shortcuts(os)),
+        };
         Self {
             theme_observer: ThemeObserver::default(),
-            groups: registry_shortcuts(os),
+            data,
             scroll_handle: ScrollHandle::new(),
             scroll_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle(),
@@ -133,12 +226,13 @@ impl ShortcutsDialog {
 
     /// Shortcut groups displayed by this dialog.
     pub fn groups(&self) -> &[ShortcutGroup] {
-        &self.groups
+        self.data.groups()
     }
 
     /// Flattened `(action_id, formatted_binding)` list across all groups.
     pub fn bindings(&self) -> Vec<(&'static str, &str)> {
-        self.groups
+        self.data
+            .groups()
             .iter()
             .flat_map(|group| {
                 group.rows.iter().flat_map(|row| {
@@ -194,14 +288,14 @@ impl Render for ShortcutsDialog {
             .flex_col()
             .gap(px(14.0));
 
-        for group in &self.groups {
+        for group in self.data.render_groups() {
             let mut section = div().flex().flex_col().gap(px(6.0)).child(
                 div()
                     .font_family("Inter")
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(12.0))
                     .text_color(theme::color(active.text_secondary))
-                    .child(group.title),
+                    .child(CachedStaticText::new(group.title.clone())),
             );
             for row in &group.rows {
                 let mut pills = div().flex().flex_row().items_center().gap(px(6.0));
@@ -218,16 +312,16 @@ impl Render for ShortcutsDialog {
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(11.0))
                             .text_color(theme::color(active.text_primary))
-                            .child(binding.clone()),
+                            .child(CachedStaticText::new(binding.clone())),
                     );
                 }
-                let row_id = format!("dialog-shortcut-{}", row.action_id);
+                let row_id = row.row_id.clone();
                 section = section.child(
                     div()
                         .id(row_id.clone())
-                        .debug_selector(move || row_id.clone())
+                        .debug_selector(move || row_id.to_string())
                         .role(Role::ListItem)
-                        .aria_label(row.label)
+                        .aria_label(row.label.clone())
                         .flex()
                         .flex_row()
                         .items_center()
@@ -239,7 +333,7 @@ impl Render for ShortcutsDialog {
                                 .font_family("Inter")
                                 .text_size(px(13.0))
                                 .text_color(theme::color(active.text_primary))
-                                .child(row.label),
+                                .child(CachedStaticText::new(row.label.clone())),
                         )
                         .child(pills),
                 );
@@ -359,5 +453,103 @@ mod tests {
             let total_expected: usize = ACTIONS.iter().map(|spec| spec.bindings.len()).sum();
             assert_eq!(total_actual, total_expected);
         }
+    }
+
+    struct ShortcutsHost {
+        dialog: Option<gpui::Entity<ShortcutsDialog>>,
+    }
+
+    impl Render for ShortcutsHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .key_context(crate::actions::KeyContext::Shell.as_str())
+                .size_full()
+                .child(
+                    div()
+                        .key_context(crate::actions::KeyContext::Dialog.as_str())
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when_some(self.dialog.as_ref(), |this, dialog| {
+                            this.child(dialog.clone())
+                        }),
+                )
+        }
+    }
+
+    fn send_key(cx: &mut gpui::VisualTestContext, key: &str) {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn uinv12_uinv13_shortcuts_dialog_reopens_with_parity_and_scrolls(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{AppContext as _, size};
+        use std::{cell::Cell, rc::Rc};
+
+        cx.update(|cx| {
+            crate::theme::ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let closed_count = Rc::new(Cell::new(0));
+        let (host, cx) = cx.add_window_view(|_, _| ShortcutsHost { dialog: None });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.update(|window, _| window.activate_window());
+
+        let open_shortcuts = |os: OperatingSystem, cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let dialog = cx.new(|cx| ShortcutsDialog::for_os(os, cx));
+                let focus = dialog.read(cx).default_focus().clone();
+                let count = Rc::clone(&closed_count);
+                let host_weak = host.downgrade();
+                cx.subscribe(&dialog, move |_, _: &ShortcutsDialogEvent, cx| {
+                    count.set(count.get() + 1);
+                    let _ = host_weak.update(cx, |h, cx| {
+                        h.dialog = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+                host.update(cx, |h, cx| {
+                    h.dialog = Some(dialog.clone());
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+                dialog
+            })
+        };
+
+        let first = open_shortcuts(OperatingSystem::Linux, cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-shortcuts").is_some());
+        assert!(cx.debug_bounds("dialog-shortcut-help.shortcuts").is_some());
+        let first_max_y = cx.update(|_, cx| first.read(cx).scroll_handle().max_offset().y);
+        assert!(first_max_y > px(0.0));
+        let first_bounds = cx.debug_bounds("dialog-shortcuts-list").unwrap();
+
+        send_key(cx, "down");
+        assert!(cx.update(|_, cx| first.read(cx).scroll_handle().offset().y) < px(0.0));
+        send_key(cx, "end");
+        assert_eq!(
+            cx.update(|_, cx| first.read(cx).scroll_handle().offset().y),
+            -first_max_y
+        );
+        send_key(cx, "home");
+        send_key(cx, "escape");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_none());
+        assert_eq!(closed_count.get(), 1);
+
+        let second = open_shortcuts(OperatingSystem::Linux, cx);
+        cx.run_until_parked();
+        let second_max_y = cx.update(|_, cx| second.read(cx).scroll_handle().max_offset().y);
+        let second_bounds = cx.debug_bounds("dialog-shortcuts-list").unwrap();
+        assert_eq!(second_max_y, first_max_y);
+        assert_eq!(second_bounds, first_bounds);
+        send_key(cx, "enter");
+        assert!(cx.debug_bounds("dialog-shortcuts").is_none());
+        assert_eq!(closed_count.get(), 2);
     }
 }

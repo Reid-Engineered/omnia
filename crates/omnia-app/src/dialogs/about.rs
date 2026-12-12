@@ -1,15 +1,16 @@
 //! Modal About Omnia dialog with build version and third-party notices parsed directly from
 //! `THIRD_PARTY.md` (`UD5`, `UQ1`, `UINV1`, `UINV13`).
 
-use super::{attach_dialog_nav, attach_scroll_keys, dialog_card};
+use super::{CachedStaticText, attach_dialog_nav, attach_scroll_keys, dialog_card};
 use crate::{
     theme::{self, ThemeObserver},
     widgets::{ButtonVariant, Icon, TextButton},
 };
 use gpui::{
     Context, EventEmitter, FocusHandle, FontWeight, IntoElement, ParentElement as _, Render, Role,
-    ScrollHandle, Window, div, prelude::*, px,
+    ScrollHandle, SharedString, Window, div, prelude::*, px,
 };
+use std::sync::OnceLock;
 
 /// Modal width for About Omnia (`UD5`).
 pub const ABOUT_DIALOG_WIDTH: f32 = 500.0;
@@ -128,15 +129,41 @@ pub fn parse_third_party_notices(markdown: &str) -> Vec<NoticeSection> {
     sections
 }
 
+static THIRD_PARTY_CACHE: OnceLock<Vec<NoticeSection>> = OnceLock::new();
+static THIRD_PARTY_SHARED_CACHE: OnceLock<Vec<(SharedString, SharedString)>> = OnceLock::new();
+
 /// Returns all third-party notice sections compiled from `THIRD_PARTY.md`.
 pub fn third_party_sections() -> Vec<NoticeSection> {
-    parse_third_party_notices(THIRD_PARTY_RAW)
+    cached_third_party_sections().to_vec()
+}
+
+fn cached_third_party_sections() -> &'static [NoticeSection] {
+    THIRD_PARTY_CACHE
+        .get_or_init(|| parse_third_party_notices(THIRD_PARTY_RAW))
+        .as_slice()
+}
+
+fn cached_third_party_shared() -> &'static [(SharedString, SharedString)] {
+    THIRD_PARTY_SHARED_CACHE
+        .get_or_init(|| {
+            cached_third_party_sections()
+                .iter()
+                .map(|s| {
+                    (
+                        SharedString::new_static(s.title.as_str()),
+                        SharedString::new_static(s.body.as_str()),
+                    )
+                })
+                .collect()
+        })
+        .as_slice()
 }
 
 /// Modal About Omnia dialog showing the application version and third-party notices.
 pub struct AboutDialog {
     version: &'static str,
-    notices: Vec<NoticeSection>,
+    notices: &'static [NoticeSection],
+    shared_notices: &'static [(SharedString, SharedString)],
     scroll_handle: ScrollHandle,
     scroll_focus: FocusHandle,
     close_focus: FocusHandle,
@@ -152,7 +179,8 @@ impl AboutDialog {
         Self {
             theme_observer: ThemeObserver::default(),
             version: APP_VERSION,
-            notices: third_party_sections(),
+            notices: cached_third_party_sections(),
+            shared_notices: cached_third_party_shared(),
             scroll_handle: ScrollHandle::new(),
             scroll_focus: cx.focus_handle().tab_stop(true),
             close_focus: cx.focus_handle(),
@@ -167,7 +195,7 @@ impl AboutDialog {
 
     /// Third-party notice sections shown in the dialog.
     pub fn notices(&self) -> &[NoticeSection] {
-        &self.notices
+        self.notices
     }
 
     /// Scroll handle for the third-party notices pane (`UINV12`).
@@ -215,14 +243,14 @@ impl Render for AboutDialog {
             .flex_col()
             .gap(px(12.0));
 
-        for (idx, section) in self.notices.iter().enumerate() {
+        for (idx, (title, body)) in self.shared_notices.iter().enumerate() {
             let section_id = format!("dialog-about-notice-{idx}");
             notice_list = notice_list.child(
                 div()
                     .id(section_id.clone())
                     .debug_selector(move || section_id.clone())
                     .role(Role::ListItem)
-                    .aria_label(section.title.clone())
+                    .aria_label(title.clone())
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
@@ -232,14 +260,14 @@ impl Render for AboutDialog {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(12.5))
                             .text_color(theme::color(active.text_primary))
-                            .child(section.title.clone()),
+                            .child(CachedStaticText::new(title.clone())),
                     )
                     .child(
                         div()
                             .font_family("Inter")
                             .text_size(px(12.0))
                             .text_color(theme::color(active.text_primary))
-                            .child(section.body.clone()),
+                            .child(CachedStaticText::new(body.clone())),
                     ),
             );
         }
@@ -346,6 +374,10 @@ impl Render for AboutDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{actions::KeyContext, keymap, theme::ActiveTheme};
+    use gpui::{Entity, TestAppContext, size};
+    use std::cell::Cell;
+    use std::rc::Rc;
 
     #[test]
     fn third_party_notices_match_third_party_md_headings_and_version_is_present() {
@@ -371,5 +403,113 @@ mod tests {
                 section.body
             );
         }
+    }
+
+    struct AboutHost {
+        dialog: Option<Entity<AboutDialog>>,
+    }
+
+    impl Render for AboutHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .key_context(KeyContext::Shell.as_str())
+                .size_full()
+                .child(
+                    div()
+                        .key_context(KeyContext::Dialog.as_str())
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when_some(self.dialog.as_ref(), |this, dialog| {
+                            this.child(dialog.clone())
+                        }),
+                )
+        }
+    }
+
+    fn send_key(cx: &mut gpui::VisualTestContext, key: &str) {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn uinv12_uinv13_about_dialog_scrolls_reopens_with_parity_and_dismisses_cleanly(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(|cx| {
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        let closed_count = Rc::new(Cell::new(0));
+        let (host, cx) = cx.add_window_view(|_, _| AboutHost { dialog: None });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.update(|window, _| window.activate_window());
+
+        let open_about = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let dialog = cx.new(AboutDialog::new);
+                let focus = dialog.read(cx).default_focus().clone();
+                let count = Rc::clone(&closed_count);
+                let host_weak = host.downgrade();
+                cx.subscribe(&dialog, move |_, _: &AboutDialogEvent, cx| {
+                    count.set(count.get() + 1);
+                    let _ = host_weak.update(cx, |h, cx| {
+                        h.dialog = None;
+                        cx.notify();
+                    });
+                })
+                .detach();
+                host.update(cx, |h, cx| {
+                    h.dialog = Some(dialog.clone());
+                    cx.notify();
+                });
+                window.focus(&focus, cx);
+                dialog
+            })
+        };
+
+        let first = open_about(cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-about").is_some());
+        assert!(cx.debug_bounds("dialog-about-notice-0").is_some());
+        let first_max_y = cx.update(|_, cx| first.read(cx).scroll_handle().max_offset().y);
+        assert!(first_max_y > px(0.0));
+        let first_bounds = cx.debug_bounds("dialog-about-notices").unwrap();
+
+        // UINV12: keyboard scrolling & Tab between scroll viewport and Close.
+        send_key(cx, "down");
+        let after_down = cx.update(|_, cx| first.read(cx).scroll_handle().offset().y);
+        assert!(after_down < px(0.0));
+        send_key(cx, "end");
+        assert_eq!(
+            cx.update(|_, cx| first.read(cx).scroll_handle().offset().y),
+            -first_max_y
+        );
+        send_key(cx, "home");
+        assert_eq!(
+            cx.update(|_, cx| first.read(cx).scroll_handle().offset().y),
+            px(0.0)
+        );
+        send_key(cx, "tab");
+        send_key(cx, "enter");
+        assert!(
+            cx.debug_bounds("dialog-about").is_some(),
+            "Enter on scroll viewport must not close About"
+        );
+        send_key(cx, "escape");
+        assert!(cx.debug_bounds("dialog-about").is_none());
+        assert_eq!(closed_count.get(), 1);
+
+        // Re-opening hits cached layouts and produces identical bounds and scroll range.
+        let second = open_about(cx);
+        cx.run_until_parked();
+        let second_max_y = cx.update(|_, cx| second.read(cx).scroll_handle().max_offset().y);
+        let second_bounds = cx.debug_bounds("dialog-about-notices").unwrap();
+        assert_eq!(second_max_y, first_max_y);
+        assert_eq!(second_bounds, first_bounds);
+        send_key(cx, "enter");
+        assert!(cx.debug_bounds("dialog-about").is_none());
+        assert_eq!(closed_count.get(), 2);
     }
 }

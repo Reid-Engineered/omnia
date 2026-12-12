@@ -17,12 +17,13 @@ use crate::{
     theme,
 };
 use gpui::{
-    App, BoxShadow, Div, FocusHandle, InteractiveElement as _, KeyDownEvent, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    div, point, px,
+    App, AvailableSpace, Bounds, BoxShadow, Div, Element, ElementId, FocusHandle, FontStyle,
+    Global, GlobalElementId, InspectorElementId, InteractiveElement as _, KeyDownEvent, LayoutId,
+    Pixels, Role, ScrollHandle, SharedString, Size, Stateful, StatefulInteractiveElement as _,
+    Styled as _, TextAlign, WhiteSpace, Window, WrappedLine, div, point, px,
 };
 use omnia_theme::Theme;
-use std::rc::Rc;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// Standard modal dialog card width (`UD5`).
 pub const DIALOG_WIDTH: f32 = 440.0;
@@ -174,4 +175,331 @@ pub(crate) fn attach_scroll_keys(
         apply_scroll_y(&scroll, next_y, on_scrolled.as_ref(), cx);
         cx.stop_propagation();
     })
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct DialogTextCacheKey {
+    text_ptr: usize,
+    text_len: usize,
+    font_family: SharedString,
+    font_weight_bits: u32,
+    font_style: u8,
+    font_size_bits: u32,
+    line_height_bits: u32,
+    wrap_width_bits: Option<u32>,
+    white_space_normal: bool,
+    line_clamp: Option<usize>,
+    color_bits: u64,
+    scale_factor_bits: u32,
+}
+
+#[derive(Clone)]
+pub(crate) struct CachedDialogTextLayout {
+    _text: SharedString,
+    lines: Rc<Vec<WrappedLine>>,
+    line_heights: Rc<Vec<Pixels>>,
+    size: Size<Pixels>,
+    line_height: Pixels,
+    wrap_width: Option<Pixels>,
+    text_align: TextAlign,
+}
+
+#[derive(Default)]
+struct DialogTextCache {
+    entries: HashMap<DialogTextCacheKey, CachedDialogTextLayout>,
+}
+
+impl Global for DialogTextCache {}
+
+/// Static-text element for scrollable modal dialogs (`AboutDialog`, `ShortcutsDialog`) that caches
+/// shaped/wrapped lines per `App` across dialog opens and skips painting lines clipped outside the
+/// scroll viewport (`UB2`, `UQ17`).
+pub(crate) struct CachedStaticText {
+    text: SharedString,
+}
+
+impl CachedStaticText {
+    pub(crate) fn new(text: SharedString) -> Self {
+        Self { text }
+    }
+}
+
+impl Element for CachedStaticText {
+    type RequestLayoutState = Rc<RefCell<Option<CachedDialogTextLayout>>>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let text_style = window.text_style();
+        let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let line_height = window.pixel_snap(
+            text_style
+                .line_height
+                .to_pixels(font_size.into(), window.rem_size()),
+        );
+        let scale_factor = window.scale_factor();
+        let color = text_style.color;
+        let color_bits = ((color.h.to_bits() as u64) << 48)
+            ^ ((color.s.to_bits() as u64) << 32)
+            ^ ((color.l.to_bits() as u64) << 16)
+            ^ (color.a.to_bits() as u64);
+        let font_family = text_style.font_family.clone();
+        let font_weight_bits = text_style.font_weight.0.to_bits();
+        let font_style = match text_style.font_style {
+            FontStyle::Normal => 0,
+            FontStyle::Italic => 1,
+            FontStyle::Oblique => 2,
+        };
+        let text_align = text_style.text_align;
+        let text = self.text.clone();
+        let text_ptr = text.as_ptr() as usize;
+        let text_len = text.len();
+        let runs = vec![text_style.to_run(text.len())];
+        let white_space_normal = text_style.white_space == WhiteSpace::Normal;
+        let line_clamp = text_style.line_clamp;
+        let state: Self::RequestLayoutState = Rc::default();
+        let layout_state = Rc::clone(&state);
+
+        let layout_id = window.request_measured_layout(
+            Default::default(),
+            move |known_dimensions, available_space, window, cx| {
+                let wrap_width = if white_space_normal {
+                    known_dimensions.width.or(match available_space.width {
+                        AvailableSpace::Definite(x) => Some(x),
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+
+                if let Some(cached) = layout_state.borrow().as_ref()
+                    && (wrap_width.is_none() || cached.wrap_width == wrap_width)
+                {
+                    return cached.size;
+                }
+
+                let key = DialogTextCacheKey {
+                    text_ptr,
+                    text_len,
+                    font_family: font_family.clone(),
+                    font_weight_bits,
+                    font_style,
+                    font_size_bits: f32::from(font_size).to_bits(),
+                    line_height_bits: f32::from(line_height).to_bits(),
+                    wrap_width_bits: wrap_width.map(|w| f32::from(w).to_bits()),
+                    white_space_normal,
+                    line_clamp,
+                    color_bits,
+                    scale_factor_bits: scale_factor.to_bits(),
+                };
+
+                if let Some(cached) = cx
+                    .try_global::<DialogTextCache>()
+                    .and_then(|cache| cache.entries.get(&key).cloned())
+                {
+                    let size = cached.size;
+                    *layout_state.borrow_mut() = Some(cached);
+                    return size;
+                }
+
+                let lines: Vec<WrappedLine> = window
+                    .text_system()
+                    .shape_text(text.clone(), font_size, &runs, wrap_width, line_clamp)
+                    .map(|v| v.into_iter().collect())
+                    .unwrap_or_default();
+
+                let mut size: Size<Pixels> = Size::default();
+                let mut line_heights = Vec::with_capacity(lines.len());
+                for line in &lines {
+                    let line_size = line.size(line_height);
+                    size.height += line_size.height;
+                    size.width = size.width.max(line_size.width).ceil();
+                    line_heights.push(line_size.height);
+                }
+
+                let cached = CachedDialogTextLayout {
+                    _text: text.clone(),
+                    lines: Rc::new(lines),
+                    line_heights: Rc::new(line_heights),
+                    size,
+                    line_height,
+                    wrap_width,
+                    text_align,
+                };
+                let cache = cx.default_global::<DialogTextCache>();
+                if cache.entries.len() >= 1024 {
+                    cache.entries.clear();
+                }
+                cache.entries.insert(key, cached.clone());
+                *layout_state.borrow_mut() = Some(cached);
+                size
+            },
+        );
+        (layout_id, state)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let borrow = request_layout.borrow();
+        let Some(cached) = borrow.as_ref() else {
+            return;
+        };
+        let mask = window.content_mask().bounds;
+        let pad = cached.line_height;
+        let mut line_origin = bounds.origin;
+        for (line, &height) in cached.lines.iter().zip(cached.line_heights.iter()) {
+            if line_origin.y + height + pad >= mask.top() && line_origin.y - pad <= mask.bottom() {
+                let _ = line.paint(
+                    line_origin,
+                    cached.line_height,
+                    cached.text_align,
+                    Some(bounds),
+                    window,
+                    cx,
+                );
+            }
+            line_origin.y += height;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::ActiveTheme;
+    use gpui::{
+        Context, FontWeight, IntoElement, ParentElement as _, Render, TestAppContext, size,
+    };
+
+    struct ParityView {
+        text: SharedString,
+        font_family: SharedString,
+        font_size: Pixels,
+        use_cached: bool,
+        scroll: ScrollHandle,
+        use_alt_color: bool,
+    }
+
+    impl Render for ParityView {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let active = theme::theme(cx);
+            let color = if self.use_alt_color {
+                active.text_secondary
+            } else {
+                active.text_primary
+            };
+            let mut inner = div()
+                .id("parity-box")
+                .debug_selector(|| "parity-box".to_owned())
+                .w(px(460.0))
+                .max_h(px(300.0))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .font_family(self.font_family.clone())
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(self.font_size)
+                .text_color(theme::color(color));
+            if self.use_cached {
+                inner = inner.child(CachedStaticText::new(self.text.clone()));
+            } else {
+                inner = inner.child(self.text.clone());
+            }
+            div().size_full().child(inner)
+        }
+    }
+
+    #[gpui::test]
+    fn cached_static_text_matches_plain_text_layout_and_reuses_cache(cx: &mut TestAppContext) {
+        cx.update(ActiveTheme::install);
+        let sample = SharedString::new_static(super::about::THIRD_PARTY_RAW);
+
+        let (plain_view, plain_cx) = cx.add_window_view(|_, _| ParityView {
+            text: sample.clone(),
+            font_family: SharedString::new_static("Inter"),
+            font_size: px(12.0),
+            use_cached: false,
+            scroll: ScrollHandle::new(),
+            use_alt_color: false,
+        });
+        plain_cx.simulate_resize(size(px(800.0), px(600.0)));
+        plain_cx.run_until_parked();
+        let plain_max_y = plain_cx.update(|_, cx| plain_view.read(cx).scroll.max_offset().y);
+        let plain_bounds = plain_cx.debug_bounds("parity-box").unwrap();
+
+        let (cached_view, cached_cx) = cx.add_window_view(|_, _| ParityView {
+            text: sample.clone(),
+            font_family: SharedString::new_static("Inter"),
+            font_size: px(12.0),
+            use_cached: true,
+            scroll: ScrollHandle::new(),
+            use_alt_color: false,
+        });
+        cached_cx.simulate_resize(size(px(800.0), px(600.0)));
+        cached_cx.run_until_parked();
+        let cached_max_y = cached_cx.update(|_, cx| cached_view.read(cx).scroll.max_offset().y);
+        let cached_bounds = cached_cx.debug_bounds("parity-box").unwrap();
+
+        assert_eq!(cached_bounds.size, plain_bounds.size);
+        assert_eq!(cached_max_y, plain_max_y);
+        let entries_after_first = cached_cx.update(|_, cx| {
+            cx.try_global::<DialogTextCache>()
+                .map_or(0, |c| c.entries.len())
+        });
+        assert!(entries_after_first > 0);
+
+        // Re-rendering with the same parameters must hit the cache and add zero new entries.
+        cached_cx.update(|_, cx| cx.notify(cached_view.entity_id()));
+        cached_cx.run_until_parked();
+        let entries_after_second = cached_cx.update(|_, cx| {
+            cx.try_global::<DialogTextCache>()
+                .map_or(0, |c| c.entries.len())
+        });
+        assert_eq!(entries_after_second, entries_after_first);
+
+        // Switching theme color must miss the previous color entry and record a distinct entry.
+        cached_cx.update(|_, cx| {
+            cached_view.update(cx, |v, cx| {
+                v.use_alt_color = true;
+                cx.notify();
+            });
+        });
+        cached_cx.run_until_parked();
+        let entries_after_color = cached_cx.update(|_, cx| {
+            cx.try_global::<DialogTextCache>()
+                .map_or(0, |c| c.entries.len())
+        });
+        assert!(entries_after_color > entries_after_second);
+    }
 }
