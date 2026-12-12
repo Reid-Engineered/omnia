@@ -14,10 +14,19 @@ use crate::{
     widgets::{ButtonVariant, Icon, TextButton, Wordmark},
 };
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement as _, PathBuilder, Role,
-    SharedString, Toggled, Window, canvas, div, point, prelude::*, px,
+    AnyElement, Bounds, Context, FontWeight, IntoElement, ParentElement as _, Path, PathBuilder,
+    Pixels, Role, SharedString, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 use omnia_theme::Theme;
+use std::{cell::RefCell, rc::Rc};
+
+pub(super) struct CachedChirp {
+    bounds: Bounds<Pixels>,
+    base: Option<Path>,
+    wave: Option<Path>,
+}
+
+pub(super) type ChirpCache = Rc<RefCell<Option<CachedChirp>>>;
 
 /// Card height in Grid view (`UK8`: framed `304x318` sheet cards at 1440 px).
 pub const HOME_CARD_HEIGHT: f32 = 300.0;
@@ -85,7 +94,7 @@ pub(super) fn render_main_panel(
                 .gap(px(22.0))
                 .flex()
                 .flex_col()
-                .child(render_header(panel_width, active, cx))
+                .child(render_header(&home.chirp_cache, panel_width, active, cx))
                 .when(
                     home.section == HomeSection::Home && home.is_first_run(),
                     |this| this.child(render_welcome(active)),
@@ -97,6 +106,7 @@ pub(super) fn render_main_panel(
 
 /// `+ New design` and `Open file…` with their live shortcuts, and the chirp (`UK8`).
 fn render_header(
+    chirp_cache: &ChirpCache,
     panel_width: f32,
     active: &Theme,
     cx: &mut Context<HomeScreen>,
@@ -128,15 +138,16 @@ fn render_header(
         .child(open)
         .child(div().flex_1())
         .when(panel_width >= CHIRP_MIN_PANEL_WIDTH, |this| {
-            this.child(chirp(active))
+            this.child(chirp(chirp_cache, active))
         })
 }
 
 /// The windowed chirp `y = A·sin²(πx/L)·sin(2π(f0·x + (f1 − f0)x²/2L))`, f0 = 2 and f1 = 20
 /// cycles across the width, in `accent/mint` over a `rule` baseline with ticks (`UD15`).
-fn chirp(active: &Theme) -> impl IntoElement {
+fn chirp(cache: &ChirpCache, active: &Theme) -> impl IntoElement {
     let ink = theme::color(active.accent_mint);
     let rule = theme::color(active.rule);
+    let cache = Rc::clone(cache);
     div()
         .id("home-chirp")
         .debug_selector(|| "home-chirp".to_owned())
@@ -147,37 +158,50 @@ fn chirp(active: &Theme) -> impl IntoElement {
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
-                    let x0 = f32::from(bounds.origin.x);
-                    let w = f32::from(bounds.size.width);
-                    let h = f32::from(bounds.size.height);
-                    let mid = f32::from(bounds.origin.y) + h / 2.0;
-                    let mut base = PathBuilder::stroke(px(1.0));
-                    base.move_to(point(px(x0), px(mid)));
-                    base.line_to(point(px(x0 + w), px(mid)));
-                    for tick in 1..10 {
-                        let x = x0 + w * tick as f32 / 10.0;
-                        base.move_to(point(px(x), px(mid - 3.0)));
-                        base.line_to(point(px(x), px(mid + 3.0)));
-                    }
-                    if let Ok(path) = base.build() {
-                        window.paint_path(path, rule);
-                    }
-                    let (f0, f1, amp) = (2.0_f32, 20.0_f32, h * 0.46);
-                    let steps = 360;
-                    let mut wave = PathBuilder::stroke(px(1.5));
-                    for i in 0..=steps {
-                        let t = i as f32 / steps as f32;
-                        let window_fn = (std::f32::consts::PI * t).sin().powi(2);
-                        let phase = std::f32::consts::TAU * (f0 * t + (f1 - f0) * t * t / 2.0);
-                        let p = point(px(x0 + w * t), px(mid - amp * window_fn * phase.sin()));
-                        if i == 0 {
-                            wave.move_to(p);
-                        } else {
-                            wave.line_to(p);
+                    let mut guard = cache.borrow_mut();
+                    let regenerate = guard.as_ref().is_none_or(|cached| cached.bounds != bounds);
+                    if regenerate {
+                        let x0 = f32::from(bounds.origin.x);
+                        let w = f32::from(bounds.size.width);
+                        let h = f32::from(bounds.size.height);
+                        let mid = f32::from(bounds.origin.y) + h / 2.0;
+                        let mut base = PathBuilder::stroke(px(1.0));
+                        base.move_to(point(px(x0), px(mid)));
+                        base.line_to(point(px(x0 + w), px(mid)));
+                        for tick in 1..10 {
+                            let x = x0 + w * tick as f32 / 10.0;
+                            base.move_to(point(px(x), px(mid - 3.0)));
+                            base.line_to(point(px(x), px(mid + 3.0)));
                         }
+                        let base_path = base.build().ok();
+                        let (f0, f1, amp) = (2.0_f32, 20.0_f32, h * 0.46);
+                        let steps = 360;
+                        let mut wave = PathBuilder::stroke(px(1.5));
+                        for i in 0..=steps {
+                            let t = i as f32 / steps as f32;
+                            let window_fn = (std::f32::consts::PI * t).sin().powi(2);
+                            let phase = std::f32::consts::TAU * (f0 * t + (f1 - f0) * t * t / 2.0);
+                            let p = point(px(x0 + w * t), px(mid - amp * window_fn * phase.sin()));
+                            if i == 0 {
+                                wave.move_to(p);
+                            } else {
+                                wave.line_to(p);
+                            }
+                        }
+                        let wave_path = wave.build().ok();
+                        *guard = Some(CachedChirp {
+                            bounds,
+                            base: base_path,
+                            wave: wave_path,
+                        });
                     }
-                    if let Ok(path) = wave.build() {
-                        window.paint_path(path, ink);
+                    if let Some(cached) = guard.as_ref() {
+                        if let Some(path) = &cached.base {
+                            window.paint_path(path.clone(), rule);
+                        }
+                        if let Some(path) = &cached.wave {
+                            window.paint_path(path.clone(), ink);
+                        }
                     }
                 },
             )

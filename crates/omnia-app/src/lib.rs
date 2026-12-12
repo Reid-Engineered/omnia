@@ -52,11 +52,36 @@ pub mod fonts {
     pub const BRAND: &str = "Asimovian";
 }
 
-/// Registers every bundled face (UK7, UD17): Inter and Source Code Pro, then the Chakra Petch
-/// headers and the Asimovian brand face.
+/// Registers every bundled face (UK7, UD17) in a single font-table rebuild: Inter, Source Code
+/// Pro, Chakra Petch headers, and Asimovian.
 pub fn load_fonts(cx: &App) -> gpui::Result<()> {
-    load_fonts_with(cx, Cow::Borrowed)?;
-    load_brand_fonts(cx)
+    cx.text_system().add_fonts(vec![
+        Cow::Borrowed(include_bytes!("../../../vendor/fonts/inter/Inter-Regular.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../vendor/fonts/inter/Inter-Medium.ttf").as_slice()),
+        Cow::Borrowed(include_bytes!("../../../vendor/fonts/inter/Inter-SemiBold.ttf").as_slice()),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/source-code-pro/SourceCodePro-Regular.ttf")
+                .as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/source-code-pro/SourceCodePro-Medium.ttf")
+                .as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/source-code-pro/SourceCodePro-Semibold.ttf")
+                .as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/chakra-petch/ChakraPetch-Medium.ttf").as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/fonts/chakra-petch/ChakraPetch-SemiBold.ttf")
+                .as_slice(),
+        ),
+        Cow::Borrowed(
+            include_bytes!("../../../vendor/asimovian/fonts/ttf/Asimovian-Regular.ttf").as_slice(),
+        ),
+    ])
 }
 
 /// Registers the 0.1 header and brand faces (UK7, UD17): Chakra Petch Medium and SemiBold, and
