@@ -970,7 +970,7 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "place.wire",
         label: "Wire",
-        icon: Some("route"),
+        icon: Some(crate::assets::UI_WIRE_TOOL),
         menu: MenuPlace::At {
             menu: TopMenu::Place,
             group: 1,
@@ -1561,7 +1561,7 @@ pub static DOCK_ITEMS: &[DockItem] = &[
     dock(
         "wire",
         "Wire",
-        "route",
+        crate::assets::UI_WIRE_TOOL,
         Some("place.wire"),
         Some(DockTool::Wire),
         0,
