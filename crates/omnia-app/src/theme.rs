@@ -2802,4 +2802,35 @@ mod utc_theme {
         );
         assert!(cx.windows().is_empty());
     }
+
+    /// UTC-theme (`10k` cadence parity): 20 consecutive theme switches matching the `600 / 30`
+    /// cadence with `PrefsPath` persistence enabled increment every shown view and `sheet_paint`
+    /// by exact `20` (no spurious extra refreshes from `apply_preferences_change` or
+    /// `schedule_prefs_save`).
+    #[gpui::test]
+    fn utc_theme_twenty_switches_with_prefs_save_render_exact_twenty_times(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TempDir::new("utc-20-switches");
+        let prefs_path = dir.0.join("prefs.ron");
+        cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(Prefs::default());
+        });
+        let (h, cx) = open_everything(cx);
+        let baseline = counts(&h, cx);
+        for step in 0..20 {
+            let target = if step % 2 == 0 {
+                ThemeChoice::Gray
+            } else {
+                ThemeChoice::Graphite
+            };
+            switch(cx, target);
+        }
+        assert_each_rose_by(&baseline, &counts(&h, cx), 20, "20 alternating switches");
+        assert_eq!(
+            Prefs::load(&prefs_path).unwrap().theme,
+            ThemeChoice::Graphite
+        );
+    }
 }
