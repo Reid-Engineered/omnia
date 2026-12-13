@@ -56,6 +56,62 @@ fn flip_axis(axis: Axis) -> Axis {
     }
 }
 
+/// Returns whether leaving `start` along `axis` toward `to` shares a non-zero stretch with any
+/// existing wire in `doc` passing through `start`. Allocates nothing once `scratch` has capacity.
+fn first_leg_overlaps_existing_wire(
+    doc: &Doc,
+    start: Pt,
+    to: Pt,
+    axis: Axis,
+    scratch: &mut Vec<ItemId>,
+) -> bool {
+    let (leg_lo, leg_hi, horizontal) = match axis {
+        Axis::Horizontal => {
+            if start.x == to.x {
+                return false;
+            }
+            (start.x.min(to.x), start.x.max(to.x), true)
+        }
+        Axis::Vertical => {
+            if start.y == to.y {
+                return false;
+            }
+            (start.y.min(to.y), start.y.max(to.y), false)
+        }
+    };
+    doc.query(
+        omnia_doc::Rect {
+            min: start,
+            max: start,
+        },
+        scratch,
+    );
+    for &item in scratch.iter() {
+        let ItemId::Wire(wire_id) = item else {
+            continue;
+        };
+        let Some(w) = doc.wire(wire_id) else {
+            continue;
+        };
+        if horizontal {
+            if w.a.y == w.b.y && w.a.y == start.y {
+                let w_lo = w.a.x.min(w.b.x);
+                let w_hi = w.a.x.max(w.b.x);
+                if leg_lo.max(w_lo) < leg_hi.min(w_hi) {
+                    return true;
+                }
+            }
+        } else if w.a.x == w.b.x && w.a.x == start.x {
+            let w_lo = w.a.y.min(w.b.y);
+            let w_hi = w.a.y.max(w.b.y);
+            if leg_lo.max(w_lo) < leg_hi.min(w_hi) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// WD6 / M10: chooses the first leg of an L-route when the snapped cursor first leaves `start`.
 ///
 /// Returns `None` when `to == start`, [`Axis::Vertical`] when `|dy| > |dx|`, and
@@ -70,6 +126,38 @@ pub fn choose_first_leg(start: Pt, to: Pt) -> Option<Axis> {
         Some(Axis::Vertical)
     } else {
         Some(Axis::Horizontal)
+    }
+}
+
+/// Doc-aware WD6 first-leg selection: avoids locking onto an axis that doubles back along an
+/// existing wire passing through `start` (e.g. when `WireBody` snapping projects slight off-wire
+/// motion back onto the starting wire, or on a diagonal step leaving a branch point).
+fn choose_first_leg_in_doc(
+    doc: Option<&Doc>,
+    start: Pt,
+    to: Pt,
+    scratch: &mut Vec<ItemId>,
+) -> Option<Axis> {
+    let default = choose_first_leg(start, to)?;
+    let Some(doc) = doc else {
+        return Some(default);
+    };
+    let h_overlaps = first_leg_overlaps_existing_wire(doc, start, to, Axis::Horizontal, scratch);
+    let v_overlaps = first_leg_overlaps_existing_wire(doc, start, to, Axis::Vertical, scratch);
+    if start.x == to.x {
+        // Still collinear vertically along an existing vertical wire: wait until the cursor
+        // leaves the wire before locking the first leg.
+        return (!v_overlaps).then_some(Axis::Vertical);
+    }
+    if start.y == to.y {
+        // Still collinear horizontally along an existing horizontal wire: wait until the cursor
+        // leaves the wire before locking the first leg.
+        return (!h_overlaps).then_some(Axis::Horizontal);
+    }
+    match (h_overlaps, v_overlaps) {
+        (true, false) => Some(Axis::Vertical),
+        (false, true) => Some(Axis::Horizontal),
+        _ => Some(default),
     }
 }
 
@@ -164,7 +252,7 @@ impl WireGesture {
         if let Some(start) = self.start
             && self.first_leg.is_none()
         {
-            self.first_leg = choose_first_leg(start, next_pt);
+            self.first_leg = choose_first_leg_in_doc(doc, start, next_pt, scratch);
         }
         *self != prev
     }
@@ -233,7 +321,7 @@ impl WireGesture {
         };
 
         if self.first_leg.is_none() {
-            self.first_leg = choose_first_leg(start, target_pt);
+            self.first_leg = choose_first_leg_in_doc(Some(doc), start, target_pt, scratch);
         }
 
         let mut wires = Vec::new();
@@ -825,5 +913,144 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// WD6 regression: branching downward from a horizontal return wire (even with slight
+    /// horizontal drift inside the WireBody snap corridor) must depart vertically from the chosen
+    /// branch point instead of doubling back along the existing wire, and committing must match
+    /// the preview and join the return net. Also verifies symmetric horizontal-first departure
+    /// from a vertical wire.
+    #[test]
+    fn wd6_branch_off_existing_wire_does_not_double_back() {
+        let mut doc = Doc::from_items(
+            [],
+            [
+                // Horizontal return wire between R2 and R3 at y = 4.
+                Wire {
+                    a: pt(-4, 4),
+                    b: pt(8, 4),
+                },
+                // Vertical bus at x = -6 for symmetric horizontal-first check.
+                Wire {
+                    a: pt(-6, -4),
+                    b: pt(-6, 8),
+                },
+            ],
+            [],
+        )
+        .unwrap();
+        let mut scratch = Vec::new();
+        let r = GRID_NM; // Wide snap radius (e.g. 50% zoom) where WireBody catches slight drift.
+
+        // 1. Start on horizontal return at (0, 4), move slightly down-right (snapped back onto
+        //    the horizontal wire at (1, 4)), then down to (1, 6), then right to (6, 6).
+        let mut g = WireGesture::default();
+        let (commit, _) = g.click(&doc, 1, pt(0, 4), r, &mut scratch);
+        assert!(commit.is_none());
+        assert_eq!(g.start, Some(pt(0, 4)));
+
+        // Still inside the horizontal wire's snap corridor: snaps to (1, 4) on WireBody.
+        g.update_cursor(
+            Some(&doc),
+            Pt {
+                x: G,
+                y: 4 * G + G / 3,
+            },
+            r,
+            &mut scratch,
+        );
+        assert_eq!(g.target_point(), Some(pt(1, 4)));
+        assert_eq!(
+            g.first_leg, None,
+            "moving along the existing horizontal wire must not prematurely lock Horizontal"
+        );
+
+        // Leave the wire downward and move right toward the meter's negative lead at (6, 6).
+        g.update_cursor(Some(&doc), pt(1, 6), r, &mut scratch);
+        assert_eq!(g.first_leg, Some(Axis::Vertical));
+        g.update_cursor(Some(&doc), pt(6, 6), r, &mut scratch);
+        assert_eq!(g.first_leg, Some(Axis::Vertical));
+        let preview = g.preview_wires();
+        assert_eq!(
+            preview,
+            [
+                Some(Wire {
+                    a: pt(0, 4),
+                    b: pt(0, 6),
+                }),
+                Some(Wire {
+                    a: pt(0, 6),
+                    b: pt(6, 6),
+                }),
+            ]
+        );
+
+        // Commit and verify committed wires match the preview and connect to the return net.
+        let (commit, _) = g.click(&doc, 1, pt(6, 6), r, &mut scratch);
+        let commit = commit.expect("clicking destination commits wires");
+        assert_eq!(
+            commit.command,
+            Command::AddWires(vec![
+                Wire {
+                    a: pt(0, 4),
+                    b: pt(0, 6),
+                },
+                Wire {
+                    a: pt(0, 6),
+                    b: pt(6, 6),
+                },
+            ])
+        );
+        doc.apply(commit.command).unwrap();
+        assert_eq!(
+            doc.net_at(pt(-4, 4)),
+            doc.net_at(pt(6, 6)),
+            "committed branch must stay electrically connected to the return net"
+        );
+        assert!(
+            doc.wires().any(|(_, &w)| w
+                == Wire {
+                    a: pt(0, 4),
+                    b: pt(0, 6)
+                }
+                || w == Wire {
+                    a: pt(0, 6),
+                    b: pt(0, 4)
+                }),
+            "committed vertical departure must start at the chosen branch point (0, 4)"
+        );
+
+        // 2. Symmetric horizontal-first check: start on vertical wire at (-6, 0), drift onto
+        //    (-6, 1) within snap corridor, then move right to (-2, 1) and down to (-2, 6).
+        let mut g = WireGesture::default();
+        g.click(&doc, 1, pt(-6, 0), r, &mut scratch);
+        g.update_cursor(
+            Some(&doc),
+            Pt {
+                x: -6 * G + G / 3,
+                y: G,
+            },
+            r,
+            &mut scratch,
+        );
+        assert_eq!(g.target_point(), Some(pt(-6, 1)));
+        assert_eq!(g.first_leg, None);
+        g.update_cursor(Some(&doc), pt(-2, 1), r, &mut scratch);
+        assert_eq!(g.first_leg, Some(Axis::Horizontal));
+        g.update_cursor(Some(&doc), pt(-2, 6), r, &mut scratch);
+        assert_eq!(g.first_leg, Some(Axis::Horizontal));
+        assert_eq!(
+            g.preview_wires(),
+            [
+                Some(Wire {
+                    a: pt(-6, 0),
+                    b: pt(-2, 0),
+                }),
+                Some(Wire {
+                    a: pt(-2, 0),
+                    b: pt(-2, 6),
+                }),
+            ]
+        );
     }
 }
