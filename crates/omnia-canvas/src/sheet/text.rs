@@ -1869,32 +1869,52 @@ impl TextCache {
         true
     }
 
-    /// Hit-tests visible part designator and value labels at `screen_pos` (logical px), returning
-    /// the deterministic first match `(part, field)` with its screen bounds and world top-left
-    /// origin. Excludes fixed power-rail value pills.
+    /// World rect that must be queried to find every part whose designator or value label can
+    /// contain world point `world`: the point expanded by the recorded label overhang (mirrored,
+    /// as in [`Self::expanded_query_area`]) plus a small glyph-width margin. Its size depends only
+    /// on the largest overhang, never on the viewport or the number of visible parts.
+    fn label_pointer_query_area(&self, world: Pt, camera: &Camera, bucket: FontBucket) -> Rect {
+        let (ol, or, ot, ob) = self.max_part_overhang_nm;
+        let extra_nm = (f64::from(bucket.pixels()) * 2.0 / camera.scale()).ceil() as i32;
+        let limit = i64::from(SHEET_LIMIT_NM);
+        let coord = |v: i32, delta: i64| (i64::from(v) + delta).clamp(-limit, limit) as i32;
+        let grow = |overhang: i32| i64::from(overhang) + i64::from(extra_nm);
+        Rect {
+            min: Pt {
+                x: coord(world.x, -grow(or)),
+                y: coord(world.y, -grow(ob)),
+            },
+            max: Pt {
+                x: coord(world.x, grow(ol)),
+                y: coord(world.y, grow(ot)),
+            },
+        }
+    }
+
+    /// Hit-tests part designator and value labels at `screen_pos` (logical px).
+    ///
+    /// A label is hit only when the pointer is inside its own text box (no tolerance inflation).
+    /// A pin or wire within `priority_radius_nm` of the pointer keeps priority, so no label is
+    /// returned there. Overlapping labels resolve by pointer distance to the box centre, then
+    /// lowest part id, then field. Only parts near the pointer are queried (`B10`): the query
+    /// rect is the pointer expanded by the label overhang, and it reuses `query_buf`, so a warm
+    /// call allocates nothing. Excludes fixed power-rail value pills.
     pub(crate) fn hit_test_part_label(
         &mut self,
         doc: &Doc,
         camera: &Camera,
         screen_pos: gpui::Point<f64>,
         scale_factor: f32,
-        tolerance_px: f64,
+        priority_radius_nm: i32,
     ) -> Option<PartLabelHit> {
         self.sync(doc);
         let bucket = FontBucket::from_logical(PART_LABEL_PX * camera.zoom())?;
-        let area = self
-            .expanded_query_area(
-                camera,
-                Buckets {
-                    part: Some(bucket),
-                    net: None,
-                    pin: None,
-                },
-            )
-            .unwrap_or_else(|| camera.visible());
+        let world = camera.screen_to_world(screen_pos);
+        let area = self.label_pointer_query_area(world, camera, bucket);
         doc.query(area, &mut self.query_buf);
 
-        let mut best: Option<PartLabelHit> = None;
+        // (distance to box centre squared, part id, field) is the deterministic tie-break key.
+        let mut best: Option<(f64, PartLabelHit)> = None;
         for qi in 0..self.query_buf.len() {
             let ItemId::Part(part_id) = self.query_buf[qi] else {
                 continue;
@@ -1915,31 +1935,79 @@ impl TextCache {
                 else {
                     continue;
                 };
-                let left = f64::from(bounds.left()) - tolerance_px;
-                let right = f64::from(bounds.right()) + tolerance_px;
-                let top = f64::from(bounds.top()) - tolerance_px;
-                let bottom = f64::from(bounds.bottom()) + tolerance_px;
-                if screen_pos.x >= left
-                    && screen_pos.x <= right
-                    && screen_pos.y >= top
-                    && screen_pos.y <= bottom
-                {
-                    let candidate = PartLabelHit {
-                        part: part_id,
-                        field,
-                        screen_bounds: bounds,
-                        world_origin,
-                    };
-                    let replace = best.is_none_or(|prev| {
-                        (candidate.part.0, candidate.field as u8) < (prev.part.0, prev.field as u8)
-                    });
-                    if replace {
-                        best = Some(candidate);
-                    }
+                let inside = screen_pos.x >= f64::from(bounds.left())
+                    && screen_pos.x <= f64::from(bounds.right())
+                    && screen_pos.y >= f64::from(bounds.top())
+                    && screen_pos.y <= f64::from(bounds.bottom());
+                if !inside {
+                    continue;
+                }
+                let center = bounds.center();
+                let dx = screen_pos.x - f64::from(center.x);
+                let dy = screen_pos.y - f64::from(center.y);
+                let distance_sq = dx * dx + dy * dy;
+                let candidate = PartLabelHit {
+                    part: part_id,
+                    field,
+                    screen_bounds: bounds,
+                    world_origin,
+                };
+                let replace = best.is_none_or(|(prev_distance, prev)| {
+                    distance_sq
+                        .total_cmp(&prev_distance)
+                        .then_with(|| candidate.part.0.cmp(&prev.part.0))
+                        .then_with(|| (candidate.field as u8).cmp(&(prev.field as u8)))
+                        .is_lt()
+                });
+                if replace {
+                    best = Some((distance_sq, candidate));
                 }
             }
         }
-        best
+        let (_, hit) = best?;
+        if self.pin_or_wire_near(doc, world, priority_radius_nm) {
+            return None;
+        }
+        Some(hit)
+    }
+
+    /// Returns whether any pin or wire lies within `radius_nm` of `world` (inclusive, Euclidean).
+    /// Reuses `query_buf`.
+    fn pin_or_wire_near(&mut self, doc: &Doc, world: Pt, radius_nm: i32) -> bool {
+        let radius = i64::from(radius_nm.max(0));
+        let limit = i64::from(SHEET_LIMIT_NM);
+        let coord = |v: i32, delta: i64| (i64::from(v) + delta).clamp(-limit, limit) as i32;
+        doc.query(
+            Rect {
+                min: Pt {
+                    x: coord(world.x, -radius),
+                    y: coord(world.y, -radius),
+                },
+                max: Pt {
+                    x: coord(world.x, radius),
+                    y: coord(world.y, radius),
+                },
+            },
+            &mut self.query_buf,
+        );
+        let radius_sq = radius * radius;
+        self.query_buf.iter().any(|&item| match item {
+            ItemId::Part(id) => doc
+                .pins(id)
+                .is_some_and(|pins| pins.iter().any(|&pin| world.distance_sq(pin) <= radius_sq)),
+            ItemId::Wire(id) => doc.wire(id).is_some_and(|wire| {
+                let nearest = Pt {
+                    x: world
+                        .x
+                        .clamp(wire.a.x.min(wire.b.x), wire.a.x.max(wire.b.x)),
+                    y: world
+                        .y
+                        .clamp(wire.a.y.min(wire.b.y), wire.a.y.max(wire.b.y)),
+                };
+                world.distance_sq(nearest) <= radius_sq
+            }),
+            ItemId::Label(_) => false,
+        })
     }
 
     /// Returns the screen-space bounds and world top-left origin for a part's designator or value
@@ -3938,5 +4006,315 @@ mod tests {
             }
         }
         let _ = def;
+    }
+
+    /// Builds a doc of resistors at `positions` (designators `R1..`), returning part ids.
+    fn resistors_at(positions: &[Pt]) -> (Doc, Vec<PartId>) {
+        let library = SymbolLibrary::builtin();
+        let sym = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        let mut ids = Vec::new();
+        for (i, &at) in positions.iter().enumerate() {
+            let change = doc
+                .apply(library.place_command(
+                    sym,
+                    at,
+                    Orient::IDENTITY,
+                    format!("R{}", i + 1).into(),
+                    "10k".into(),
+                ))
+                .unwrap();
+            let ItemId::Part(id) = change.added[0] else {
+                unreachable!()
+            };
+            ids.push(id);
+        }
+        (doc, ids)
+    }
+
+    fn set_offset(doc: &mut Doc, part: PartId, field: TextField, offset: Pt) {
+        doc.apply(Command::SetPartLabelOffset {
+            part,
+            field,
+            offset: Some(offset),
+        })
+        .unwrap();
+    }
+
+    fn screen_pt(x: f64, y: f64) -> gpui::Point<f64> {
+        gpui::Point { x, y }
+    }
+
+    /// B10/K14: a part label is hit only inside its own text box: the 4 px tolerance no longer
+    /// inflates it, and the priority radius is the only tolerance in play.
+    #[test]
+    fn part_label_hit_requires_pointer_inside_the_box_without_tolerance() {
+        let (mut doc, ids) = resistors_at(&[Pt::ZERO]);
+        set_offset(
+            &mut doc,
+            ids[0],
+            TextField::Designator,
+            Pt {
+                x: 0,
+                y: -8 * GRID_NM,
+            },
+        );
+        let mut cache = TextCache::new();
+        let camera = Camera::new(Pt::ZERO, 1.0, viewport());
+        let tol = crate::selection::hit_tolerance_nm(&camera);
+        let (bounds, _) = cache
+            .part_label_screen_bounds(&doc, ids[0], TextField::Designator, &camera, 1.0)
+            .unwrap();
+        let (l, r, t, b) = (
+            f64::from(bounds.left()),
+            f64::from(bounds.right()),
+            f64::from(bounds.top()),
+            f64::from(bounds.bottom()),
+        );
+        let cy = (t + b) / 2.0;
+        for inside in [
+            screen_pt((l + r) / 2.0, cy),
+            screen_pt(l + 0.5, t + 0.5),
+            screen_pt(r - 0.5, b - 0.5),
+        ] {
+            let hit = cache
+                .hit_test_part_label(&doc, &camera, inside, 1.0, tol)
+                .expect("inside the box");
+            assert_eq!((hit.part, hit.field), (ids[0], TextField::Designator));
+        }
+        // Within the old 4 px tolerance, but outside the box: no hit.
+        for outside in [
+            screen_pt(l - 2.0, cy),
+            screen_pt(r + 2.0, cy),
+            screen_pt((l + r) / 2.0, t - 2.0),
+            screen_pt((l + r) / 2.0, b + 2.0),
+        ] {
+            assert_eq!(
+                cache.hit_test_part_label(&doc, &camera, outside, 1.0, tol),
+                None,
+                "{outside:?} is outside the label box"
+            );
+        }
+    }
+
+    /// B10: a pin or wire under the pointer keeps priority over a label drawn across it.
+    #[test]
+    fn part_label_hit_yields_to_pins_and_wires() {
+        let (mut doc, ids) = resistors_at(&[Pt::ZERO]);
+        let pin = doc.pins(ids[0]).unwrap()[0];
+        // Put the designator box across the first pin, extending right and down from it.
+        set_offset(
+            &mut doc,
+            ids[0],
+            TextField::Designator,
+            Pt {
+                x: pin.x - GRID_NM / 20,
+                y: pin.y - GRID_NM / 20,
+            },
+        );
+        let mut cache = TextCache::new();
+        let camera = Camera::new(Pt::ZERO, 1.0, viewport());
+        let tol = crate::selection::hit_tolerance_nm(&camera);
+        let at_pin = camera.world_to_screen(pin);
+        let (bounds, _) = cache
+            .part_label_screen_bounds(&doc, ids[0], TextField::Designator, &camera, 1.0)
+            .unwrap();
+        assert!(
+            f64::from(bounds.left()) <= at_pin.x && at_pin.x <= f64::from(bounds.right()),
+            "fixture: the label box must cover the pin"
+        );
+        assert_eq!(
+            cache.hit_test_part_label(&doc, &camera, at_pin, 1.0, tol),
+            None,
+            "a pin under the pointer wins"
+        );
+        // Far enough from the pin (beyond the 4 px radius) but still in the box: the label wins.
+        let away = screen_pt(at_pin.x + 9.0, at_pin.y + 8.0);
+        assert!(
+            f64::from(bounds.right()) >= away.x && f64::from(bounds.bottom()) >= away.y,
+            "fixture: probe must be inside the box"
+        );
+        let hit = cache
+            .hit_test_part_label(&doc, &camera, away, 1.0, tol)
+            .expect("inside the box and clear of the pin");
+        assert_eq!((hit.part, hit.field), (ids[0], TextField::Designator));
+
+        // A wire through the box also wins where the pointer is on it.
+        doc.apply(Command::AddWires(vec![omnia_doc::Wire {
+            a: Pt {
+                x: pin.x + 4 * GRID_NM,
+                y: pin.y + 3 * GRID_NM,
+            },
+            b: Pt {
+                x: pin.x - 4 * GRID_NM,
+                y: pin.y + 3 * GRID_NM,
+            },
+        }]))
+        .unwrap();
+        set_offset(
+            &mut doc,
+            ids[0],
+            TextField::Designator,
+            Pt {
+                x: pin.x,
+                y: pin.y + 3 * GRID_NM - GRID_NM / 20,
+            },
+        );
+        let (bounds, _) = cache
+            .part_label_screen_bounds(&doc, ids[0], TextField::Designator, &camera, 1.0)
+            .unwrap();
+        let on_wire = screen_pt(
+            f64::from(bounds.left()) + 3.0,
+            camera
+                .world_to_screen(Pt {
+                    x: pin.x,
+                    y: pin.y + 3 * GRID_NM,
+                })
+                .y,
+        );
+        assert_eq!(
+            cache.hit_test_part_label(&doc, &camera, on_wire, 1.0, tol),
+            None,
+            "a wire under the pointer wins"
+        );
+    }
+
+    /// AGENTS determinism: overlapping labels resolve by pointer distance to the box centre, then
+    /// lowest part id, regardless of insertion order.
+    #[test]
+    fn part_label_hit_ties_break_by_geometry_then_lowest_id() {
+        let spots = [
+            Pt::ZERO,
+            Pt {
+                x: 12 * GRID_NM,
+                y: 0,
+            },
+        ];
+        let (mut doc, ids) = resistors_at(&spots);
+        // Identical designator boxes for both parts: world origin (0, -8 grid).
+        set_offset(
+            &mut doc,
+            ids[0],
+            TextField::Designator,
+            Pt {
+                x: 0,
+                y: -8 * GRID_NM,
+            },
+        );
+        set_offset(
+            &mut doc,
+            ids[1],
+            TextField::Designator,
+            Pt {
+                x: -12 * GRID_NM,
+                y: -8 * GRID_NM,
+            },
+        );
+        let mut cache = TextCache::new();
+        let camera = Camera::new(Pt::ZERO, 1.0, viewport());
+        let tol = crate::selection::hit_tolerance_nm(&camera);
+        let (bounds, _) = cache
+            .part_label_screen_bounds(&doc, ids[0], TextField::Designator, &camera, 1.0)
+            .unwrap();
+        let centre = screen_pt(f64::from(bounds.center().x), f64::from(bounds.center().y));
+        let hit = cache
+            .hit_test_part_label(&doc, &camera, centre, 1.0, tol)
+            .unwrap();
+        assert_eq!(hit.part, ids[0], "identical boxes: lowest id wins");
+
+        // Shift the second box 6 px right: pointer near its centre but still inside the first.
+        let shift = (6.0 / camera.scale()).round() as i32;
+        set_offset(
+            &mut doc,
+            ids[1],
+            TextField::Designator,
+            Pt {
+                x: -12 * GRID_NM + shift,
+                y: -8 * GRID_NM,
+            },
+        );
+        let (b1, _) = cache
+            .part_label_screen_bounds(&doc, ids[1], TextField::Designator, &camera, 1.0)
+            .unwrap();
+        let probe = screen_pt(f64::from(b1.center().x), f64::from(b1.center().y));
+        assert!(probe.x <= f64::from(bounds.right()), "fixture: inside both");
+        let hit = cache
+            .hit_test_part_label(&doc, &camera, probe, 1.0, tol)
+            .unwrap();
+        assert_eq!(hit.part, ids[1], "closer box centre beats lower id");
+    }
+
+    /// B10: warm Select-tool hover hit-tests query only the area around the pointer, so cost does
+    /// not grow with the visible part count, and allocate nothing from our code.
+    #[test]
+    fn part_label_hover_queries_near_the_pointer_and_allocates_nothing_once_warm() {
+        let mut positions = Vec::new();
+        for row in 0..30 {
+            for col in 0..30 {
+                positions.push(Pt {
+                    x: col * 6 * GRID_NM,
+                    y: row * 6 * GRID_NM,
+                });
+            }
+        }
+        let (mut doc, ids) = resistors_at(&positions);
+        // One manual label so the overhang is non-trivial.
+        set_offset(
+            &mut doc,
+            ids[0],
+            TextField::Value,
+            Pt {
+                x: 6 * GRID_NM,
+                y: -6 * GRID_NM,
+            },
+        );
+        let mut cache = TextCache::new();
+        let camera = Camera::new(
+            Pt {
+                x: 90 * GRID_NM,
+                y: 90 * GRID_NM,
+            },
+            0.5,
+            viewport(),
+        );
+        let tol = crate::selection::hit_tolerance_nm(&camera);
+        let mut visible = Vec::new();
+        doc.query(camera.visible(), &mut visible);
+        let in_view = visible
+            .iter()
+            .filter(|item| matches!(item, ItemId::Part(_)))
+            .count();
+        assert!(in_view > 300, "fixture: {in_view} parts visible");
+        // Warm every buffer and the placement.
+        for i in 0..40 {
+            let _ = cache.hit_test_part_label(
+                &doc,
+                &camera,
+                screen_pt(100.0 + f64::from(i) * 17.0, 300.0 + f64::from(i % 5) * 13.0),
+                1.0,
+                tol,
+            );
+        }
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        let mut max_queried = 0;
+        for i in 0..200 {
+            let _ = cache.hit_test_part_label(
+                &doc,
+                &camera,
+                screen_pt(
+                    60.0 + f64::from(i) * 5.3 % 1100.0,
+                    80.0 + f64::from(i) * 3.7 % 650.0,
+                ),
+                1.0,
+                tol,
+            );
+            max_queried = max_queried.max(cache.query_buf.len());
+        }
+        let allocs = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
+        assert_eq!(allocs, 0, "warm hover hit tests must not allocate (B10)");
+        assert!(
+            max_queried < 30 && max_queried * 10 < in_view,
+            "hover queried {max_queried} items with {in_view} parts in view"
+        );
     }
 }

@@ -111,6 +111,14 @@ struct PartLabelDrag {
     lifted: bool,
 }
 
+/// One axis of a dragged part label's offset from its part, clamped to `K15`
+/// ([`omnia_doc::MAX_PART_LABEL_OFFSET_NM`]) so a drag can never exceed what
+/// `Command::SetPartLabelOffset` accepts.
+fn label_drag_offset(start_origin: i32, part_at: i32, delta: i64) -> i32 {
+    let max = i64::from(omnia_doc::MAX_PART_LABEL_OFFSET_NM);
+    (i64::from(start_origin) - i64::from(part_at) + delta).clamp(-max, max) as i32
+}
+
 impl PartLabelDrag {
     fn world_origin(self, part_at: Pt) -> Pt {
         Pt {
@@ -1415,7 +1423,7 @@ impl OverlayView {
             &self.camera,
             screen_pos,
             scale_factor,
-            crate::selection::HIT_TOLERANCE_PX,
+            hit_tolerance_nm(&self.camera),
         )
     }
 
@@ -1823,8 +1831,8 @@ impl OverlayView {
                 return false;
             }
             let initial_offset = Pt {
-                x: hit.world_origin.x.saturating_sub(part.at.x),
-                y: hit.world_origin.y.saturating_sub(part.at.y),
+                x: label_drag_offset(hit.world_origin.x, part.at.x, 0),
+                y: label_drag_offset(hit.world_origin.y, part.at.y, 0),
             };
             self.hovered_part_label = Some((hit.part, hit.field));
             self.part_label_drag = Some(PartLabelDrag {
@@ -1973,14 +1981,9 @@ impl OverlayView {
                 if drag.lifted {
                     let delta_x = i64::from(world.x) - i64::from(drag.press_world.x);
                     let delta_y = i64::from(world.y) - i64::from(drag.press_world.y);
-                    let limit = i64::from(omnia_doc::SHEET_LIMIT_NM);
-                    let next_wx = (i64::from(drag.start_world_origin.x) + delta_x)
-                        .clamp(-limit, limit) as i32;
-                    let next_wy = (i64::from(drag.start_world_origin.y) + delta_y)
-                        .clamp(-limit, limit) as i32;
                     let next_offset = Pt {
-                        x: next_wx.saturating_sub(part.at.x),
-                        y: next_wy.saturating_sub(part.at.y),
+                        x: label_drag_offset(drag.start_world_origin.x, part.at.x, delta_x),
+                        y: label_drag_offset(drag.start_world_origin.y, part.at.y, delta_y),
                     };
                     if drag.current_offset != next_offset {
                         drag.current_offset = next_offset;
@@ -5316,5 +5319,166 @@ mod tests {
         });
         assert_eq!(part_at_after_edit, Pt::ZERO);
         assert_eq!(new_value, "12");
+    }
+
+    /// Builds an overlay over one rotated DC source and returns it with its doc and part id.
+    fn open_source_overlay(
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        Entity<OverlayView>,
+        Entity<Doc>,
+        omnia_doc::PartId,
+        &mut gpui::VisualTestContext,
+    ) {
+        use gpui::AppContext;
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let dc_sym = library.by_name("Source-COM-DC").unwrap();
+        let mut initial = Doc::new();
+        let placed = initial
+            .apply(library.place_command(dc_sym, Pt::ZERO, Orient::ROT_90, "X1".into(), "5".into()))
+            .unwrap();
+        let ItemId::Part(source_id) = placed.added[0] else {
+            panic!("expected placed DC source");
+        };
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &omnia_theme::GRAPHITE, cx);
+            window.activate_window();
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+        (overlay, doc, source_id, cx)
+    }
+
+    fn label_bounds(
+        cx: &mut gpui::VisualTestContext,
+        overlay: &Entity<OverlayView>,
+        doc: &Entity<Doc>,
+        part: omnia_doc::PartId,
+        field: omnia_doc::TextField,
+    ) -> Bounds<Pixels> {
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            let sheet = v.sheet.read(cx);
+            sheet
+                .text_cache()
+                .unwrap()
+                .borrow_mut()
+                .part_label_screen_bounds(doc.read(cx), part, field, v.camera(), 1.0)
+        })
+        .expect("label bounds")
+        .0
+    }
+
+    /// B10/K14: a press just outside a label's text box (inside the old 4 px tolerance) does not
+    /// start a label drag.
+    #[gpui::test]
+    fn pressing_beside_a_part_label_does_not_drag_it(cx: &mut gpui::TestAppContext) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let bounds = label_bounds(
+            cx,
+            &overlay,
+            &doc,
+            source_id,
+            omnia_doc::TextField::Designator,
+        );
+        let start = point(bounds.left() - px(2.0), bounds.center().y);
+        assert!(!bounds.contains(&start));
+        let dest = point(start.x + px(40.0), start.y - px(30.0));
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(
+                d.part_label_offset(source_id, omnia_doc::TextField::Designator),
+                None
+            );
+            // The press may land within the part body's own tolerance and move the part; it must
+            // not have moved the label independently.
+        });
+    }
+
+    /// B10: a pin under the pointer keeps priority over a label drawn across it, so the press
+    /// moves the part and leaves the label offset untouched.
+    #[gpui::test]
+    fn pressing_a_pin_under_a_label_moves_the_part_not_the_label(cx: &mut gpui::TestAppContext) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let pin = cx.update(|_, cx| doc.read(cx).pins(source_id).unwrap()[0]);
+        let offset = Pt {
+            x: pin.x - GRID_NM / 20,
+            y: pin.y - GRID_NM / 20,
+        };
+        cx.update(|_, cx| {
+            doc.update(cx, |d, _| {
+                d.apply(Command::SetPartLabelOffset {
+                    part: source_id,
+                    field: omnia_doc::TextField::Designator,
+                    offset: Some(offset),
+                })
+                .unwrap();
+            });
+        });
+        cx.run_until_parked();
+        let bounds = label_bounds(
+            cx,
+            &overlay,
+            &doc,
+            source_id,
+            omnia_doc::TextField::Designator,
+        );
+        let at_pin = cx.update(|_, cx| overlay.read(cx).camera().world_to_screen(pin));
+        let start = point(px(at_pin.x as f32), px(at_pin.y as f32));
+        assert!(
+            bounds.contains(&start),
+            "fixture: the label box must cover the pin"
+        );
+        let dest = point(start.x + px(3.0 * 20.0), start.y);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_ne!(d.part(source_id).unwrap().at, Pt::ZERO, "the part moved");
+            assert_eq!(
+                d.part_label_offset(source_id, omnia_doc::TextField::Designator),
+                Some(offset),
+                "the label offset is relative to the part and unchanged"
+            );
+        });
+    }
+
+    /// K15: dragging a label arbitrarily far stores an offset clamped to the bound.
+    #[gpui::test]
+    fn dragging_a_part_label_far_clamps_its_offset(cx: &mut gpui::TestAppContext) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let bounds = label_bounds(
+            cx,
+            &overlay,
+            &doc,
+            source_id,
+            omnia_doc::TextField::Designator,
+        );
+        let start = bounds.center();
+        // 3000 px at 100% zoom is far beyond `MAX_PART_LABEL_OFFSET_NM` (about 800 px).
+        let dest = point(start.x + px(3000.0), start.y - px(2500.0));
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let max = omnia_doc::MAX_PART_LABEL_OFFSET_NM;
+        cx.update(|_, cx| {
+            let offset = doc
+                .read(cx)
+                .part_label_offset(source_id, omnia_doc::TextField::Designator)
+                .expect("the clamped drag still commits");
+            assert_eq!(offset, Pt { x: max, y: -max });
+        });
     }
 }
