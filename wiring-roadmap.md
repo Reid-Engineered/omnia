@@ -412,8 +412,8 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 ### W5.2 Clear bend choice and preview/commit parity · done
 - Depends: W5.1, W3.1. Read: WD4–6, WINV6, B10, INV11 and #331 item 2.
 - Owns: `crates/omnia-canvas/src/tool/wire.rs`, the wire-preview obstruction hook in
-  `overlay.rs` and `overlay/snap_marker.rs`, the `flip_wire_corner` signature in `tool.rs`, and
-  the `flip_corner` call in `tests/wiring/src/lib.rs`, and the WD6 amendment.
+  `overlay.rs` and `overlay/snap_marker.rs`, the `flip_wire_corner` signature in `tool.rs`, the
+  `flip_corner` call in `tests/wiring/src/lib.rs` and the WD6 amendment.
 - Done when: the 07:30 recording previews and commits the clear vertical-first route in both
   directions; tests cover both-clear ties, both-blocked, explicit flip, Escape, chained clicks,
   snap changes and a document edit between preview and click; warm pointer moves allocate nothing.

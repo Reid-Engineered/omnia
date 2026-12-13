@@ -10,7 +10,7 @@
 //!   leg is vertical if `|dy| > |dx|`, else horizontal (ties go horizontal, M10). The choice stays
 //!   until Space flips it or the segment is committed; each new segment chooses again.
 //! - W5.2 (PR 331 item 2): the WD6 choice is a preference. Preview and click share one validity
-//!   check ([`omnia_doc::route::check_new_wires`], the same test `Command::DrawWires` repeats).
+//!   check ([`omnia_doc::route::check_new_wires_in`], the same test `Command::DrawWires` repeats).
 //!   The preferred L is shown whenever it is valid; only when it is blocked is the other L tried,
 //!   and the preference is kept for later motion. A blocked straight path or two blocked bends
 //!   leave the anchor in place and report the [`Blocker`] so the overlay can show the obstruction.
@@ -514,6 +514,11 @@ mod tests {
 
     /// W5.2 fixture: one part whose body spans grid `(x0, y0)..(x1, y1)` per entry, no pins.
     fn bodies(rects: &[(i32, i32, i32, i32)]) -> Doc {
+        bodies_and_wires(rects, &[])
+    }
+
+    /// W5.2 fixture: [`bodies`] plus grid-unit wires `(ax, ay, bx, by)`.
+    fn bodies_and_wires(rects: &[(i32, i32, i32, i32)], wires: &[(i32, i32, i32, i32)]) -> Doc {
         Doc::from_items(
             rects.iter().enumerate().map(|(i, &(x0, y0, x1, y1))| {
                 (
@@ -528,7 +533,10 @@ mod tests {
                     Rect::from_points(pt(x0, y0), pt(x1, y1)).unwrap(),
                 )
             }),
-            [],
+            wires.iter().map(|&(ax, ay, bx, by)| Wire {
+                a: pt(ax, ay),
+                b: pt(bx, by),
+            }),
             [],
         )
         .unwrap()
@@ -723,15 +731,57 @@ mod tests {
         assert_eq!(commit.command, l(pt(0, 0), pt(0, 4), pt(6, 4)));
         doc.apply(commit.command).unwrap();
 
-        // Snap change: moving onto the stored wire's end re-resolves against that target.
-        let doc = bodies(&[(2, -1, 4, 1)]);
+        // An edit that blocks the only clear bend: refused, anchor kept.
+        let mut doc = bodies(&[(2, -1, 4, 1)]);
         let mut g = WireGesture::default();
         g.click(&doc, 1, pt(0, 0), 0, &mut scratch);
-        g.update_cursor(Some(&doc), pt(6, 1), 0, &mut scratch);
         g.update_cursor(Some(&doc), pt(6, 4), 0, &mut scratch);
-        assert_eq!(g.bend, Some(Axis::Vertical));
-        g.update_cursor(Some(&doc), pt(1, 4), 0, &mut scratch);
-        assert_eq!(g.bend, Some(Axis::Horizontal));
+        assert_eq!((g.bend, g.blocker), (Some(Axis::Vertical), None));
+        doc.apply(Command::AddWires(vec![Wire {
+            a: pt(0, 1),
+            b: pt(0, 2),
+        }]))
+        .unwrap();
+        let rev = doc.revision();
+        assert!(g.click(&doc, 1, pt(6, 4), 0, &mut scratch).0.is_none());
+        assert!(g.blocker.is_some());
+        assert_eq!((g.start, doc.revision()), (Some(pt(0, 0)), rev));
+
+        // Snap-class changes re-resolve against the snapped target.
+        let r = PIN_LATTICE_NM;
+        let doc = bodies_and_wires(&[(2, -1, 4, 1)], &[(6, 4, 8, 4), (6, 0, 8, 0)]);
+        let near = |p: Pt| Pt {
+            x: p.x + r / 2,
+            y: p.y + r / 2,
+        };
+        let mut g = WireGesture::default();
+        g.click(&doc, 1, pt(0, 0), r, &mut scratch);
+        g.update_cursor(Some(&doc), pt(5, 1), r, &mut scratch);
+        assert_eq!(g.first_leg, Some(Axis::Horizontal));
+        g.update_cursor(Some(&doc), near(pt(6, 4)), r, &mut scratch);
+        assert!(matches!(g.snap, Some(Snap::WireEnd { at, .. }) if at == pt(6, 4)));
+        assert_eq!((g.bend, g.blocker), (Some(Axis::Vertical), None));
+        g.update_cursor(Some(&doc), near(pt(6, 0)), r, &mut scratch);
+        assert!(matches!(g.snap, Some(Snap::WireEnd { at, .. }) if at == pt(6, 0)));
+        assert_eq!(
+            g.blocker,
+            Some(Blocker::Body(PartId(0))),
+            "straight path through R0"
+        );
+        g.update_cursor(Some(&doc), pt(1, 4), r, &mut scratch);
+        assert!(matches!(g.snap, Some(Snap::Grid(_))));
+        assert_eq!((g.bend, g.blocker), (Some(Axis::Horizontal), None));
+
+        // A blocked terminating snap keeps the anchor; a clear one commits and ends the wire.
+        assert!(
+            g.click(&doc, 1, near(pt(6, 0)), r, &mut scratch)
+                .0
+                .is_none()
+        );
+        assert_eq!(g.start, Some(pt(0, 0)));
+        let commit = g.click(&doc, 1, near(pt(6, 4)), r, &mut scratch).0.unwrap();
+        assert_eq!(commit.command, l(pt(0, 0), pt(0, 4), pt(6, 4)));
+        assert_eq!((g.start, g.first_leg, g.bend), (None, None, None));
     }
 
     /// W5.2 / B10: resolving bends on the warm pointer path allocates nothing, including refusals.
@@ -1218,13 +1268,21 @@ mod tests {
             assert_eq!(d.net_at(pt(0, 0)), d.net_at(pt(6, 4)));
         });
 
-        // Continue straight through R1: refused, anchor kept, document unchanged.
+        // Continue straight through R1: refused, anchor kept, document unchanged, and neither
+        // the refusal ghost, a flip nor the refused click costs a SheetView paint (INV11).
+        let sp1 = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
         move_overlay_world(&overlay, cx, pt(12, 4));
         match cx.update(|_, cx| overlay.read(cx).tool_state().clone()) {
             ToolState::Wiring(w) => assert_eq!(w.blocker, Some(Blocker::Body(PartId(1)))),
             other => panic!("expected Wiring state, got {other:?}"),
         }
+        assert!(cx.update(|_, cx| overlay.update(cx, |o, cx| o.flip_wire_corner(cx))));
+        cx.run_until_parked();
         click_overlay_world(&overlay, cx, pt(12, 4));
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx)),
+            sp1
+        );
         assert_eq!(cx.update(|_, cx| doc.read(cx).revision()), rev0 + 1);
         assert!(matches!(
             cx.update(|_, cx| overlay.read(cx).tool_state().clone()),

@@ -3218,12 +3218,15 @@ fn paint_overlay(
         scope,
         always_draw_sprites,
     } = *ctx;
+    // W5.2: a wire-tool refusal reuses the Segment ghost but hides nothing on the sheet, so it
+    // must not suppress selection, hover or net highlights the way a real drag does.
     let is_dragging_ghosts = matches!(
         ghost_preview,
         ghosts::GhostPreview::Drag { .. }
             | ghosts::GhostPreview::Follow { .. }
             | ghosts::GhostPreview::Segment { .. }
-    );
+    ) && !(matches!(ghost_preview, ghosts::GhostPreview::Segment { .. })
+        && wire_preview.is_some());
     let hovered = if is_dragging_ghosts {
         None
     } else {
