@@ -122,6 +122,11 @@ struct PartPanel {
     def_id: PartDefId,
     lineage: DocLineage,
     is_rail: bool,
+    /// Independent voltage or current source with a `waveform` selector (`dc`, `sin`, `pulse`).
+    is_waveform_source: bool,
+    /// Whether the collapsed `Advanced` parameter group is currently expanded.
+    advanced_open: bool,
+    advanced_focus: FocusHandle,
     designator_text: SharedString,
     title: SharedString,
     binding: SharedString,
@@ -644,6 +649,15 @@ impl PartInspector {
                 ..
             }
         );
+        let is_waveform_source = matches!(
+            def.sim,
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::VSource | PrimitiveKind::ISource,
+                ..
+            }
+        ) && def.params.iter().any(|spec| {
+            spec.name.as_ref() == "waveform" && matches!(spec.kind, ParamKind::Enum(_))
+        });
         let designator = self.new_field(
             panel_id,
             FieldSlot::Designator,
@@ -717,6 +731,9 @@ impl PartInspector {
             def_id: snap.def_id,
             lineage: snap.lineage,
             is_rail,
+            is_waveform_source,
+            advanced_open: false,
+            advanced_focus: cx.focus_handle().tab_stop(true),
             designator_text: SharedString::from(snap.designator.to_string()),
             title: part_title(def, snap.symbol),
             binding: binding_summary(&def.sim),
@@ -1106,6 +1123,13 @@ impl PartInspector {
         self.set_variant_error(panel_id, error, cx);
     }
 
+    fn toggle_advanced(&mut self, panel_id: u64, cx: &mut Context<Self>) {
+        if let Some(panel) = self.panel.as_mut().filter(|panel| panel.id == panel_id) {
+            panel.advanced_open = !panel.advanced_open;
+            cx.notify();
+        }
+    }
+
     fn set_variant_error(&mut self, panel_id: u64, error: Option<String>, cx: &mut Context<Self>) {
         if let Some(panel) = self.panel.as_mut().filter(|panel| panel.id == panel_id) {
             let error = error.map(SharedString::from);
@@ -1332,6 +1356,61 @@ fn part_title(def: &EmbeddedPartDef, symbol: SymbolId) -> SharedString {
     } else {
         SharedString::from(def.name.to_string())
     }
+}
+
+/// Groups an independent voltage/current source's parameters into `(primary, advanced)` row
+/// indices ordered for the active `waveform` (`"dc"`, `"sin"`, or `"pulse"`). Waveform-specific
+/// parameters for inactive waveforms are omitted until that waveform is selected.
+fn source_param_groups(panel: &PartPanel) -> (Vec<usize>, Vec<usize>) {
+    let active_waveform = panel
+        .params
+        .iter()
+        .find_map(|row| match &row.control {
+            ParamControl::Enum { current, .. } if row.name.as_ref() == "waveform" => {
+                Some(current.as_ref())
+            }
+            _ => None,
+        })
+        .unwrap_or("dc");
+
+    let primary_names: &[&str] = match active_waveform {
+        "sin" => &["waveform", "ampl", "freq", "offset", "delay"],
+        "pulse" => &[
+            "waveform", "v1", "v2", "width", "period", "rise", "fall", "delay",
+        ],
+        _ => &["waveform", "dc"],
+    };
+    let advanced_names: &[&str] = match active_waveform {
+        "sin" | "pulse" => &["dc", "ac_mag", "ac_phase"],
+        _ => &["ac_mag", "ac_phase"],
+    };
+    const KNOWN_WAVEFORM_ONLY: &[&str] = &[
+        "offset", "ampl", "freq", "delay", "v1", "v2", "rise", "fall", "width", "period",
+    ];
+
+    let index_of = |name: &str| panel.params.iter().position(|r| r.name.as_ref() == name);
+    let mut primary = Vec::with_capacity(primary_names.len());
+    for &name in primary_names {
+        if let Some(idx) = index_of(name) {
+            primary.push(idx);
+        }
+    }
+    let mut advanced = Vec::with_capacity(advanced_names.len());
+    for &name in advanced_names {
+        if let Some(idx) = index_of(name) {
+            advanced.push(idx);
+        }
+    }
+    for (idx, row) in panel.params.iter().enumerate() {
+        let name = row.name.as_ref();
+        if !primary.contains(&idx)
+            && !advanced.contains(&idx)
+            && !KNOWN_WAVEFORM_ONLY.contains(&name)
+        {
+            advanced.push(idx);
+        }
+    }
+    (primary, advanced)
 }
 
 fn binding_summary(sim: &EmbeddedSimBinding) -> SharedString {
@@ -1725,32 +1804,103 @@ impl PartInspector {
                     .text_color(theme::color(active.text_secondary))
                     .child("This model has no adjustable parameters."),
             );
-        }
-        for row in &panel.params {
-            let element = match &row.control {
-                ParamControl::Field(state) => Self::render_field_row(
-                    panel_id,
-                    FieldRow {
-                        id: format!("inspector-param-{}", row.name),
-                        label: row.label.clone(),
-                        state,
-                        unit: row.unit.clone(),
-                        reset: row
-                            .overridden
-                            .then(|| (row.name.clone(), row.reset_focus.clone())),
-                    },
-                    active,
-                    cx,
-                )
-                .into_any_element(),
-                ParamControl::Bool { on, focus } => self
-                    .render_bool_row(panel_id, row, *on, focus, active, cx)
-                    .into_any_element(),
-                ParamControl::Enum { variants, current } => self
-                    .render_enum_row(panel_id, row, variants, current, active, cx)
-                    .into_any_element(),
-            };
-            params = params.child(element);
+        } else if panel.is_waveform_source {
+            let (primary_indices, advanced_indices) = source_param_groups(panel);
+            for idx in primary_indices {
+                params =
+                    params.child(self.render_param_row(panel_id, &panel.params[idx], active, cx));
+            }
+            if !advanced_indices.is_empty() {
+                let has_advanced_error = advanced_indices.iter().any(|&idx| {
+                    matches!(
+                        &panel.params[idx].control,
+                        ParamControl::Field(state) if state.error.is_some()
+                    )
+                });
+                let expanded = panel.advanced_open || has_advanced_error;
+                let overridden_count = advanced_indices
+                    .iter()
+                    .filter(|&&idx| panel.params[idx].overridden)
+                    .count();
+                let header_label = if overridden_count > 0 {
+                    format!("ADVANCED · {overridden_count}")
+                } else {
+                    "ADVANCED".to_owned()
+                };
+                let toggle = div()
+                    .id("inspector-advanced-toggle")
+                    .debug_selector(|| "inspector-advanced-toggle".to_owned())
+                    .role(Role::Button)
+                    .aria_label("Advanced parameters")
+                    .aria_toggled(expanded.into())
+                    .track_focus(&panel.advanced_focus)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .px(px(6.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(transparent_black())
+                    .hover(|style| style.bg(theme::color(active.bg_raised)))
+                    .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
+                    .child(
+                        div()
+                            .font_family("Source Code Pro")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(10.0))
+                            .text_color(theme::color(active.text_secondary))
+                            .child(header_label),
+                    )
+                    .child(
+                        Icon::new(if expanded {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        })
+                        .size(px(13.0))
+                        .color(active.text_secondary),
+                    )
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_advanced(panel_id, cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        let stroke = &event.keystroke;
+                        if !event.is_held
+                            && !stroke.modifiers.modified()
+                            && matches!(stroke.key.as_str(), "enter" | "space")
+                        {
+                            cx.stop_propagation();
+                            this.toggle_advanced(panel_id, cx);
+                        }
+                    }));
+                params = params
+                    .child(div().pt(px(2.0)).child(rule(active)))
+                    .child(no_pointer_focus(toggle));
+                if expanded {
+                    let mut adv = div()
+                        .id("inspector-advanced-section")
+                        .debug_selector(|| "inspector-advanced-section".to_owned())
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0));
+                    for idx in advanced_indices {
+                        adv = adv.child(self.render_param_row(
+                            panel_id,
+                            &panel.params[idx],
+                            active,
+                            cx,
+                        ));
+                    }
+                    params = params.child(adv);
+                }
+            }
+        } else {
+            for row in &panel.params {
+                params = params.child(self.render_param_row(panel_id, row, active, cx));
+            }
         }
 
         div()
@@ -1769,6 +1919,38 @@ impl PartInspector {
                     .text_color(theme::color(active.text_secondary))
                     .child("Enter applies · Esc reverts"),
             )
+    }
+
+    fn render_param_row(
+        &self,
+        panel_id: u64,
+        row: &ParamRow,
+        active: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        match &row.control {
+            ParamControl::Field(state) => Self::render_field_row(
+                panel_id,
+                FieldRow {
+                    id: format!("inspector-param-{}", row.name),
+                    label: row.label.clone(),
+                    state,
+                    unit: row.unit.clone(),
+                    reset: row
+                        .overridden
+                        .then(|| (row.name.clone(), row.reset_focus.clone())),
+                },
+                active,
+                cx,
+            )
+            .into_any_element(),
+            ParamControl::Bool { on, focus } => self
+                .render_bool_row(panel_id, row, *on, focus, active, cx)
+                .into_any_element(),
+            ParamControl::Enum { variants, current } => self
+                .render_enum_row(panel_id, row, variants, current, active, cx)
+                .into_any_element(),
+        }
     }
 
     fn render_reset(
@@ -3927,5 +4109,86 @@ mod workspace_tests {
             dest_pt,
             "R1 completed its drag to dest_pt"
         );
+    }
+
+    #[gpui::test]
+    fn source_inspector_shows_active_waveform_controls_and_collapses_advanced(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let v1 = place(&fx, "omnia:vsource-dc", Pt::ZERO, "X1", Some("5"), cx);
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(v1)], cx);
+
+        // 1. With DC active: Designator, Waveform, and DC voltage appear in order at the top.
+        let desig_b = bounds(cx, "inspector-designator");
+        let wave_b = bounds(cx, "inspector-enum-waveform-dc");
+        let dc_b = bounds(cx, "inspector-param-dc");
+        assert!(
+            desig_b.top() < wave_b.top() && wave_b.top() < dc_b.top(),
+            "expected Designator < Waveform < DC voltage, got {desig_b:?}, {wave_b:?}, {dc_b:?}"
+        );
+
+        // Sine, Pulse, and collapsed Advanced (AC mag/phase) controls are hidden by default.
+        for hidden in [
+            "inspector-param-ampl",
+            "inspector-param-freq",
+            "inspector-param-offset",
+            "inspector-param-delay",
+            "inspector-param-v1",
+            "inspector-param-v2",
+            "inspector-param-width",
+            "inspector-param-period",
+            "inspector-param-ac_mag",
+            "inspector-param-ac_phase",
+            "inspector-advanced-section",
+        ] {
+            assert!(
+                cx.debug_bounds(hidden).is_none(),
+                "{hidden} must be hidden when DC waveform is active and Advanced is collapsed"
+            );
+        }
+        assert!(
+            cx.debug_bounds("inspector-advanced-toggle").is_some(),
+            "Advanced toggle must be visible"
+        );
+
+        // 2. Expanding Advanced reveals AC magnitude and AC phase (still no sine/pulse fields).
+        click_on(cx, "inspector-advanced-toggle");
+        assert!(cx.debug_bounds("inspector-advanced-section").is_some());
+        assert!(cx.debug_bounds("inspector-param-ac_mag").is_some());
+        assert!(cx.debug_bounds("inspector-param-ac_phase").is_some());
+        assert!(cx.debug_bounds("inspector-param-ampl").is_none());
+        assert!(cx.debug_bounds("inspector-param-v1").is_none());
+
+        // Collapsing Advanced hides AC magnitude and AC phase again.
+        click_on(cx, "inspector-advanced-toggle");
+        assert!(cx.debug_bounds("inspector-param-ac_mag").is_none());
+
+        // 3. Switching Waveform to `sin` reveals sine fields and hides pulse fields.
+        click_on(cx, "inspector-enum-waveform-sin");
+        assert!(cx.debug_bounds("inspector-param-ampl").is_some());
+        assert!(cx.debug_bounds("inspector-param-freq").is_some());
+        assert!(cx.debug_bounds("inspector-param-offset").is_some());
+        assert!(cx.debug_bounds("inspector-param-delay").is_some());
+        assert!(cx.debug_bounds("inspector-param-v1").is_none());
+        assert!(cx.debug_bounds("inspector-param-dc").is_none());
+
+        // 4. Switching Waveform to `pulse` reveals pulse fields and hides sine fields.
+        click_on(cx, "inspector-enum-waveform-pulse");
+        assert!(cx.debug_bounds("inspector-param-v1").is_some());
+        assert!(cx.debug_bounds("inspector-param-v2").is_some());
+        assert!(cx.debug_bounds("inspector-param-width").is_some());
+        assert!(cx.debug_bounds("inspector-param-period").is_some());
+        assert!(cx.debug_bounds("inspector-param-rise").is_some());
+        assert!(cx.debug_bounds("inspector-param-fall").is_some());
+        assert!(cx.debug_bounds("inspector-param-ampl").is_none());
+
+        // 5. Switching back to `dc` restores the clean DC view.
+        click_on(cx, "inspector-enum-waveform-dc");
+        assert!(cx.debug_bounds("inspector-param-dc").is_some());
+        assert!(cx.debug_bounds("inspector-param-v1").is_none());
+        assert!(cx.debug_bounds("inspector-param-ampl").is_none());
     }
 }
