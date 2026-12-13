@@ -431,7 +431,7 @@ impl<'a> ViewContext<'a> {
             doc,
             symbols,
             journal: None,
-            findings: circuit.tier0_findings(),
+            findings: circuit.all_findings(),
             outline_cache: None,
             scratch: None,
         }

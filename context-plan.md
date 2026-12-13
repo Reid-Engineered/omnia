@@ -797,7 +797,7 @@ The JSON form, and the typed header of the line form, carry for each view: `view
 | Id | Tier | Default severity | Needs roles |
 | --- | --- | --- | --- |
 | `pin.unconnected` | 0 | warning | No (with roles: not for `no_connect`) |
-| `net.single_pin` | 0 | warning | No |
+| `net.single_pin` | 0 | warning | No (with roles: not for `no_connect`) |
 | `label.dangling` | 0 | warning | No |
 | `net.no_pins` | 0 | info | No |
 | `names.multiple` | 0 | warning | No |
@@ -955,6 +955,8 @@ impl Circuit {
     pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
     pub fn render_since_with(&self, journal: &Journal, req: SinceRequest<'_>, scratch: &mut RenderScratch, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CINV6 zero-alloc warm variant
     pub fn tier0_findings(&self) -> &[FindingItem];                              // CD11, CINV8, section 9.4
+    pub fn tier1_findings(&self) -> &[FindingItem];                              // C3.1, CD11, section 9.4
+    pub fn all_findings(&self) -> &[FindingItem];                                // C3.1, CD11, section 9.4
     pub fn finding_tier_counts(&self) -> FindingTierCounts;                      // CD11, section 9.4
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14

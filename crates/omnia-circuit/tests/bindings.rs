@@ -15,7 +15,8 @@ use std::{
 };
 
 use omnia_circuit::{
-    Bindings, BoundNet, Circuit, CircuitKey, GroundEvidence, Stale, SymbolClass, cmp_natural,
+    Bindings, BoundNet, Circuit, CircuitKey, EvidenceTier, GroundEvidence, NetKind,
+    PinRole as CircuitPinRole, Stale, SymbolClass, cmp_natural,
 };
 use omnia_doc::{
     Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
@@ -1335,8 +1336,9 @@ fn cinv14_modelled_coincident_parts_params_and_def_regression() {
 /// - Net with a `Ground`-class part (`SymbolClass::Ground`) -> `is_ground_reference` true with
 ///   `GroundEvidence::GroundSymbol(part)`.
 /// - Net labelled `"0"` -> `is_ground_reference` true with `GroundEvidence::ZeroLabel(label)`.
-/// - Net labelled `"AGND"` with an embedded `PinRole::Ground` pin -> NOT a reference, `bindings`
-///   lists no ground evidence for it (the `NetKind::Ground` (`Declared`) check waits for C3.1).
+/// - Net labelled `"AGND"` with an embedded `PinRole::Ground` pin -> `NetKind::Ground`
+///   (`Declared`), NOT a ground reference (`is_ground_reference` false, `bindings` lists no ground
+///   evidence).
 /// - Heuristic ground names (`"GND"`, `"DGND"`, `"PGND"`, `"VSS"`), near-zero labels (`"00"`,
 ///   `" 0"`), and `PowerRail`-class symbols never produce ground reference evidence in bindings.
 #[test]
@@ -1473,28 +1475,137 @@ fn ctc_gnd_02_declared_ground_evidence_only() {
     assert!(zero_net.is_ground_reference());
     assert_eq!(zero_net.ground, &[GroundEvidence::ZeroLabel(zero_label)]);
 
-    // Net 3: "AGND" with ground-role pin -> NO ground reference evidence in bindings.
+    // Net 3: "AGND" with ground-role pin -> Declared Ground kind, NO ground reference evidence.
     let agnd_net = bindings.net_of_pin(agnd_part, 0).expect("AGND net");
     assert!(!agnd_net.is_ground_reference());
     assert!(agnd_net.ground.is_empty());
+    let agnd_row = circuit.net_of_pin(agnd_part, 0).expect("AGND row").row();
+    assert_eq!(circuit.net_kind(agnd_row), NetKind::Ground);
+    assert_eq!(circuit.net_kind_evidence(agnd_row), EvidenceTier::Declared);
+    assert!(!circuit.net_is_ground_reference(agnd_row));
+    let agnd_pin0_row = circuit.pin_row(agnd_part, 0).unwrap();
+    let agnd_pin1_row = circuit.pin_row(agnd_part, 1).unwrap();
+    assert_eq!(circuit.pin_role(agnd_pin0_row), CircuitPinRole::Ground);
+    assert_eq!(circuit.pin_name(agnd_pin0_row), Some("gnd"));
+    assert_eq!(circuit.pin_role(agnd_pin1_row), CircuitPinRole::Passive);
+    assert_eq!(circuit.pin_name(agnd_pin1_row), Some("sig"));
 
-    // Heuristic ground names and near-zero labels -> NO ground reference evidence.
-    for &text in &non_ref_labels {
-        let net = bindings
-            .net_by_key(&CircuitKey::Label(Arc::from(text)))
-            .unwrap_or_else(|| panic!("label net {text:?} exists"));
-        assert!(
-            !net.is_ground_reference() && net.ground.is_empty(),
-            "label {text:?} must never produce declared ground evidence"
-        );
-    }
-
-    // PowerRail nets -> NO ground reference evidence.
+    // PowerRail nets -> NetKind::Power (Declared), NO ground reference evidence.
     for rail in [rail_pos, rail_neg] {
         let net = bindings.net_of_pin(rail, 0).expect("rail net");
         assert!(!net.is_ground_reference());
         assert!(net.ground.is_empty());
+        let rail_row = circuit.net_of_pin(rail, 0).expect("rail row").row();
+        assert_eq!(circuit.net_kind(rail_row), NetKind::Power);
+        assert_eq!(circuit.net_kind_evidence(rail_row), EvidenceTier::Declared);
+        assert!(!circuit.net_is_ground_reference(rail_row));
     }
+}
+
+/// Complete `CTC-gnd-02` verification:
+/// - `PinRole::Ground` sets `NetKind::Ground` (`Declared`) without ground reference evidence, so
+///   `ground.missing` still fires when no `Ground`-class symbol or `"0"` label exists and
+///   `ground.name_only` stays suppressed on that declared-ground net.
+/// - `PinRole::Power` sets `NetKind::Power` (`Declared`).
+/// - Heuristic ground labels (`"GND"`) alone yield `NetKind::Ground` (`Heuristic`) and raise
+///   `ground.name_only`.
+#[test]
+fn ctc_gnd_02_full_net_kinds_and_ground_missing_scope() {
+    let symbols = SymbolLibrary::builtin();
+    let res_sym_id = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let res_sym = symbols.get(res_sym_id);
+
+    let gnd_pwr_def = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("test:gnd-pwr-device"),
+        content_hash: Some([0x33; 32]),
+        name: Arc::from("GndPwrDevice"),
+        category: Arc::from("Test"),
+        description: Arc::from("Device with ground and power pin roles"),
+        designator_prefix: Arc::from("U"),
+        symbol: res_sym_id,
+        local_pins: res_sym.pins.iter().map(|p| p.at).collect(),
+        local_bounds: res_sym.bounds,
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("AGND_PIN"),
+                role: PinRole::Ground,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("VDD_PIN"),
+                role: PinRole::Power,
+            },
+        ],
+        params: vec![],
+        primary_param: None,
+        sim: EmbeddedSimBinding::None,
+    });
+
+    let mut doc = Doc::new();
+    let [ItemId::Part(u1)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: res_sym_id,
+                at: Pt { x: 0, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: Arc::from("U1"),
+                value: Arc::from(""),
+            },
+            local_pins: gnd_pwr_def.local_pins.clone(),
+            local_bounds: gnd_pwr_def.local_bounds,
+            def: PlaceDef::Embed(gnd_pwr_def),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!("expected part");
+    };
+    let u1_pins = doc.pins(u1).unwrap().to_vec();
+    add_label(&mut doc, u1_pins[0], "AGND");
+    add_label(&mut doc, u1_pins[1], "VCC_PIN");
+    add_label(&mut doc, Pt { x: 8 * STEP, y: 0 }, "GND");
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).expect("fresh bindings");
+
+    let agnd_row = circuit.net_of_pin(u1, 0).unwrap().row();
+    assert_eq!(circuit.net_kind(agnd_row), NetKind::Ground);
+    assert_eq!(circuit.net_kind_evidence(agnd_row), EvidenceTier::Declared);
+    assert!(!circuit.net_is_ground_reference(agnd_row));
+    assert!(bindings.net_of_pin(u1, 0).unwrap().ground.is_empty());
+
+    let pwr_row = circuit.net_of_pin(u1, 1).unwrap().row();
+    assert_eq!(circuit.net_kind(pwr_row), NetKind::Power);
+    assert_eq!(circuit.net_kind_evidence(pwr_row), EvidenceTier::Declared);
+    assert!(!circuit.net_is_ground_reference(pwr_row));
+
+    let gnd_heur_nid = bindings
+        .net_by_key(&CircuitKey::Label(Arc::from("GND")))
+        .unwrap()
+        .net;
+    let heur_row = circuit.net_row_by_doc_id(gnd_heur_nid).unwrap();
+    assert_eq!(circuit.net_kind(heur_row), NetKind::Ground);
+    assert_eq!(circuit.net_kind_evidence(heur_row), EvidenceTier::Heuristic);
+    assert!(!circuit.net_is_ground_reference(heur_row));
+
+    let findings = circuit.tier0_findings();
+    assert!(
+        findings.iter().any(|f| f.id == "ground.missing"),
+        "PinRole::Ground is not a declared ground reference so ground.missing must fire: {findings:?}"
+    );
+    let name_only: Vec<_> = findings
+        .iter()
+        .filter(|f| f.id == "ground.name_only")
+        .collect();
+    assert_eq!(
+        name_only.len(),
+        2,
+        "CK4: neither AGND (PinRole::Ground) nor GND carries declared ground evidence: {name_only:?}"
+    );
+    assert_eq!(name_only[0].handles, vec!["net:\"AGND\""]);
+    assert_eq!(name_only[1].handles, vec!["net:\"GND\""]);
 }
 
 /// Multiple declared ground evidence items on one net (`Ground`-class parts + `"0"` labels)

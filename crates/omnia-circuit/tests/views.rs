@@ -6,10 +6,10 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use omnia_circuit::{
     CheckQuery, Circuit, CursorEntity, CursorPayload, CursorTarget, DEFAULT_BUDGET_BYTES, Entity,
-    EvidenceTier, FindingItem, FindingSeverity, Format, HUB_PIN_THRESHOLD, Journal,
+    EntityKinds, EvidenceTier, FindingItem, FindingSeverity, Format, HUB_PIN_THRESHOLD, Journal,
     MAX_BUDGET_BYTES, MIN_BUDGET_BYTES, OutlineCache, ParsedField, ParsedLine, ParsedPinRef,
-    RenderBudget, RenderedDocument, TextTarget, ViewContext, ViewError, ViewRequest, ViewRowJson,
-    ViewSpec, parse_lines,
+    RenderBudget, RenderedDocument, Resolution, TextTarget, ViewContext, ViewError, ViewRequest,
+    ViewRowJson, ViewSpec, parse_lines,
 };
 use omnia_doc::{
     Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
@@ -5760,4 +5760,417 @@ fn cb6_whole_outline_json_bytes_equal_structured_serialization() {
             assert!(!rendered.elided);
         }
     }
+}
+
+/// C3.1 / §9.2 / §9.4 / CINV2 / CINV3:
+/// - Pin names appear in `lines/1` (`Outline`, `Net`, `Focus`), while JSON keeps pin numbers and
+///   `CK2` generated net names keep pin numbers (`N(U1.3)`).
+/// - `Circuit::resolve` resolves both `<des>.<number>` and `<des>.<name>` (and reports `Many`
+///   when two pins share a name).
+/// - `ViewSpec::Findings`, `Summary`, and `Check` include Tier 1 findings in `(severity, id,
+///   handles)` order across incremental updates and reversed insertion order.
+#[test]
+fn c3_1_line_form_pin_names_json_pin_numbers_and_tier1_views() {
+    let symbols = SymbolLibrary::builtin();
+    let opamp_sym = symbols.by_name("IC-COM-OpAmp").unwrap();
+
+    let opamp_def = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("view:opamp"),
+        content_hash: Some([0x71; 32]),
+        name: Arc::from("ViewOpamp"),
+        category: Arc::from("Test"),
+        description: Arc::from("Op-amp with named pins"),
+        designator_prefix: Arc::from("U"),
+        symbol: opamp_sym,
+        local_pins: vec![pt(0, 0), pt(0, 2), pt(0, 4), pt(0, 6)],
+        local_bounds: Rect::new(pt(-1, -1), pt(1, 7)).unwrap(),
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("3"),
+                name: Arc::from("IN+"),
+                role: PinRole::Input,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("IN-"),
+                role: PinRole::Input,
+            },
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("OUT"),
+                role: PinRole::Output,
+            },
+            EmbeddedPin {
+                number: Arc::from("6"),
+                name: Arc::from("NC"),
+                role: PinRole::NoConnect,
+            },
+        ],
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("variant_note"),
+            label: Arc::from("Model"),
+            kind: ParamKind::Text,
+            default: ParamValue::Text(Arc::from("OPA")),
+            optional: false,
+        }],
+        primary_param: Some(Arc::from("variant_note")),
+        sim: EmbeddedSimBinding::None,
+    });
+    let dup_name_def = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("view:drv"),
+        content_hash: Some([0x72; 32]),
+        name: Arc::from("ViewDrv"),
+        category: Arc::from("Test"),
+        description: Arc::from("Driver with duplicate pin name IO"),
+        designator_prefix: Arc::from("U"),
+        symbol: opamp_sym,
+        local_pins: vec![pt(0, 0), pt(0, 2)],
+        local_bounds: Rect::new(pt(-1, -1), pt(1, 3)).unwrap(),
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("IO"),
+                role: PinRole::Output,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("IO"),
+                role: PinRole::Output,
+            },
+        ],
+        params: vec![],
+        primary_param: None,
+        sim: EmbeddedSimBinding::None,
+    });
+
+    let build_scene = |reverse: bool| {
+        let mut doc = Doc::new();
+        let mut defs = vec![
+            ("U1", pt(0, 0), opamp_def.clone(), "OPA"),
+            ("U2", pt(10, 4), dup_name_def.clone(), "DRV"),
+        ];
+        if reverse {
+            defs.reverse();
+        }
+        let mut ids = BTreeMap::new();
+        for (des, at, def, val) in defs {
+            let [ItemId::Part(pid)] = doc
+                .apply(Command::PlacePart {
+                    part: Part {
+                        symbol: opamp_sym,
+                        at,
+                        orient: Orient::IDENTITY,
+                        designator: Arc::from(des),
+                        value: Arc::from(val),
+                    },
+                    local_pins: def.local_pins.clone(),
+                    local_bounds: def.local_bounds,
+                    def: PlaceDef::Embed(def),
+                    params: Params::new(),
+                })
+                .unwrap()
+                .added[..]
+            else {
+                panic!();
+            };
+            ids.insert(des, pid);
+        }
+        let u1 = ids["U1"];
+        let u2 = ids["U2"];
+        let u1_pins = doc.pins(u1).unwrap().to_vec();
+        let u2_pins = doc.pins(u2).unwrap().to_vec();
+        // Wire U1.OUT (pin idx 2) to U2 pin #1 (Output) -> output.conflict; label U1.NC -> pin.no_connect_wired.
+        add_wire(&mut doc, u1_pins[2], u2_pins[0]);
+        add_label(&mut doc, u1_pins[3], "BAD_NC");
+        (doc, ids)
+    };
+
+    let (mut doc_f, ids_f) = build_scene(false);
+    let (doc_r, ids_r) = build_scene(true);
+    let u1_f = ids_f["U1"];
+    let u2_f = ids_f["U2"];
+    let circuit_f = Circuit::build(&doc_f, &symbols);
+    let circuit_r = Circuit::build(&doc_r, &symbols);
+
+    // Handle resolution: U1.3 and U1.IN+ resolve identically; U2.IO matches 2 pins (`Many`).
+    assert_eq!(
+        circuit_f.resolve("U1.3", EntityKinds::PIN),
+        Resolution::One(Entity::Pin(circuit_f.pin_row(u1_f, 0).unwrap()))
+    );
+    assert_eq!(
+        circuit_f.resolve("U1.IN+", EntityKinds::PIN),
+        Resolution::One(Entity::Pin(circuit_f.pin_row(u1_f, 0).unwrap()))
+    );
+    match circuit_f.resolve("U2.IO", EntityKinds::PIN) {
+        Resolution::Many {
+            candidate_count, ..
+        } => assert_eq!(candidate_count, 2),
+        other => panic!("expected Many for duplicate pin name U2.IO, got {other:?}"),
+    }
+    assert_eq!(
+        circuit_f.resolve("U2.2", EntityKinds::PIN),
+        Resolution::One(Entity::Pin(circuit_f.pin_row(u2_f, 1).unwrap()))
+    );
+
+    // CK2 generated net display name for U1.IN+ (isolated pin 3) stays `N(U1.3)` using pin number.
+    let in_plus_net = circuit_f.net_of_pin(u1_f, 0).unwrap();
+    assert_eq!(circuit_f.net_display_name(in_plus_net.row()), "N(U1.3)");
+
+    // Line form uses pin names (`U1.IN+`, `U1.OUT`), while JSON keeps pin numbers ("3", "1").
+    let sum_req = |format| ViewRequest {
+        views: vec![],
+        budget: RenderBudget::Unlimited,
+        format,
+    };
+    let view_req = |format| ViewRequest {
+        views: vec![
+            ViewSpec::Outline { limit: None },
+            ViewSpec::Net {
+                name: "N(U1.3)".to_owned(),
+            },
+            ViewSpec::Focus {
+                at: "U1".to_owned(),
+                depth: Some(1),
+            },
+            ViewSpec::Findings {
+                tier: None,
+                handle: None,
+            },
+            ViewSpec::Check(CheckQuery::PinOnNet {
+                pin: "U1.IN+".to_owned(),
+                net: "N(U1.3)".to_owned(),
+            }),
+        ],
+        budget: RenderBudget::Unlimited,
+        format,
+    };
+
+    let mut lines_out = Vec::new();
+    Circuit::render_with_context(
+        &mut ViewContext::new(&circuit_f, &doc_f, &symbols),
+        &view_req(Format::Lines),
+        &mut lines_out,
+    )
+    .unwrap();
+    let lines_text = String::from_utf8(lines_out).unwrap();
+    assert!(
+        lines_text.contains("IN+:N(U1.3)"),
+        "lines/1 must use pin name IN+: {lines_text}"
+    );
+    assert!(
+        lines_text.contains("OUT:N(U1.1)"),
+        "lines/1 must use pin name OUT: {lines_text}"
+    );
+
+    let parsed_lines = parse_lines(&lines_text).unwrap();
+    let outline_u1 = parsed_lines
+        .iter()
+        .find_map(|l| match l {
+            ParsedLine::Part {
+                designator, pins, ..
+            } if *designator == ParsedField::Text("U1".to_owned()) => Some(pins.clone()),
+            _ => None,
+        })
+        .expect("U1 part row in lines/1");
+    assert_eq!(outline_u1[0].pin, ParsedField::Text("IN+".to_owned()));
+    assert_eq!(outline_u1[2].pin, ParsedField::Text("OUT".to_owned()));
+    let net_u1_pins: Vec<ParsedField> = parsed_lines
+        .iter()
+        .filter_map(|l| match l {
+            ParsedLine::Members(ms) => Some(ms.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|r| match r {
+            ParsedPinRef::Number { designator, number }
+                if designator == ParsedField::Text("U1".to_owned()) =>
+            {
+                Some(number)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(net_u1_pins.contains(&ParsedField::Text("IN+".to_owned())));
+    assert!(net_u1_pins.contains(&ParsedField::Text("OUT".to_owned())));
+
+    let mut sum_json_out = Vec::new();
+    Circuit::render_with_context(
+        &mut ViewContext::new(&circuit_f, &doc_f, &symbols),
+        &sum_req(Format::Json),
+        &mut sum_json_out,
+    )
+    .unwrap();
+    let sum_val: serde_json::Value = serde_json::from_slice(&sum_json_out).unwrap();
+    let sum_tier1 = sum_val["views"][0]["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|r| (r["kind"] == "finding_summary").then(|| r["tier1"].as_u64().unwrap()))
+        .expect("finding_summary row in summary view");
+    assert_eq!(sum_tier1, 4);
+
+    let mut json_out = Vec::new();
+    Circuit::render_with_context(
+        &mut ViewContext::new(&circuit_f, &doc_f, &symbols),
+        &view_req(Format::Json),
+        &mut json_out,
+    )
+    .unwrap();
+    let json_doc: RenderedDocument = serde_json::from_slice(&json_out).unwrap();
+    let outline_json = json_doc.views[0].rows.as_ref().unwrap();
+    let u1_json = outline_json
+        .iter()
+        .find_map(|r| match r {
+            ViewRowJson::Part(p) if p.designator == "U1" => Some(p),
+            _ => None,
+        })
+        .expect("U1 row in JSON outline");
+    let u1_json_pins: Vec<&str> = u1_json.pins.iter().map(|p| p.pin.as_str()).collect();
+    assert_eq!(u1_json_pins, vec!["3", "2", "1", "6"]);
+    let net_json = json_doc.views[1].rows.as_ref().unwrap();
+    let ViewRowJson::Net(in_plus_nr) = &net_json[0] else {
+        panic!("expected Net row");
+    };
+    assert_eq!(in_plus_nr.members[0].pin, "3");
+
+    // Check finding IDs & canonical order in Findings view (Errors before Warnings).
+    let finding_ids: Vec<&str> = json_doc.views[3]
+        .rows
+        .as_ref()
+        .unwrap()
+        .iter()
+        .filter_map(|r| match r {
+            ViewRowJson::Finding(f) => Some(f.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert!(finding_ids.contains(&"output.conflict"));
+    assert!(finding_ids.contains(&"pin.no_connect_wired"));
+    assert!(finding_ids.contains(&"input.undriven"));
+    let err_pos = finding_ids
+        .iter()
+        .position(|&id| id == "output.conflict")
+        .unwrap();
+    let warn_pos = finding_ids
+        .iter()
+        .position(|&id| id == "input.undriven")
+        .unwrap();
+    assert!(
+        err_pos < warn_pos,
+        "Error findings sort before Warning findings"
+    );
+
+    // CINV3: Reversed insertion order produces identical lines/JSON after remapping U1/U2 IDs.
+    let norm = |s: &str, ids: &BTreeMap<&str, PartId>| -> String {
+        let mut out = s.to_owned();
+        let (a, b) = (ids["U1"].0, ids["U2"].0);
+        // Replace via temporary tokens to avoid cascading substitutions.
+        out = out
+            .replace(&format!("part:{a}"), "part:PA")
+            .replace(&format!("part:{b}"), "part:PB")
+            .replace(&format!("net:pin:{a}."), "net:pin:PA.")
+            .replace(&format!("net:pin:{b}."), "net:pin:PB.");
+        out
+    };
+    let mut rev_lines = Vec::new();
+    Circuit::render_with_context(
+        &mut ViewContext::new(&circuit_r, &doc_r, &symbols),
+        &view_req(Format::Lines),
+        &mut rev_lines,
+    )
+    .unwrap();
+    assert_eq!(
+        norm(&lines_text, &ids_f),
+        norm(&String::from_utf8(rev_lines).unwrap(), &ids_r)
+    );
+
+    // Incremental `SetPartDef` changing IN+ -> IN_NEW updates line-form outline + handle lookup.
+    let updated_opamp_def = Arc::new(EmbeddedPartDef {
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("3"),
+                name: Arc::from("IN_NEW"),
+                role: PinRole::Input,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("IN-"),
+                role: PinRole::Input,
+            },
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("OUT"),
+                role: PinRole::Output,
+            },
+            EmbeddedPin {
+                number: Arc::from("6"),
+                name: Arc::from("NC"),
+                role: PinRole::NoConnect,
+            },
+        ],
+        ..(*opamp_def).clone()
+    });
+    let ch = doc_f
+        .apply(Command::SetPartDef {
+            part: u1_f,
+            to: updated_opamp_def,
+        })
+        .unwrap();
+    let mut inc = circuit_f;
+    inc.update(&doc_f, &symbols, &ch);
+    let fresh = Circuit::build(&doc_f, &symbols);
+    let mut inc_lines = Vec::new();
+    let mut fresh_lines = Vec::new();
+    let after_req = ViewRequest {
+        views: vec![
+            ViewSpec::Outline { limit: None },
+            ViewSpec::Net {
+                name: "N(U1.3)".to_owned(),
+            },
+            ViewSpec::Focus {
+                at: "U1".to_owned(),
+                depth: Some(1),
+            },
+            ViewSpec::Findings {
+                tier: None,
+                handle: None,
+            },
+            ViewSpec::Check(CheckQuery::PinOnNet {
+                pin: "U1.IN_NEW".to_owned(),
+                net: "N(U1.3)".to_owned(),
+            }),
+        ],
+        budget: RenderBudget::Unlimited,
+        format: Format::Lines,
+    };
+    Circuit::render_with_context(
+        &mut ViewContext::new(&inc, &doc_f, &symbols),
+        &after_req,
+        &mut inc_lines,
+    )
+    .unwrap();
+    Circuit::render_with_context(
+        &mut ViewContext::new(&fresh, &doc_f, &symbols),
+        &after_req,
+        &mut fresh_lines,
+    )
+    .unwrap();
+    assert_eq!(inc_lines, fresh_lines);
+    let inc_text = String::from_utf8(inc_lines).unwrap();
+    assert!(
+        inc_text.contains("IN_NEW:N(U1.3)"),
+        "updated pin name must render in outline lines/1: {inc_text}"
+    );
+    assert!(
+        inc_text.contains("M U1.IN_NEW"),
+        "updated pin name must render in net/focus lines/1: {inc_text}"
+    );
+    assert_eq!(
+        inc.resolve("U1.IN_NEW", EntityKinds::PIN),
+        Resolution::One(Entity::Pin(inc.pin_row(u1_f, 0).unwrap()))
+    );
+    assert!(matches!(
+        inc.resolve("U1.IN+", EntityKinds::PIN),
+        Resolution::None { .. }
+    ));
 }
