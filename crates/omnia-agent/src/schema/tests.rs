@@ -7,12 +7,26 @@
 //! generator. Schema checks read the published text ([`schema_files`]), never a codec.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
     path::PathBuf,
     sync::OnceLock,
 };
 
+use omnia_circuit::{
+    ElidedInfo, RenderedView, TextSliceRowJson, ViewCountsJson, ViewRowJson,
+    view::{
+        check::{CheckNetEvidenceJson, CheckRowJson},
+        findings::{FindingRowJson, FindingSeverity},
+        focus::FocusRowJson,
+        net::{NetMemberJson, NetRowJson},
+        outline::{PartRowJson, PinNetJson, TextTruncationJson},
+        path::PathStepJson,
+        since::{NetEndpointJson, SinceRowJson},
+        summary::SummaryRowJson,
+    },
+};
 use omnia_doc::{ItemId, LabelId, Orient, PartId, Pt, Rect, TextField, WireId};
 use proptest::{
     collection::vec,
@@ -563,7 +577,50 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
                 })
             })
             .boxed(),
+        OpName::Context => context_args().prop_map(Operation::Context).boxed(),
     }
+}
+
+fn context_view_spec() -> impl Strategy<Value = ContextViewSpec> {
+    prop_oneof![
+        option::of(any::<u32>())
+            .prop_map(|limit| ContextViewSpec::Outline(OutlineViewArgs { limit })),
+        text().prop_map(ContextViewSpec::Cursor),
+        (text(), option::of(1u8..=3))
+            .prop_map(|(at, depth)| ContextViewSpec::Focus(FocusViewArgs { at, depth })),
+        text().prop_map(|name| ContextViewSpec::Net(NetViewArgs { name })),
+        any::<u64>().prop_map(|revision| ContextViewSpec::Since(SinceViewArgs { revision })),
+        (option::of(0u8..=3), option::of(text())).prop_map(|(tier, handle)| {
+            ContextViewSpec::Findings(FindingsViewArgs { tier, handle })
+        }),
+        (text(), text()).prop_map(|(from, to)| ContextViewSpec::Path(PathViewArgs { from, to })),
+        prop_oneof![
+            (text(), text())
+                .prop_map(|(pin, net)| CheckViewArgs::PinOnNet(CheckPinOnNetArgs { pin, net })),
+            (text(), text()).prop_map(|(a, b)| CheckViewArgs::ShareNet(CheckShareNetArgs { a, b })),
+        ]
+        .prop_map(ContextViewSpec::Check),
+        (text(), option::of(text()))
+            .prop_map(|(of, cursor)| ContextViewSpec::Text(TextViewArgs { of, cursor })),
+    ]
+}
+
+fn context_args() -> impl Strategy<Value = ContextArgs> {
+    (
+        doc_id(),
+        vec(context_view_spec(), 0..=4),
+        option::of(0u32..=(omnia_circuit::MAX_BUDGET_BYTES as u32)),
+        option::of(prop_oneof![
+            Just(ContextFormat::Lines),
+            Just(ContextFormat::Json),
+        ]),
+    )
+        .prop_map(|(doc_id, views, budget, format)| ContextArgs {
+            doc_id,
+            views,
+            budget,
+            format,
+        })
 }
 
 fn available_ops() -> Vec<OpName> {
@@ -623,6 +680,26 @@ fn loose_request() -> impl Strategy<Value = (Operation, Option<String>)> {
                     y: -omnia_doc::SHEET_LIMIT_NM - 1,
                 });
             }
+            (Operation::Context(a), 0) => {
+                a.budget = Some(omnia_circuit::MAX_BUDGET_BYTES as u32 + 1);
+            }
+            (Operation::Context(a), 1) => {
+                a.views.push(ContextViewSpec::Focus(FocusViewArgs {
+                    at: "U1".into(),
+                    depth: Some(0),
+                }));
+            }
+            (Operation::Context(a), 2) => {
+                a.views.push(ContextViewSpec::Findings(FindingsViewArgs {
+                    tier: Some(4),
+                    handle: None,
+                }));
+            }
+            (Operation::Context(a), 3) => {
+                while a.views.len() <= omnia_circuit::MAX_VIEWS_PER_REQUEST {
+                    a.views.push(ContextViewSpec::Cursor("c".into()));
+                }
+            }
             _ => {}
         }
         (op, key)
@@ -655,6 +732,8 @@ fn kind_for(code: ErrorCode) -> BoxedStrategy<ErrorKind> {
                 Limit::Operations,
                 Limit::PageSize,
                 Limit::OpenDocuments,
+                Limit::ContextViews,
+                Limit::ContextBudget,
             ]),
             any::<u64>(),
         )
@@ -666,7 +745,11 @@ fn kind_for(code: ErrorCode) -> BoxedStrategy<ErrorKind> {
         }
         ErrorCode::DocumentNotFound => Just(ErrorKind::DocumentNotFound).boxed(),
         ErrorCode::UnknownSymbol => Just(ErrorKind::UnknownSymbol).boxed(),
-        ErrorCode::UnknownItem => Just(ErrorKind::UnknownItem).boxed(),
+        ErrorCode::UnknownItem => prop_oneof![
+            Just(ErrorKind::UnknownItem),
+            vec(text(), 0..3).prop_map(|suggestions| ErrorKind::UnknownHandle { suggestions }),
+        ]
+        .boxed(),
         ErrorCode::OutOfBounds => Just(ErrorKind::OutOfBounds).boxed(),
         ErrorCode::InvalidWire => Just(ErrorKind::InvalidWire).boxed(),
         ErrorCode::MissingItem => item_ref()
@@ -743,6 +826,14 @@ fn kind_for(code: ErrorCode) -> BoxedStrategy<ErrorKind> {
             vec(net_key(), 0..2),
         )
             .prop_map(|(kind, parts, nets)| ErrorKind::SimFailed { kind, parts, nets })
+            .boxed(),
+        ErrorCode::StaleCursor => Just(ErrorKind::StaleCursor).boxed(),
+        ErrorCode::UnknownRevision => Just(ErrorKind::UnknownRevision).boxed(),
+        ErrorCode::AmbiguousHandle => (any::<u64>(), vec(text(), 0..3))
+            .prop_map(|(candidate_count, candidates)| ErrorKind::AmbiguousHandle {
+                candidate_count,
+                candidates,
+            })
             .boxed(),
         ErrorCode::Internal => Just(ErrorKind::Internal).boxed(),
     }
@@ -1096,7 +1187,525 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
                 })
             })
             .boxed(),
+        OpName::Context => vec(context_rendered_view(), 0..3)
+            .prop_map(|views| Output::Context(ContextResult { views }))
+            .boxed(),
     }
+}
+
+fn context_net_kind_str() -> impl Strategy<Value = Cow<'static, str>> {
+    select(vec![
+        Cow::Borrowed("signal"),
+        Cow::Borrowed("power"),
+        Cow::Borrowed("ground"),
+    ])
+}
+
+fn context_text_truncation() -> impl Strategy<Value = TextTruncationJson> {
+    (text(), text(), any::<u32>(), any::<u32>(), any::<u32>()).prop_map(
+        |(field, handle, total, prev, omit)| TextTruncationJson {
+            field,
+            handle,
+            total_bytes: total as usize,
+            preview_bytes: prev as usize,
+            omitted_bytes: omit as usize,
+        },
+    )
+}
+
+fn context_pin_net() -> impl Strategy<Value = PinNetJson> {
+    (
+        text(),
+        any::<u32>(),
+        text(),
+        text(),
+        vec(context_text_truncation(), 0..2),
+    )
+        .prop_map(|(pin, index, net, net_key, text_handles)| PinNetJson {
+            pin,
+            index,
+            net,
+            net_key,
+            text_handles,
+        })
+}
+
+fn context_net_member() -> impl Strategy<Value = NetMemberJson> {
+    (
+        text(),
+        text(),
+        text(),
+        text(),
+        any::<u32>(),
+        vec(context_text_truncation(), 0..2),
+    )
+        .prop_map(
+            |(handle, part, designator, pin, index, text_handles)| NetMemberJson {
+                handle,
+                part,
+                designator,
+                pin,
+                index,
+                text_handles,
+            },
+        )
+}
+
+fn context_part_row() -> impl Strategy<Value = PartRowJson> {
+    (
+        text(),
+        option::of(text()),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        text(),
+        text(),
+        text(),
+        vec(context_pin_net(), 0..2),
+        vec(context_text_truncation(), 0..2),
+    )
+        .prop_map(
+            |(id, key, part, of, designator, symbol, value, pins, text_handles)| PartRowJson {
+                kind: Cow::Borrowed("part"),
+                id,
+                key,
+                part,
+                of,
+                designator,
+                symbol,
+                value,
+                pins,
+                text_handles,
+            },
+        )
+}
+
+fn context_net_endpoint() -> impl Strategy<Value = NetEndpointJson> {
+    (
+        text(),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        text(),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+    )
+        .prop_map(
+            |(key, key_part, key_of, name, name_part, name_of)| NetEndpointJson {
+                key,
+                key_part,
+                key_of,
+                name,
+                name_part,
+                name_of,
+            },
+        )
+}
+
+fn context_view_row() -> BoxedStrategy<ViewRowJson> {
+    let net_row = (
+        text(),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        text(),
+        context_net_kind_str(),
+        any::<u32>(),
+        any::<bool>(),
+        any::<bool>(),
+        vec(text(), 0..2),
+        vec(context_net_member(), 0..2),
+        vec(context_text_truncation(), 0..2),
+    )
+        .prop_map(
+            |(
+                key,
+                part,
+                of,
+                name,
+                net_kind,
+                pins,
+                hub,
+                ground_reference,
+                aliases,
+                members,
+                text_handles,
+            )| {
+                ViewRowJson::Net(NetRowJson {
+                    kind: Cow::Borrowed("net"),
+                    key,
+                    part,
+                    of,
+                    name,
+                    net_kind,
+                    pins: pins as usize,
+                    hub,
+                    ground_reference,
+                    aliases,
+                    members,
+                    text_handles,
+                })
+            },
+        );
+    let focus_part = context_part_row().prop_map(|p| ViewRowJson::Focus(FocusRowJson::Part(p)));
+    let focus_net = (
+        text(),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        text(),
+        context_net_kind_str(),
+        any::<u32>(),
+        any::<bool>(),
+        any::<bool>(),
+        text(),
+        vec(context_net_member(), 0..2),
+        any::<bool>(),
+        vec(context_text_truncation(), 0..2),
+    )
+        .prop_map(
+            |(
+                key,
+                part,
+                of,
+                name,
+                net_kind,
+                pins,
+                hub,
+                ground_reference,
+                summary,
+                members,
+                members_truncated,
+                text_handles,
+            )| {
+                ViewRowJson::Focus(FocusRowJson::Net {
+                    kind: Cow::Borrowed("net"),
+                    key,
+                    part,
+                    of,
+                    name,
+                    net_kind,
+                    pins: pins as usize,
+                    hub,
+                    ground_reference,
+                    summary,
+                    members,
+                    members_truncated,
+                    text_handles,
+                })
+            },
+        );
+    let path_part = context_part_row().prop_map(|p| ViewRowJson::Path(PathStepJson::Part(p)));
+    let path_net = (
+        text(),
+        text(),
+        context_net_kind_str(),
+        any::<u32>(),
+        any::<bool>(),
+    )
+        .prop_map(|(key, name, net_kind, pins, hub)| {
+            ViewRowJson::Path(PathStepJson::Net {
+                kind: Cow::Borrowed("net"),
+                key,
+                name,
+                net_kind,
+                pins: pins as usize,
+                hub,
+            })
+        });
+    let finding = (
+        option::of(text()),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        text(),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        0u8..=3,
+        select(vec![
+            FindingSeverity::Error,
+            FindingSeverity::Warning,
+            FindingSeverity::Info,
+        ]),
+        text(),
+        vec(text(), 0..2),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+    )
+        .prop_map(
+            |(
+                key,
+                part,
+                of,
+                id,
+                id_part,
+                id_of,
+                tier,
+                severity,
+                evidence,
+                handles,
+                handle_part,
+                handle_of,
+            )| {
+                ViewRowJson::Finding(FindingRowJson {
+                    kind: Cow::Borrowed("finding"),
+                    key,
+                    part,
+                    of,
+                    id,
+                    id_part,
+                    id_of,
+                    tier,
+                    severity,
+                    evidence,
+                    handles,
+                    handle_part,
+                    handle_of,
+                })
+            },
+        );
+    let check = (
+        option::of(text()),
+        option::of(any::<u32>()),
+        option::of(any::<u32>()),
+        select(vec![
+            Cow::Borrowed("pin_on_net"),
+            Cow::Borrowed("share_net"),
+        ]),
+        any::<bool>(),
+        text(),
+        text(),
+        vec(
+            (
+                text(),
+                text(),
+                text(),
+                context_net_kind_str(),
+                any::<u32>(),
+                any::<bool>(),
+            )
+                .prop_map(|(role, name, key, net_kind, pins, hub)| {
+                    CheckNetEvidenceJson {
+                        role: Cow::Owned(role),
+                        name,
+                        key,
+                        net_kind,
+                        pins: pins as usize,
+                        hub,
+                    }
+                }),
+            0..2,
+        ),
+    )
+        .prop_map(
+            |(key, part, of, mode, matched, left, right, evidence_nets)| {
+                ViewRowJson::Check(CheckRowJson {
+                    kind: Cow::Borrowed("check"),
+                    key,
+                    part,
+                    of,
+                    mode,
+                    matched,
+                    left,
+                    right,
+                    evidence_nets,
+                })
+            },
+        );
+    let summary = prop_oneof![
+        (
+            text(),
+            text(),
+            context_net_kind_str(),
+            any::<u32>(),
+            any::<bool>(),
+            any::<bool>()
+        )
+            .prop_map(|(name, key, net_kind, pins, hub, ground_reference)| {
+                ViewRowJson::Summary(SummaryRowJson::Rail {
+                    name,
+                    key,
+                    net_kind,
+                    pins: pins as usize,
+                    hub,
+                    ground_reference,
+                })
+            }),
+        (
+            text(),
+            text(),
+            context_net_kind_str(),
+            any::<u32>(),
+            any::<bool>()
+        )
+            .prop_map(|(name, key, net_kind, pins, hub)| {
+                ViewRowJson::Summary(SummaryRowJson::TopNet {
+                    name,
+                    key,
+                    net_kind,
+                    pins: pins as usize,
+                    hub,
+                })
+            },),
+        (
+            any::<u32>(),
+            any::<u32>(),
+            any::<u32>(),
+            any::<u32>(),
+            any::<u32>()
+        )
+            .prop_map(|(t0, t1, t2, t3, total)| {
+                ViewRowJson::Summary(SummaryRowJson::FindingSummary {
+                    tier0: t0 as usize,
+                    tier1: t1 as usize,
+                    tier2: t2 as usize,
+                    tier3: t3 as usize,
+                    total: total as usize,
+                })
+            },),
+    ];
+    let text_row = (text(), any::<u32>(), any::<u32>(), text()).prop_map(
+        |(handle, offset, total_bytes, text)| {
+            ViewRowJson::Text(TextSliceRowJson {
+                kind: Cow::Borrowed("text"),
+                handle,
+                offset: offset as usize,
+                total_bytes: total_bytes as usize,
+                text,
+            })
+        },
+    );
+    let since_rows = prop_oneof![
+        (text(), any::<u64>(), any::<u64>(), any::<u64>()).prop_map(
+            |(message, requested, base, current)| {
+                ViewRowJson::Since(SinceRowJson::Truncated {
+                    message,
+                    requested,
+                    base,
+                    current,
+                })
+            },
+        ),
+        (
+            option::of(text()),
+            option::of(any::<u32>()),
+            option::of(any::<u32>()),
+            context_net_endpoint(),
+            vec(context_net_endpoint(), 0..2),
+        )
+            .prop_map(|(key, part, of, from, to)| {
+                ViewRowJson::Since(SinceRowJson::Split {
+                    key,
+                    part,
+                    of,
+                    from,
+                    from_part: None,
+                    from_of: None,
+                    to,
+                    endpoint_part: None,
+                    endpoint_of: None,
+                    text_handles: Vec::new(),
+                })
+            }),
+        (
+            text(),
+            text(),
+            text(),
+            option::of(text()),
+            option::of(text()),
+        )
+            .prop_map(|(part, designator, name, from, to)| {
+                ViewRowJson::Since(SinceRowJson::Param {
+                    key: None,
+                    frag_part: None,
+                    frag_of: None,
+                    part,
+                    designator,
+                    designator_part: None,
+                    designator_of: None,
+                    name,
+                    name_part: None,
+                    name_of: None,
+                    from,
+                    from_part: None,
+                    from_of: None,
+                    to,
+                    to_part: None,
+                    to_of: None,
+                    text_handles: Vec::new(),
+                })
+            }),
+        (any::<bool>(), option::of(text()), text(), vec(text(), 0..2),).prop_map(
+            |(added, key, id, handles)| {
+                ViewRowJson::Since(SinceRowJson::Finding {
+                    added,
+                    key,
+                    part: None,
+                    of: None,
+                    id,
+                    id_part: None,
+                    id_of: None,
+                    handles,
+                    handle_part: None,
+                    handle_of: None,
+                })
+            }
+        ),
+        (text(), text(), option::of(context_net_endpoint())).prop_map(|(label, text, net)| {
+            ViewRowJson::Since(SinceRowJson::AddLabel {
+                key: None,
+                part: None,
+                of: None,
+                label,
+                text,
+                text_part: None,
+                text_of: None,
+                net,
+                text_handles: Vec::new(),
+            })
+        }),
+    ];
+    prop_oneof![
+        context_part_row().prop_map(ViewRowJson::Part),
+        net_row,
+        focus_part,
+        focus_net,
+        path_part,
+        path_net,
+        finding,
+        check,
+        summary,
+        text_row,
+        since_rows,
+    ]
+    .boxed()
+}
+
+fn context_rendered_view() -> impl Strategy<Value = RenderedView> {
+    (
+        select(vec![
+            "summary", "outline", "net", "focus", "since", "findings", "path", "check", "text",
+        ]),
+        any::<u64>(),
+        option::of(any::<u32>()),
+        option::of(any::<u8>()),
+        option::of((any::<u32>(), text()).prop_map(|(count, next)| ElidedInfo {
+            count: count as usize,
+            next,
+        })),
+        option::of(vec(text(), 0..2)),
+        option::of(vec(context_view_row(), 0..2)),
+    )
+        .prop_map(|(view, revision, shown, depth, elided, lines, rows)| {
+            let counts = ViewCountsJson {
+                shown: shown.map(|v| v as usize),
+                depth,
+                ..Default::default()
+            };
+            RenderedView {
+                view: view.to_owned(),
+                revision,
+                counts,
+                elided,
+                lines,
+                rows,
+            }
+        })
 }
 
 /// A response around `outcome`; a document's result always gets `doc_id` and `revision`.
