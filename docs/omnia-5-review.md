@@ -1,0 +1,97 @@
+# Omnia 5 · Recording review and implementation plan
+
+13 December 2026 · omnia_5 recording · 34 annotations · Code baseline 1b0d9e87
+
+Start with wiring. A path can look connected while bypassing a component. Prevent the bad edit before relying on ERC to explain it. Next, expose the existing diagnostics and make component moves easier to predict. Finish with current measurement and visual refinements.
+
+This is a proposed backlog for product stages 2–4. The numbers below are local to this review. Existing roadmap IDs identify prior work. No completed tasks are reopened here.
+
+## Evidence across the session
+
+| Time | What the reviewer demonstrated or requested | Work |
+| --- | --- | --- |
+| 00:00–01:22 · annotations 1–13 | Small place-strip glyphs, especially the resistor. The source polarity marks look crowded under magnification. | 6 |
+| 01:22–02:11 · annotations 14–19 | Sources rows look cramped. The same criticism applies across categories and recurs near 05:56. | 7 |
+| 02:11–02:45 | Multimeter, Bode plotter and oscilloscope symbols need a consistency pass. The wire icon received positive feedback. | 8 |
+| 02:45–03:34 | While arranging five resistors, the designator and value disappear during motion. Text can capture a drag intended for the part. | 4 |
+| 03:34–05:36 · annotations 20–21, annotations 22–25 | A line runs through R1. The sketch distinguishes retracing an occupied span from crossing it at one point. Preserve crossings. | 1–2 |
+| 05:36–06:56 · annotations 26–32 | A vertical line passes through R4 between both terminals. Inspect connectivity at commit and after undo. A screenshot alone cannot establish stored duplicate segments or the exact ERC error. | 1–2 |
+| 06:56–07:45 | While connecting the meter, the reviewer wants the clear down-then-across path when across-first traverses a part. | 2 |
+| 07:45–08:37 · annotations 33–34 | The bottom ERC count should open a readable list of electrical problems. | 3 |
+| 08:37–09:50 | Ground is added, ERC clears, and XMM1 shows 2.142 V. The reviewer accepts the floating panel staying in place during camera movement. DC I shows a dash at 09:32. | 5, 8 |
+
+Times and annotation numbers refer to the original review bundle. The recording and screenshots are kept outside the repository.
+
+Review method — full-duration local speech transcription, sampled frames across the recording, all annotated screenshots and closer inspection of the wiring and meter sequences. Speech recognition can mishear terms. The written notes and on-screen state resolve the crossing distinction. No live reproduction or performance measurement was performed.
+
+## Proposed changes and acceptance tests
+
+### 1 · P0 · Define and enforce valid wire geometry
+
+**References** — WD4, WD6, T6.1, D2, WINV3, INV2, TC-move-12/14. Start in `omnia-doc/src/{route,command,follow}.rs` under `crates/`.
+
+First reproduce R1 horizontally and R4 vertically with both pin orders. Record proposed segments, accepted segments and net membership before and after each click. Current WD4 scores body penetration as a penalty. T6.1 merges collinear spans, so normalized storage can conceal a retrace attempt.
+
+- Propose a hard exclusion for wire interiors through symbol bodies. Use transformed symbol geometry, exclude text and selection padding, and allow the intended terminal approach. Test boundary tangency, rotations, mirrors and pins inset from bounds before choosing the exact keepout. A valid external connection between two pins remains possible.
+- Classify positive-length shared spans before normalization, including partial, reversed and same-chain retraces. Preserve single-point interior crossings without a junction, intentional endpoint joins and T branches. Keep the low-level union operation for callers that require it. Give interactive drawing a checked command path through `Doc::apply`, revalidated against the current revision.
+- Apply the body rule to follow and segment drag candidates. Test moving a body onto a stationary wire and placing or pasting across one. Cover these entry points in separate owning tasks where needed. Preserve opening existing sheets and allow repairs without rejecting unrelated edits.
+
+**Pass** — R1/R4 cannot be bridged through their bodies. Refusal leaves document, indices, connectivity and undo history unchanged. Valid edits undo and redo exactly. Rebuild fixtures in different insertion orders and compare geometry and net membership. Amend WD4 and document the precise D2/T6.1 boundary before changing behavior.
+
+### 2 · P0 · Choose a clear bend and commit the preview
+
+**Depends on 1** — T6.2, W3.1, WD5/6, WINV6. Main owner is `omnia-canvas/src/tool/wire.rs`.
+
+Use the same validity check for pointer preview and click. WD6 locks the preferred axis until Space or commit. Amend it to retain that preference whenever valid, try the other L only when blocked, and keep the original preference for subsequent motion. Space changes preference without bypassing validation. For a blocked straight path or two blocked bends, show the obstruction, keep the anchor and let the user add a waypoint. This limits the first release to existing straight and L previews.
+
+**Pass** — recreate 07:30 in both directions. The clear vertical-first route previews and commits identically. Test both-clear ties, both-blocked, explicit flip, Escape, chained clicks, snap changes and a document edit between preview and click. Check warm pointer-path allocations.
+
+### 3 · P1 · Open Results → Diagnostics from ERC
+
+**Independent of wiring** — S3.1, S3.5, UK6, UK11, UINV2. Owners are `omnia-app/src/sim/{erc_bar,results_panel}.rs` and `workspace.rs`.
+
+The bar currently cycles attributed parts. Results already lists diagnostics and handles row navigation. Make the whole dot/count area activate the active sheet’s Diagnostics tab, opening the dock if closed. Repeated activation keeps it open. Retain per-row navigation and cycling for multiple targets. Show messages even without a part target. Distinguish pending, clean and stale results, and avoid jumping to deleted parts.
+
+**Pass** — from a closed dock and from Plot, activate by mouse and keyboard before running simulation. Verify the live list, then add ground and confirm refresh without losing the active sheet. Test same-count message changes, narrow windows, tab switches, focus return and no extra renders on pointer motion.
+
+### 4 · P1 · Keep labels visible and make drag targets predictable
+
+**Independent** — K14, K15, B10, WD11. Inspect `omnia-canvas/src/{input.rs,sheet/text.rs,overlay/,tool/move_.rs}`.
+
+Draw designator and value once at the preview transform, including custom offsets, at zoom levels where text is normally visible. Reuse settled text layout. Preserve pin/wire priority and exact text bounds. Show the hovered drag target. Prefer the body where its visible stroke and a label overlap, and retain an explicit way to move overlapping text independently. Document any hit-order change with K14.
+
+**Pass** — drag a single resistor and a rotated group, with default and moved labels. Verify no flicker, duplicate text or jump on release. Check intentional text-only drag, near misses, cancel and undo at multiple zooms.
+
+### 5 · P1 · Connect current mode to a real branch
+
+**Sequence after 3 for shared workspace ownership** — S3.4, SD4, STC-lin-01, STC-ac-01. Inspect `omnia-app/src/workspace.rs` and `instruments/multimeter.rs`.
+
+The result helpers accept an optional current trace. The workspace passes None for the recorded differential voltage setup. Two voltage nodes alone do not identify a unique branch. The observed dash is consistent with missing input. It does not establish a solver failure.
+
+Proposed first version — offer an explicit available branch-current trace selector in current modes. Display branch and direction. When unavailable, explain how to obtain a supported trace. Keep voltage leads unchanged. Never silently insert a short, guess a branch or display zero for missing data. Treat a physical series-meter model as a separate simulation decision if needed.
+
+**Pass** — a 5 V source and 10 kΩ load yield 0.5 mA magnitude on the selected source branch, with sign checked against its reference direction. Verify RMS using a known transient, unsupported analyses, stale results and a removed branch. Repeat through the workspace UI. Return to DC V and verify the original differential reading.
+
+### 6 · P2 · Improve toolbar legibility
+
+**UK3, U4.2** — audit `omnia-app/assets/ui/` and `src/chrome/toolbar.rs`. Increase optical size within existing buttons, trim excess SVG whitespace and redraw source polarity marks with clear separation from the circle. Compare resistor and adjacent categories at native size. Keep the wire icon unless a concrete defect appears.
+
+**Pass** — check 1× and 2× in both themes, disabled and hover states, unchanged hit areas and narrow-window overflow.
+
+### 7 · P2 · Give part menus clearer spacing
+
+**U4.2** — start with `omnia-app/src/parts/picker.rs`. Prototype Sources first. Use a quiet header, aligned left edges, consistent row padding and one highlight for the active row. Apply the reviewed pattern to other category menus and In Use where shared. Audit other dropdowns before expanding scope.
+
+**Pass** — compare against issue 16 at recording scale. Verify long names, scrolling, screen-edge positioning, keyboard navigation, Escape, focus restoration and correct placement after selection.
+
+### 8 · P2 · Align instrument symbols and meter presentation
+
+**UK4, UK10, U4.1, S3.4** — compare strip SVGs, placed instrument symbols and floating views separately against approved design assets. Track missing artwork explicitly. Review XMM1 first, then Bode and scope. The recording requests a refreshed module without specifying a replacement layout. Preserve panel anchoring, terminal locations, polarity, saved identities and probe bindings.
+
+**Pass** — review side-by-side captures at toolbar and schematic sizes. Reopen a wired sheet and verify the same connections and readings while panning and zooming.
+
+## Delivery
+
+Create follow-up entries in the owning roadmaps before implementation. Split by file ownership, one worktree and PR per task. Schedule 1 → 2 first, 3 → 5 for the shared workspace, and 4, 6–8 independently where ownership allows. Update plan decisions and signatures in the same PR as their changes. Respect human checkpoints.
+
+Replay the five-resistor session from a blank sheet through ERC, grounding and meter mode changes. Retain before/after screenshots and connectivity assertions. Run all five standard AGENTS checks plus each task’s targeted tests. Use Windows for golden images and Orion for budget certification. Obtain independent review before merge.
