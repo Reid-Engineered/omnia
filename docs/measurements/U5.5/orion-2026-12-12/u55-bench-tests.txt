@@ -1,0 +1,29 @@
+   Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-plugin v0.1.0 (/home/marcus/omnia/crates/omnia-plugin)
+   Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib test) generated 1 warning (run `cargo fix --lib -p omnia-bench --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 28s
+     Running unittests src/lib.rs (target/debug/deps/omnia_bench-464a9e57e6ff0616)
+
+running 7 tests
+test instrument_anim::tests::u5_5_instrument_anim_script_parses_and_validates ... ok
+test instrument_anim::tests::u5_5_shell_pan_anchor_validation_rejects_covered_or_out_of_bounds_anchor ... ok
+test instrument_anim::tests::u5_5_shell_run_instrument_config_validation ... ok
+test instrument_anim::tests::u5_5_sibling_chrome_renders_excludes_workspace_and_shell_and_counts_all_siblings ... ok
+test instrument_anim::tests::headless_tests::headless_default_toggle_instrument_stops_stub_and_leaves_zero_callbacks_on_close ... ok
+test instrument_anim::tests::headless_tests::headless_instrument_anim_driver_isolates_1k_sheet_allocates_zero_and_stops_on_close ... ok
+test instrument_anim::tests::headless_tests::headless_shell_pan_with_animated_instrument_60hz_and_30hz_allocates_zero ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 121 filtered out; finished in 1.50s
+
