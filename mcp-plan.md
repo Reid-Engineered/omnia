@@ -547,7 +547,7 @@ SVG render result as built at A2.4 (`src/render.rs`, 2026-11-30):
 | Group | Codes |
 | --- | --- |
 | Protocol and schema | `invalid_request`, `schema_violation {path}`, `unknown_operation`, `limit_exceeded {limit, value}`, `unsupported_in_mode`, `protocol_version_unsupported` |
-| Resolution | `document_not_found`, `unknown_symbol`, `unknown_item` |
+| Resolution | `document_not_found`, `unknown_symbol`, `unknown_item` (`{}` on item lookups; `{suggestions}` on `context` unknown handles, `CK13`) |
 | From `CommandError` | `out_of_bounds`, `invalid_wire`, `missing_item {item}`, `duplicate_item {item}`, `invalid_text_field {item, field}`, `follow_no_route {from, to, blocker}` (`Follow`), `segment_blocked {blocker}` (`Segment`), `wire_capture {wire, blocker}` (`Capture`), `off_lattice {at}` (`OffLattice`) |
 | Concurrency | `stale_revision {expected, actual}`, `preview_mismatch`, `idempotency_conflict`, `user_gesture_in_progress`, `nothing_to_undo`, `nothing_to_redo` |
 | Approval | `approval_required {approval_id, tier, effect, effect_digest}`, `approval_denied` |
@@ -561,7 +561,8 @@ Amended at A1.3 (2026-11-21), so the plan follows the code. The wiring tasks had
 now and AINV10's exhaustive mapping covers them; `Capture` and `OffLattice` gained the new codes
 `wire_capture` and `off_lattice`. The three item codes carry the ids `CommandError` already
 holds. `nothing_to_redo` is added for `omnia_redo`. `limit` is one of `request_bytes`,
-`file_bytes`, `operations`, `page_size`, `open_documents`; `effect` one of `edit`,
+`file_bytes`, `operations`, `page_size`, `open_documents`, plus `context_views` and
+`context_budget` (added at context `C2.1` for `CK10`); `effect` one of `edit`,
 `write_file`, `overwrite_file`, `discard_unsaved`. A `blocker` is
 `{"kind": "pin", "part", "pin"}`, `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
 `{"kind": "label", "label"}` or `{"kind": "sheet"}`. Codes without details carry `"details": {}`.

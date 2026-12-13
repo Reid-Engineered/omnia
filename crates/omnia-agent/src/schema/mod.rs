@@ -5,6 +5,7 @@
 //! floats, and their field order is their struct order (AD8).
 
 mod codec;
+mod context;
 mod json;
 mod request;
 mod response;
@@ -16,6 +17,11 @@ mod tests;
 pub use codec::{
     Bounds, DocId, FiniteNum, InvalidId, ItemRef, JobId, LabelRef, ORIENT_NAMES, OrientName,
     PartRef, Point, PreviewId, TEXT_FIELD_NAMES, TextFieldName, WireRef,
+};
+pub use context::{
+    CheckPinOnNetArgs, CheckShareNetArgs, CheckViewArgs, ContextArgs, ContextFormat, ContextResult,
+    ContextViewSpec, FindingsViewArgs, FocusViewArgs, NetViewArgs, OutlineViewArgs, PathViewArgs,
+    SinceViewArgs, TextViewArgs,
 };
 pub use json::{schema_files, schema_text, to_canonical_json};
 pub use request::{
