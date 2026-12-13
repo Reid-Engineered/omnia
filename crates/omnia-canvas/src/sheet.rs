@@ -483,6 +483,8 @@ pub struct SheetView {
     document: Option<SheetDocument>,
     /// T5.3: canonically sorted items currently hidden during an active drag (D7, B10).
     hidden: Option<Rc<[ItemId]>>,
+    /// Single part designator or value label hidden on the sheet while dragged in the overlay.
+    hidden_part_label: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
     /// W3.6 / K9: count of hidden follow labels that will compete in the overlay under the shared
     /// 700-label per-frame cap so high-priority follow labels can displace lower-priority sheet
     /// labels without repainting `SheetView` during pointer motion (`INV11`).
@@ -499,6 +501,7 @@ impl SheetView {
             theme,
             document: None,
             hidden: None,
+            hidden_part_label: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
         }
@@ -511,6 +514,7 @@ impl SheetView {
             theme,
             document: Some(document),
             hidden: None,
+            hidden_part_label: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
         }
@@ -529,6 +533,15 @@ impl SheetView {
             "SheetView::with_hidden requires canonically sorted items"
         );
         self.hidden = hidden;
+        self
+    }
+
+    /// Hides one part designator or value label while dragged independently in the overlay.
+    pub(crate) fn with_hidden_part_label(
+        mut self,
+        hidden: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
+    ) -> Self {
+        self.hidden_part_label = hidden;
         self
     }
 
@@ -634,6 +647,7 @@ impl SheetView {
                             parts: &scratch.items[..scratch.parts_end],
                             labels: &scratch.items[scratch.wires_end..],
                             hidden,
+                            hidden_part_label: self.hidden_part_label,
                             reserved_follow_labels: self.reserved_follow_labels,
                             camera: &camera,
                             viewport: bounds,
