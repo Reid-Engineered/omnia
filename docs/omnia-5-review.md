@@ -46,13 +46,24 @@ Use the same validity check for pointer preview and click. WD6 locks the preferr
 
 **Pass** — recreate 07:30 in both directions. The clear vertical-first route previews and commits identically. Test both-clear ties, both-blocked, explicit flip, Escape, chained clicks, snap changes and a document edit between preview and click. Check warm pointer-path allocations.
 
-### 3 · P1 · Open Results → Diagnostics from ERC
+### 3 · P1 · Show electrical issues above the ERC indicator
 
-**Independent of wiring** — S3.1, S3.5, UK6, UK11, UINV2. Owners are `omnia-app/src/sim/{erc_bar,results_panel}.rs` and `workspace.rs`.
+**Selected design · 2026-12-13 · S3.1, S3.5, UK6, UK11, UD5, UINV2** — Clicking the status dot or count, or activating it from the keyboard, opens an in-window popover above the indicator. Keep the current dock and canvas view in place. Use the same surface, dividers and two-line rows as dropdown E.
 
-The bar currently cycles attributed parts. Results already lists diagnostics and handles row navigation. Make the whole dot/count area activate the active sheet’s Diagnostics tab, opening the dock if closed. Repeated activation keeps it open. Retain per-row navigation and cycling for multiple targets. Show messages even without a part target. Distinguish pending, clean and stale results, and avoid jumping to deleted parts.
+<img src="../design/boards/omnia-5-erc-issues.png" width="560" alt="Electrical rules check with two errors, one warning and a highlighted duplicate designator">
 
-**Pass** — from a closed dock and from Plot, activate by mouse and keyboard before running simulation. Verify the live list, then add ground and confirm refresh without losing the active sheet. Test same-count message changes, narrow windows, tab switches, focus return and no extra renders on pointer motion.
+- Show errors first, then warnings, with counts and distinct severity icons. Give each issue a short title and a corrective hint. Scroll the list when space is limited, keeping the header and footer visible.
+- Activate a row to focus and highlight its component. Cycle through multiple targets on repeated activation. Show sheet-wide issues without a navigation chevron. Never jump to a deleted target.
+- Refresh from the active sheet’s debounced ERC results as edits land. Distinguish pending and stale results from a fresh check with no errors or warnings. Keep the popover open when the last issue clears.
+- **Open Diagnostics** closes the popover and opens Results → Diagnostics for the full report. Escape dismisses the popover and returns focus to the indicator. Clicking outside dismisses it.
+
+<img src="../design/boards/omnia-5-erc-clear.png" width="560" alt="ERC clear with no errors or warnings and Open Diagnostics still available">
+
+[Editable FigCraft reference with both states](../design/omnia-5-erc.figcraft)
+
+**Implementation** — Independent of wiring. Reuse the existing diagnostics and row navigation in `omnia-app/src/sim/{erc_bar,results_panel}.rs` and `workspace.rs`.
+
+**Pass** — Test mouse and keyboard activation before simulation with the dock closed and with Plot visible. Verify issue navigation, live updates with unchanged counts, transition to clear, tab switches, narrow windows, scrolling, dismissal and the footer action. Preserve UINV2 during pointer motion.
 
 ### 4 · P1 · Keep labels visible and make drag targets predictable
 
