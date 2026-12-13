@@ -28,6 +28,22 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
+              "const": "body"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            }
+          },
+          "required": [
+            "kind",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
               "const": "wire_end"
             },
             "wire": {

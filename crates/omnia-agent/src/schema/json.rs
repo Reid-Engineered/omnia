@@ -826,6 +826,7 @@ fn blocker(g: &mut Gen) -> Value {
                 vec![("part", g.r("PartRef", part_ref)), ("pin", u32_())],
                 &["part", "pin"],
             ),
+            ("body", vec![("part", g.r("PartRef", part_ref))], &["part"]),
             ("wire_end", vec![("wire", w.clone())], &["wire"]),
             ("wire_body", vec![("wire", w.clone())], &["wire"]),
             (

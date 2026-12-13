@@ -248,6 +248,7 @@ pub fn format_follow_refusal_for(verb: RefusalVerb, error: FollowError) -> Share
             Blocker::Label(_) => {
                 format!("{prefix}: no valid wire route (blocked by label){suffix}").into()
             }
+            Blocker::Body(_) => format!("{prefix}: route blocked by component{suffix}").into(),
             Blocker::Sheet => {
                 format!("{prefix}: route blocked at sheet limit or off lattice{suffix}").into()
             }

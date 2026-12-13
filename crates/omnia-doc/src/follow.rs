@@ -1201,20 +1201,69 @@ pub fn plan_follow_in(
 ) -> Result<(), FollowError> {
     plan.clear();
     let result = if !has_boundary(doc, items) {
-        if !has_pin_labels(doc, items) {
-            return Ok(());
+        if has_pin_labels(doc, items) {
+            collect_pin_labels_only(doc, items, t, plan)
+        } else {
+            Ok(())
         }
-        collect_pin_labels_only(doc, items, t, plan)
     } else {
         let mut v = View::from_bufs(doc, std::mem::take(&mut scratch.view));
         let result = build(doc, items, t, policy, plan, &mut v, scratch);
         scratch.view = v.into_bufs();
         result
     };
+    let result = result.and_then(|()| check_stationary_wires(doc, items, t, plan));
     if result.is_err() {
         plan.clear();
     }
     result
+}
+
+/// W5.1: share the final-position body check between preview and commit, even
+/// when the moving item has no connected wires.
+fn check_stationary_wires(
+    doc: &Doc,
+    items: &[ItemId],
+    t: Isometry,
+    plan: &FollowPlan,
+) -> Result<(), FollowError> {
+    if t.is_identity() {
+        return Ok(());
+    }
+    let mut best = None;
+    for &item in items {
+        let ItemId::Part(id) = item else { continue };
+        let Some(stored) = doc.parts.get(id.0) else {
+            continue;
+        };
+        let from = stored.part.at;
+        let invalid = FollowError::NoRoute {
+            from,
+            to: from,
+            blocker: Blocker::Sheet,
+        };
+        let to = t.apply(from).map_err(|_| invalid)?;
+        let body =
+            Doc::part_bounds_at(to, stored.part.orient.then(t.orient()), stored.local_bounds)
+                .map_err(|_| invalid)?;
+        let is_pin = |p| stored.pins.iter().any(|&pin| t.apply(pin).ok() == Some(p));
+        if let Some(wire) = crate::command::body_collision(doc, body, is_pin, |w| {
+            plan.remove.contains(&w) || items.contains(&ItemId::Wire(w))
+        }) {
+            let key = (body.min.x, body.min.y, body.max.x, body.max.y, id.0);
+            if best.is_none_or(|(k, _)| key < k) {
+                best = Some((
+                    key,
+                    FollowError::NoRoute {
+                        from,
+                        to,
+                        blocker: Blocker::WireBody(wire),
+                    },
+                ));
+            }
+        }
+    }
+    best.map_or(Ok(()), |(_, error)| Err(error))
 }
 fn build(
     doc: &Doc,

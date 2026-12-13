@@ -9,7 +9,7 @@
 //! - First-corner selection follows WD6: when the snapped cursor first leaves `start`, the first
 //!   leg is vertical if `|dy| > |dx|`, else horizontal (ties go horizontal, M10). The choice stays
 //!   until Space flips it or the segment is committed; each new segment chooses again.
-//! - Committing a click emits one [`Command::AddWires`] carrying the 1- or 2-segment L-route from
+//! - Committing a click emits one [`Command::DrawWires`] carrying the 1- or 2-segment L-route from
 //!   [`omnia_doc::l_route`] (T6.1, INV2, INV5). Clicking a `Grid` target continues the wire from
 //!   its end; clicking a pin or wire target (`Pin`, `WireEnd`, `Junction`, `WireBody`) ends the
 //!   wire while staying in `Tool::Wire`.
@@ -290,7 +290,7 @@ impl WireGesture {
 
     /// Left click in `Tool::Wire`:
     /// - When `start` is `None`, anchors `start` at the WD5 snap target (no edit, INV5).
-    /// - When `start` is `Some(s)`, emits one `Command::AddWires` for `l_route(s, target, flip)`
+    /// - When `start` is `Some(s)`, emits one `Command::DrawWires` for `l_route(s, target, flip)`
     ///   (when `target != s`). Clicking a `Grid` target continues the wire from `target` with a
     ///   fresh WD6 first-leg choice; clicking a pin or wire target (`Pin`, `WireEnd`, `Junction`,
     ///   `WireBody`) ends the wire (`start = None`) while remaining in `Tool::Wire`.
@@ -328,8 +328,15 @@ impl WireGesture {
         for wire in self.preview_wires().into_iter().flatten() {
             wires.push(wire);
         }
+        // W5.1: refuse before advancing the chain. Doc::apply repeats the
+        // check against the document that actually receives this command.
+        if !wires.is_empty()
+            && omnia_doc::route::check_new_wires(doc, &wires, [start, target_pt]).is_err()
+        {
+            return (None, *self != prev);
+        }
         let commit = (!wires.is_empty()).then(|| Commit {
-            command: Command::AddWires(wires),
+            command: Command::DrawWires(wires),
             base: DocStamp {
                 key: doc_key,
                 revision: doc.revision(),
@@ -363,6 +370,43 @@ mod tests {
 
     fn viewport() -> Bounds<gpui::Pixels> {
         Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)))
+    }
+
+    #[test]
+    fn w51_retracing_the_current_chain_preserves_anchor_nets_and_history() {
+        let mut doc = Doc::new();
+        let mut gesture = WireGesture::default();
+        let mut scratch = Vec::new();
+        let start = pt(0, 0);
+        let end = pt(4, 0);
+        assert!(gesture.click(&doc, 1, start, 0, &mut scratch).0.is_none());
+        let first = gesture.click(&doc, 1, end, 0, &mut scratch).0.unwrap();
+        doc.apply(first.command).unwrap();
+        let net = doc.net_at(start).unwrap();
+        let rev = doc.revision();
+        for target in [pt(2, 0), start, pt(-2, 0)] {
+            assert!(gesture.click(&doc, 1, target, 0, &mut scratch).0.is_none());
+            assert_eq!(gesture.start, Some(end));
+            assert_eq!(doc.revision(), rev);
+            assert_eq!(doc.net_at(end), Some(net));
+            assert_eq!(doc.wires().count(), 1);
+        }
+        doc.undo().unwrap();
+        assert!(!doc.can_undo());
+        assert_eq!(doc.wires().count(), 0);
+        doc.redo().unwrap();
+        assert_eq!(doc.net_at(start), doc.net_at(end));
+
+        // The check must run again even if a clear click already produced a command.
+        let click = gesture.click(&doc, 1, pt(4, 4), 0, &mut scratch).0.unwrap();
+        doc.apply(Command::AddWires(vec![Wire {
+            a: end,
+            b: pt(4, 2),
+        }]))
+        .unwrap();
+        let before = doc.fork();
+        assert!(doc.apply(click.command).is_err());
+        assert!(doc.content_eq(&before));
     }
 
     #[test]
@@ -990,7 +1034,7 @@ mod tests {
         let commit = commit.expect("clicking destination commits wires");
         assert_eq!(
             commit.command,
-            Command::AddWires(vec![
+            Command::DrawWires(vec![
                 Wire {
                     a: pt(0, 4),
                     b: pt(0, 6),

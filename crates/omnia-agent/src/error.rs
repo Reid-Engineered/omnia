@@ -175,16 +175,30 @@ pub enum Effect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BlockerDto {
+    Body {
+        part: PartRef,
+    },
     /// A part's pin, by part and pin index.
-    Pin { part: PartRef, pin: u32 },
+    Pin {
+        part: PartRef,
+        pin: u32,
+    },
     /// A foreign wire's end.
-    WireEnd { wire: WireRef },
+    WireEnd {
+        wire: WireRef,
+    },
     /// A foreign wire's interior.
-    WireBody { wire: WireRef },
+    WireBody {
+        wire: WireRef,
+    },
     /// A foreign net label.
-    Label { label: LabelRef },
+    Label {
+        label: LabelRef,
+    },
     /// A foreign wire sharing a stretch.
-    Overlap { wire: WireRef },
+    Overlap {
+        wire: WireRef,
+    },
     /// Outside K1 or off the WK1 lattice.
     Sheet,
 }
@@ -203,6 +217,7 @@ impl From<Blocker> for BlockerDto {
                 label: label.into(),
             },
             Blocker::Overlap(wire) => Self::Overlap { wire: wire.into() },
+            Blocker::Body(id) => Self::Body { part: id.into() },
             Blocker::Sheet => Self::Sheet,
         }
     }
@@ -211,6 +226,7 @@ impl From<Blocker> for BlockerDto {
 impl fmt::Display for BlockerDto {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Body { part } => write!(f, "body of {part}"),
             Self::Pin { part, pin } => write!(f, "pin {pin} of {part}"),
             Self::WireEnd { wire } => write!(f, "the end of {wire}"),
             Self::WireBody { wire } => write!(f, "the interior of {wire}"),

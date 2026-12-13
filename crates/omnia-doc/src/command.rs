@@ -47,6 +47,15 @@ pub enum Command {
         def: PlaceDef,
         params: Params,
     },
+    PlaceChecked {
+        part: Part,
+        local_pins: Vec<Pt>,
+        local_bounds: Rect,
+        def: PlaceDef,
+        params: Params,
+    },
+    /// W5.1: one interactive straight or elbow, checked before normalisation.
+    DrawWires(Vec<Wire>),
     AddWires(Vec<Wire>),
     AddLabel(Label),
     Move {
@@ -114,6 +123,10 @@ pub enum Command {
     SetPartDef {
         part: PartId,
         to: Arc<EmbeddedPartDef>,
+    },
+    PasteChecked {
+        clip: crate::Clip,
+        at: Pt,
     },
     Paste {
         clip: crate::Clip,
@@ -581,6 +594,28 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
     Ok(acc.into_change(doc, doc.revision()))
 }
 
+impl Command {
+    /// W5.1: enable stationary-wire checks for placement from either canvas provider.
+    pub fn checked_placement(self) -> Self {
+        match self {
+            Self::PlacePart {
+                part,
+                local_pins,
+                local_bounds,
+                def,
+                params,
+            } => Self::PlaceChecked {
+                part,
+                local_pins,
+                local_bounds,
+                def,
+                params,
+            },
+            other => other,
+        }
+    }
+}
+
 fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoOp, CommandError> {
     match cmd {
         Command::PlacePart {
@@ -590,6 +625,34 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             def,
             params,
         } => apply_place_part(doc, part, local_pins, local_bounds, def, params, acc),
+        Command::PlaceChecked {
+            part,
+            local_pins,
+            local_bounds,
+            def,
+            params,
+        } => {
+            let body = crate::hit::part_bounds(&part, local_bounds)?;
+            let is_pin = |p| {
+                local_pins.iter().any(|&pin| {
+                    pin.is_in_bounds()
+                        && part.at.checked_add(part.orient.apply(pin)).ok() == Some(p)
+                })
+            };
+            if let Some(id) = body_collision(doc, body, is_pin, |_| false) {
+                return Err(CommandError::Segment(Blocker::WireBody(id)));
+            }
+            apply_place_part(doc, part, local_pins, local_bounds, def, params, acc)
+        }
+        Command::DrawWires(wires) => {
+            let (a, b) = match wires.as_slice() {
+                [w] => (w.a, w.b),
+                [u, v] if u.b == v.a && (u.a.x == u.b.x) != (v.a.x == v.b.x) => (u.a, v.b),
+                _ => return Err(CommandError::InvalidWire),
+            };
+            crate::route::check_new_wires(doc, &wires, [a, b]).map_err(CommandError::Segment)?;
+            apply_inner(doc, Command::AddWires(wires), acc)
+        }
         Command::AddWires(wires) => {
             for &wire in &wires {
                 Doc::validate_wire(wire)?;
@@ -792,7 +855,8 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
         Command::SetParam { part, name, value } => apply_set_param(doc, part, name, value, acc),
         Command::UpdatePartDef { from, to } => apply_update_part_def(doc, from, to, acc),
         Command::SetPartDef { part, to } => apply_set_part_def(doc, part, to, acc),
-        Command::Paste { clip, at } => crate::clip::apply_paste(doc, clip, at, acc),
+        Command::Paste { clip, at } => crate::clip::apply_paste(doc, clip, at, acc, false),
+        Command::PasteChecked { clip, at } => crate::clip::apply_paste(doc, clip, at, acc, true),
         Command::PluginPatch {
             namespace,
             label: _,
@@ -867,6 +931,30 @@ fn compute_world_part_geometry(
         .collect::<Result<Vec<_>, _>>()?;
     let area = Doc::part_envelope_raw(part.at, part.orient, local_bounds, &pins)?;
     Ok((pins, area))
+}
+
+/// W5.1: test the final symbol bounds, excluding wires that move or reroute.
+pub(crate) fn body_collision(
+    doc: &Doc,
+    body: Rect,
+    is_pin: impl Fn(Pt) -> bool,
+    ignore: impl Fn(WireId) -> bool,
+) -> Option<WireId> {
+    let mut hit = None;
+    doc.index.visit_wires_unstamped(body, |id, _| {
+        if ignore(id) {
+            return;
+        }
+        let wire = *doc.wire(id).unwrap();
+        if crate::route::blocks_body_with(wire, body, &is_pin) {
+            let area = Rect::from_points(wire.a, wire.b).unwrap();
+            let key = (area.min.x, area.min.y, area.max.x, area.max.y, id.0);
+            if hit.is_none_or(|(k, _)| key < k) {
+                hit = Some((key, id));
+            }
+        }
+    });
+    hit.map(|(_, id)| id)
 }
 
 fn apply_place_part(
@@ -1678,6 +1766,13 @@ fn validate_moved_wires(
             }
             match item {
                 ItemId::Part(part) => {
+                    if crate::route::blocks_body(
+                        wire,
+                        doc.part_body(part).unwrap(),
+                        doc.pins(part).unwrap(),
+                    ) {
+                        consider(2, low, 0, part.0, 0, Blocker::Body(part));
+                    }
                     for (pin, &p) in doc.pins(part).unwrap().iter().enumerate() {
                         if interior(p) {
                             consider(0, p, 0, part.0, pin, Blocker::Pin { part, pin });
@@ -1902,10 +1997,10 @@ enum CreatedCmdKind {
 impl CreatedCmdKind {
     fn from_cmd(cmd: &Command) -> Self {
         match cmd {
-            Command::PlacePart { .. } => Self::PlacePart,
+            Command::PlacePart { .. } | Command::PlaceChecked { .. } => Self::PlacePart,
             Command::AddLabel(_) => Self::AddLabel,
-            Command::AddWires(_) => Self::AddWires,
-            Command::Paste { .. } => Self::Paste,
+            Command::DrawWires(_) | Command::AddWires(_) => Self::AddWires,
+            Command::PasteChecked { .. } | Command::Paste { .. } => Self::Paste,
             _ => Self::Other,
         }
     }

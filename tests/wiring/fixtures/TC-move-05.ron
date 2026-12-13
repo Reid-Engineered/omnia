@@ -1,7 +1,7 @@
-// TC-move-05: TC-move-01 with Alt held -> both runs detach.
+// TC-move-05: TC-move-01 with Alt held and a diagonal step clear of the detached wires -> both runs detach.
 (
     id: "TC-move-05",
-    description: "TC-move-01 with Alt held",
+    description: "TC-move-01 with Alt held and a diagonal step clear of the detached wires",
     initial: (
         parts: [
             (
@@ -32,7 +32,7 @@
     ),
     action: Move(
         items: [Part(0)],
-        delta: Grid(1, 0),
+        delta: Grid(1, -1),
         policy: (alt: true),
     ),
     expected: DocChanged(
@@ -40,7 +40,7 @@
             parts: [
                 (
                     designator: "R1",
-                    at: Grid(1, 0),
+                    at: Grid(1, -1),
                     pins: [Grid(-2, 0), Grid(2, 0)],
                     bounds: (Grid(-2, -1), Grid(2, 1)),
                 ),
@@ -69,8 +69,8 @@
             (Grid(2, 0), Detached),
         ]),
         net_checks: [
-            (a: Grid(-1, 0), b: Grid(-2, 0), same_net: false),
-            (a: Grid(3, 0), b: Grid(2, 0), same_net: false),
+            (a: Grid(-1, -1), b: Grid(-2, 0), same_net: false),
+            (a: Grid(3, -1), b: Grid(2, 0), same_net: false),
         ],
     ),
 )

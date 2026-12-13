@@ -351,6 +351,7 @@ pub(crate) fn apply_paste(
     clip: Clip,
     at: Pt,
     acc: &mut ChangeAcc,
+    checked: bool,
 ) -> Result<UndoOp, CommandError> {
     if clip.is_empty() {
         return Ok(UndoOp::Batch(Vec::new()));
@@ -390,6 +391,13 @@ pub(crate) fn apply_paste(
         }
         let mut part = cp.part;
         part.at = new_at;
+        let body = crate::hit::part_bounds(&part, cp.local_bounds)?;
+        if checked
+            && let Some(id) =
+                crate::command::body_collision(doc, body, |p| world_pins.contains(&p), |_| false)
+        {
+            return Err(CommandError::Segment(crate::route::Blocker::WireBody(id)));
+        }
         let offsets = (cp.designator_offset, cp.value_offset);
         resolved_parts.push((
             part,
@@ -409,6 +417,9 @@ pub(crate) fn apply_paste(
             b: offset_pt(at, w.b)?,
         };
         Doc::validate_wire(wire)?;
+        if checked && let Some(blocker) = crate::route::wire_body_blocker(doc, wire) {
+            return Err(CommandError::Segment(blocker));
+        }
         resolved_wires.push(wire);
     }
 

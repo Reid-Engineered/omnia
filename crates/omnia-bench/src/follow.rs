@@ -24,7 +24,15 @@ const ONE_STEP_DELTAS: [Pt; 4] = [
 ];
 
 /// Blocker kind names in fixed report order (matching `omnia_doc::route::Blocker`).
-const BLOCKER_KINDS: [&str; 6] = ["pin", "wire_end", "wire_body", "label", "overlap", "sheet"];
+const BLOCKER_KINDS: [&str; 7] = [
+    "pin",
+    "wire_end",
+    "wire_body",
+    "label",
+    "overlap",
+    "sheet",
+    "body",
+];
 
 struct SplitMix64(u64);
 
@@ -106,10 +114,11 @@ fn blocker_index(blocker: Blocker) -> usize {
         Blocker::Label(_) => 3,
         Blocker::Overlap(_) => 4,
         Blocker::Sheet => 5,
+        Blocker::Body(_) => 6,
     }
 }
 
-fn blocker_counts_json(counts: [u64; 6]) -> Value {
+fn blocker_counts_json(counts: [u64; 7]) -> Value {
     let mut map = Map::new();
     for (name, count) in BLOCKER_KINDS.into_iter().zip(counts) {
         map.insert(name.into(), json!(count));
@@ -246,7 +255,7 @@ fn run_follow_workload(
     let mut runs_total = 0u64;
     let mut accepted = 0u64;
     let mut refused = 0u64;
-    let mut blocker_counts = [0u64; 6];
+    let mut blocker_counts = [0u64; 7];
     let mut boundary = Boundary::default();
     let mut affected_runs = Vec::new();
 
