@@ -67,6 +67,12 @@ const WIRE_SELECT_EXTRA_PX: f64 = 1.0;
 const HANDLE_PX: f64 = 6.0;
 /// Logical corner radius of a selected/hovered part frame (matches Study A `R1 · selected`).
 const PART_FRAME_RADIUS_PX: f32 = 5.0;
+/// Border opacity of a hovered part frame (`stage/hover`); a selected frame uses full `stage/select`.
+const PART_HOVER_BORDER_OPACITY: f32 = 0.6;
+/// Wash opacity inside a hovered part frame (`stage/hover`).
+const PART_HOVER_WASH_OPACITY: f32 = 0.06;
+/// Wash opacity inside a selected part frame (`stage/select-halo`).
+const PART_SELECT_WASH_OPACITY: f32 = 0.14;
 /// Half-extent in logical px of the selection/hover box around a label anchor (WD8).
 const LABEL_HALF_PX: f64 = 6.0;
 /// Logical dash and gap lengths for Intersecting-mode rubber-band borders.
@@ -292,7 +298,54 @@ pub(super) fn paint_quad_scoped(
     quad: gpui::PaintQuad,
     scope: Option<&dyn OverlayPaintScope>,
 ) {
+    #[cfg(test)]
+    test_quads::record(&quad);
     run_gpui(scope, || window.paint_quad(quad));
+}
+
+/// Test-only log of every overlay quad, in paint order, for z-order assertions.
+#[cfg(test)]
+pub(crate) mod test_quads {
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Recorded {
+        pub corner_radius: f32,
+        pub border_width: f32,
+        pub background_alpha: f32,
+        pub border_color: gpui::Hsla,
+    }
+
+    thread_local! {
+        static LOG: RefCell<Vec<Recorded>> = const { RefCell::new(Vec::new()) };
+        static ENABLED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Recording is opt-in so allocation-counting (B10) tests never see the log's growth.
+    pub(crate) fn record(quad: &gpui::PaintQuad) {
+        if !ENABLED.with(Cell::get) {
+            return;
+        }
+        let background = quad.background.as_solid().unwrap_or_default();
+        LOG.with(|l| {
+            l.borrow_mut().push(Recorded {
+                corner_radius: f32::from(quad.corner_radii.top_left),
+                border_width: f32::from(quad.border_widths.top),
+                background_alpha: background.a,
+                border_color: quad.border_color,
+            });
+        });
+    }
+
+    pub(crate) fn start() {
+        LOG.with(|l| l.borrow_mut().clear());
+        ENABLED.with(|e| e.set(true));
+    }
+
+    pub(crate) fn take() -> Vec<Recorded> {
+        ENABLED.with(|e| e.set(false));
+        LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
+    }
 }
 
 /// T5.2: pointer capture taken by an [`OverlayView`] gesture (contract C4).
@@ -2751,23 +2804,44 @@ fn paint_corner_handles(
     }
 }
 
-fn paint_part_frame_box(
+/// Soft wash inside a part frame (halo pass, underneath wire highlights).
+fn paint_part_frame_wash(
     rect: DevRect,
-    thickness: u32,
-    border_color: Hsla,
     fill_color: Hsla,
     sf: f32,
     scope: Option<&dyn OverlayPaintScope>,
     window: &mut Window,
 ) {
-    let border_w = px((thickness as f32) / sf);
     paint_quad_scoped(
         window,
         gpui::PaintQuad {
             bounds: rect.bounds(sf),
             corner_radii: gpui::Corners::all(px(PART_FRAME_RADIUS_PX)),
             background: fill_color.into(),
-            border_widths: Edges::all(border_w),
+            border_widths: Edges::all(px(0.0)),
+            border_color: gpui::transparent_black(),
+            border_style: gpui::BorderStyle::Solid,
+        },
+        scope,
+    );
+}
+
+/// Rounded border of a part frame (top outline pass, above wire highlights).
+fn paint_part_frame_border(
+    rect: DevRect,
+    thickness: u32,
+    border_color: Hsla,
+    sf: f32,
+    scope: Option<&dyn OverlayPaintScope>,
+    window: &mut Window,
+) {
+    paint_quad_scoped(
+        window,
+        gpui::PaintQuad {
+            bounds: rect.bounds(sf),
+            corner_radii: gpui::Corners::all(px(PART_FRAME_RADIUS_PX)),
+            background: gpui::transparent_black().into(),
+            border_widths: Edges::all(px((thickness as f32) / sf)),
             border_color,
             border_style: gpui::BorderStyle::Solid,
         },
@@ -2884,8 +2958,9 @@ fn paint_overlay(
     let halo_color = gpui_color(theme.stage_select_halo);
     let hover_color = gpui_color(theme.stage_hover);
     let handle_fill = gpui_color(theme.stage_paper);
-    let part_select_border = select_color.opacity(0.72);
-    let part_hover_border = hover_color.opacity(0.85);
+    // Selection is full `stage/select`; hover is the softer `stage/hover` at reduced opacity.
+    let part_select_border = select_color;
+    let part_hover_border = hover_color.opacity(PART_HOVER_BORDER_OPACITY);
 
     let wire_dev = wires::width(camera, sf);
     let wire_base_px = wires::WIDTH_NM * camera.scale();
@@ -2936,11 +3011,9 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_part_frame_box(
+                                    paint_part_frame_wash(
                                         rect,
-                                        hover_outline_dev,
-                                        part_hover_border,
-                                        hover_color.opacity(0.06),
+                                        hover_color.opacity(PART_HOVER_WASH_OPACITY),
                                         sf,
                                         scope,
                                         window,
@@ -2987,11 +3060,9 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_part_frame_box(
+                                    paint_part_frame_wash(
                                         rect,
-                                        select_outline_dev,
-                                        part_select_border,
-                                        halo_color.opacity(0.07),
+                                        halo_color.opacity(PART_SELECT_WASH_OPACITY),
                                         sf,
                                         scope,
                                         window,
@@ -3076,7 +3147,21 @@ fn paint_overlay(
                             .is_some_and(|r| r.intersects(visible_padded))
                     {
                         match item {
-                            ItemId::Part(_) => {}
+                            ItemId::Part(id) => {
+                                if let Some(body) = doc.part_body(id)
+                                    && let Some(rect) =
+                                        padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
+                                {
+                                    paint_part_frame_border(
+                                        rect,
+                                        hover_outline_dev,
+                                        part_hover_border,
+                                        sf,
+                                        scope,
+                                        window,
+                                    );
+                                }
+                            }
                             ItemId::Wire(_) => {}
                             ItemId::Label(id) => {
                                 if let Some(label) = doc.label(id)
@@ -3109,6 +3194,14 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
+                                    paint_part_frame_border(
+                                        rect,
+                                        select_outline_dev,
+                                        part_select_border,
+                                        sf,
+                                        scope,
+                                        window,
+                                    );
                                     paint_corner_handles(
                                         rect,
                                         handle_dev,
@@ -4298,6 +4391,85 @@ mod tests {
             "INV11/T4.4: net highlight changes must never notify SheetView"
         );
     }
+
+    /// Recorded quads of the most recent overlay frame, split at the last frame boundary.
+    fn painted_part_frame_order(
+        cx: &mut gpui::VisualTestContext,
+        overlay: &Entity<OverlayView>,
+        hovered: Option<ItemId>,
+        selection: Vec<ItemId>,
+    ) -> Vec<test_quads::Recorded> {
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| {
+                v.set_hovered(hovered, cx);
+                v.set_selection(selection, cx);
+            })
+        });
+        test_quads::start();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        test_quads::take()
+    }
+
+    /// First opaque, unbordered, square quad: the net/wire highlight stroke in the top pass.
+    fn first_wire_highlight(quads: &[test_quads::Recorded]) -> Option<usize> {
+        quads.iter().position(|q| {
+            q.corner_radius == 0.0 && q.border_width == 0.0 && q.background_alpha >= 1.0
+        })
+    }
+
+    fn part_frame_border_indices(quads: &[test_quads::Recorded]) -> Vec<usize> {
+        quads
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| {
+                q.corner_radius == PART_FRAME_RADIUS_PX
+                    && q.border_width > 0.0
+                    && q.background_alpha == 0.0
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    #[gpui::test]
+    fn part_frame_border_paints_above_wire_highlights(cx: &mut TestAppContext) {
+        let (fx, cx) = open_overlay(cx);
+        let part = ItemId::Part(PartId(0));
+        let wire = ItemId::Wire(WireId(0));
+
+        // Selected part with a selected wire (net highlighted): border after the wire strokes.
+        let quads = painted_part_frame_order(cx, &fx.overlay, None, vec![part, wire]);
+        let wire_at = first_wire_highlight(&quads).expect("wire highlight painted");
+        let borders = part_frame_border_indices(&quads);
+        assert_eq!(borders.len(), 1, "one selected part frame border");
+        assert!(
+            borders[0] > wire_at,
+            "selected part border ({}) must paint after wire highlights ({wire_at})",
+            borders[0]
+        );
+        let select_alpha = quads[borders[0]].border_color.a;
+        assert_eq!(select_alpha, 1.0, "selected border is full stage/select");
+
+        // Hovered part with a selected wire: same ordering.
+        let hovered = ItemId::Part(PartId(1));
+        let quads = painted_part_frame_order(cx, &fx.overlay, Some(hovered), vec![wire]);
+        let wire_at = first_wire_highlight(&quads).expect("wire highlight painted");
+        let borders = part_frame_border_indices(&quads);
+        assert_eq!(borders.len(), 1, "one hovered part frame border");
+        assert!(
+            borders[0] > wire_at,
+            "hovered part border ({}) must paint after wire highlights ({wire_at})",
+            borders[0]
+        );
+        assert!(
+            quads[borders[0]].border_color.a < select_alpha,
+            "hover border must be softer than the selection border"
+        );
+    }
+
+    // Selection is full-opacity `stage/select`; hover is a softer `stage/hover` with a lighter wash.
+    const _: () = assert!(PART_HOVER_BORDER_OPACITY < 1.0);
+    const _: () = assert!(PART_SELECT_WASH_OPACITY >= 2.0 * PART_HOVER_WASH_OPACITY);
 
     #[gpui::test]
     fn overlay_paint_scope_attributes_mouse_move_and_paint(cx: &mut TestAppContext) {
