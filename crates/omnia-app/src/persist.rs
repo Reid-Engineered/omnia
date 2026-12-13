@@ -678,11 +678,11 @@ impl RecentFiles {
     }
 
     fn normalize_and_validate(&mut self) -> Result<(), PersistError> {
-        let mut seen = HashSet::with_capacity(self.entries.len());
-        let mut deduped = Vec::with_capacity(self.entries.len().min(RECENT_FILES_MAX));
+        let mut deduped: Vec<RecentEntry> =
+            Vec::with_capacity(self.entries.len().min(RECENT_FILES_MAX));
         for entry in self.entries.drain(..) {
             entry.validate()?;
-            if seen.insert(entry.path.clone()) {
+            if !deduped.iter().any(|kept| kept.path == entry.path) {
                 deduped.push(entry);
                 if deduped.len() == RECENT_FILES_MAX {
                     break;
@@ -1839,5 +1839,48 @@ mod tests {
                 Err(PersistError::InvalidSimulator(_))
             ));
         }
+    }
+
+    #[test]
+    fn u3_8_recent_files_from_ron_deduplicates_and_caps_20_entries_in_order() {
+        let entries: Vec<RecentEntry> = (0..RECENT_FILES_MAX)
+            .map(|idx| RecentEntry {
+                path: PathBuf::from(format!("/tmp/u38/sheet-{idx:02}.omnia")),
+                opened: UNIX_EPOCH + Duration::from_secs(1_000 + idx as u64),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: idx as u32,
+                preview: None,
+            })
+            .collect();
+        // Inject two duplicates (first and last) before the 20 unique paths, plus one extra path.
+        let mut raw_list = Vec::with_capacity(23);
+        raw_list.push(entries[0].clone());
+        raw_list.push(entries[19].clone());
+        raw_list.extend(entries.iter().cloned());
+        raw_list.push(RecentEntry {
+            path: PathBuf::from("/tmp/u38/overflow.omnia"),
+            opened: UNIX_EPOCH,
+            center: (0, 0),
+            zoom: 1.0,
+            parts: 99,
+            preview: None,
+        });
+        let raw_recent = RecentFiles { entries: raw_list };
+        let ron_text = to_ron_bytes(&raw_recent).expect("serialize raw 23 entries");
+        let normalized = RecentFiles::from_ron_str(&ron_text).expect("normalize recent.ron");
+        assert_eq!(normalized.len(), RECENT_FILES_MAX);
+        assert_eq!(
+            normalized.entries()[0].path,
+            PathBuf::from("/tmp/u38/sheet-00.omnia")
+        );
+        assert_eq!(
+            normalized.entries()[1].path,
+            PathBuf::from("/tmp/u38/sheet-19.omnia")
+        );
+        assert_eq!(
+            normalized.entries()[19].path,
+            PathBuf::from("/tmp/u38/sheet-18.omnia")
+        );
     }
 }

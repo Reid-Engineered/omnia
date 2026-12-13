@@ -6729,6 +6729,46 @@ mod tests {
             assert!(cmp.passed());
         }
 
+        #[test]
+        fn u3_8_headless_home_mounts_all_20_seeded_2000_primitive_cards() {
+            let seed = HomeSeed::new(20).expect("seed");
+            let root = seed.materialize().expect("materialize");
+            let recent = RecentFiles::load(&root.join("recent.ron")).expect("recent.ron loads");
+            assert_eq!(recent.len(), 20);
+            assert!(recent.entries().iter().all(|e| {
+                e.preview
+                    .as_ref()
+                    .is_some_and(|p| p.len() == omnia_app::home::preview::MAX_PREVIEW_PRIMITIVES)
+            }));
+
+            let state = TempStateDir::new("home-mounts-20").expect("temp dir");
+            let mut app = TestAppContext::single();
+            app.update(|cx| {
+                install_shell_globals(&state, false, cx).expect("install shell globals");
+                cx.set_global(recent);
+            });
+            let handle = app.add_window(move |window, cx| {
+                let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+                Shell::new_on_home(ws, None, window, cx)
+            });
+            let shell = handle.entity(&app).expect("shell entity");
+            let mut cx = VisualTestContext::from_window(handle.into(), &mut app);
+            cx.simulate_resize(size(px(SHELL_WINDOW.0), px(SHELL_WINDOW.1)));
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let home = shell.read(cx).home().read(cx);
+                assert_eq!(home.recent_entries().len(), 20);
+                assert!(home.recent_entries().iter().all(|card| {
+                    card.preview.as_ref().is_some_and(|p| {
+                        p.len() == omnia_app::home::preview::MAX_PREVIEW_PRIMITIVES
+                    })
+                }));
+            });
+            assert!(cx.debug_bounds("home-recent-card-5").is_some());
+            assert!(cx.debug_bounds("home-recent-card-6").is_none());
+            remove_home_state(&root);
+        }
+
         /// The headless window is never active, so its report may carry only the two warnings
         /// that say present intervals were not recorded; a mismatch warning is a failure.
         fn assert_only_headless_warnings(report: &Value) {
