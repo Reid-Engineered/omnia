@@ -78,11 +78,17 @@ Proposed first version — offer an explicit available branch-current trace sele
 
 **Pass** — check 1× and 2× in both themes, disabled and hover states, unchanged hit areas and narrow-window overflow.
 
-### 7 · P2 · Give part menus clearer spacing
+### 7 · P2 · Use concept E for part dropdowns
 
-**U4.2** — start with `omnia-app/src/parts/picker.rs`. Prototype Sources first. Use a quiet header, aligned left edges, consistent row padding and one highlight for the active row. Apply the reviewed pattern to other category menus and In Use where shared. Audit other dropdowns before expanding scope.
+**Selected design · 2026-12-13 · U4.2, U3.3, U2.6** — Start with `omnia-app/src/parts/picker.rs`. Group related parts under quiet headings. Give every part a symbol, a left-aligned name and a short description on the second line. Highlight only the active row. Apply this pattern to category menus and shared In Use rows.
 
-**Pass** — compare against issue 16 at recording scale. Verify long names, scrolling, screen-edge positioning, keyboard navigation, Escape, focus restoration and correct placement after selection.
+<img src="../design/boards/omnia-5-sources.png" width="316" alt="Concept E. Sources groups independent and dependent sources, with a description under each of the seven part names.">
+
+[Editable FigCraft reference](../design/omnia-5-sources.figcraft)
+
+**Preferences** — Add a **Show part descriptions in dropdowns** toggle. Default it to on for new and existing users. When off, collapse every row to a single line and vertically center the icon and name. Keep grouping, order, keyboard navigation and selection unchanged. Save the choice per user in `prefs.ron`.
+
+**Pass** — Compare Sources against concept E at recording scale. Toggle descriptions both ways without restarting, then verify the setting survives relaunch. Check long names, scrolling, screen-edge placement, keyboard navigation, Escape, focus restoration and correct part placement in both modes.
 
 ### 8 · P2 · Align instrument symbols and meter presentation
 
