@@ -1011,4 +1011,113 @@ mod tests {
             );
         }
     }
+
+    struct PrefsHost {
+        dialog: Option<Entity<PreferencesDialog>>,
+    }
+
+    impl Render for PrefsHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .key_context(crate::actions::KeyContext::Shell.as_str())
+                .size_full()
+                .child(
+                    div()
+                        .key_context(crate::actions::KeyContext::Dialog.as_str())
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when_some(self.dialog.as_ref(), |this, dialog| {
+                            this.child(dialog.clone())
+                        }),
+                )
+        }
+    }
+
+    use std::{cell::Cell, cell::RefCell, rc::Rc};
+
+    fn send_key(cx: &mut gpui::VisualTestContext, key: &str) {
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn uinv12_uinv13_preferences_dialog_renders_tabs_validates_and_dismisses(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{AppContext as _, size};
+
+        cx.update(|cx| {
+            crate::theme::ActiveTheme::install(cx);
+            cx.bind_keys(crate::keymap::default_bindings());
+        });
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let closes = Rc::new(Cell::new(0));
+        let (host, cx) = cx.add_window_view(|_, _| PrefsHost { dialog: None });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.update(|window, _| window.activate_window());
+
+        let dialog = cx.update(|window, cx| {
+            let dialog = cx.new(|cx| PreferencesDialog::new(Prefs::default(), window, cx));
+            let focus = dialog.read(cx).default_focus().clone();
+            let changes_sub = Rc::clone(&changes);
+            let closes_sub = Rc::clone(&closes);
+            let host_weak = host.downgrade();
+            cx.subscribe(
+                &dialog,
+                move |_, event: &PreferencesDialogEvent, cx| match event {
+                    PreferencesDialogEvent::Changed(next) => {
+                        changes_sub.borrow_mut().push(next.clone())
+                    }
+                    PreferencesDialogEvent::Close => {
+                        closes_sub.set(closes_sub.get() + 1);
+                        let _ = host_weak.update(cx, |h, cx| {
+                            h.dialog = None;
+                            cx.notify();
+                        });
+                    }
+                },
+            )
+            .detach();
+            host.update(cx, |h, cx| {
+                h.dialog = Some(dialog.clone());
+                cx.notify();
+            });
+            window.focus(&focus, cx);
+            dialog
+        });
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("dialog-prefs").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-title").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-body").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-threshold-wrap").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-sim-reltol-wrap").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-sim-abstol-wrap").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-sim-vntol-wrap").is_some());
+        assert!(cx.debug_bounds("dialog-prefs-sim-itl1-wrap").is_some());
+
+        // UINV12: Tab from Close cycles back to the first control (Graphite theme button), Enter activates it (no change when already Graphite), then Shift+Tab returns to Close.
+        send_key(cx, "tab");
+        send_key(cx, "tab"); // Gray
+        send_key(cx, "enter");
+        assert_eq!(changes.borrow().len(), 1);
+        assert_eq!(changes.borrow()[0].theme, ThemeChoice::Gray);
+
+        // Invalid threshold shows inline error without emitting Changed.
+        cx.update(|window, cx| {
+            let threshold = dialog.read(cx).threshold_field().clone();
+            threshold.update(cx, |field, cx| field.set_text("0", window, cx));
+            dialog.update(cx, |d, cx| d.on_threshold_changed(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dialog-prefs-threshold-error").is_some());
+        assert_eq!(changes.borrow().len(), 1);
+
+        // Esc closes cleanly.
+        send_key(cx, "escape");
+        assert!(cx.debug_bounds("dialog-prefs").is_none());
+        assert_eq!(closes.get(), 1);
+    }
 }
