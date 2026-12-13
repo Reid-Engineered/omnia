@@ -330,6 +330,15 @@ label is never merged away.
 - The choice then stays, whatever the cursor does, until Space flips it or the corner is
   committed. Each new segment chooses again.
 - Space still flips the corner (T6.2). Cursor motion does not automatically flip it.
+- Amended 2026-12-13 by W5.2 (#331 item 2): the locked choice is a *preference*. The preview
+  and the click run the same WD4 check that `Command::DrawWires` repeats at apply. The preferred
+  L is shown and committed whenever it is valid; only when it is blocked is the other L tried,
+  and the preference is kept for later motion, so it returns as soon as it is clear again. A
+  both-clear tie keeps the preference. Space changes the preference and the result is still
+  validated, so a blocked preference shows the other L while that one is clear. A blocked
+  straight path, or two blocked bends, shows the preferred route in `mark/conflict` with the
+  obstruction outlined (the WD7 refusal ghost), keeps the anchor and commits nothing; the user
+  adds a waypoint by clicking a reachable point. Only straight and L previews exist.
 
 ### WD7 Dragging a wire segment. DECIDED (new)
 

@@ -1075,7 +1075,7 @@ impl OverlayView {
     /// Space while wiring (T6.2, WD6): flips the active wire preview's first corner.
     /// Returns `true` if a live wire preview handled it. Never notifies `SheetView` (INV11).
     pub fn flip_wire_corner(&mut self, cx: &mut Context<Self>) -> bool {
-        let outcome = self.tools.flip_wire_corner();
+        let outcome = self.tools.flip_wire_corner(self.doc.read(cx));
         let handled = outcome.handled;
         tool::finish(self, outcome, cx);
         handled
@@ -2610,6 +2610,12 @@ impl Element for OverlayLayer {
                 let mut camera = self.camera.clone();
                 camera.set_viewport(bounds);
                 let sf = window.scale_factor();
+                // W5.2: a blocked wire preview reuses the WD7 refusal ghost (route in
+                // `mark/conflict`, obstruction outlined) while the anchor stays put.
+                let wire_blocked = match view.tools.state() {
+                    tool::ToolState::Wiring(wire) => wire.blocked_route(),
+                    _ => None,
+                };
                 let ghost_preview = match view.tools.state() {
                     tool::ToolState::Placing(place) => match place.at {
                         Some(at) => ghosts::GhostPreview::Place {
@@ -2658,7 +2664,13 @@ impl Element for OverlayLayer {
                             blocker: seg.blocker(),
                         }
                     }
-                    _ => ghosts::GhostPreview::None,
+                    _ => match &wire_blocked {
+                        Some((wires, n, blocker)) => ghosts::GhostPreview::Segment {
+                            wires: &wires[..*n],
+                            blocker: Some(*blocker),
+                        },
+                        None => ghosts::GhostPreview::None,
+                    },
                 };
                 let zoom_area = match view.tools.state() {
                     tool::ToolState::ZoomingArea(zoom) => {
