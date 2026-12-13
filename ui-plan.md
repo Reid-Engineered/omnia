@@ -232,7 +232,10 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Windows: `TitlebarOptions { appears_transparent: true }`. The bar's empty area is
   `window_control_area(Drag)` and the three buttons are `Min`, `Max`, `Close`, so the system
   handles dragging, double-click maximise and snap layouts (UG5).
-- Linux: request `WindowDecorations::Client`. Drag with `start_window_move`, buttons call
+- Linux: request `WindowDecorations::Client`. Fullscreen benchmark windows leave the
+  decoration preference unset, matching the bare harness and avoiding redundant Wayland
+  decoration negotiation (`U1.10`, 2026-12-12); windowed application behavior stays Client.
+  Drag with `start_window_move`, buttons call
   `minimize_window`, `zoom_window` and the close path in UD7, and the window edge gets a 6 px
   resize border through `set_client_inset` and `start_window_resize` with no added shadow.
   US1 (UH1, 2026-11-29) confirmed `Client` decorations with live `Tiling` flags and every gesture
@@ -717,6 +720,10 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   utilitarian view/panel/drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`,
   `Toolbox`, `Spreadsheet`, `Transient`), and **Asimovian** (`vendor/asimovian/`) for brand moments
   (`omnia` wordmark, Setup tagline, first-run welcome).
+
+- Startup (`UB1`, 2026-12-12): after bundled font registration, prewarm Inter 400/500/600
+  and Source Code Pro 400 on GPUI's background executor, one face per call. Normal shaping
+  still resolves cache misses on demand; this does not change the font choices.
 
 ### UD18 Status bar beyond T1.5. DECIDED
 
