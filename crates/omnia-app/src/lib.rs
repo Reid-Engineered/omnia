@@ -53,7 +53,10 @@ pub mod fonts {
 }
 
 /// Registers every bundled face (UK7, UD17) in a single font-table rebuild: Inter, Source Code
-/// Pro, Chakra Petch headers, and Asimovian.
+/// Pro, Chakra Petch headers, and Asimovian, then warms the four Frame-1 Workspace chrome faces
+/// (`Inter` 400/500/600 and `Source Code Pro` 400) asynchronously on GPUI's background executor so
+/// `cosmic-text` font-match discovery overlaps `Window::new` setup instead of blocking first draw
+/// (`UB1`).
 pub fn load_fonts(cx: &App) -> gpui::Result<()> {
     cx.text_system().add_fonts(vec![
         Cow::Borrowed(include_bytes!("../../../vendor/fonts/inter/Inter-Regular.ttf").as_slice()),
@@ -81,7 +84,33 @@ pub fn load_fonts(cx: &App) -> gpui::Result<()> {
         Cow::Borrowed(
             include_bytes!("../../../vendor/asimovian/fonts/ttf/Asimovian-Regular.ttf").as_slice(),
         ),
-    ])
+    ])?;
+    prewarm_chrome_fonts(cx);
+    Ok(())
+}
+
+/// Prewarms the four font faces rendered on Frame 1 of `Workspace` one face at a time on the
+/// background executor (`UB1`). Warming one face per `prewarm_fonts` call releases the text
+/// system write lock between faces so main-thread layout is never stalled waiting on unrelated
+/// faces.
+fn prewarm_chrome_fonts(cx: &App) {
+    let text_system = cx.text_system().clone();
+    cx.background_executor()
+        .spawn(async move {
+            for (family, weight) in [
+                (fonts::UI, gpui::FontWeight::NORMAL),
+                (fonts::UI, gpui::FontWeight::MEDIUM),
+                (fonts::UI, gpui::FontWeight::SEMIBOLD),
+                (fonts::MONO, gpui::FontWeight::NORMAL),
+            ] {
+                text_system.prewarm_fonts(&[gpui::Font {
+                    family: family.into(),
+                    weight,
+                    ..Default::default()
+                }]);
+            }
+        })
+        .detach();
 }
 
 /// Registers the 0.1 header and brand faces (UK7, UD17): Chakra Petch Medium and SemiBold, and
@@ -377,5 +406,35 @@ fn install_prefs(cx: &mut App) -> PrefsInstallOutcome {
                 )),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn u1_10_load_fonts_registers_and_prewarms_chrome_faces(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            load_fonts(cx).expect("load bundled fonts");
+        });
+        cx.run_until_parked();
+        cx.update(|cx| {
+            let ts = cx.text_system();
+            for (family, weight) in [
+                (fonts::UI, gpui::FontWeight::NORMAL),
+                (fonts::UI, gpui::FontWeight::MEDIUM),
+                (fonts::UI, gpui::FontWeight::SEMIBOLD),
+                (fonts::MONO, gpui::FontWeight::NORMAL),
+                (fonts::HEADER, gpui::FontWeight::SEMIBOLD),
+                (fonts::BRAND, gpui::FontWeight::NORMAL),
+            ] {
+                let _id = ts.resolve_font(&gpui::Font {
+                    family: family.into(),
+                    weight,
+                    ..Default::default()
+                });
+            }
+        });
     }
 }
