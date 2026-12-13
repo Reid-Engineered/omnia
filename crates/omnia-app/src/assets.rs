@@ -132,6 +132,22 @@ pub const UI_OSCILLOSCOPE: &str = "ui/oscilloscope.svg";
 /// Bode plotter (UK4).
 pub const UI_BODE_PLOTTER: &str = "ui/bode-plotter.svg";
 
+/// Floating drafting-dock wire tool glyph (UK4, Study A `Tool · Wire (W)`), 20 px grid.
+pub const UI_WIRE_TOOL: &str = "ui/wire-tool.svg";
+
+/// Top toolbar place-strip schematic category glyphs (UK3, Study A `Place parts`), 20 px grid.
+pub const UI_PLACE_SOURCES: &str = "ui/place-sources.svg";
+pub const UI_PLACE_BASIC: &str = "ui/place-basic.svg";
+pub const UI_PLACE_DIODES: &str = "ui/place-diodes.svg";
+pub const UI_PLACE_TRANSISTORS: &str = "ui/place-transistors.svg";
+pub const UI_PLACE_ANALOG: &str = "ui/place-analog.svg";
+pub const UI_PLACE_LOGIC: &str = "ui/place-logic.svg";
+pub const UI_PLACE_INDICATORS: &str = "ui/place-indicators.svg";
+pub const UI_PLACE_POWER: &str = "ui/place-power.svg";
+pub const UI_PLACE_MISC: &str = "ui/place-misc.svg";
+pub const UI_PLACE_ELECTROMECH: &str = "ui/place-electromech.svg";
+pub const UI_PLACE_SWITCHES: &str = "ui/place-switches.svg";
+
 /// Omnia's own outline 4-point star, drawn on the Tabler 24 px grid with its 2 px stroke so it
 /// sits beside Tabler icons (UK8 Plugins row).
 const STAR_4_SVG: &str = concat!(
@@ -165,6 +181,54 @@ const NAMED_SVGS: &[NamedSvg] = &[
     NamedSvg {
         path: UI_BODE_PLOTTER,
         bytes: include_bytes!("../assets/ui/bode-plotter.svg"),
+    },
+    NamedSvg {
+        path: UI_WIRE_TOOL,
+        bytes: include_bytes!("../assets/ui/wire-tool.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_SOURCES,
+        bytes: include_bytes!("../assets/ui/place-sources.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_BASIC,
+        bytes: include_bytes!("../assets/ui/place-basic.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_DIODES,
+        bytes: include_bytes!("../assets/ui/place-diodes.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_TRANSISTORS,
+        bytes: include_bytes!("../assets/ui/place-transistors.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_ANALOG,
+        bytes: include_bytes!("../assets/ui/place-analog.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_LOGIC,
+        bytes: include_bytes!("../assets/ui/place-logic.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_INDICATORS,
+        bytes: include_bytes!("../assets/ui/place-indicators.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_POWER,
+        bytes: include_bytes!("../assets/ui/place-power.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_MISC,
+        bytes: include_bytes!("../assets/ui/place-misc.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_ELECTROMECH,
+        bytes: include_bytes!("../assets/ui/place-electromech.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_SWITCHES,
+        bytes: include_bytes!("../assets/ui/place-switches.svg"),
     },
 ];
 
@@ -383,6 +447,54 @@ mod tests {
                 UI_BODE_PLOTTER,
                 Some("crates/omnia-app/assets/ui/bode-plotter.svg"),
             ),
+            (
+                UI_WIRE_TOOL,
+                Some("crates/omnia-app/assets/ui/wire-tool.svg"),
+            ),
+            (
+                UI_PLACE_SOURCES,
+                Some("crates/omnia-app/assets/ui/place-sources.svg"),
+            ),
+            (
+                UI_PLACE_BASIC,
+                Some("crates/omnia-app/assets/ui/place-basic.svg"),
+            ),
+            (
+                UI_PLACE_DIODES,
+                Some("crates/omnia-app/assets/ui/place-diodes.svg"),
+            ),
+            (
+                UI_PLACE_TRANSISTORS,
+                Some("crates/omnia-app/assets/ui/place-transistors.svg"),
+            ),
+            (
+                UI_PLACE_ANALOG,
+                Some("crates/omnia-app/assets/ui/place-analog.svg"),
+            ),
+            (
+                UI_PLACE_LOGIC,
+                Some("crates/omnia-app/assets/ui/place-logic.svg"),
+            ),
+            (
+                UI_PLACE_INDICATORS,
+                Some("crates/omnia-app/assets/ui/place-indicators.svg"),
+            ),
+            (
+                UI_PLACE_POWER,
+                Some("crates/omnia-app/assets/ui/place-power.svg"),
+            ),
+            (
+                UI_PLACE_MISC,
+                Some("crates/omnia-app/assets/ui/place-misc.svg"),
+            ),
+            (
+                UI_PLACE_ELECTROMECH,
+                Some("crates/omnia-app/assets/ui/place-electromech.svg"),
+            ),
+            (
+                UI_PLACE_SWITCHES,
+                Some("crates/omnia-app/assets/ui/place-switches.svg"),
+            ),
         ] {
             let bytes = Assets
                 .load(path)
@@ -413,7 +525,25 @@ mod tests {
         assert_eq!(Assets.list("brand").unwrap().len(), 2);
         assert_eq!(
             Assets.list("ui").unwrap(),
-            [UI_STAR_4, UI_MULTIMETER, UI_OSCILLOSCOPE, UI_BODE_PLOTTER].map(SharedString::from)
+            [
+                UI_STAR_4,
+                UI_MULTIMETER,
+                UI_OSCILLOSCOPE,
+                UI_BODE_PLOTTER,
+                UI_WIRE_TOOL,
+                UI_PLACE_SOURCES,
+                UI_PLACE_BASIC,
+                UI_PLACE_DIODES,
+                UI_PLACE_TRANSISTORS,
+                UI_PLACE_ANALOG,
+                UI_PLACE_LOGIC,
+                UI_PLACE_INDICATORS,
+                UI_PLACE_POWER,
+                UI_PLACE_MISC,
+                UI_PLACE_ELECTROMECH,
+                UI_PLACE_SWITCHES,
+            ]
+            .map(SharedString::from)
         );
         assert_eq!(Assets.load("brand/missing.svg").unwrap(), None);
     }
