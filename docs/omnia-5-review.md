@@ -72,11 +72,21 @@ Proposed first version — offer an explicit available branch-current trace sele
 
 **Pass** — a 5 V source and 10 kΩ load yield 0.5 mA magnitude on the selected source branch, with sign checked against its reference direction. Verify RMS using a known transient, unsupported analyses, stale results and a removed branch. Repeat through the workspace UI. Return to DC V and verify the original differential reading.
 
-### 6 · P2 · Improve toolbar legibility
+### 6 · P2 · Use concept B for the placement toolbar
 
-**UK3, U4.2** — audit `omnia-app/assets/ui/` and `src/chrome/toolbar.rs`. Increase optical size within existing buttons, trim excess SVG whitespace and redraw source polarity marks with clear separation from the circle. Compare resistor and adjacent categories at native size. Keep the wire icon unless a concrete defect appears.
+**Selected design · 2026-12-13 · UK3, U4.2** — Increase the 12 placement category icons from 18 to 22 px with a 1.45 px stroke. Keep the 30 × 30 px buttons, 50 px toolbar height, spacing and overflow behavior. Leave the wire tool and other toolbar groups unchanged.
 
-**Pass** — check 1× and 2× in both themes, disabled and hover states, unchanged hit areas and narrow-window overflow.
+<img src="../design/boards/omnia-5-toolbar.png" width="396" alt="Concept B with 22 px placement icons in the existing toolbar">
+
+Redraw the source circle to give the polarity marks more room and widen the resistor zigzag. The detail below shows both at 3×.
+
+<img src="../design/boards/omnia-5-toolbar-detail.png" width="180" alt="Enlarged source and resistor symbols">
+
+[Editable FigCraft toolbar reference](../design/omnia-5-toolbar.figcraft)
+
+**Implementation** — Scope the size change to the placement strip in `omnia-app/src/chrome/toolbar.rs` and its shared controls. Update the affected SVGs in `omnia-app/assets/ui/` and document the placement exception in UK3 in the implementation PR.
+
+**Pass** — Compare with concept B at 1× and 2× in both themes. Check normal, hover, active and disabled states for clipping and legibility. Verify unchanged hit areas and narrow-window overflow.
 
 ### 7 · P2 · Use concept E for part dropdowns
 
