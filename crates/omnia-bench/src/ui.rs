@@ -448,15 +448,31 @@ pub(crate) fn shell_window_options(
     cx: &App,
     unthrottled: bool,
 ) -> WindowOptions {
+    shell_window_options_with_fullscreen(size_logical, cx, unthrottled, fullscreen_requested())
+}
+
+fn shell_window_options_with_fullscreen(
+    size_logical: (f32, f32),
+    cx: &App,
+    unthrottled: bool,
+    fullscreen: bool,
+) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(size_logical.0), px(size_logical.1)), cx);
     let mut options = omnia_app::chrome::title_bar::window_options(bounds);
     options.window_min_size = Some(size(
         px(size_logical.0.min(960.0)),
         px(size_logical.1.min(600.0)),
     ));
-    if fullscreen_requested() {
+    if fullscreen {
         options.window_bounds = Some(WindowBounds::Fullscreen(bounds));
         options.window_min_size = None;
+        // Fullscreen Wayland windows carry no decorations (KWin replies `ServerSide` regardless);
+        // requesting `Client` alongside `set_fullscreen` triggers a 3-way
+        // `ServerSide -> ClientSide -> ServerSide` configure burst and three `wgpu` pipeline
+        // rebuilds (~80 ms) while ending in the exact same `Decorations::Server` state as
+        // `harness::window_options` (`UB1`, `U1.10`). Windowed launches keep `UD1` `Client`
+        // decorations unchanged.
+        options.window_decorations = None;
     }
     if unthrottled {
         options.inactive_frame_interval = None;
@@ -6727,6 +6743,36 @@ mod tests {
             let cmp = crate::compare::compare(&report, &report, 10.0, &[])
                 .expect("theme report is compare-compatible");
             assert!(cmp.passed());
+        }
+
+        #[test]
+        fn u1_10_shell_window_options_keeps_client_decorations_windowed_and_matches_bare_fullscreen()
+         {
+            let mut app = TestAppContext::single();
+            app.update(|cx| {
+                let windowed = shell_window_options_with_fullscreen(SHELL_WINDOW, cx, false, false);
+                assert_eq!(
+                    windowed.window_decorations,
+                    Some(gpui::WindowDecorations::Client),
+                    "windowed shell keeps UD1 client decorations"
+                );
+                assert!(matches!(
+                    windowed.window_bounds,
+                    Some(WindowBounds::Windowed(_))
+                ));
+
+                let fullscreen =
+                    shell_window_options_with_fullscreen(SHELL_WINDOW, cx, false, true);
+                assert_eq!(
+                    fullscreen.window_decorations, None,
+                    "fullscreen shell avoids KWin Client/Server triple pipeline rebuild"
+                );
+                assert!(matches!(
+                    fullscreen.window_bounds,
+                    Some(WindowBounds::Fullscreen(_))
+                ));
+                assert!(fullscreen.window_min_size.is_none());
+            });
         }
 
         #[test]
