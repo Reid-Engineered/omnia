@@ -1,0 +1,27 @@
+== s100
+PASS  UB1 start --shell < 400 ms: median 235.386 (range 228.619-244.843)
+PASS  UB1 start < 400 ms: median 189.667 (range 179.936-195.845)
+PASS  UB1 shell share <= 80 ms: 45.719 ms
+PASS  UB2 menus dirty-to-present p99 <= 16.664 ms: median 3.053 (range 2.978-3.105)
+PASS  UB2 panels dirty-to-present p99 <= 16.664 ms: median 2.945 (range 2.912-3.344)
+PASS  UB3 menus shell-caused sheet paints 0: max 0
+PASS  UB3 chrome-hover shell-caused sheet paints 0: max 0
+PASS  UB3 chrome-hover modality paints <= modality switches (UQ15)
+PASS  UB3 resize sheet paints per frame <= 1: max 1
+PASS  UB4 idle --shell 0 frames, 0 renders: max frames 0, max renders 0
+PASS  UB5 pan-shell allocs_per_frame.ours == 0: max 0.0
+PASS  UB5 zoom-shell allocs_per_frame.ours == 0: max 0.0
+== s125
+PASS  UB1 start --shell < 400 ms: median 248.633 (range 241.493-263.231)
+PASS  UB1 start < 400 ms: median 193.151 (range 188.455-196.079)
+PASS  UB1 shell share <= 80 ms: 55.482 ms
+PASS  UB2 menus dirty-to-present p99 <= 16.664 ms: median 2.733 (range 2.593-2.920)
+PASS  UB2 panels dirty-to-present p99 <= 16.664 ms: median 2.565 (range 2.449-3.056)
+PASS  UB3 menus shell-caused sheet paints 0: max 0
+PASS  UB3 chrome-hover shell-caused sheet paints 0: max 0
+PASS  UB3 chrome-hover modality paints <= modality switches (UQ15)
+PASS  UB3 resize sheet paints per frame <= 1: max 1
+PASS  UB4 idle --shell 0 frames, 0 renders: max frames 0, max renders 0
+PASS  UB5 pan-shell allocs_per_frame.ours == 0: max 0.0
+PASS  UB5 zoom-shell allocs_per_frame.ours == 0: max 0.0
+U1.10 gate: PASS

@@ -7,7 +7,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     Doc, EmbeddedPartDef, GRID_NM, ItemId, Label, LabelId, Orient, Params, Part, PartId, Pt, Rect,
     SHEET_LIMIT_NM, Wire, WireId,
-    command::{ChangeAcc, CommandError, apply_wire_plan, insert_part_with_def_raw},
+    command::{
+        ChangeAcc, CommandError, apply_wire_plan, insert_part_with_def_raw,
+        part_label_offset_in_range,
+    },
     part_def::{validate, validate_instance},
     snap_to,
     undo::UndoOp,
@@ -26,6 +29,11 @@ pub struct ClipPart {
     pub def: Arc<EmbeddedPartDef>,
     /// Copied parameter overrides (`PD6`).
     pub params: Params,
+    /// Manual designator label offset from `part.at` (`K15`); `None` is automatic placement.
+    /// Offsets are relative to the part, so copying never shifts them.
+    pub designator_offset: Option<Pt>,
+    /// Manual value label offset from `part.at` (`K15`); `None` is automatic placement.
+    pub value_offset: Option<Pt>,
 }
 
 /// Self-contained snapshot of copied schematic items (T7.1, D2).
@@ -63,6 +71,15 @@ fn apply_orient_pt(orient: Orient, p: Pt) -> Pt {
 }
 
 impl Clip {
+    /// Builds a parts-only clip for tests that need an otherwise unreachable payload.
+    #[cfg(test)]
+    pub(crate) fn from_parts_for_test(parts: Vec<ClipPart>) -> Self {
+        Self {
+            parts,
+            ..Self::default()
+        }
+    }
+
     /// Returns `true` when the clip holds no parts, wires, or labels.
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty() && self.wires.is_empty() && self.labels.is_empty()
@@ -121,6 +138,8 @@ impl Clip {
                     local_bounds: cp.local_bounds,
                     def: Arc::clone(&cp.def),
                     params: cp.params.clone(),
+                    designator_offset: cp.designator_offset.map(|o| by.apply(o)),
+                    value_offset: cp.value_offset.map(|o| by.apply(o)),
                 }
             })
             .collect();
@@ -237,6 +256,8 @@ impl Doc {
                     local_bounds: stored.local_bounds,
                     def,
                     params: stored.params.clone(),
+                    designator_offset: stored.designator_offset,
+                    value_offset: stored.value_offset,
                 }
             })
             .collect();
@@ -359,9 +380,26 @@ pub(crate) fn apply_paste(
             world_pins.push(new_at.checked_add(cp.part.orient.apply(pin))?);
         }
         let area = Doc::part_envelope_raw(new_at, cp.part.orient, cp.local_bounds, &world_pins)?;
+        for off in [cp.designator_offset, cp.value_offset]
+            .into_iter()
+            .flatten()
+        {
+            if !part_label_offset_in_range(off) {
+                return Err(CommandError::OutOfBounds);
+            }
+        }
         let mut part = cp.part;
         part.at = new_at;
-        resolved_parts.push((part, world_pins, cp.local_bounds, area, cp.def, cp.params));
+        let offsets = (cp.designator_offset, cp.value_offset);
+        resolved_parts.push((
+            part,
+            world_pins,
+            cp.local_bounds,
+            area,
+            cp.def,
+            cp.params,
+            offsets,
+        ));
     }
 
     let mut resolved_wires = Vec::with_capacity(clip.wires.len());
@@ -412,11 +450,17 @@ pub(crate) fn apply_paste(
     let mut added_non_wires = Vec::with_capacity(resolved_parts.len() + resolved_labels.len());
     let mut landed = Vec::new();
 
-    for (part, world_pins, local_bounds, bounds, def, params) in resolved_parts {
+    for (part, world_pins, local_bounds, bounds, def, params, (des_off, val_off)) in resolved_parts
+    {
         let has_pins = !world_pins.is_empty();
         let def_id = doc.part_defs.intern(def);
         let id =
             insert_part_with_def_raw(doc, part, world_pins, local_bounds, bounds, def_id, params);
+        // K15: manual label offsets ride with the pasted part; the delete-restore inverse
+        // snapshots the whole stored part, so undo/redo keep them (INV4).
+        let stored = doc.parts.get_mut(id.0).expect("inserted part exists");
+        stored.designator_offset = des_off;
+        stored.value_offset = val_off;
         acc.record_dirty(bounds);
         let item = ItemId::Part(id);
         acc.record_added(item);
