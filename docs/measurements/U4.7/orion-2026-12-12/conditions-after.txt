@@ -1,0 +1,264 @@
+2026-12-12T21:40:48-05:00
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=AC
+POWER_SUPPLY_TYPE=Mains
+POWER_SUPPLY_ONLINE=1
+POWER_SUPPLY_TYPE=Mains
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=BAT0
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_STATUS=Full
+POWER_SUPPLY_PRESENT=1
+POWER_SUPPLY_TECHNOLOGY=Li-ion
+POWER_SUPPLY_CYCLE_COUNT=200
+POWER_SUPPLY_VOLTAGE_MIN_DESIGN=11550000
+POWER_SUPPLY_VOLTAGE_NOW=12776000
+POWER_SUPPLY_POWER_NOW=0
+POWER_SUPPLY_ENERGY_FULL_DESIGN=24020000
+POWER_SUPPLY_ENERGY_FULL=16230000
+POWER_SUPPLY_ENERGY_NOW=16230000
+POWER_SUPPLY_CAPACITY=100
+POWER_SUPPLY_CAPACITY_LEVEL=Full
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_MODEL_NAME=01AV419
+POWER_SUPPLY_MANUFACTURER=SANYO
+POWER_SUPPLY_SERIAL_NUMBER=  603
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=BAT1
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_STATUS=Charging
+POWER_SUPPLY_PRESENT=1
+POWER_SUPPLY_TECHNOLOGY=Li-poly
+POWER_SUPPLY_CYCLE_COUNT=438
+POWER_SUPPLY_VOLTAGE_MIN_DESIGN=11400000
+POWER_SUPPLY_VOLTAGE_NOW=12847000
+POWER_SUPPLY_POWER_NOW=1747000
+POWER_SUPPLY_ENERGY_FULL_DESIGN=24050000
+POWER_SUPPLY_ENERGY_FULL=19930000
+POWER_SUPPLY_ENERGY_NOW=19820000
+POWER_SUPPLY_CAPACITY=99
+POWER_SUPPLY_CAPACITY_LEVEL=Normal
+POWER_SUPPLY_TYPE=Battery
+POWER_SUPPLY_MODEL_NAME=01AV424
+POWER_SUPPLY_MANUFACTURER=Celxpert
+POWER_SUPPLY_SERIAL_NUMBER= 4601
+DEVTYPE=power_supply
+POWER_SUPPLY_NAME=ucsi-source-psy-USBC000:001
+POWER_SUPPLY_TYPE=USB
+POWER_SUPPLY_STATUS=Not charging
+POWER_SUPPLY_CHARGE_TYPE=N/A
+POWER_SUPPLY_ONLINE=0
+POWER_SUPPLY_VOLTAGE_MAX=0
+POWER_SUPPLY_VOLTAGE_MIN=0
+POWER_SUPPLY_VOLTAGE_NOW=0
+POWER_SUPPLY_CURRENT_MAX=0
+POWER_SUPPLY_CURRENT_NOW=0
+POWER_SUPPLY_TYPE=USB
+POWER_SUPPLY_USB_TYPE=[C] PD PD_PPS
+POWER_SUPPLY_SCOPE=Device
+performance
+performance
+performance
+performance
+power profile: unavailable
+baloo:
+Baloo File Indexer is running
+Indexer state: Suspended
+Total files indexed: 100734
+Files waiting for content indexing: 0
+Files failed to index: 0
+Current size of index is 5.06 GiB
+0.37 0.72 1.23 2/581 50406
+    PID    PPID COMMAND         %CPU
+    944     744 plasmashell      0.2
+  37326       2 kworker/0:2-i91  0.2
+  18869       2 kworker/u17:1-i  0.1
+  43923   43921 bash             0.1
+  30866       2 kworker/u16:1-f  0.0
+    424       1 tailscaled       0.0
+   2607     744 krunner          0.0
+    819     813 kwin_wayland     0.0
+  47193       2 kworker/u16:3-e  0.0
+  44021       2 kworker/u16:2-f  0.0
+   1011     744 org_kde_powerde  0.0
+    820     744 baloo_file       0.0
+    617       1 upowerd          0.0
+     58       2 irq/9-acpi       0.0
+    384       1 NetworkManager   0.0
+  16587       2 kworker/3:2-eve  0.0
+    933     744 kded6            0.0
+  17596       1 python3          0.0
+    828       1 udisksd          0.0
+     73       2 hwrng            0.0
+    224       1 systemd-journal  0.0
+     68       2 kswapd0          0.0
+    148       2 usb-storage      0.0
+    579       1 polkitd          0.0
+  18888       2 kworker/u17:3-r  0.0
+  18268     744 kwalletd6        0.0
+  17964     744 baloorunner      0.0
+  17139       2 kworker/2:2+eve  0.0
+   1153     744 kalendarac       0.0
+  17591       1 open-fprintd     0.0
+     52       2 kcompactd0       0.0
+    383     375 dbus-broker      0.0
+   5927       1 gpg-agent        0.0
+   1138     744 xdg-desktop-por  0.0
+  17524       2 kworker/1:3-i91  0.0
+   1206     744 xdg-desktop-por  0.0
+     16       2 rcu_preempt      0.0
+      1       0 systemd          0.0
+    332       2 irq/131-iwlwifi  0.0
+     54       2 khugepaged       0.0
+    425       1 wpa_supplicant   0.0
+    945     744 at-spi2-registr  0.0
+   5881       1 dirmngr          0.0
+    912     908 dbus-broker      0.0
+   1305    1300 akonadiserver    0.0
+     27       2 ksoftirqd/1      0.0
+    165       2 jbd2/sda3-8      0.0
+   1300     744 akonadi_control  0.0
+     15       2 ksoftirqd/0      0.0
+    804     803 dbus-broker      0.0
+    931     744 ksmserver        0.0
+   1000     744 gmenudbusmenupr  0.0
+   1123     744 kdeconnectd      0.0
+   1012     744 xembedsniproxy   0.0
+     92       2 kworker/0:1H-i9  0.0
+   1001     744 kaccess          0.0
+    386       1 systemd-logind   0.0
+    249       1 systemd-userdbd  0.0
+     39       2 ksoftirqd/3      0.0
+   1132     744 kunifiedpush-di  0.0
+     33       2 ksoftirqd/2      0.0
+    263       1 systemd-udevd    0.0
+   1136     744 spotlight-runne  0.0
+    881     819 Xwayland         0.0
+    744       1 systemd          0.0
+   1315    1300 akonadi_archive  0.0
+   1237     744 xdg-desktop-por  0.0
+    164       2 kworker/3:1H-i9  0.0
+     47       2 khungtaskd       0.0
+    151       2 kworker/1:1H-i9  0.0
+    447       2 psimon           0.0
+    178       2 kworker/2:1H-kb  0.0
+   1323    1300 akonadi_mailfil  0.0
+   1327    1300 akonadi_sendlat  0.0
+   1330    1300 akonadi_unified  0.0
+    861     744 wireplumber      0.0
+     26       2 migration/1      0.0
+     38       2 migration/3      0.0
+     20       2 migration/0      0.0
+   1168     744 kmix             0.0
+   1189     744 xdg-document-po  0.0
+     32       2 migration/2      0.0
+    990     744 kactivitymanage  0.0
+   1324    1300 akonadi_mailmer  0.0
+   1326    1300 akonadi_newmail  0.0
+   1322    1300 akonadi_maildis  0.0
+   1318    1300 akonadi_followu  0.0
+   1325    1300 akonadi_migrati  0.0
+    860     744 pipewire         0.0
+   1150     744 DiscoverNotifie  0.0
+   1122     744 kclockd          0.0
+    756       1 ksecretd         0.0
+   1009     744 polkit-kde-auth  0.0
+    953     744 pipewire-pulse   0.0
+   1320    1300 akonadi_indexin  0.0
+   1321    1300 akonadi_maildir  0.0
+   1319    1300 akonadi_ical_re  0.0
+   1316    1300 akonadi_birthda  0.0
+   1317    1300 akonadi_contact  0.0
+   1180     744 xdg-permission-  0.0
+    375       1 dbus-broker-lau  0.0
+    440       1 plasmalogin      0.0
+    897     744 at-spi-bus-laun  0.0
+      2       0 kthreadd         0.0
+    733     440 plasmalogin-hel  0.0
+    757     733 startplasma-way  0.0
+     67       2 ksgxd            0.0
+   1022     744 dconf-service    0.0
+    813     744 kwin_wayland_wr  0.0
+    803     744 dbus-broker-lau  0.0
+      3       2 pool_workqueue_  0.0
+      4       2 kworker/R-rcu_g  0.0
+      5       2 kworker/R-sync_  0.0
+      6       2 kworker/R-kvfre  0.0
+      7       2 kworker/R-slub_  0.0
+      8       2 kworker/R-netns  0.0
+     10       2 kworker/0:0H-kb  0.0
+     13       2 kworker/R-mm_pe  0.0
+     17       2 rcub/0           0.0
+     18       2 rcu_exp_par_gp_  0.0
+     19       2 rcu_exp_gp_kthr  0.0
+     21       2 kprobe-optimize  0.0
+     22       2 idle_inject/0    0.0
+     23       2 cpuhp/0          0.0
+     24       2 cpuhp/1          0.0
+     25       2 idle_inject/1    0.0
+     29       2 kworker/1:0H-kb  0.0
+     30       2 cpuhp/2          0.0
+     31       2 idle_inject/2    0.0
+     35       2 kworker/2:0H-i9  0.0
+     36       2 cpuhp/3          0.0
+     37       2 idle_inject/3    0.0
+     41       2 kworker/3:0H-kb  0.0
+     42       2 kdevtmpfs        0.0
+     43       2 kworker/R-inet_  0.0
+     44       2 rcu_tasks_kthre  0.0
+     45       2 rcu_tasks_rude_  0.0
+     46       2 kauditd          0.0
+     48       2 oom_reaper       0.0
+     51       2 kworker/R-write  0.0
+     53       2 ksmd             0.0
+     55       2 kworker/R-kbloc  0.0
+     56       2 kworker/R-blkcg  0.0
+     57       2 kworker/R-kinte  0.0
+     60       2 kworker/R-tpm_d  0.0
+     61       2 kworker/R-ata_s  0.0
+     62       2 kworker/R-edac-  0.0
+     63       2 kworker/R-devfr  0.0
+     64       2 watchdogd        0.0
+     66       2 kworker/R-quota  0.0
+     69       2 kworker/R-kthro  0.0
+     70       2 kworker/R-acpi_  0.0
+     74       2 scsi_eh_0        0.0
+     75       2 kworker/R-scsi_  0.0
+     76       2 scsi_eh_1        0.0
+     77       2 kworker/R-scsi_  0.0
+     78       2 scsi_eh_2        0.0
+     79       2 kworker/R-scsi_  0.0
+     82       2 kworker/R-mld    0.0
+     83       2 kworker/R-ipv6_  0.0
+     84       2 kworker/R-kstrp  0.0
+     88       2 kworker/R-zswap  0.0
+    146       2 scsi_eh_3        0.0
+    147       2 kworker/R-scsi_  0.0
+    152       2 kworker/R-uas    0.0
+    157       2 kworker/R-ktpac  0.0
+    166       2 kworker/R-ext4-  0.0
+    172       2 kworker/R-ttm    0.0
+    174       2 card1-crtc0      0.0
+    175       2 card1-crtc1      0.0
+    176       2 card1-crtc2      0.0
+    254       2 psimon           0.0
+    265       2 psimon           0.0
+    328       2 kworker/R-cfg80  0.0
+    353       2 kworker/R-USBC0  0.0
+    746     744 (sd-pam)         0.0
+    908     897 dbus-broker-lau  0.0
+   1115     744 xsettingsd       0.0
+   1202    1189 fusermount3      0.0
+  17555       2 irq/130-mei_me   0.0
+  22558       2 kworker/2:0      0.0
+  23025       2 kworker/0:0-cgr  0.0
+  43908       2 kworker/3:3-cgr  0.0
+  43913     424 tailscaled       0.0
+  43920   43913 bash             0.0
+  43921   43920 kde-inhibit      0.0
+  45976       2 kworker/1:1      0.0
+  48156     249 systemd-userwor  0.0
+  48157     249 systemd-userwor  0.0
+  48158     249 systemd-userwor  0.0
+  50304       2 kworker/u16:0-i  0.0
+  50407   43923 ps               0.0
