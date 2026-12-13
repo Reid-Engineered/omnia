@@ -12,6 +12,13 @@ pub const GRID_NM: i32 = 2_540_000;
 /// K2: pin lattice step (`1,270,000 nm` = `1.27 mm` = `50 mil`).
 pub const PIN_LATTICE_NM: i32 = 1_270_000;
 
+/// Largest per-axis magnitude of a manual part designator/value label offset from `part.at`
+/// (`40 * GRID_NM` = `101,600,000 nm` = `101.6 mm`). Bounds how far one dragged label can inflate
+/// the canvas's part-label overhang and query area (`K15`). `Command::SetPartLabelOffset`
+/// refuses larger offsets, the loader rejects them, and the canvas clamps its drag to it. The
+/// bound is per axis so every [`Orient`] maps an in-range offset to an in-range offset.
+pub const MAX_PART_LABEL_OFFSET_NM: i32 = 40 * GRID_NM;
+
 /// Errors returned by checked geometry constructors and bounded operations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeomError {

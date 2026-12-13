@@ -428,6 +428,8 @@ JSON-lines and the command line, as built at A1.7 (2026-11-23, `crates/omnia-cli
 | `delete` | `items`, `with_wires?` (A2.3) | `Delete` |
 | `set_text` | `item`, `field` (`designator`, `value`, `label`), `text` | `SetText` |
 
+Manual part label placement (`Command::SetPartLabelOffset`, canvas-plan.md K15) is user-only for now: no agent operation or request field exposes it, so agents cannot move or reset a designator or value label. An agent that reorients or pastes a part still turns or carries the stored offsets, because those are part of the part's state. A tool for it is a later schema addition.
+
 Future minor schema additions once `omnia-doc` lands `parts-plan.md` `PD8` (`P2.2`): `set_param`,
 `list_parts` and `update_part_def`. `set_param` and `update_part_def` are edit operations: they
 use the existing preview/apply edit path, and their effects appear in change deltas like any
