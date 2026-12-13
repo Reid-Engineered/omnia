@@ -259,6 +259,10 @@ struct PartRecordV3 {
     def: u32,
     #[serde(deserialize_with = "deserialize_unique_params")]
     params: BTreeMap<String, ParamValueRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    designator_offset: Option<Coords>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value_offset: Option<Coords>,
 }
 
 /// Deserializes a part's parameter override map, refusing duplicate keys instead of silently
@@ -1207,6 +1211,8 @@ impl Serialize for PartsSeq<'_> {
                 value: &s.part.value,
                 def: s.def.0,
                 params: ParamsMapRef(&s.params),
+                designator_offset: s.designator_offset.map(coords),
+                value_offset: s.value_offset.map(coords),
             });
             seq.serialize_element(&entry)?;
         }
@@ -1249,6 +1255,10 @@ struct PartRecordV3Ref<'a> {
     value: &'a str,
     def: u32,
     params: ParamsMapRef<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    designator_offset: Option<Coords>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_offset: Option<Coords>,
 }
 
 struct ParamsMapRef<'a>(&'a Params);
@@ -1564,6 +1574,8 @@ impl Doc {
                             .iter()
                             .map(|(k, v)| (k.to_string(), ParamValueRecord::from_value(v)))
                             .collect(),
+                        designator_offset: s.designator_offset.map(coords),
+                        value_offset: s.value_offset.map(coords),
                     })
                 })
                 .collect(),
@@ -1832,6 +1844,28 @@ impl Doc {
                 let local_bounds = def.local_bounds;
                 let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
                     .map_err(|err| invalid(format!("part {idx}: {err}")))?;
+                let designator_offset = p
+                    .designator_offset
+                    .map(|c| {
+                        let off = point(c);
+                        part.at
+                            .checked_add(off)
+                            .map_err(|_| StoreError::OutOfBounds)?;
+                        Ok::<_, StoreError>(off)
+                    })
+                    .transpose()
+                    .map_err(|err| invalid(format!("part {idx}: designator_offset: {err}")))?;
+                let value_offset = p
+                    .value_offset
+                    .map(|c| {
+                        let off = point(c);
+                        part.at
+                            .checked_add(off)
+                            .map_err(|_| StoreError::OutOfBounds)?;
+                        Ok::<_, StoreError>(off)
+                    })
+                    .transpose()
+                    .map_err(|err| invalid(format!("part {idx}: value_offset: {err}")))?;
                 doc.part_defs.acquire(def_id);
                 let id = PartId(doc.parts.insert(StoredPart {
                     part,
@@ -1839,6 +1873,8 @@ impl Doc {
                     local_bounds,
                     def: def_id,
                     params,
+                    designator_offset,
+                    value_offset,
                 }));
                 debug_assert_eq!(id.0 as usize, idx);
                 doc.index.insert(ItemId::Part(id), area).unwrap();
@@ -2578,6 +2614,8 @@ mod tests {
             value: "10k".into(),
             def: 2,
             params: BTreeMap::new(),
+            designator_offset: None,
+            value_offset: None,
         }));
         let err = Doc::load(ron::ser::to_string(&sheet).unwrap().as_bytes()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -3612,6 +3650,100 @@ mod tests {
         assert_eq!(
             doc.save(Broken).unwrap_err().kind(),
             io::ErrorKind::BrokenPipe
+        );
+    }
+
+    #[test]
+    fn part_label_offsets_apply_undo_redo_and_round_trip() {
+        let mut doc = Doc::new();
+        let def = Arc::new(resistor_def());
+        let part_id = PartId(0);
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: def.symbol,
+                at: Pt {
+                    x: 10_000_000,
+                    y: 20_000_000,
+                },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            local_pins: def.local_pins.clone(),
+            local_bounds: def.local_bounds,
+            def: PlaceDef::Embed(def),
+            params: Params::new(),
+        })
+        .unwrap();
+
+        assert_eq!(doc.part_label_offset(part_id, TextField::Designator), None);
+        assert_eq!(doc.part_label_offset(part_id, TextField::Value), None);
+
+        // Non-part text field is refused without mutating the document.
+        let rev_before = doc.revision();
+        assert!(
+            doc.apply(Command::SetPartLabelOffset {
+                part: part_id,
+                field: TextField::Label,
+                offset: Some(Pt { x: 100, y: 200 }),
+            })
+            .is_err()
+        );
+        assert_eq!(doc.revision(), rev_before);
+
+        let des_offset = Pt {
+            x: 7_500_000,
+            y: -3_000_000,
+        };
+        let val_offset = Pt {
+            x: -6_000_000,
+            y: 4_000_000,
+        };
+        doc.apply(Command::SetPartLabelOffset {
+            part: part_id,
+            field: TextField::Designator,
+            offset: Some(des_offset),
+        })
+        .unwrap();
+        doc.apply(Command::SetPartLabelOffset {
+            part: part_id,
+            field: TextField::Value,
+            offset: Some(val_offset),
+        })
+        .unwrap();
+        assert_eq!(
+            doc.part_label_offset(part_id, TextField::Designator),
+            Some(des_offset)
+        );
+        assert_eq!(
+            doc.part_label_offset(part_id, TextField::Value),
+            Some(val_offset)
+        );
+
+        // Save/load preserves manual label offsets.
+        let mut bytes = Vec::new();
+        doc.save(&mut bytes).unwrap();
+        let loaded = Doc::load(bytes.as_slice()).unwrap();
+        assert_eq!(
+            loaded.part_label_offset(part_id, TextField::Designator),
+            Some(des_offset)
+        );
+        assert_eq!(
+            loaded.part_label_offset(part_id, TextField::Value),
+            Some(val_offset)
+        );
+
+        // Undo and redo restore each field independently.
+        assert!(doc.undo().unwrap().dirty.is_some());
+        assert_eq!(
+            doc.part_label_offset(part_id, TextField::Designator),
+            Some(des_offset)
+        );
+        assert_eq!(doc.part_label_offset(part_id, TextField::Value), None);
+        assert!(doc.redo().unwrap().dirty.is_some());
+        assert_eq!(
+            doc.part_label_offset(part_id, TextField::Value),
+            Some(val_offset)
         );
     }
 

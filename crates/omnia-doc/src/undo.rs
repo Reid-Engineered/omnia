@@ -61,6 +61,11 @@ pub(crate) enum UndoOp {
         field: TextField,
         text: Arc<str>,
     },
+    SetPartLabelOffset {
+        part: PartId,
+        field: TextField,
+        offset: Option<Pt>,
+    },
     SetParam {
         part: PartId,
         name: Arc<str>,
@@ -561,6 +566,44 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 item,
                 field,
                 text: old_text,
+            }
+        }
+        UndoOp::SetPartLabelOffset {
+            part,
+            field,
+            offset,
+        } => {
+            acc.snapshot_part_before(doc, part, false);
+            let stored = doc
+                .parts
+                .get_mut(part.0)
+                .expect("undo/redo set_part_label_offset part must exist");
+            let slot = match field {
+                TextField::Designator => &mut stored.designator_offset,
+                TextField::Value => &mut stored.value_offset,
+                TextField::Label => unreachable!("part label offset only uses Designator/Value"),
+            };
+            let prev = std::mem::replace(slot, offset);
+            let at = stored.part.at;
+            if let Some(off) = prev
+                && let Ok(p) = at.checked_add(off)
+            {
+                acc.record_dirty(crate::Rect { min: p, max: p });
+            }
+            if let Some(off) = offset
+                && let Ok(p) = at.checked_add(off)
+            {
+                acc.record_dirty(crate::Rect { min: p, max: p });
+            }
+            let bounds = doc
+                .index
+                .bounds(ItemId::Part(part))
+                .expect("live part must exist in index");
+            acc.record_dirty(bounds);
+            UndoOp::SetPartLabelOffset {
+                part,
+                field,
+                offset: prev,
             }
         }
         UndoOp::SetParam {

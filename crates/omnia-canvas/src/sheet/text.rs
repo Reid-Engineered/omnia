@@ -31,6 +31,7 @@ use gpui::{
 };
 use omnia_doc::{
     Doc, DocLineage, GRID_NM, ItemId, LabelId, Part, PartId, Pt, Rect, SHEET_LIMIT_NM, SymbolId,
+    TextField,
 };
 use omnia_symbols::{SymbolDef, SymbolLibrary};
 
@@ -285,12 +286,25 @@ struct PartLabelLayout {
     block_w: f64,
 }
 
+/// Hit-test result for an independently interactive part designator or value label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct PartLabelHit {
+    pub(crate) part: PartId,
+    pub(crate) field: TextField,
+    /// Screen-space logical bounding box of the label text.
+    pub(crate) screen_bounds: Bounds<Pixels>,
+    /// World-space top-left origin of the label text (suitable for anchoring a drag or editor).
+    pub(crate) world_origin: Pt,
+}
+
 /// Per-frame inputs for [`TextCache::paint`].
 pub(super) struct TextFrame<'a> {
     pub(super) doc: &'a Doc,
     pub(super) parts: &'a [ItemId],
     pub(super) labels: &'a [ItemId],
     pub(super) hidden: &'a [ItemId],
+    /// Single part designator or value label hidden on the sheet while dragged in the overlay.
+    pub(super) hidden_part_label: Option<(PartId, TextField)>,
     pub(super) reserved_follow_labels: usize,
     pub(super) camera: &'a Camera,
     pub(super) viewport: Bounds<Pixels>,
@@ -322,6 +336,10 @@ impl PreparedTextCache {
 #[derive(Debug)]
 pub(crate) struct TextCache {
     library: Arc<SymbolLibrary>,
+    /// Tight symbol-local visual artwork bounds (in nm, including half-stroke margin), indexed by
+    /// `SymbolId::index()`, computed once at construction so circular sources and other wide
+    /// symbols keep labels cleanly clear of their artwork at every zoom.
+    art_bounds: Vec<Rect>,
     pin_offsets: Vec<usize>,
     pin_lines: Vec<CachedLine>,
     part_lines: Vec<PartLines>,
@@ -357,6 +375,7 @@ pub(crate) struct TextCache {
 impl TextCache {
     pub(crate) fn new() -> Self {
         let library = SymbolLibrary::builtin();
+        let art_bounds: Vec<Rect> = library.iter().map(symbol_art_bounds_nm).collect();
         let mut pin_offsets = Vec::with_capacity(library.len());
         let mut pin_lines = Vec::new();
         for def in library.iter() {
@@ -371,6 +390,7 @@ impl TextCache {
         let inter = SharedString::new_static("Inter");
         Self {
             library,
+            art_bounds,
             pin_offsets,
             pin_lines,
             part_lines: Vec::new(),
@@ -474,7 +494,7 @@ impl TextCache {
         {
             self.placement_runs += 1;
         }
-        let doc_bounds = document_visual_bounds(doc, &self.library);
+        let doc_bounds = document_visual_bounds(doc, &self.library, &self.art_bounds);
         let pad_nm = (4.0 * PX_TO_NM_100).round() as i32;
 
         self.rail_pills.clear();
@@ -526,7 +546,8 @@ impl TextCache {
             );
 
             for (order, &placement) in candidates.iter().enumerate() {
-                let rect = placement_world_rect(part, def, placement, block_w_nm, block_h_nm);
+                let art = self.art_bounds[part.symbol.index()];
+                let rect = placement_world_rect(part, def, art, placement, block_w_nm, block_h_nm);
                 let query_rect = expand_rect(rect, pad_nm);
                 doc.query(query_rect, &mut self.query_buf);
 
@@ -546,7 +567,8 @@ impl TextCache {
                                 && other.symbol.index() < self.library.len()
                             {
                                 let other_def = self.library.get(other.symbol);
-                                let body = part_visual_body(other, other_def);
+                                let other_art = self.art_bounds[other.symbol.index()];
+                                let body = part_visual_body(other, other_def, other_art);
                                 if rects_overlap(query_rect, body) {
                                     score = score.saturating_add(100);
                                 }
@@ -617,13 +639,37 @@ impl TextCache {
             }
 
             self.part_lines[idx].placement = best.2;
-            self.part_lines[idx].placed_world = Some(
+            let mut placed =
                 if def.class == omnia_symbols::SymbolClass::PowerRail && !part.value.is_empty() {
                     best.3.union(rail_pill_world_rect(part))
                 } else {
                     best.3
-                },
-            );
+                };
+            let line_h_nm = (18.0 * PX_TO_NM_100).round() as i32;
+            for (field, text) in [
+                (TextField::Designator, &part.designator),
+                (TextField::Value, &part.value),
+            ] {
+                if !text.is_empty()
+                    && let Some(off) = doc.part_label_offset(part_id, field)
+                {
+                    let w_nm = ((flattened_char_len(text).max(1) as f64 * 10.5) * PX_TO_NM_100)
+                        .round() as i32;
+                    let origin = Pt {
+                        x: part.at.x.saturating_add(off.x),
+                        y: part.at.y.saturating_add(off.y),
+                    };
+                    let manual_rect = Rect {
+                        min: origin,
+                        max: Pt {
+                            x: origin.x.saturating_add(w_nm),
+                            y: origin.y.saturating_add(line_h_nm),
+                        },
+                    };
+                    placed = placed.union(manual_rect);
+                }
+            }
+            self.part_lines[idx].placed_world = Some(placed);
         }
 
         // Record maximum world overhang of placed part labels beyond each part's visual body so
@@ -639,7 +685,11 @@ impl TextCache {
             if part.symbol.index() >= self.library.len() {
                 continue;
             }
-            let body = part_visual_body(part, self.library.get(part.symbol));
+            let body = part_visual_body(
+                part,
+                self.library.get(part.symbol),
+                self.art_bounds[part.symbol.index()],
+            );
             overhang.0 = overhang.0.max(body.min.x.saturating_sub(placed.min.x));
             overhang.1 = overhang.1.max(placed.max.x.saturating_sub(body.max.x));
             overhang.2 = overhang.2.max(body.min.y.saturating_sub(placed.min.y));
@@ -1041,6 +1091,7 @@ impl TextCache {
             parts: &parts,
             labels: &labels,
             hidden,
+            hidden_part_label: None,
             reserved_follow_labels,
             camera: view.0,
             viewport: view.1,
@@ -1270,15 +1321,19 @@ impl TextCache {
         if part.symbol.index() >= self.library.len() {
             return;
         }
-        let has_desig = !part.designator.is_empty();
-        let has_value = !part.value.is_empty();
+        let has_desig = !part.designator.is_empty()
+            && frame.hidden_part_label != Some((part_id, TextField::Designator));
+        let has_value =
+            !part.value.is_empty() && frame.hidden_part_label != Some((part_id, TextField::Value));
+        let full_has_both = !part.designator.is_empty() && !part.value.is_empty();
         if let Some(bucket) = buckets.part
             && (has_desig || has_value)
         {
             let slots = self.part_lines.get(part_id.0 as usize);
             let placement = slots.map_or(LabelPlacement::default(), |s| s.placement);
-            let has_both = has_desig && has_value;
+            let has_both = full_has_both;
             let pair_flag = u16::from(has_both);
+            let art = self.art_bounds[part.symbol.index()];
 
             let desig_cached = slots.is_some_and(|s| s.designator.line.is_some());
             let value_cached = slots.is_some_and(|s| s.value.line.is_some());
@@ -1309,7 +1364,16 @@ impl TextCache {
                         has_both,
                         block_w: block_w_c,
                     };
-                    let (lx, by) = part_label_origin(part, def, layout, m, frame.camera);
+                    let (lx, by) = part_label_origin(
+                        frame.doc,
+                        part_id,
+                        part,
+                        def,
+                        art,
+                        layout,
+                        m,
+                        frame.camera,
+                    );
                     let hits =
                         label_intersects_viewport(lx, by, m, frame.scale_factor, frame.viewport);
                     let inside = label_strictly_inside_viewport(
@@ -1356,7 +1420,8 @@ impl TextCache {
                     has_both,
                     block_w,
                 };
-                let (left_x, baseline_y) = part_label_origin(part, def, layout, m, frame.camera);
+                let (left_x, baseline_y) =
+                    part_label_origin(frame.doc, part_id, part, def, art, layout, m, frame.camera);
                 if label_intersects_viewport(
                     left_x,
                     baseline_y,
@@ -1384,7 +1449,8 @@ impl TextCache {
                     has_both,
                     block_w,
                 };
-                let (left_x, baseline_y) = part_label_origin(part, def, layout, m, frame.camera);
+                let (left_x, baseline_y) =
+                    part_label_origin(frame.doc, part_id, part, def, art, layout, m, frame.camera);
                 if label_intersects_viewport(
                     left_x,
                     baseline_y,
@@ -1672,6 +1738,7 @@ impl TextCache {
                     return false;
                 };
                 let def = self.library.get(part.symbol);
+                let art = self.art_bounds[part.symbol.index()];
                 let desig_w = if part.designator.is_empty() {
                     0.0
                 } else {
@@ -1690,7 +1757,8 @@ impl TextCache {
                     has_both: c.extra != 0,
                     block_w,
                 };
-                let (left_x, baseline_y) = part_label_origin(part, def, layout, m, ctx.camera);
+                let (left_x, baseline_y) =
+                    part_label_origin(ctx.doc, PartId(c.id), part, def, art, layout, m, ctx.camera);
                 rail = layout.is_value && def.class == omnia_symbols::SymbolClass::PowerRail;
                 let color = if rail {
                     super::gpui_color(ctx.theme.stage_tag_text)
@@ -1799,6 +1867,243 @@ impl TextCache {
             }
         }
         true
+    }
+
+    /// Hit-tests visible part designator and value labels at `screen_pos` (logical px), returning
+    /// the deterministic first match `(part, field)` with its screen bounds and world top-left
+    /// origin. Excludes fixed power-rail value pills.
+    pub(crate) fn hit_test_part_label(
+        &mut self,
+        doc: &Doc,
+        camera: &Camera,
+        screen_pos: gpui::Point<f64>,
+        scale_factor: f32,
+        tolerance_px: f64,
+    ) -> Option<PartLabelHit> {
+        self.sync(doc);
+        let bucket = FontBucket::from_logical(PART_LABEL_PX * camera.zoom())?;
+        let area = self
+            .expanded_query_area(
+                camera,
+                Buckets {
+                    part: Some(bucket),
+                    net: None,
+                    pin: None,
+                },
+            )
+            .unwrap_or_else(|| camera.visible());
+        doc.query(area, &mut self.query_buf);
+
+        let mut best: Option<PartLabelHit> = None;
+        for qi in 0..self.query_buf.len() {
+            let ItemId::Part(part_id) = self.query_buf[qi] else {
+                continue;
+            };
+            let Some(part) = doc.part(part_id) else {
+                continue;
+            };
+            if part.symbol.index() >= self.library.len() {
+                continue;
+            }
+            let def = self.library.get(part.symbol);
+            for field in [TextField::Designator, TextField::Value] {
+                if field == TextField::Value && def.class == omnia_symbols::SymbolClass::PowerRail {
+                    continue;
+                }
+                let Some((bounds, world_origin)) =
+                    self.compute_part_label_box(doc, part_id, field, bucket, camera, scale_factor)
+                else {
+                    continue;
+                };
+                let left = f64::from(bounds.left()) - tolerance_px;
+                let right = f64::from(bounds.right()) + tolerance_px;
+                let top = f64::from(bounds.top()) - tolerance_px;
+                let bottom = f64::from(bounds.bottom()) + tolerance_px;
+                if screen_pos.x >= left
+                    && screen_pos.x <= right
+                    && screen_pos.y >= top
+                    && screen_pos.y <= bottom
+                {
+                    let candidate = PartLabelHit {
+                        part: part_id,
+                        field,
+                        screen_bounds: bounds,
+                        world_origin,
+                    };
+                    let replace = best.is_none_or(|prev| {
+                        (candidate.part.0, candidate.field as u8) < (prev.part.0, prev.field as u8)
+                    });
+                    if replace {
+                        best = Some(candidate);
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Returns the screen-space bounds and world top-left origin for a part's designator or value
+    /// label at the current camera zoom, or `None` when empty or hidden by LOD.
+    pub(crate) fn part_label_screen_bounds(
+        &mut self,
+        doc: &Doc,
+        part_id: PartId,
+        field: TextField,
+        camera: &Camera,
+        scale_factor: f32,
+    ) -> Option<(Bounds<Pixels>, Pt)> {
+        self.sync(doc);
+        let bucket = FontBucket::from_logical(PART_LABEL_PX * camera.zoom())?;
+        self.compute_part_label_box(doc, part_id, field, bucket, camera, scale_factor)
+    }
+
+    fn compute_part_label_box(
+        &self,
+        doc: &Doc,
+        part_id: PartId,
+        field: TextField,
+        bucket: FontBucket,
+        camera: &Camera,
+        scale_factor: f32,
+    ) -> Option<(Bounds<Pixels>, Pt)> {
+        let part = doc.part(part_id)?;
+        if part.symbol.index() >= self.library.len() {
+            return None;
+        }
+        let is_value = match field {
+            TextField::Designator => false,
+            TextField::Value => true,
+            TextField::Label => return None,
+        };
+        let text = if is_value {
+            &part.value
+        } else {
+            &part.designator
+        };
+        if text.is_empty() {
+            return None;
+        }
+        let def = self.library.get(part.symbol);
+        let art = self.art_bounds[part.symbol.index()];
+        let slots = self.part_lines.get(part_id.0 as usize);
+        let placement = slots.map_or(LabelPlacement::default(), |s| s.placement);
+        let has_both = !part.designator.is_empty() && !part.value.is_empty();
+        let desig_w = if part.designator.is_empty() {
+            0.0
+        } else {
+            line_metrics(slots.map(|s| &s.designator), &part.designator, bucket).width
+        };
+        let value_w = if part.value.is_empty() {
+            0.0
+        } else {
+            line_metrics(slots.map(|s| &s.value), &part.value, bucket).width
+        };
+        let m = line_metrics(
+            slots.map(|s| if is_value { &s.value } else { &s.designator }),
+            text,
+            bucket,
+        );
+        let layout = PartLabelLayout {
+            placement,
+            is_value,
+            has_both,
+            block_w: desig_w.max(value_w),
+        };
+        let (left_x, baseline_y) =
+            part_label_origin(doc, part_id, part, def, art, layout, m, camera);
+        let origin_x = snap_logical(left_x, scale_factor) as f32;
+        let baseline_y_snapped = snap_logical(baseline_y, scale_factor) as f32;
+        let top_y = baseline_y_snapped - m.ascent as f32;
+        let bottom_y = baseline_y_snapped + m.descent as f32;
+        let right_x = origin_x + m.width as f32;
+        let bounds = Bounds::from_corners(
+            point(px(origin_x), px(top_y)),
+            point(px(right_x), px(bottom_y)),
+        );
+        let world_origin = doc
+            .part_label_offset(part_id, field)
+            .map(|off| Pt {
+                x: part.at.x.saturating_add(off.x),
+                y: part.at.y.saturating_add(off.y),
+            })
+            .unwrap_or_else(|| camera.screen_to_world(point(left_x, baseline_y - m.ascent)));
+        Some((bounds, world_origin))
+    }
+
+    /// Paints a single dragged part designator or value label at `world_origin` in the overlay
+    /// without touching `SheetView` during pointer motion (`INV11`, `B10`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn paint_dragged_part_label(
+        &mut self,
+        doc: &Doc,
+        part_id: PartId,
+        field: TextField,
+        world_origin: Pt,
+        color: Hsla,
+        camera: &Camera,
+        scale_factor: f32,
+        window: &mut Window,
+        mut gpui_call: impl FnMut(&mut dyn FnMut()),
+    ) -> Option<Bounds<Pixels>> {
+        struct ScopeAdapter<'a, F: FnMut(&mut dyn FnMut())>(&'a std::cell::RefCell<F>);
+        impl<F: FnMut(&mut dyn FnMut())> SheetPaintScope for ScopeAdapter<'_, F> {
+            fn gpui(&self, paint: impl FnOnce()) {
+                let mut paint = Some(paint);
+                (self.0.borrow_mut())(&mut || {
+                    if let Some(work) = paint.take() {
+                        work();
+                    }
+                });
+            }
+        }
+
+        self.sync(doc);
+        let bucket = FontBucket::from_logical(PART_LABEL_PX * camera.zoom())?;
+        let is_value = match field {
+            TextField::Designator => false,
+            TextField::Value => true,
+            TextField::Label => return None,
+        };
+        let gpui_cell = std::cell::RefCell::new(&mut gpui_call);
+        let scope = ScopeAdapter(&gpui_cell);
+        self.ensure_part_slot_shaped(part_id, is_value, color, window, &scope);
+        let slots = self.part_lines.get(part_id.0 as usize)?;
+        let line = if is_value {
+            slots.value.line.as_ref()?
+        } else {
+            slots.designator.line.as_ref()?
+        };
+        let m = metrics_from_shaped(line, bucket);
+        let screen = camera.world_to_screen(world_origin);
+        let origin_x = snap_logical(screen.x, scale_factor) as f32;
+        let baseline_y = snap_logical(screen.y + m.ascent, scale_factor) as f32;
+        let bucket_px = bucket.pixels();
+        let scale = font_scale_f32(line, bucket);
+        for run in &line.runs {
+            for glyph in &run.glyphs {
+                let pos = point(
+                    px(origin_x + f32::from(glyph.position.x) * scale),
+                    px(baseline_y + f32::from(glyph.position.y) * scale),
+                );
+                scope.gpui(|| {
+                    let result = if glyph.is_emoji {
+                        window.paint_emoji(pos, run.font_id, glyph.id, bucket_px)
+                    } else {
+                        window.paint_glyph(pos, run.font_id, glyph.id, bucket_px, color)
+                    };
+                    if let Err(error) = result {
+                        eprintln!("overlay part label glyph: {error}");
+                    }
+                });
+            }
+        }
+        let top_y = baseline_y - f32::from(line.ascent) * scale;
+        let bottom_y = baseline_y + f32::from(line.descent).max(0.0) * scale;
+        let right_x = origin_x + f32::from(line.width) * scale;
+        Some(Bounds::from_corners(
+            point(px(origin_x), px(top_y)),
+            point(px(right_x), px(bottom_y)),
+        ))
     }
 }
 
@@ -2055,9 +2360,267 @@ fn emit_shaped_net_label(
     }
 }
 
-fn oriented_part_bounds_nm(part: &Part, def: &SymbolDef) -> (i32, i32, i32, i32) {
-    let c0 = part.orient.apply(def.bounds.min);
-    let c1 = part.orient.apply(def.bounds.max);
+/// Parses a symbol's compiled SVG path data to compute its tight symbol-local artwork bounds in
+/// nanometres (expanded by half the symbol's stroke width so labels never touch wide shapes such
+/// as circular voltage/current sources).
+fn symbol_art_bounds_nm(def: &SymbolDef) -> Rect {
+    let vb = f64::from(def.art.view_box_size);
+    if !vb.is_finite() || vb <= 0.0 || def.art.paths.is_empty() {
+        return def.bounds;
+    }
+    let mut min_u = f64::INFINITY;
+    let mut max_u = f64::NEG_INFINITY;
+    let mut min_v = f64::INFINITY;
+    let mut max_v = f64::NEG_INFINITY;
+    let mut record = |u: f64, v: f64| {
+        if u.is_finite() && v.is_finite() {
+            min_u = min_u.min(u);
+            max_u = max_u.max(u);
+            min_v = min_v.min(v);
+            max_v = max_v.max(v);
+        }
+    };
+
+    for path in def.art.paths {
+        let bytes = path.d.as_bytes();
+        let mut i = 0usize;
+        let mut cmd = b'M';
+        let mut cx = 0.0_f64;
+        let mut cy = 0.0_f64;
+        let mut sx = 0.0_f64;
+        let mut sy = 0.0_f64;
+
+        let skip_sep = |bytes: &[u8], i: &mut usize| {
+            while *i < bytes.len() && (bytes[*i].is_ascii_whitespace() || bytes[*i] == b',') {
+                *i += 1;
+            }
+        };
+        let next_num = |bytes: &[u8], i: &mut usize| -> Option<f64> {
+            skip_sep(bytes, i);
+            let start = *i;
+            if *i < bytes.len() && matches!(bytes[*i], b'+' | b'-') {
+                *i += 1;
+            }
+            let mut has_digit = false;
+            while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+                has_digit = true;
+                *i += 1;
+            }
+            if *i < bytes.len() && bytes[*i] == b'.' {
+                *i += 1;
+                while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+                    has_digit = true;
+                    *i += 1;
+                }
+            }
+            if !has_digit {
+                *i = start;
+                return None;
+            }
+            if *i < bytes.len() && matches!(bytes[*i], b'e' | b'E') {
+                let exp_start = *i;
+                *i += 1;
+                if *i < bytes.len() && matches!(bytes[*i], b'+' | b'-') {
+                    *i += 1;
+                }
+                let mut exp_digit = false;
+                while *i < bytes.len() && bytes[*i].is_ascii_digit() {
+                    exp_digit = true;
+                    *i += 1;
+                }
+                if !exp_digit {
+                    *i = exp_start;
+                }
+            }
+            std::str::from_utf8(&bytes[start..*i]).ok()?.parse().ok()
+        };
+
+        while i < bytes.len() {
+            skip_sep(bytes, &mut i);
+            if i >= bytes.len() {
+                break;
+            }
+            if bytes[i].is_ascii_alphabetic() {
+                cmd = bytes[i];
+                i += 1;
+                if matches!(cmd, b'Z' | b'z') {
+                    cx = sx;
+                    cy = sy;
+                    continue;
+                }
+            }
+            match cmd {
+                b'M' | b'L' | b'T' => {
+                    let (Some(x), Some(y)) = (next_num(bytes, &mut i), next_num(bytes, &mut i))
+                    else {
+                        break;
+                    };
+                    cx = x;
+                    cy = y;
+                    if cmd == b'M' {
+                        sx = cx;
+                        sy = cy;
+                        cmd = b'L';
+                    }
+                    record(cx, cy);
+                }
+                b'm' | b'l' | b't' => {
+                    let (Some(dx), Some(dy)) = (next_num(bytes, &mut i), next_num(bytes, &mut i))
+                    else {
+                        break;
+                    };
+                    cx += dx;
+                    cy += dy;
+                    if cmd == b'm' {
+                        sx = cx;
+                        sy = cy;
+                        cmd = b'l';
+                    }
+                    record(cx, cy);
+                }
+                b'H' => {
+                    let Some(x) = next_num(bytes, &mut i) else {
+                        break;
+                    };
+                    cx = x;
+                    record(cx, cy);
+                }
+                b'h' => {
+                    let Some(dx) = next_num(bytes, &mut i) else {
+                        break;
+                    };
+                    cx += dx;
+                    record(cx, cy);
+                }
+                b'V' => {
+                    let Some(y) = next_num(bytes, &mut i) else {
+                        break;
+                    };
+                    cy = y;
+                    record(cx, cy);
+                }
+                b'v' => {
+                    let Some(dy) = next_num(bytes, &mut i) else {
+                        break;
+                    };
+                    cy += dy;
+                    record(cx, cy);
+                }
+                b'C' => {
+                    let (Some(x1), Some(y1), Some(x2), Some(y2), Some(x), Some(y)) = (
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                    ) else {
+                        break;
+                    };
+                    record(x1, y1);
+                    record(x2, y2);
+                    cx = x;
+                    cy = y;
+                    record(cx, cy);
+                }
+                b'c' => {
+                    let (Some(dx1), Some(dy1), Some(dx2), Some(dy2), Some(dx), Some(dy)) = (
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                    ) else {
+                        break;
+                    };
+                    record(cx + dx1, cy + dy1);
+                    record(cx + dx2, cy + dy2);
+                    cx += dx;
+                    cy += dy;
+                    record(cx, cy);
+                }
+                b'S' | b'Q' => {
+                    let (Some(x1), Some(y1), Some(x), Some(y)) = (
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                    ) else {
+                        break;
+                    };
+                    record(x1, y1);
+                    cx = x;
+                    cy = y;
+                    record(cx, cy);
+                }
+                b's' | b'q' => {
+                    let (Some(dx1), Some(dy1), Some(dx), Some(dy)) = (
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                    ) else {
+                        break;
+                    };
+                    record(cx + dx1, cy + dy1);
+                    cx += dx;
+                    cy += dy;
+                    record(cx, cy);
+                }
+                b'A' | b'a' => {
+                    let (Some(_), Some(_), Some(_), Some(_), Some(_), Some(x), Some(y)) = (
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                        next_num(bytes, &mut i),
+                    ) else {
+                        break;
+                    };
+                    if cmd == b'A' {
+                        cx = x;
+                        cy = y;
+                    } else {
+                        cx += x;
+                        cy += y;
+                    }
+                    record(cx, cy);
+                }
+                _ => break,
+            }
+        }
+    }
+
+    if !min_u.is_finite() || !min_v.is_finite() {
+        return def.bounds;
+    }
+    let pad = f64::from(def.art.original_stroke_units) * 0.5;
+    let u0 = (min_u - pad).clamp(0.0, vb) / vb;
+    let u1 = (max_u + pad).clamp(0.0, vb) / vb;
+    let v0 = (min_v - pad).clamp(0.0, vb) / vb;
+    let v1 = (max_v + pad).clamp(0.0, vb) / vb;
+    let bx0 = f64::from(def.bounds.min.x);
+    let bx1 = f64::from(def.bounds.max.x);
+    let by0 = f64::from(def.bounds.min.y);
+    let by1 = f64::from(def.bounds.max.y);
+    Rect {
+        min: Pt {
+            x: (bx0 + u0 * (bx1 - bx0)).floor() as i32,
+            y: (by0 + v0 * (by1 - by0)).floor() as i32,
+        },
+        max: Pt {
+            x: (bx0 + u1 * (bx1 - bx0)).ceil() as i32,
+            y: (by0 + v1 * (by1 - by0)).ceil() as i32,
+        },
+    }
+}
+
+fn oriented_rect_nm(part: &Part, local: Rect) -> (i32, i32, i32, i32) {
+    let c0 = part.orient.apply(local.min);
+    let c1 = part.orient.apply(local.max);
     (
         c0.x.min(c1.x),
         c0.x.max(c1.x),
@@ -2066,19 +2629,29 @@ fn oriented_part_bounds_nm(part: &Part, def: &SymbolDef) -> (i32, i32, i32, i32)
     )
 }
 
-/// Tight visual body box in world nm (excludes the empty square padding on 2-pin symbols).
-fn part_visual_body(part: &Part, def: &SymbolDef) -> Rect {
+fn oriented_part_bounds_nm(part: &Part, def: &SymbolDef) -> (i32, i32, i32, i32) {
+    oriented_rect_nm(part, def.bounds)
+}
+
+/// Tight visual body box in world nm (excludes the empty square padding on 2-pin symbols while
+/// respecting wider circular artwork such as voltage and current sources).
+fn part_visual_body(part: &Part, def: &SymbolDef, art_bounds: Rect) -> Rect {
     let (mut min_x, mut max_x, mut min_y, mut max_y) = oriented_part_bounds_nm(part, def);
     if def.pins.len() == 2 {
+        let (art_min_x, art_max_x, art_min_y, art_max_y) = oriented_rect_nm(part, art_bounds);
         let is_vertical = part.orient.apply(Pt { x: 1, y: 0 }).x == 0;
         if is_vertical {
             let cx = min_x.midpoint(max_x);
-            let half = (max_x - min_x) / 4;
+            let default_half = (max_x - min_x) / 4;
+            let art_half = (art_max_x - cx).max(cx - art_min_x);
+            let half = default_half.max(art_half);
             min_x = cx - half;
             max_x = cx + half;
         } else {
             let cy = min_y.midpoint(max_y);
-            let half = (max_y - min_y) / 4;
+            let default_half = (max_y - min_y) / 4;
+            let art_half = (art_max_y - cy).max(cy - art_min_y);
+            let half = default_half.max(art_half);
             min_y = cy - half;
             max_y = cy + half;
         }
@@ -2095,7 +2668,7 @@ fn part_visual_body(part: &Part, def: &SymbolDef) -> Rect {
     }
 }
 
-fn document_visual_bounds(doc: &Doc, library: &SymbolLibrary) -> Option<Rect> {
+fn document_visual_bounds(doc: &Doc, library: &SymbolLibrary, art_bounds: &[Rect]) -> Option<Rect> {
     let mut min_x = i32::MAX;
     let mut min_y = i32::MAX;
     let mut max_x = i32::MIN;
@@ -2106,7 +2679,11 @@ fn document_visual_bounds(doc: &Doc, library: &SymbolLibrary) -> Option<Rect> {
         if part.symbol.index() >= library.len() {
             continue;
         }
-        let body = part_visual_body(part, library.get(part.symbol));
+        let body = part_visual_body(
+            part,
+            library.get(part.symbol),
+            art_bounds[part.symbol.index()],
+        );
         min_x = min_x.min(body.min.x);
         min_y = min_y.min(body.min.y);
         max_x = max_x.max(body.max.x);
@@ -2200,10 +2777,12 @@ fn candidate_placements(part: &Part, def: &SymbolDef) -> &'static [LabelPlacemen
 }
 
 /// Computes `(left_x, top_y)` for a part's label block in any uniform scale unit (screen px or
-/// world nm), given the part's oriented box `(min_x, max_x, min_y, max_y)`, block size `(w, h)`,
+/// world nm), given the part's oriented box `(min_x, max_x, min_y, max_y)`, the symbol artwork's
+/// perpendicular half-extents `(art_half_x, art_half_y)` beyond the center, block size `(w, h)`,
 /// and margin gap.
 fn block_origin_in_units(
     box_rect: (f64, f64, f64, f64),
+    art_half: (f64, f64),
     placement: LabelPlacement,
     block_size: (f64, f64),
     gap: f64,
@@ -2214,8 +2793,10 @@ fn block_origin_in_units(
     let cy = (box_min_y + box_max_y) * 0.5;
     let box_w = box_max_x - box_min_x;
     let box_h = box_max_y - box_min_y;
-    let side_gap = 0.25 * box_w + gap;
-    let vert_gap = 0.25 * box_h + gap;
+    let side_extent = (0.25 * box_w).max(art_half.0);
+    let vert_extent = (0.25 * box_h).max(art_half.1);
+    let side_gap = side_extent + gap;
+    let vert_gap = vert_extent + gap;
     let below_shift = 0.25 * box_w;
     let above_shift = 0.42 * box_w;
 
@@ -2235,14 +2816,37 @@ fn block_origin_in_units(
     }
 }
 
+/// Perpendicular visual half-extents `(half_x, half_y)` in nm for a 2-pin symbol, excluding its
+/// outer lead axis so wide bodies (such as circular sources) push labels clear without shifting
+/// narrow passives or multi-pin ICs.
+fn oriented_body_half_extents_nm(part: &Part, def: &SymbolDef, art_bounds: Rect) -> (f64, f64) {
+    if def.pins.len() != 2 {
+        return (0.0, 0.0);
+    }
+    let (min_x, max_x, min_y, max_y) = oriented_part_bounds_nm(part, def);
+    let (art_min_x, art_max_x, art_min_y, art_max_y) = oriented_rect_nm(part, art_bounds);
+    let cx = (f64::from(min_x) + f64::from(max_x)) * 0.5;
+    let cy = (f64::from(min_y) + f64::from(max_y)) * 0.5;
+    let is_vertical = part.orient.apply(Pt { x: 1, y: 0 }).x == 0;
+    if is_vertical {
+        let hx = (f64::from(art_max_x) - cx).max(cx - f64::from(art_min_x));
+        (hx, 0.0)
+    } else {
+        let hy = (f64::from(art_max_y) - cy).max(cy - f64::from(art_min_y));
+        (0.0, hy)
+    }
+}
+
 fn placement_world_rect(
     part: &Part,
     def: &SymbolDef,
+    art_bounds: Rect,
     placement: LabelPlacement,
     block_w_nm: i32,
     block_h_nm: i32,
 ) -> Rect {
     let (min_x, max_x, min_y, max_y) = oriented_part_bounds_nm(part, def);
+    let art_half = oriented_body_half_extents_nm(part, def, art_bounds);
     let gap_nm = 4.0 * PX_TO_NM_100;
     let (lx, ty) = block_origin_in_units(
         (
@@ -2251,6 +2855,7 @@ fn placement_world_rect(
             f64::from(part.at.y) + f64::from(min_y),
             f64::from(part.at.y) + f64::from(max_y),
         ),
+        art_half,
         placement,
         (f64::from(block_w_nm), f64::from(block_h_nm)),
         gap_nm,
@@ -2302,9 +2907,13 @@ fn rail_pill_world_rect(part: &Part) -> Rect {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn part_label_origin(
+    doc: &Doc,
+    part_id: PartId,
     part: &Part,
     def: &SymbolDef,
+    art_bounds: Rect,
     layout: PartLabelLayout,
     m: LineMetrics,
     camera: &Camera,
@@ -2317,6 +2926,19 @@ fn part_label_origin(
             anchor.y + rail_label_top(part, m.ascent + m.descent, zoom) + m.ascent,
         );
     }
+    let field = if layout.is_value {
+        TextField::Value
+    } else {
+        TextField::Designator
+    };
+    if let Some(offset) = doc.part_label_offset(part_id, field) {
+        let world = Pt {
+            x: part.at.x.saturating_add(offset.x),
+            y: part.at.y.saturating_add(offset.y),
+        };
+        let screen = camera.world_to_screen(world);
+        return (screen.x, screen.y + m.ascent);
+    }
     if def.class == omnia_symbols::SymbolClass::Instrument && !layout.is_value {
         let body = super::instruments::body_bounds(part, def, camera);
         return (
@@ -2327,6 +2949,7 @@ fn part_label_origin(
     let scale = camera.scale();
     let anchor = camera.world_to_screen(part.at);
     let (min_x, max_x, min_y, max_y) = oriented_part_bounds_nm(part, def);
+    let (art_hx_nm, art_hy_nm) = oriented_body_half_extents_nm(part, def, art_bounds);
 
     let line_h = m.ascent + m.descent;
     let line_step = m.font_size * PART_LINE_STEP_RATIO;
@@ -2348,6 +2971,7 @@ fn part_label_origin(
             anchor.y + f64::from(min_y) * scale,
             anchor.y + f64::from(max_y) * scale,
         ),
+        (art_hx_nm * scale, art_hy_nm * scale),
         layout.placement,
         (layout.block_w, stack_h),
         4.0 * zoom,
@@ -2558,6 +3182,7 @@ mod tests {
             parts: &items[..parts_end],
             labels: &items[wires_end..],
             hidden: &[],
+            hidden_part_label: None,
             reserved_follow_labels: 0,
             camera: &camera,
             viewport: bounds,
@@ -2752,6 +3377,7 @@ mod tests {
                 parts: &[],
                 labels: &[],
                 hidden: &[],
+                hidden_part_label: None,
                 reserved_follow_labels: 0,
                 camera: &camera_initial,
                 viewport: bounds,
@@ -2807,6 +3433,7 @@ mod tests {
                 parts: &[],
                 labels: &[],
                 hidden: &[],
+                hidden_part_label: None,
                 reserved_follow_labels: 0,
                 camera: &camera,
                 viewport: bounds,
@@ -2851,6 +3478,7 @@ mod tests {
                 parts: &[],
                 labels: &[],
                 hidden: &[],
+                hidden_part_label: None,
                 reserved_follow_labels: 0,
                 camera: &camera,
                 viewport: bounds,
@@ -2929,6 +3557,7 @@ mod tests {
                     parts: &parts,
                     labels: &labels,
                     hidden: &[],
+                    hidden_part_label: None,
                     reserved_follow_labels: 0,
                     camera: cam,
                     viewport: bounds,
@@ -3233,5 +3862,81 @@ mod tests {
         prepared_cache.sync(&other);
         assert_eq!(prepared_cache.placement_runs(), runs_before + 1);
         assert!(prepared_cache.is_synced_for(&other));
+    }
+
+    #[test]
+    fn vertical_dc_source_labels_stay_clear_of_circle_and_pins_across_zooms() {
+        let library = SymbolLibrary::builtin();
+        let dc_sym = library.by_name("Source-COM-DC").unwrap();
+        let def = library.get(dc_sym);
+        let mut doc = Doc::new();
+        let change = doc
+            .apply(library.place_command(
+                dc_sym,
+                Pt::ZERO,
+                omnia_doc::Orient::ROT_90,
+                "X1".into(),
+                "5".into(),
+            ))
+            .unwrap();
+        let ItemId::Part(part_id) = change.added[0] else {
+            panic!("expected placed part");
+        };
+        // Connect wires to both terminals of the vertical source.
+        let pins = doc.pins(part_id).unwrap().to_vec();
+        doc.apply(omnia_doc::Command::AddWires(vec![
+            omnia_doc::Wire {
+                a: pins[0],
+                b: Pt {
+                    x: pins[0].x + 4 * GRID_NM,
+                    y: pins[0].y,
+                },
+            },
+            omnia_doc::Wire {
+                a: pins[1],
+                b: Pt {
+                    x: pins[1].x + 4 * GRID_NM,
+                    y: pins[1].y,
+                },
+            },
+        ]))
+        .unwrap();
+
+        let mut cache = TextCache::new();
+        cache.sync(&doc);
+        let art = cache.art_bounds[dc_sym.index()];
+        let part = doc.part(part_id).unwrap();
+        let (art_min_x, art_max_x, _, _) = oriented_rect_nm(part, art);
+
+        let viewport = Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(1200.0), px(800.0)));
+        for zoom in [1.0, 2.0, 4.0, 8.0] {
+            let camera = Camera::new(Pt::ZERO, zoom, viewport);
+            let circle_left_px = camera.world_to_screen(Pt { x: art_min_x, y: 0 }).x;
+            let circle_right_px = camera.world_to_screen(Pt { x: art_max_x, y: 0 }).x;
+            for field in [TextField::Designator, TextField::Value] {
+                let (bounds, _) = cache
+                    .part_label_screen_bounds(&doc, part_id, field, &camera, 1.0)
+                    .expect("source label must be visible");
+                let left = f64::from(bounds.left());
+                let right = f64::from(bounds.right());
+                assert!(
+                    left > circle_right_px + 2.0 || right < circle_left_px - 2.0,
+                    "{field:?} overlaps DC source circle at zoom {zoom}: label=[{left:.1}, {right:.1}], circle=[{circle_left_px:.1}, {circle_right_px:.1}]"
+                );
+                // Also strictly clear of both top and bottom pin coordinates.
+                for &pin in &pins {
+                    let pin_px = camera.world_to_screen(pin);
+                    let overlaps_pin = pin_px.x >= left
+                        && pin_px.x <= right
+                        && pin_px.y >= f64::from(bounds.top())
+                        && pin_px.y <= f64::from(bounds.bottom());
+                    assert!(
+                        !overlaps_pin,
+                        "{field:?} must not overlap pin at zoom {zoom}"
+                    );
+                }
+            }
+        }
+        let _ = def;
     }
 }

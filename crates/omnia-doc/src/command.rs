@@ -85,6 +85,13 @@ pub enum Command {
         field: TextField,
         text: Arc<str>,
     },
+    /// Moves a part's designator or value label independently of the part (`offset` is in world
+    /// nanometres relative to `part.at`, or `None` to return to automatic placement).
+    SetPartLabelOffset {
+        part: PartId,
+        field: TextField,
+        offset: Option<Pt>,
+    },
     /// PD8/PD6: set or reset (`None`) one parameter override on a live part, syncing
     /// `Part::value` when `name` is the definition's `primary_param`.
     SetParam {
@@ -777,6 +784,11 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             ]))
         }
         Command::SetText { item, field, text } => apply_set_text(doc, item, field, text, acc),
+        Command::SetPartLabelOffset {
+            part,
+            field,
+            offset,
+        } => apply_set_part_label_offset(doc, part, field, offset, acc),
         Command::SetParam { part, name, value } => apply_set_param(doc, part, name, value, acc),
         Command::UpdatePartDef { from, to } => apply_update_part_def(doc, from, to, acc),
         Command::SetPartDef { part, to } => apply_set_part_def(doc, part, to, acc),
@@ -812,6 +824,8 @@ pub(crate) fn insert_part_with_def_raw(
         local_bounds,
         def,
         params,
+        designator_offset: None,
+        value_offset: None,
     }));
     doc.index.insert(ItemId::Part(id), area).unwrap();
     let pins_slice = &doc.parts.get(id.0).unwrap().pins;
@@ -1019,6 +1033,65 @@ fn apply_set_text(
         item,
         field,
         text: old_text,
+    })
+}
+
+fn apply_set_part_label_offset(
+    doc: &mut Doc,
+    part: PartId,
+    field: TextField,
+    offset: Option<Pt>,
+    acc: &mut ChangeAcc,
+) -> Result<UndoOp, CommandError> {
+    if !matches!(field, TextField::Designator | TextField::Value) {
+        return Err(CommandError::InvalidTextField {
+            item: ItemId::Part(part),
+            field,
+        });
+    }
+    let (at, old_offset) = {
+        let stored = doc
+            .parts
+            .get(part.0)
+            .ok_or(CommandError::MissingItem(ItemId::Part(part)))?;
+        let old = match field {
+            TextField::Designator => stored.designator_offset,
+            TextField::Value => stored.value_offset,
+            TextField::Label => unreachable!(),
+        };
+        (stored.part.at, old)
+    };
+    if let Some(off) = offset {
+        at.checked_add(off).map_err(|_| CommandError::OutOfBounds)?;
+    }
+    if old_offset == offset {
+        return Ok(UndoOp::Batch(Vec::new()));
+    }
+    let stored = doc.parts.get_mut(part.0).expect("checked live above");
+    match field {
+        TextField::Designator => stored.designator_offset = offset,
+        TextField::Value => stored.value_offset = offset,
+        TextField::Label => unreachable!(),
+    }
+    if let Some(off) = old_offset
+        && let Ok(p) = at.checked_add(off)
+    {
+        acc.record_dirty(Rect { min: p, max: p });
+    }
+    if let Some(off) = offset
+        && let Ok(p) = at.checked_add(off)
+    {
+        acc.record_dirty(Rect { min: p, max: p });
+    }
+    let bounds = doc
+        .index
+        .bounds(ItemId::Part(part))
+        .expect("live part must exist in index");
+    acc.record_dirty(bounds);
+    Ok(UndoOp::SetPartLabelOffset {
+        part,
+        field,
+        offset: old_offset,
     })
 }
 
