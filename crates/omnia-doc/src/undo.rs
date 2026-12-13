@@ -585,20 +585,15 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             };
             let prev = std::mem::replace(slot, offset);
             let at = stored.part.at;
-            if let Some(off) = prev
-                && let Ok(p) = at.checked_add(off)
-            {
-                acc.record_dirty(crate::Rect { min: p, max: p });
-            }
-            if let Some(off) = offset
-                && let Ok(p) = at.checked_add(off)
-            {
-                acc.record_dirty(crate::Rect { min: p, max: p });
-            }
+            let text = match field {
+                TextField::Designator => Arc::clone(&stored.part.designator),
+                _ => Arc::clone(&stored.part.value),
+            };
             let bounds = doc
                 .index
                 .bounds(ItemId::Part(part))
                 .expect("live part must exist in index");
+            command::record_part_label_dirty(acc, at, bounds, &text, prev, offset);
             acc.record_dirty(bounds);
             UndoOp::SetPartLabelOffset {
                 part,

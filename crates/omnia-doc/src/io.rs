@@ -1844,28 +1844,23 @@ impl Doc {
                 let local_bounds = def.local_bounds;
                 let area = Self::part_envelope_raw(part.at, part.orient, local_bounds, &pins)
                     .map_err(|err| invalid(format!("part {idx}: {err}")))?;
-                let designator_offset = p
-                    .designator_offset
-                    .map(|c| {
-                        let off = point(c);
-                        part.at
-                            .checked_add(off)
-                            .map_err(|_| StoreError::OutOfBounds)?;
-                        Ok::<_, StoreError>(off)
-                    })
-                    .transpose()
-                    .map_err(|err| invalid(format!("part {idx}: designator_offset: {err}")))?;
-                let value_offset = p
-                    .value_offset
-                    .map(|c| {
-                        let off = point(c);
-                        part.at
-                            .checked_add(off)
-                            .map_err(|_| StoreError::OutOfBounds)?;
-                        Ok::<_, StoreError>(off)
-                    })
-                    .transpose()
-                    .map_err(|err| invalid(format!("part {idx}: value_offset: {err}")))?;
+                // K15: offsets are bounded per axis, like `Command::SetPartLabelOffset`.
+                let label_offset = |name: &str, c: Option<Coords>| {
+                    c.map(point)
+                        .map(|off| {
+                            if crate::command::part_label_offset_in_range(off) {
+                                Ok(off)
+                            } else {
+                                Err(invalid(format!(
+                                    "part {idx}: {name}: exceeds {} nm",
+                                    crate::MAX_PART_LABEL_OFFSET_NM
+                                )))
+                            }
+                        })
+                        .transpose()
+                };
+                let designator_offset = label_offset("designator_offset", p.designator_offset)?;
+                let value_offset = label_offset("value_offset", p.value_offset)?;
                 doc.part_defs.acquire(def_id);
                 let id = PartId(doc.parts.insert(StoredPart {
                     part,
@@ -3745,6 +3740,280 @@ mod tests {
             doc.part_label_offset(part_id, TextField::Value),
             Some(val_offset)
         );
+    }
+
+    /// Places one resistor with manual designator/value offsets and returns the doc and part id.
+    fn doc_with_offset_part(des: Pt, val: Pt) -> (Doc, PartId) {
+        let mut doc = Doc::new();
+        let def = Arc::new(resistor_def());
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol: def.symbol,
+                at: Pt {
+                    x: 10_160_000,
+                    y: 20_320_000,
+                },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            local_pins: def.local_pins.clone(),
+            local_bounds: def.local_bounds,
+            def: PlaceDef::Embed(def),
+            params: Params::new(),
+        })
+        .unwrap();
+        let part = PartId(0);
+        for (field, off) in [(TextField::Designator, des), (TextField::Value, val)] {
+            doc.apply(Command::SetPartLabelOffset {
+                part,
+                field,
+                offset: Some(off),
+            })
+            .unwrap();
+        }
+        (doc, part)
+    }
+
+    /// Saved bytes without the revision counter, so undo/redo round trips compare content only.
+    fn saved_content(doc: &Doc) -> String {
+        let text = String::from_utf8(doc.save_to_bytes().unwrap()).unwrap();
+        text.lines()
+            .filter(|line| !line.trim_start().starts_with("revision:"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// K15: offsets beyond `MAX_PART_LABEL_OFFSET_NM` on either axis are refused and leave the
+    /// document (revision, offsets, history) unchanged; the bound itself is accepted.
+    #[test]
+    fn k15_oversized_part_label_offset_is_refused_and_changes_nothing() {
+        let max = crate::MAX_PART_LABEL_OFFSET_NM;
+        let (mut doc, part) = doc_with_offset_part(Pt { x: 100, y: 200 }, Pt { x: -300, y: 400 });
+        let before = doc.save_to_bytes().unwrap();
+        let rev = doc.revision();
+        for bad in [
+            Pt { x: max + 1, y: 0 },
+            Pt { x: 0, y: -max - 1 },
+            Pt {
+                x: i32::MAX,
+                y: i32::MIN + 1,
+            },
+        ] {
+            let err = doc
+                .apply(Command::SetPartLabelOffset {
+                    part,
+                    field: TextField::Designator,
+                    offset: Some(bad),
+                })
+                .unwrap_err();
+            assert_eq!(err, CommandError::OutOfBounds);
+            assert_eq!(doc.revision(), rev);
+            assert_eq!(doc.save_to_bytes().unwrap(), before);
+        }
+        doc.apply(Command::SetPartLabelOffset {
+            part,
+            field: TextField::Designator,
+            offset: Some(Pt { x: max, y: -max }),
+        })
+        .unwrap();
+        assert_eq!(
+            doc.part_label_offset(part, TextField::Designator),
+            Some(Pt { x: max, y: -max })
+        );
+    }
+
+    /// K15: a file whose stored offset exceeds the bound is refused at load, and a file at the
+    /// bound round-trips.
+    #[test]
+    fn k15_load_refuses_oversized_part_label_offset() {
+        let max = crate::MAX_PART_LABEL_OFFSET_NM;
+        let (doc, part) = doc_with_offset_part(Pt { x: max, y: 0 }, Pt { x: 0, y: -max });
+        let bytes = doc.save_to_bytes().unwrap();
+        let loaded = Doc::load(bytes.as_slice()).unwrap();
+        assert_eq!(
+            loaded.part_label_offset(part, TextField::Designator),
+            Some(Pt { x: max, y: 0 })
+        );
+        let text = String::from_utf8(bytes).unwrap();
+        let needle = max.to_string();
+        assert!(text.contains(&needle), "{text}");
+        let bad = text.replacen(&needle, &(max + 1).to_string(), 1);
+        let err = Doc::load(bad.as_bytes()).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    /// K15, INV4: `Reorient` and `Transform` turn a manual offset with the part; undo restores
+    /// it exactly and redo reapplies it, for every orientation, with and without a translation.
+    #[test]
+    fn k15_reorient_and_transform_turn_part_label_offsets_and_undo_restores_them() {
+        let des = Pt {
+            x: 7_620_000,
+            y: -3_810_000,
+        };
+        let val = Pt {
+            x: -5_080_000,
+            y: 2_540_000,
+        };
+        let follow = crate::prefs::FollowPolicy::new(true, 10, false).unwrap();
+        for by in Orient::ALL {
+            for delta in [
+                Pt::ZERO,
+                Pt {
+                    x: 2_540_000,
+                    y: -5_080_000,
+                },
+            ] {
+                if by == Orient::IDENTITY && delta == Pt::ZERO {
+                    continue;
+                }
+                let (mut doc, part) = doc_with_offset_part(des, val);
+                let original = saved_content(&doc);
+                let command = if delta == Pt::ZERO {
+                    Command::Reorient {
+                        items: vec![ItemId::Part(part)],
+                        pivot: Pt::ZERO,
+                        by,
+                        follow,
+                    }
+                } else {
+                    Command::Transform {
+                        items: vec![ItemId::Part(part)],
+                        delta,
+                        pivot: Pt::ZERO,
+                        by,
+                        follow,
+                    }
+                };
+                doc.apply(command).unwrap();
+                assert_eq!(
+                    doc.part_label_offset(part, TextField::Designator),
+                    Some(by.apply(des)),
+                    "{by:?} {delta:?}"
+                );
+                assert_eq!(
+                    doc.part_label_offset(part, TextField::Value),
+                    Some(by.apply(val))
+                );
+                let redone = saved_content(&doc);
+                doc.undo().unwrap();
+                assert_eq!(
+                    doc.part_label_offset(part, TextField::Designator),
+                    Some(des)
+                );
+                assert_eq!(doc.part_label_offset(part, TextField::Value), Some(val));
+                assert_eq!(saved_content(&doc), original, "{by:?} {delta:?}");
+                doc.redo().unwrap();
+                assert_eq!(saved_content(&doc), redone, "{by:?} {delta:?}");
+            }
+        }
+    }
+
+    /// K15: the dirty rect of `SetPartLabelOffset`, its undo and its redo covers the label's
+    /// extent at the old and new positions, not just its top-left point.
+    #[test]
+    fn k15_set_part_label_offset_dirty_rect_covers_label_extent() {
+        let (mut doc, part) = doc_with_offset_part(Pt { x: 0, y: 0 }, Pt { x: 0, y: 0 });
+        let at = doc.part(part).unwrap().at;
+        let far = Pt {
+            x: 20_320_000,
+            y: -10_160_000,
+        };
+        let text = doc.part(part).unwrap().designator.clone();
+        let change = doc
+            .apply(Command::SetPartLabelOffset {
+                part,
+                field: TextField::Designator,
+                offset: Some(far),
+            })
+            .unwrap();
+        let dirty = change.dirty.unwrap();
+        let origin = at + far;
+        let extent = crate::command::part_label_extent(origin, &text);
+        assert!(extent.width() > 0 && extent.height() > 0);
+        assert!(dirty.contains_rect(extent), "{dirty:?} vs {extent:?}");
+        let old_extent = crate::command::part_label_extent(at, &text);
+        assert!(
+            dirty.contains_rect(old_extent),
+            "{dirty:?} vs {old_extent:?}"
+        );
+        for change in [doc.undo().unwrap(), doc.redo().unwrap()] {
+            let dirty = change.dirty.unwrap();
+            assert!(dirty.contains_rect(extent) && dirty.contains_rect(old_extent));
+        }
+    }
+
+    /// K15, INV4: copy/paste carries manual offsets (turned by `Clip::reoriented`), and undo then
+    /// redo of the paste keeps them.
+    #[test]
+    fn k15_copy_paste_carries_part_label_offsets_through_reorient_undo_and_redo() {
+        let des = Pt {
+            x: 7_620_000,
+            y: -3_810_000,
+        };
+        let val = Pt {
+            x: -5_080_000,
+            y: 2_540_000,
+        };
+        let (source, part) = doc_with_offset_part(des, val);
+        let clip = source.copy(&[ItemId::Part(part)]);
+        assert_eq!(clip.parts()[0].designator_offset, Some(des));
+        assert_eq!(clip.parts()[0].value_offset, Some(val));
+        for by in Orient::ALL {
+            let turned = clip.reoriented(by);
+            assert_eq!(turned.parts()[0].designator_offset, Some(by.apply(des)));
+            assert_eq!(turned.parts()[0].value_offset, Some(by.apply(val)));
+            let mut target = Doc::new();
+            target
+                .apply(Command::Paste {
+                    clip: turned,
+                    at: Pt {
+                        x: 25_400_000,
+                        y: 0,
+                    },
+                })
+                .unwrap();
+            let pasted = PartId(0);
+            assert_eq!(
+                target.part_label_offset(pasted, TextField::Designator),
+                Some(by.apply(des))
+            );
+            assert_eq!(
+                target.part_label_offset(pasted, TextField::Value),
+                Some(by.apply(val))
+            );
+            let with_part = saved_content(&target);
+            target.undo().unwrap();
+            assert!(target.part(pasted).is_none());
+            target.redo().unwrap();
+            assert_eq!(saved_content(&target), with_part);
+            assert_eq!(
+                target.part_label_offset(pasted, TextField::Designator),
+                Some(by.apply(des))
+            );
+        }
+    }
+
+    /// K15: pasting a clip whose offset is out of range is refused without changing the doc.
+    #[test]
+    fn k15_paste_refuses_oversized_part_label_offset() {
+        let (source, part) = doc_with_offset_part(Pt { x: 1, y: 1 }, Pt { x: 2, y: 2 });
+        let mut clip = source.copy(&[ItemId::Part(part)]);
+        let mut bad = clip.parts()[0].clone();
+        bad.value_offset = Some(Pt {
+            x: crate::MAX_PART_LABEL_OFFSET_NM + 1,
+            y: 0,
+        });
+        clip = crate::Clip::from_parts_for_test(vec![bad]);
+        let mut target = Doc::new();
+        let before = target.save_to_bytes().unwrap();
+        assert_eq!(
+            target
+                .apply(Command::Paste { clip, at: Pt::ZERO })
+                .unwrap_err(),
+            CommandError::OutOfBounds
+        );
+        assert_eq!(target.save_to_bytes().unwrap(), before);
     }
 
     proptest! {
