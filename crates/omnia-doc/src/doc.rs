@@ -110,6 +110,12 @@ pub(crate) struct StoredPart {
     pub(crate) def: PartDefId,
     /// Override-only parameters (`PD6`).
     pub(crate) params: Params,
+    /// Optional manual world-space offset relative to `part.at` for the designator label's
+    /// top-left origin. `None` uses automatic clearance-maximising placement.
+    pub(crate) designator_offset: Option<Pt>,
+    /// Optional manual world-space offset relative to `part.at` for the value label's
+    /// top-left origin. `None` uses automatic clearance-maximising placement.
+    pub(crate) value_offset: Option<Pt>,
 }
 
 /// Opaque lineage token identifying one [`Doc`] value's edit history (`CD18`, `C1.9`).
@@ -386,6 +392,17 @@ impl Doc {
         self.parts.get(id.0).map(|stored| &stored.part)
     }
 
+    /// Returns the manual world-space offset relative to `part.at` for a part's designator or
+    /// value label, or `None` when automatic placement is active.
+    pub fn part_label_offset(&self, id: PartId, field: TextField) -> Option<Pt> {
+        let stored = self.parts.get(id.0)?;
+        match field {
+            TextField::Designator => stored.designator_offset,
+            TextField::Value => stored.value_offset,
+            TextField::Label => None,
+        }
+    }
+
     pub fn wire(&self, id: WireId) -> Option<&Wire> {
         self.wires.get(id.0)
     }
@@ -531,6 +548,8 @@ impl Doc {
             local_bounds,
             def,
             params: Params::new(),
+            designator_offset: None,
+            value_offset: None,
         }));
         self.index.insert(ItemId::Part(id), area).unwrap();
         let pins_slice = &self.parts.get(id.0).unwrap().pins;
@@ -784,6 +803,8 @@ impl Doc {
             local_bounds,
             def: def_id,
             params,
+            designator_offset: None,
+            value_offset: None,
         }));
         self.index.insert(ItemId::Part(id), area).unwrap();
         let pins_slice = &self.parts.get(id.0).unwrap().pins;
@@ -826,6 +847,8 @@ impl Doc {
                 local_bounds,
                 def,
                 params: Params::new(),
+                designator_offset: None,
+                value_offset: None,
             },
         );
         if restored.is_err() {

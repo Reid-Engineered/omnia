@@ -95,6 +95,13 @@ pub enum LabelEditTarget {
         at: Pt,
         original: Arc<str>,
     },
+    /// Editing a part's designator or value text inline on the sheet (`Command::SetText`).
+    PartField {
+        part: omnia_doc::PartId,
+        field: TextField,
+        at: Pt,
+        original: Arc<str>,
+    },
 }
 
 impl LabelEditTarget {
@@ -102,7 +109,7 @@ impl LabelEditTarget {
     #[inline]
     pub fn at(&self) -> Pt {
         match self {
-            Self::New { at } | Self::Existing { at, .. } => *at,
+            Self::New { at } | Self::Existing { at, .. } | Self::PartField { at, .. } => *at,
         }
     }
 
@@ -111,7 +118,7 @@ impl LabelEditTarget {
     pub fn initial_text(&self) -> &str {
         match self {
             Self::New { .. } => "",
-            Self::Existing { original, .. } => original,
+            Self::Existing { original, .. } | Self::PartField { original, .. } => original,
         }
     }
 }
@@ -290,6 +297,22 @@ pub fn label_commit_command(target: &LabelEditTarget, raw_text: &str) -> Option<
                 Some(Command::SetText {
                     item: ItemId::Label(*id),
                     field: TextField::Label,
+                    text: Arc::from(trimmed),
+                })
+            }
+        }
+        LabelEditTarget::PartField {
+            part,
+            field,
+            original,
+            ..
+        } => {
+            if raw_text == original.as_ref() || trimmed == original.as_ref() {
+                None
+            } else {
+                Some(Command::SetText {
+                    item: ItemId::Part(*part),
+                    field: *field,
                     text: Arc::from(trimmed),
                 })
             }
