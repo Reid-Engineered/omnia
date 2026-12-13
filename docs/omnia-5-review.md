@@ -117,8 +117,25 @@ Redraw the source circle to give the polarity marks more room and widen the resi
 
 **Pass** — review side-by-side captures at toolbar and schematic sizes. Reopen a wired sheet and verify the same connections and readings while panning and zooming.
 
+### 9 · P1 · Place probes directly on the schematic
+
+**Design follow-up after the recording · SD10, SD11, SK12, ERC005** — Activate Probe with P or the existing floating toolbar button. Use the selected option 2 icon with the curved lead and staggered V/A. Preserve the button, shortcut and three-icon instrument strip.
+
+<img src="../design/boards/omnia-5-probe-icon.png" width="88" alt="Curved test lead with raised V, slash and lowered A">
+
+[Toolbar SVG](../design/omnia-5-probe.svg) · [Editable FigCraft inspector, readout states and icon](../design/omnia-5-probe.figcraft)
+
+![PR1 measuring loop current in the selected branch](../design/boards/omnia-5-probe.png)
+
+- **Place** — Highlight the target before committing. Voltage measures a net against ground or a chosen reference. Differential measures the first point minus the second. Current requires a branch and a visible direction arrow. If the target is ambiguous, ask the user to choose a branch. Escape cancels incomplete placement.
+- **Inspect** — Number probes PR1, PR2 and so on. Match each marker to its inspector row by ID and color. Support renaming, recoloring, hiding and removing probes. Let users drag, pin and collapse a readout independently of its electrical anchor. Open in Results selects the corresponding trace.
+- **Measure** — Show the signed reading, peak-to-peak, AC RMS with the DC offset removed, DC component and frequency when available. Reverse changes the arrow and signed values together. Show unavailable data as a dash and mark stale results after edits. Keep live updates local to readouts under SD11.
+- **Integrate** — Coordinate with item 5 on branch binding and trace availability. Respect the SK12 channel limit and ERC005 validation. Keep the circuit topology intact when selecting a trace. Any new sensing model requires an explicit simulation plan decision.
+
+**Pass** — The illustrated 6 V loop has 390 Ω, 560 Ω and 1.2 kΩ in series. Expect 2.79 mA rounded, then −2.79 mA on reversal. Steady DC has zero peak-to-peak and AC RMS, with frequency unavailable. Verify differential polarity, ambiguous branches, deleted targets, stale data, pan/zoom anchoring, compact mode and toolbar legibility at 1× and 2×. These are expected values for the mockup, not measured solver results.
+
 ## Delivery
 
-Create follow-up entries in the owning roadmaps before implementation. Split by file ownership, one worktree and PR per task. Schedule 1 → 2 first, 3 → 5 for the shared workspace, and 4, 6–8 independently where ownership allows. Update plan decisions and signatures in the same PR as their changes. Respect human checkpoints.
+Create follow-up entries in the owning roadmaps before implementation. Split by file ownership, one worktree and PR per task. Schedule 1 → 2 first, 3 → 5 for the shared workspace, 9 alongside 5 after agreeing on branch binding, and 4, 6–8 independently where ownership allows. Update plan decisions and signatures in the same PR as their changes. Respect human checkpoints.
 
 Replay the five-resistor session from a blank sheet through ERC, grounding and meter mode changes. Retain before/after screenshots and connectivity assertions. Run all five standard AGENTS checks plus each task’s targeted tests. Use Windows for golden images and Orion for budget certification. Obtain independent review before merge.
