@@ -125,14 +125,20 @@ Redraw the source circle to give the polarity marks more room and widen the resi
 
 [Toolbar SVG](../design/omnia-5-probe.svg) · [Editable FigCraft inspector, readout states and icon](../design/omnia-5-probe.figcraft)
 
+**Selected on-circuit design** — Place the outlined tip directly on the measured wire. Reuse the toolbar probe’s handle, guard and needle silhouette. Keep the V/A lettering on the toolbar only. A single curved cable in the trace color connects the handle to the edge of its readout. Omit marker bubbles, grip details and shading.
+
+![Two voltage probes with color-matched cables and expanded and compact readouts](../design/boards/omnia-5-probe-leads.png)
+
+[Editable FigCraft voltage example · Study A Graphite workspace](../design/omnia-5-probe-leads.figcraft). The displayed traces are illustrative. The same lead treatment applies to branch current, with a separate arrow showing positive direction.
+
 ![PR1 measuring loop current in the selected branch](../design/boards/omnia-5-probe.png)
 
 - **Place** — Highlight the target before committing. Voltage measures a net against ground or a chosen reference. Differential measures the first point minus the second. Current requires a branch and a visible direction arrow. If the target is ambiguous, ask the user to choose a branch. Escape cancels incomplete placement.
-- **Inspect** — Number probes PR1, PR2 and so on. Match each marker to its inspector row by ID and color. Support renaming, recoloring, hiding and removing probes. Let users drag, pin and collapse a readout independently of its electrical anchor. Open in Results selects the corresponding trace.
+- **Inspect** — Number probes PR1, PR2 and so on. Match each readout to its inspector row by ID and color. Support renaming, recoloring, hiding and removing probes. Let users drag, pin and collapse a readout independently of its electrical anchor. Open in Results selects the corresponding trace.
 - **Measure** — Show the signed reading, peak-to-peak, AC RMS with the DC offset removed, DC component and frequency when available. Reverse changes the arrow and signed values together. Show unavailable data as a dash and mark stale results after edits. Keep live updates local to readouts under SD11.
 - **Integrate** — Coordinate with item 5 on branch binding and trace availability. Respect the SK12 channel limit and ERC005 validation. Keep the circuit topology intact when selecting a trace. Any new sensing model requires an explicit simulation plan decision.
 
-**Pass** — The illustrated 6 V loop has 390 Ω, 560 Ω and 1.2 kΩ in series. Expect 2.79 mA rounded, then −2.79 mA on reversal. Steady DC has zero peak-to-peak and AC RMS, with frequency unavailable. Verify differential polarity, ambiguous branches, deleted targets, stale data, pan/zoom anchoring, compact mode and toolbar legibility at 1× and 2×. These are expected values for the mockup, not measured solver results.
+**Pass** — The illustrated 6 V loop has 390 Ω, 560 Ω and 1.2 kΩ in series. Expect 2.79 mA rounded, then −2.79 mA on reversal. Steady DC has zero peak-to-peak and AC RMS, with frequency unavailable. Drag and collapse the readout, then pan and zoom. The tip must stay on its target and the cable must follow the card edge without creating an electrical junction. Verify differential polarity, ambiguous branches, deleted targets, stale data and toolbar legibility at 1× and 2×. These are expected values for the mockup, not measured solver results.
 
 ## Delivery
 
