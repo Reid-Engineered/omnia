@@ -18,6 +18,7 @@
 pub mod approval;
 mod batch;
 pub mod catalog;
+pub mod context;
 pub mod diff;
 pub mod error;
 pub mod files;
