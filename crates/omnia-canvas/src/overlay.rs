@@ -56,15 +56,17 @@ use omnia_theme::Theme;
 /// Logical padding around a part body for hover/selection frames.
 const PART_FRAME_PAD_PX: f64 = 4.0;
 /// Logical outline thickness for selected items.
-const SELECT_OUTLINE_PX: f64 = 1.5;
+const SELECT_OUTLINE_PX: f64 = 1.25;
 /// Logical outline thickness for hovered items.
-const HOVER_OUTLINE_PX: f64 = 1.5;
+const HOVER_OUTLINE_PX: f64 = 1.25;
 /// Extra logical thickness for the translucent halo around selected/hovered wires.
 const WIRE_HALO_EXTRA_PX: f64 = 6.0;
 /// Extra logical thickness for the crisp highlight over selected wires.
 const WIRE_SELECT_EXTRA_PX: f64 = 1.0;
 /// Logical side of corner handles on selected parts and endpoint markers on selected wires.
-const HANDLE_PX: f64 = 5.0;
+const HANDLE_PX: f64 = 6.0;
+/// Logical corner radius of a selected/hovered part frame (matches Study A `R1 · selected`).
+const PART_FRAME_RADIUS_PX: f32 = 5.0;
 /// Half-extent in logical px of the selection/hover box around a label anchor (WD8).
 const LABEL_HALF_PX: f64 = 6.0;
 /// Logical dash and gap lengths for Intersecting-mode rubber-band borders.
@@ -2718,7 +2720,8 @@ pub(super) fn paint_dashed_outline(
 fn paint_corner_handles(
     rect: DevRect,
     side: u32,
-    color: Hsla,
+    border_color: Hsla,
+    fill_color: Hsla,
     sf: f32,
     scope: Option<&dyn OverlayPaintScope>,
     window: &mut Window,
@@ -2726,6 +2729,7 @@ fn paint_corner_handles(
     let right = rect.left + f64::from(rect.width);
     let bottom = rect.top + f64::from(rect.height);
     let scale = f64::from(sf);
+    let border_w = px((stroke_device_px(1.0, sf) as f32) / sf);
     for (x, y) in [
         (rect.left, rect.top),
         (right, rect.top),
@@ -2734,13 +2738,41 @@ fn paint_corner_handles(
     ] {
         paint_quad_scoped(
             window,
-            fill(
-                centered_square(point(x / scale, y / scale), side, sf),
-                color,
-            ),
+            gpui::PaintQuad {
+                bounds: centered_square(point(x / scale, y / scale), side, sf),
+                corner_radii: gpui::Corners::all(px(1.0)),
+                background: fill_color.into(),
+                border_widths: Edges::all(border_w),
+                border_color,
+                border_style: gpui::BorderStyle::Solid,
+            },
             scope,
         );
     }
+}
+
+fn paint_part_frame_box(
+    rect: DevRect,
+    thickness: u32,
+    border_color: Hsla,
+    fill_color: Hsla,
+    sf: f32,
+    scope: Option<&dyn OverlayPaintScope>,
+    window: &mut Window,
+) {
+    let border_w = px((thickness as f32) / sf);
+    paint_quad_scoped(
+        window,
+        gpui::PaintQuad {
+            bounds: rect.bounds(sf),
+            corner_radii: gpui::Corners::all(px(PART_FRAME_RADIUS_PX)),
+            background: fill_color.into(),
+            border_widths: Edges::all(border_w),
+            border_color,
+            border_style: gpui::BorderStyle::Solid,
+        },
+        scope,
+    );
 }
 
 fn item_world_bounds(doc: &Doc, item: ItemId) -> Option<Rect> {
@@ -2851,6 +2883,9 @@ fn paint_overlay(
     let select_color = gpui_color(theme.stage_select);
     let halo_color = gpui_color(theme.stage_select_halo);
     let hover_color = gpui_color(theme.stage_hover);
+    let handle_fill = gpui_color(theme.stage_paper);
+    let part_select_border = select_color.opacity(0.72);
+    let part_hover_border = hover_color.opacity(0.85);
 
     let wire_dev = wires::width(camera, sf);
     let wire_base_px = wires::WIDTH_NM * camera.scale();
@@ -2901,10 +2936,14 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_quad_scoped(
-                                        window,
-                                        fill(rect.bounds(sf), hover_color.opacity(0.18)),
+                                    paint_part_frame_box(
+                                        rect,
+                                        hover_outline_dev,
+                                        part_hover_border,
+                                        hover_color.opacity(0.06),
+                                        sf,
                                         scope,
+                                        window,
                                     );
                                 }
                             }
@@ -2948,10 +2987,14 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_quad_scoped(
-                                        window,
-                                        fill(rect.bounds(sf), halo_color.opacity(0.22)),
+                                    paint_part_frame_box(
+                                        rect,
+                                        select_outline_dev,
+                                        part_select_border,
+                                        halo_color.opacity(0.07),
+                                        sf,
                                         scope,
+                                        window,
                                     );
                                 }
                             }
@@ -3033,21 +3076,7 @@ fn paint_overlay(
                             .is_some_and(|r| r.intersects(visible_padded))
                     {
                         match item {
-                            ItemId::Part(id) => {
-                                if let Some(body) = doc.part_body(id)
-                                    && let Some(rect) =
-                                        padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
-                                {
-                                    paint_solid_outline(
-                                        rect,
-                                        hover_outline_dev,
-                                        hover_color,
-                                        sf,
-                                        scope,
-                                        window,
-                                    );
-                                }
-                            }
+                            ItemId::Part(_) => {}
                             ItemId::Wire(_) => {}
                             ItemId::Label(id) => {
                                 if let Some(label) = doc.label(id)
@@ -3080,18 +3109,11 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_solid_outline(
-                                        rect,
-                                        select_outline_dev,
-                                        select_color,
-                                        sf,
-                                        scope,
-                                        window,
-                                    );
                                     paint_corner_handles(
                                         rect,
                                         handle_dev,
-                                        select_color,
+                                        part_select_border,
+                                        handle_fill,
                                         sf,
                                         scope,
                                         window,
