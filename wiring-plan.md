@@ -309,6 +309,10 @@ label is never merged away.
 - The preview is an L. Its first leg is chosen once per segment being drawn: when the
   snapped cursor first leaves the start point, the leg is vertical if `|dy| > |dx|`, else
   horizontal. A tie goes horizontal (M10).
+- When `start` lies on an existing wire, moving along that existing wire does not
+  prematurely lock the first leg onto it, and a departure whose first leg along one axis
+  would double back along that wire chooses the non-overlapping perpendicular axis instead
+  so the branch point stays at `start`.
 - The choice then stays, whatever the cursor does, until Space flips it or the corner is
   committed. Each new segment chooses again.
 - Space still flips the corner (T6.2). Cursor motion does not automatically flip it.
