@@ -178,7 +178,8 @@ All from `build-omnia.mjs` unless marked "chosen". Screen sizes are logical pixe
 | K11 | Cache buckets (chosen) | Font size quantised to 0.5 px, capped at 128 px to bound the non-evicting glyph atlas across K4 (T3.1). Symbol sprite sizes on a ladder of ratio 2^(1/4), matching K4. |
 | K12 | Spatial index cell (chosen) | 20,320,000 nm (8 grid steps) |
 | K13 | Timing | View animations 150 ms, ease-out, interruptible. Background-job debounce 150 ms (chosen). |
-| K14 | Pointer tolerances (chosen, tunable) | Hit tolerance 4 px. Snap radius 10 px. |
+| K14 | Pointer tolerances (chosen, tunable) | Hit tolerance 4 px. Snap radius 10 px. A part designator or value label is the exception: it is hit only inside its own text box (no tolerance), and a pin or wire within the 4 px hit tolerance keeps priority over it (B10). |
+| K15 | Part label offset bound (chosen) | A manual designator or value label offset from `part.at` is bounded per axis by `MAX_PART_LABEL_OFFSET_NM` = 40 × K2 = 101,600,000 nm (101.6 mm). `Command::SetPartLabelOffset` refuses larger offsets and changes nothing, the loader rejects them, `Clip` paste refuses them, and the canvas clamps a label drag to it. The bound is per axis, so every `Orient` maps an in-range offset to an in-range offset. It keeps one far-dragged label from inflating the per-sheet label overhang that sizes paint and hover queries. |
 
 ## 4. GPUI facts
 
@@ -514,6 +515,7 @@ pub enum Command {
     DragSegment { wire: WireId, offset: i32 }, // wiring-plan.md WD7 (W3.2); nm, signed
     Delete { items: Vec<ItemId>, with_wires: bool }, // with_wires added in W3.5 (WD10, WQ4 default false); merges at vacated wire ends, deleted part pins & deleted label points (WINV3)
     SetText { item: ItemId, field: TextField, text: Arc<str> },
+    SetPartLabelOffset { part: PartId, field: TextField, offset: Option<Pt> }, // K15: Designator or Value only; offset from part.at in nm, None = automatic placement; per-axis |offset| <= MAX_PART_LABEL_OFFSET_NM else OutOfBounds; an unchanged value is a no-op
     SetParam { part: PartId, name: Arc<str>, value: Option<ParamValue> }, // P2.2 (parts-plan.md PD6, PD8)
     UpdatePartDef { from: PartDefId, to: Arc<EmbeddedPartDef> },          // P2.2 (parts-plan.md PD8, PD9)
     Paste { clip: Clip, at: Pt },
@@ -522,7 +524,8 @@ pub enum Command {
 }
 // T7.1/P2.2 (clip.rs): self-contained copy/paste payload and deterministic origin/designator rules.
 pub struct ClipPart { pub part: Part, pub local_pins: Vec<Pt>, pub local_bounds: Rect,
-                      pub def: Arc<EmbeddedPartDef>, pub params: Params }
+                      pub def: Arc<EmbeddedPartDef>, pub params: Params,
+                      pub designator_offset: Option<Pt>, pub value_offset: Option<Pt> } // K15: relative to part.at, so copy never shifts them; Clip::reoriented and Paste turn / keep them
 pub struct Clip { /* parts: Vec<ClipPart>, wires: Vec<Wire>, labels: Vec<Label> */ }
 impl Clip {
     pub fn is_empty(&self) -> bool;
@@ -531,7 +534,7 @@ impl Clip {
     pub fn wires(&self) -> &[Wire];
     pub fn labels(&self) -> &[Label];
     pub fn anchor_pin(&self) -> Option<Pt>;              // K2: pin 0 of first pinned part
-    pub fn reoriented(&self, by: Orient) -> Self;        // reorients around clip-local (0, 0)
+    pub fn reoriented(&self, by: Orient) -> Self;        // reorients around clip-local (0, 0); part label offsets turn by `by`
 }
 pub enum NetMember { Pin { part: PartId, pin: u32 }, Wire(WireId), Label(LabelId) }
 pub struct MovedMember { pub member: NetMember, pub from: NetId, pub to: NetId }
@@ -592,6 +595,7 @@ impl Doc {
     pub fn query_touching(&self, area: Rect, out: &mut Vec<ItemId>); // wiring-plan.md WD8 Intersecting (W3.4; symbol bounds)
     pub fn junctions(&self, area: Rect, out: &mut Vec<Pt>);
     pub fn part_body(&self, id: PartId) -> Option<Rect>; // clamped world body
+    pub fn part_label_offset(&self, id: PartId, field: TextField) -> Option<Pt>; // K15: manual designator/value label offset from part.at; None = automatic placement (also for TextField::Label)
     pub fn pins(&self, id: PartId) -> Option<&[Pt]>; // world coordinates
     pub fn parts(&self) -> impl Iterator<Item = (PartId, &Part)>;
     pub fn wires(&self) -> impl Iterator<Item = (WireId, &Wire)>;
@@ -613,6 +617,12 @@ impl Doc {
     // indexed by PartDefId (None for retained/empty slots, trailing Nones kept) and per-part def/params
     // (part geometry comes from the definition). Version 4 RON (E2.1, plugin-plan.md EK7, EQ3) adds
     // top-level namespaced `ext` (written only when `ext` is non-empty; empty `ext` saves as version 3).
+    // Manual part label offsets (K15) add optional per-part `designator_offset` / `value_offset` (nm from
+    // `part.at`) to the version 3 and version 4 part records. Each is written only when set, so a file
+    // with no moved label is byte-identical to before; an older build refuses a file that has one
+    // (its part record rejects unknown fields). The loader refuses an offset beyond K15. See Q8.
+    // Reorient and Transform turn a stored offset by the same `Orient` as the part, inside the same
+    // command (undo restores it exactly, INV4); Move leaves it (it is relative); Copy/Paste carry it.
     // Version 2 loads by strict migration to unmodelled definitions; every other version (v1, v5+) is
     // refused. PartialEq/content_eq follow parts-plan.md PD8 and include DocExt (`E2.1`).
     // Saves retain reserved arena slots and revision; loads validate inserts and rebuild points, index and connectivity.
@@ -1275,3 +1285,4 @@ Each has a default. Build to the default; the owner's answer replaces it here.
 | Q5 | Does B10 cover GPUI's internal allocations? | No: our code only. Total is reported, not gated. |
 | Q6 | When a part moves, do attached wires stretch? | **Answered 2026-11-16:** Yes (WQ1) — attached wires follow a moved part per [wiring-plan.md](wiring-plan.md) WD3 (implemented in [wiring-roadmap.md](wiring-roadmap.md) W2.1 to W2.5, replacing T6.3). |
 | Q7 | If the spike lands on Plan C, is a patched GPUI fork acceptable? | No default. Stop and ask. |
+| Q8 | Do manual part label offsets (`designator_offset`, `value_offset`, K15) need a document `version` bump? They are optional fields added to the version 3 and 4 part records, and an older build's strict part record refuses any file that has one. | Keep `version: 3` (and 4). The fields are optional and omitted when unset, so only files with moved labels are refused by older builds. |
