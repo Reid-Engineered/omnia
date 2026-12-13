@@ -127,6 +127,9 @@ struct PartPanel {
     /// Whether the collapsed `Advanced` parameter group is currently expanded.
     advanced_open: bool,
     advanced_focus: FocusHandle,
+    /// The part's effective `ac_mag` (document value, never a draft) is non-zero, so the AC
+    /// stimulus controls render outside the collapsed `Advanced` group (`UD12`).
+    ac_active: bool,
     designator_text: SharedString,
     title: SharedString,
     binding: SharedString,
@@ -534,27 +537,47 @@ impl PartInspector {
 
     /// Syncs, then focuses the control a double-click on `part` should land in: the primary
     /// parameter, else the first editable parameter (field, Bool switch, or selected Enum
-    /// pill), else the designator.
+    /// pill), else the designator. The target is always a rendered control: a primary inside
+    /// the collapsed `Advanced` group expands it, and a primary the active waveform hides falls
+    /// back to the first visible control (`UD12`).
     pub fn focus_primary(&mut self, part: PartId, window: &mut Window, cx: &mut Context<Self>) {
         self.stale = true;
         self.sync(window, cx);
-        let Some(panel) = self.panel.as_ref().filter(|panel| panel.part == part) else {
+        let Some(panel) = self.panel.as_mut().filter(|panel| panel.part == part) else {
             return;
         };
-        let primary = panel.primary.as_ref().and_then(|primary| {
-            panel
-                .params
-                .iter()
-                .find(|row| row.name == *primary)
-                .and_then(|row| control_focus(&row.control, cx))
-        });
-        let first = panel
-            .params
-            .iter()
-            .find_map(|row| control_focus(&row.control, cx));
-        let handle = primary
-            .or(first)
-            .unwrap_or_else(|| panel.designator.field.read(cx).focus_handle(cx));
+        let (primary_rows, advanced_rows) = panel.param_groups();
+        let primary_idx = panel
+            .primary
+            .as_ref()
+            .and_then(|primary| panel.params.iter().position(|row| row.name == *primary));
+        let mut expand = false;
+        let target = match primary_idx {
+            Some(idx) if primary_rows.contains(&idx) => Some(idx),
+            Some(idx) if advanced_rows.contains(&idx) => {
+                expand = true;
+                Some(idx)
+            }
+            _ => None,
+        };
+        let expanded = expand || panel.advanced_expanded(&advanced_rows);
+        let visible = primary_rows.iter().copied().chain(
+            expanded
+                .then_some(advanced_rows.iter().copied())
+                .into_iter()
+                .flatten(),
+        );
+        let handle = target
+            .or_else(|| {
+                visible
+                    .into_iter()
+                    .find(|&idx| control_focus(&panel.params[idx].control, cx).is_some())
+            })
+            .and_then(|idx| control_focus(&panel.params[idx].control, cx));
+        if expand {
+            panel.advanced_open = true;
+        }
+        let handle = handle.unwrap_or_else(|| panel.designator.field.read(cx).focus_handle(cx));
         window.focus(&handle, cx);
         cx.notify();
     }
@@ -734,6 +757,7 @@ impl PartInspector {
             is_waveform_source,
             advanced_open: false,
             advanced_focus: cx.focus_handle().tab_stop(true),
+            ac_active: ac_stimulus_active(def, &snap.params),
             designator_text: SharedString::from(snap.designator.to_string()),
             title: part_title(def, snap.symbol),
             binding: binding_summary(&def.sim),
@@ -784,6 +808,20 @@ impl PartInspector {
                     *current = value.clone();
                 }
                 _ => {}
+            }
+        }
+        panel.ac_active = ac_stimulus_active(&snap.def, &snap.params);
+        // A field the active waveform no longer shows drops its pending edit and any inline
+        // error, so nothing invalid lingers out of sight (`UD12`).
+        if panel.is_waveform_source {
+            let (primary, advanced) = source_param_groups(panel);
+            for (idx, row) in panel.params.iter_mut().enumerate() {
+                if primary.contains(&idx) || advanced.contains(&idx) {
+                    continue;
+                }
+                if let ParamControl::Field(state) = &mut row.control {
+                    discard_draft(state, window, cx);
+                }
             }
         }
     }
@@ -1358,6 +1396,52 @@ fn part_title(def: &EmbeddedPartDef, symbol: SymbolId) -> SharedString {
     }
 }
 
+impl PartPanel {
+    /// Row indices rendered outside and inside the collapsed `Advanced` group, in render
+    /// order. Without the source grouping every row renders in definition order, ungrouped.
+    fn param_groups(&self) -> (Vec<usize>, Vec<usize>) {
+        if self.is_waveform_source {
+            source_param_groups(self)
+        } else {
+            ((0..self.params.len()).collect(), Vec::new())
+        }
+    }
+
+    /// `Advanced` renders open when toggled open or when one of its fields shows an error.
+    fn advanced_expanded(&self, advanced: &[usize]) -> bool {
+        self.advanced_open
+            || advanced.iter().any(|&idx| {
+                matches!(
+                    &self.params[idx].control,
+                    ParamControl::Field(state) if state.error.is_some()
+                )
+            })
+    }
+}
+
+/// Whether the definition's `ac_mag` resolves to a non-zero value (`UD12`).
+fn ac_stimulus_active(def: &EmbeddedPartDef, params: &Params) -> bool {
+    let Some(spec) = def.param("ac_mag") else {
+        return false;
+    };
+    match params.get("ac_mag").unwrap_or(&spec.default) {
+        ParamValue::Real { value, .. } => value.get() != 0.0,
+        _ => false,
+    }
+}
+
+/// Restores a field to the document's text and clears its error (the `Esc` behaviour).
+fn discard_draft(state: &mut FieldState, window: &mut Window, cx: &mut Context<PartInspector>) {
+    let displayed = state.displayed.clone();
+    state.error = None;
+    state.field.update(cx, |field, cx| {
+        if field.text() != displayed.as_ref() {
+            field.set_text(&displayed, window, cx);
+        }
+        field.set_invalid(false, cx);
+    });
+}
+
 /// Groups an independent voltage/current source's parameters into `(primary, advanced)` row
 /// indices ordered for the active `waveform` (`"dc"`, `"sin"`, or `"pulse"`). Waveform-specific
 /// parameters for inactive waveforms are omitted until that waveform is selected.
@@ -1373,30 +1457,36 @@ fn source_param_groups(panel: &PartPanel) -> (Vec<usize>, Vec<usize>) {
         })
         .unwrap_or("dc");
 
-    let primary_names: &[&str] = match active_waveform {
-        "sin" => &["waveform", "ampl", "freq", "offset", "delay"],
-        "pulse" => &[
+    let mut primary_names: Vec<&str> = match active_waveform {
+        "sin" => vec!["waveform", "ampl", "freq", "offset", "delay"],
+        "pulse" => vec![
             "waveform", "v1", "v2", "width", "period", "rise", "fall", "delay",
         ],
-        _ => &["waveform", "dc"],
+        _ => vec!["waveform", "dc"],
     };
-    let advanced_names: &[&str] = match active_waveform {
-        "sin" | "pulse" => &["dc", "ac_mag", "ac_phase"],
-        _ => &["ac_mag", "ac_phase"],
+    let mut advanced_names: Vec<&str> = match active_waveform {
+        "sin" | "pulse" => vec!["dc"],
+        _ => Vec::new(),
     };
+    // A non-zero AC magnitude is the part's stimulus: show it and its phase without expanding.
+    if panel.ac_active {
+        primary_names.extend(["ac_mag", "ac_phase"]);
+    } else {
+        advanced_names.extend(["ac_mag", "ac_phase"]);
+    }
     const KNOWN_WAVEFORM_ONLY: &[&str] = &[
         "offset", "ampl", "freq", "delay", "v1", "v2", "rise", "fall", "width", "period",
     ];
 
     let index_of = |name: &str| panel.params.iter().position(|r| r.name.as_ref() == name);
     let mut primary = Vec::with_capacity(primary_names.len());
-    for &name in primary_names {
+    for name in primary_names {
         if let Some(idx) = index_of(name) {
             primary.push(idx);
         }
     }
     let mut advanced = Vec::with_capacity(advanced_names.len());
-    for &name in advanced_names {
+    for name in advanced_names {
         if let Some(idx) = index_of(name) {
             advanced.push(idx);
         }
@@ -1811,13 +1901,7 @@ impl PartInspector {
                     params.child(self.render_param_row(panel_id, &panel.params[idx], active, cx));
             }
             if !advanced_indices.is_empty() {
-                let has_advanced_error = advanced_indices.iter().any(|&idx| {
-                    matches!(
-                        &panel.params[idx].control,
-                        ParamControl::Field(state) if state.error.is_some()
-                    )
-                });
-                let expanded = panel.advanced_open || has_advanced_error;
+                let expanded = panel.advanced_expanded(&advanced_indices);
                 let overridden_count = advanced_indices
                     .iter()
                     .filter(|&&idx| panel.params[idx].overridden)
@@ -4190,5 +4274,181 @@ mod workspace_tests {
         assert!(cx.debug_bounds("inspector-param-dc").is_some());
         assert!(cx.debug_bounds("inspector-param-v1").is_none());
         assert!(cx.debug_bounds("inspector-param-ampl").is_none());
+    }
+
+    /// Whether the focused control is the currently selected pill of the `waveform` enum.
+    fn waveform_pill_focused(insp: &Entity<PartInspector>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            let panel = insp.read(cx).panel.as_ref().unwrap();
+            panel.params.iter().any(|row| match &row.control {
+                ParamControl::Enum { variants, current } if row.name.as_ref() == "waveform" => {
+                    variants
+                        .iter()
+                        .any(|(name, focus)| name == current && focus.is_focused(window))
+                }
+                _ => false,
+            })
+        })
+    }
+
+    fn param_focused(insp: &Entity<PartInspector>, name: &str, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| {
+            let panel = insp.read(cx).panel.as_ref().unwrap();
+            panel.params.iter().any(|row| match &row.control {
+                ParamControl::Field(state) if row.name.as_ref() == name => {
+                    state.field.read(cx).focus_handle(cx).is_focused(window)
+                }
+                _ => false,
+            })
+        })
+    }
+
+    fn activate(insp: &Entity<PartInspector>, part: PartId, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| insp.update(cx, |insp, cx| insp.focus_primary(part, window, cx)));
+        cx.run_until_parked();
+    }
+
+    /// `UD12`: a double-click always focuses a rendered control. A primary parameter inside the
+    /// collapsed `Advanced` group expands it; a primary the active waveform hides falls back to
+    /// the first visible control.
+    #[gpui::test]
+    fn source_focus_primary_lands_on_a_rendered_control(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let dc = place(&fx, "omnia:vsource-dc", Pt::ZERO, "X1", Some("5"), cx);
+        let pulse = place(
+            &fx,
+            "omnia:vsource-pulse",
+            Pt { x: 8 * G, y: 0 },
+            "X2",
+            None,
+            cx,
+        );
+        let ac = place(
+            &fx,
+            "omnia:vsource-ac",
+            Pt { x: 16 * G, y: 0 },
+            "X3",
+            None,
+            cx,
+        );
+        open_toolbox(&h, cx);
+        let insp = inspector(&h, cx);
+
+        // Primary `dc` moves into the collapsed Advanced group under `sin`: expand and focus it.
+        select(&fx, &[ItemId::Part(dc)], cx);
+        click_on(cx, "inspector-enum-waveform-sin");
+        assert!(cx.debug_bounds("inspector-param-dc").is_none());
+        activate(&insp, dc, cx);
+        assert!(cx.debug_bounds("inspector-advanced-section").is_some());
+        assert!(cx.debug_bounds("inspector-param-dc").is_some());
+        assert!(
+            param_focused(&insp, "dc", cx),
+            "dc focused after expanding Advanced"
+        );
+
+        // Primary `v2` is not rendered under `dc`: fall back to the first visible control.
+        select(&fx, &[ItemId::Part(pulse)], cx);
+        click_on(cx, "inspector-enum-waveform-dc");
+        assert!(cx.debug_bounds("inspector-param-v2").is_none());
+        activate(&insp, pulse, cx);
+        assert!(!param_focused(&insp, "v2", cx));
+        assert!(
+            waveform_pill_focused(&insp, cx),
+            "waveform pill is the first visible control"
+        );
+
+        // Same for `ampl` on the AC source.
+        select(&fx, &[ItemId::Part(ac)], cx);
+        click_on(cx, "inspector-enum-waveform-dc");
+        assert!(cx.debug_bounds("inspector-param-ampl").is_none());
+        activate(&insp, ac, cx);
+        assert!(waveform_pill_focused(&insp, cx));
+    }
+
+    /// `UD12`: AC magnitude and phase render outside `Advanced` while the effective `ac_mag`
+    /// is non-zero, by default or by override, and fold back when it is zero.
+    #[gpui::test]
+    fn source_ac_stimulus_is_visible_when_ac_mag_is_non_zero(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let ac = place(&fx, "omnia:vsource-ac", Pt::ZERO, "X1", None, cx);
+        let dc = place(
+            &fx,
+            "omnia:vsource-dc",
+            Pt { x: 8 * G, y: 0 },
+            "X2",
+            Some("5"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+
+        // Default `ac_mag = 1`: visible without expanding, and Advanced holds only `dc`.
+        select(&fx, &[ItemId::Part(ac)], cx);
+        assert!(cx.debug_bounds("inspector-param-ac_mag").is_some());
+        assert!(cx.debug_bounds("inspector-param-ac_phase").is_some());
+        assert!(cx.debug_bounds("inspector-advanced-section").is_none());
+        assert!(cx.debug_bounds("inspector-param-dc").is_none());
+
+        // `vsource-dc` defaults to `ac_mag = 0`: collapsed. Overriding it promotes the pair.
+        select(&fx, &[ItemId::Part(dc)], cx);
+        assert!(cx.debug_bounds("inspector-param-ac_mag").is_none());
+        click_on(cx, "inspector-advanced-toggle");
+        let mag = field(&h, FieldSlot::Param("ac_mag".into()), cx);
+        type_and(&mag, "2", "enter", cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("inspector-param-ac_mag").is_some());
+        assert!(cx.debug_bounds("inspector-param-ac_phase").is_some());
+        assert!(
+            cx.debug_bounds("inspector-advanced-toggle").is_none(),
+            "nothing left to hide for the dc waveform"
+        );
+
+        // Resetting to zero folds the pair back into Advanced.
+        let zero = field(&h, FieldSlot::Param("ac_mag".into()), cx);
+        type_and(&zero, "0", "enter", cx);
+        cx.run_until_parked();
+        // Advanced is still open from the first step, so the pair now sits inside it.
+        assert!(cx.debug_bounds("inspector-advanced-section").is_some());
+        click_on(cx, "inspector-advanced-toggle");
+        assert!(cx.debug_bounds("inspector-param-ac_mag").is_none());
+        assert!(cx.debug_bounds("inspector-param-ac_phase").is_none());
+    }
+
+    /// `UD12`: switching the waveform discards a pending invalid edit in a field it hides, so no
+    /// error lingers out of sight; the field returns with the document's value.
+    #[gpui::test]
+    fn source_waveform_switch_discards_hidden_invalid_edit(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let v = place(&fx, "omnia:vsource-dc", Pt::ZERO, "X1", Some("5"), cx);
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Part(v)], cx);
+        let insp = inspector(&h, cx);
+        click_on(cx, "inspector-enum-waveform-sin");
+
+        let freq_slot = FieldSlot::Param("freq".into());
+        let freq = field(&h, freq_slot.clone(), cx);
+        let before = text(&freq, cx);
+        type_and(&freq, "not a number", "enter", cx);
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| insp.read(cx).error(&freq_slot).is_some()));
+
+        click_on(cx, "inspector-enum-waveform-dc");
+        assert!(cx.debug_bounds("inspector-param-freq").is_none());
+        assert!(
+            cx.update(|_, cx| insp.read(cx).error(&freq_slot).is_none()),
+            "the hidden field's error is cleared"
+        );
+        assert_eq!(
+            text(&freq, cx),
+            before,
+            "the hidden field shows the document value"
+        );
+
+        click_on(cx, "inspector-enum-waveform-sin");
+        assert!(cx.debug_bounds("inspector-param-freq").is_some());
+        assert_eq!(text(&freq, cx), before);
+        assert!(cx.update(|_, cx| insp.read(cx).error(&freq_slot).is_none()));
     }
 }

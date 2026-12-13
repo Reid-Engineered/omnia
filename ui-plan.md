@@ -551,7 +551,22 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   new preset in the same batch), and the parameters in `EmbeddedPartDef::params` order: reals and
   ints as text fields parsed with `parse_value` and checked against `min`/`max`, text as a field,
   bools as a switch, enums as pills, with Reset (`SetParam { value: None }`) beside each
-  override. Enter or focus-out commits a changed field as one `Doc::apply` through
+  override. Independent voltage and current sources (a `vsource`/`isource` primitive with an
+  enum `waveform` parameter) are the one exception and group their parameters instead of using
+  definition order: `waveform` first, then only the controls of the active waveform (`dc`: DC
+  value; `sin`: amplitude, frequency, offset, delay; `pulse`: `v1`, `v2`, width, period, rise,
+  fall, delay). A collapsed `ADVANCED` group follows, holding the DC value under `sin`/`pulse`
+  and AC magnitude and phase (`ADVANCED · N` counts its overridden rows; any other parameter
+  also lands there). AC magnitude and phase leave `ADVANCED` and render with the active
+  waveform's controls while the part's effective `ac_mag` (the document value, default or
+  override, never an uncommitted draft) is non-zero, so an AC stimulus is never buried.
+  `ADVANCED` opens by its toggle (Enter or Space on the keyboard) and opens by itself while one
+  of its fields shows an error. Controls the active waveform hides are not rendered, and when
+  a waveform switch hides a field, that field drops its uncommitted edit and any inline error
+  and shows the document's value again, as Esc would. `focus_primary` always lands on a
+  rendered control: a primary parameter inside `ADVANCED` opens it first, and a primary the
+  active waveform hides falls back to the first rendered control (for a source, the selected
+  `waveform` pill), then the designator. Enter or focus-out commits a changed field as one `Doc::apply` through
   `SheetCanvas::apply_command`, which hands it to the gesture owner's
   `OverlayView::apply_command` (UINV14; the tool commit path, so history, modified state,
   autosave, ERC and `SimController` staleness follow); invalid text shows an inline `role=alert` message in
