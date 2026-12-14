@@ -2582,7 +2582,8 @@ fn make_opamp_role_def(
     })
 }
 
-/// Section 9.4 (owner, 2026-12-14): `passive` and `power` pins drive an input, `ground` does not.
+/// Section 9.4 (owner, 2026-12-14): `passive` and `power` pins drive an input; `ground` and
+/// `unspecified` (an unmodelled legacy part) do not.
 /// Incremental update agrees with a fresh build (CINV2).
 #[test]
 fn c3_1_passive_and_power_pins_drive_inputs() {
@@ -2617,6 +2618,7 @@ fn c3_1_passive_and_power_pins_drive_inputs() {
             ("1", "A", PinRole::Input),
             ("2", "B", PinRole::Input),
             ("3", "C", PinRole::Input),
+            ("4", "D", PinRole::Input),
         ],
     );
     let sources = make_opamp_role_def(
@@ -2630,6 +2632,16 @@ fn c3_1_passive_and_power_pins_drive_inputs() {
     );
     let u1 = place(&mut doc, &inputs, 0, "U1");
     let u2 = place(&mut doc, &sources, 10, "U2");
+    // An unmodelled resistor: its pins are `unspecified`.
+    let r1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(30, 3),
+        Orient::IDENTITY,
+        "R1",
+        "1k",
+    );
     let mut circuit = Circuit::build(&doc, &symbols);
     let undriven = |c: &Circuit| {
         c.tier1_findings()
@@ -2638,7 +2650,12 @@ fn c3_1_passive_and_power_pins_drive_inputs() {
             .map(|f| f.handles[0].clone())
             .collect::<Vec<_>>()
     };
-    assert_eq!(undriven(&circuit).len(), 3);
+    assert_eq!(undriven(&circuit).len(), 4);
+    let r1_pin = *doc.pins(r1).unwrap().iter().min_by_key(|p| p.x).unwrap();
+    assert_eq!(
+        circuit.pin_role(circuit.pin_row(r1, 0).unwrap()),
+        CircuitPinRole::Unspecified
+    );
 
     let u1_pins = doc.pins(u1).unwrap().to_vec();
     let u2_pins = doc.pins(u2).unwrap().to_vec();
@@ -2649,14 +2666,24 @@ fn c3_1_passive_and_power_pins_drive_inputs() {
                     a: u1_pins[i],
                     b: u2_pins[i],
                 })
+                .chain([Wire {
+                    a: u1_pins[3],
+                    b: r1_pin,
+                }])
                 .collect(),
         ))
         .unwrap();
     circuit.update(&doc, &symbols, &ch);
     let fresh = Circuit::build(&doc, &symbols);
     assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
-    // Only C, wired to the ground-role pin, stays undriven.
-    assert_eq!(undriven(&circuit), vec![format!("part:{}#2", u1.0)]);
+    assert_eq!(doc.net_at(u1_pins[3]), doc.net_at(r1_pin), "D reaches R1");
+    // C on the ground-role pin and D on the unmodelled resistor stay undriven.
+    let mut left = undriven(&circuit);
+    left.sort();
+    assert_eq!(
+        left,
+        vec![format!("part:{}#2", u1.0), format!("part:{}#3", u1.0)]
+    );
 }
 
 /// CTC-find-02 + Section 9.4 Tier 1 findings + `NoConnect` single-pin exemption + `CQ2` default

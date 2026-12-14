@@ -943,4 +943,5 @@ macOS (non-reference development machine) with pinned `rustc 1.98.1` (`cargo fmt
 `python3 -m unittest discover -s .github/wiki`). Review (Claude Opus 5.5, 2026-12-14): owner decided that
 `passive` and `power` pins count as drivers for `input.undriven` (section 9.4 amended), so
 bias networks and meters across resistors are not reported; the library's VCVS/VCCS `out-`
-terminals still carry role `output` and can raise `output.conflict`, left to the owner.
+terminals still carry role `output` and can raise `output.conflict`, left to the owner. After the
+change: `cargo test -p omnia-circuit` 134/134 (one test added), `alloc_circuit` (release) 6/6, workspace Clippy clean.

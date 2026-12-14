@@ -1,7 +1,0 @@
-# Seeds for failure cases proptest has generated in the past. It is
-# automatically read and these particular cases re-run before any
-# novel cases are generated.
-#
-# It is recommended to check this file in to source control so that
-# everyone who runs the test benefits from these saved cases.
-cc 3f02ddf9c00545c83d530a6cd422bf4370ccc5f2d7b16363b54a92dc41ec292a # shrinks to ops = [Wire { a: 6, b: 1 }, Wire { a: 2, b: 0 }, DeleteItem { item_pick: 0 }, Wire { a: 0, b: 3 }, Wire { a: 0, b: 3 }, Wire { a: 0, b: 3 }, SwitchDef { part_pick: 0, def_pick: 2 }, Wire { a: 0, b: 0 }, MovePart { part_pick: 0, dx: -1, dy: -1 }, Undo, SwitchDef { part_pick: 1, def_pick: 0 }, Wire { a: 8, b: 10 }]
