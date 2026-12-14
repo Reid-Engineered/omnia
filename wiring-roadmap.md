@@ -1180,6 +1180,11 @@ Local macOS checks passed for all 52 wiring scenarios, affected suites, allocati
 doctests, formatting, both Clippy runs and dependency policy. The workspace run was not green.
 The toast expiry failure reproduced on main, and Windows golden checks remain for CI.
 No budget certified.
+Review (Gemini 4 Neon, 2026-12-14): inset terminals now escape through any face on their
+outer side of the body centre (WD4 amended), so XMM, XSC and XBP accept upward leads in all
+orientations. Moved-wire, paste and stationary-wire blockers rank by geometry before id, and
+checked placement validates before testing the body. Follow-up, not in W5.1: the padded
+150-unit instrument bounds still refuse wires up to about 7 mm above the drawn case.
 
 2026-12-13 W5.2 done — #331 item 2. WD6 (amended), WD4, WINV4, WINV7, INV5, B10, INV11. The WD6 first leg is
 now a preference: preview and click share the `DrawWires` check, try the other L only when the

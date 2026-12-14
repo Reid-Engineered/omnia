@@ -69,6 +69,26 @@ fn blocker_dev_rect_for_drag(
             )
             .map(|rect| (rect, None))
         }
+        // W5.1: a moved part's body is drawn at its dragged pose.
+        Blocker::Body(id) if items.contains(&ItemId::Part(id)) => {
+            let old = params.doc.part_body(id)?;
+            let moved = omnia_doc::Rect::from_points(
+                transform_pt(transform, old.min).pt,
+                transform_pt(transform, old.max).pt,
+            )
+            .ok()?;
+            if !moved.intersects(params.visible_padded) {
+                return None;
+            }
+            padded_rect_dev(
+                moved,
+                BLOCKER_WIRE_PAD_PX,
+                params.camera,
+                params.sf,
+                params.clip,
+            )
+            .map(|rect| (rect, None))
+        }
         Blocker::Label(id) if items.contains(&ItemId::Label(id)) => {
             let old = params.doc.label(id)?.at;
             let at = transform_pt(transform, old).pt;

@@ -1049,6 +1049,7 @@ mod tests {
             Blocker::Label(LabelId(10)),
             Blocker::Overlap(WireId(5)),
             Blocker::Sheet,
+            Blocker::Body(PartId(11)),
         ];
         let mut samples = vec![
             CommandError::OutOfBounds,

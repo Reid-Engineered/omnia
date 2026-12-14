@@ -249,7 +249,10 @@ A candidate is **valid** when all of these hold:
   labels under WD9/WINV1).
 - No segment lies along a foreign wire with a shared stretch of non-zero length.
 - W5.1 (#331): a segment may touch a transformed body boundary but cannot enter the open
-  interior. A terminal inside the bounds may escape directly through its nearest face.
+  interior. A terminal inside the bounds may escape directly through any face on its outer
+  side of the body centre, never across a centre line; a terminal on a centre line may leave
+  either way along that axis (amended 2026-12-14 after review:
+  the nearest face refused the upward exit of the inset XMM, XSC and XBP terminals).
   Point obstacles take precedence within a segment. Rank body hits by entry distance,
   geometry and part id. Keep body count for
   ranking invalid candidates. Interactive `DrawWires` checks one straight or elbow before
