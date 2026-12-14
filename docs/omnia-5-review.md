@@ -28,7 +28,7 @@ Review method — full-duration local speech transcription, sampled frames acros
 
 ### 1 · P0 · Define and enforce valid wire geometry
 
-**References** — WD4, WD6, T6.1, D2, WINV3, INV2, TC-move-12/14. Start in `omnia-doc/src/{route,command,follow}.rs` under `crates/`.
+**References** — WD4, WD7, T6.1, D2, WINV3, WINV4, WINV10, INV2, TC-move-12/14. Start in `omnia-doc/src/{route,command,follow}.rs` under `crates/`.
 
 First reproduce R1 horizontally and R4 vertically with both pin orders. Record proposed segments, accepted segments and net membership before and after each click. Current WD4 scores body penetration as a penalty. T6.1 merges collinear spans, so normalized storage can conceal a retrace attempt.
 
@@ -40,34 +40,34 @@ First reproduce R1 horizontally and R4 vertically with both pin orders. Record p
 
 ### 2 · P0 · Choose a clear bend and commit the preview
 
-**Depends on 1** — T6.2, W3.1, WD5/6, WINV6. Main owner is `omnia-canvas/src/tool/wire.rs`.
+**Depends on 1** — T6.2, W3.1, WD5/6, TC-corner-01..04, INV5, INV11, B10, WINV4, WINV7. Main owner is `omnia-canvas/src/tool/wire.rs`.
 
-Use the same validity check for pointer preview and click. WD6 locks the preferred axis until Space or commit. Amend it to retain that preference whenever valid, try the other L only when blocked, and keep the original preference for subsequent motion. Space changes preference without bypassing validation. For a blocked straight path or two blocked bends, show the obstruction, keep the anchor and let the user add a waypoint. This limits the first release to existing straight and L previews.
+Use the same validity check for pointer preview and click. WD6 locks the preferred axis until Space or commit, and already avoids locking onto an overlapping leg when departing from a wire. Keep that clause. Amend it to retain that preference whenever valid, try the other L only when blocked, and keep the original preference for subsequent motion. Space changes preference without bypassing validation. For a blocked straight path or two blocked bends, show the obstruction, keep the anchor and let the user add a waypoint. This limits the first release to existing straight and L previews. Update TC-corner-01..04 if the corner-lock behavior changes.
 
 **Pass** — recreate 07:30 in both directions. The clear vertical-first route previews and commits identically. Test both-clear ties, both-blocked, explicit flip, Escape, chained clicks, snap changes and a document edit between preview and click. Check warm pointer-path allocations.
 
 ### 3 · P1 · Show electrical issues above the ERC indicator
 
-**Selected design · 2026-12-13 · S3.1, S3.5, UK6, UK11, UD5, UINV2** — Clicking the status dot or count, or activating it from the keyboard, opens an in-window popover above the indicator. Keep the current dock and canvas view in place. Use the same surface, dividers and two-line rows as dropdown E.
+**Selected design · 2026-12-13 · S3.1, S3.5, UK6, UK11, UD2, UD3, US2, UQ14, UINV2, UINV12** — Clicking the status dot or count, or activating it from the keyboard, opens an in-window popover above the indicator. Keep the current dock and canvas view in place. Use the same surface, dividers and two-line rows as dropdown E.
 
 <img src="../design/boards/omnia-5-erc-issues.png" width="560" alt="Electrical rules check with two errors, one warning and a highlighted duplicate designator">
 
 - Show errors first, then warnings, with counts and distinct severity icons. Give each issue a short title and a corrective hint. Scroll the list when space is limited, keeping the header and footer visible.
 - Activate a row to focus and highlight its component. Cycle through multiple targets on repeated activation. Show sheet-wide issues without a navigation chevron. Never jump to a deleted target.
 - Refresh from the active sheet’s debounced ERC results as edits land. Distinguish pending and stale results from a fresh check with no errors or warnings. Keep the popover open when the last issue clears.
-- **Open Diagnostics** closes the popover and opens Results → Diagnostics for the full report. Escape dismisses the popover and returns focus to the indicator. Clicking outside dismisses it.
+- **Open Diagnostics** closes the popover and opens Results → Diagnostics for the full report. Escape dismisses the popover and restores the previous key target, normally the sheet, through `KeyTarget::Popover` (UD3, UQ14). Do not move GPUI focus to the indicator, because that refreshes the window and repaints the sheet (UG15, UINV2). Clicking outside dismisses it.
 
 <img src="../design/boards/omnia-5-erc-clear.png" width="560" alt="ERC clear with no errors or warnings and Open Diagnostics still available">
 
 [Editable FigCraft reference with both states](../design/omnia-5-erc.figcraft)
 
-**Implementation** — Independent of wiring. Reuse the existing diagnostics and row navigation in `omnia-app/src/sim/{erc_bar,results_panel}.rs` and `workspace.rs`.
+**Implementation** — Independent of wiring. Reuse the existing diagnostics and row navigation in `omnia-app/src/sim/{erc_bar,results_panel}.rs` and `workspace.rs`. Keyboard activation needs a new UINV12 tab stop in `erc_bar.rs` and `status_bar.rs`, covered in `tests/focus.rs`. The selected pill with its chevron is wider than `ERC_RESERVE` (96 px), so reconcile UK6 and UD12 (`HINT_MIN_BAR_WIDTH`, UTC-small) in the same PR.
 
 **Pass** — Test mouse and keyboard activation before simulation with the dock closed and with Plot visible. Verify issue navigation, live updates with unchanged counts, transition to clear, tab switches, narrow windows, scrolling, dismissal and the footer action. Preserve UINV2 during pointer motion.
 
 ### 4 · P1 · Keep labels visible and make drag targets predictable
 
-**Independent** — K14, K15, B10, WD11. Inspect `omnia-canvas/src/{input.rs,sheet/text.rs,overlay/,tool/move_.rs}`.
+**Independent** — K14, K15, B10, WD11. Inspect `omnia-canvas/src/{input.rs,selection.rs,sheet/text.rs,overlay.rs,tool/move_.rs}`.
 
 Draw designator and value once at the preview transform, including custom offsets, at zoom levels where text is normally visible. Reuse settled text layout. Preserve pin/wire priority and exact text bounds. Show the hovered drag target. Prefer the body where its visible stroke and a label overlap, and retain an explicit way to move overlapping text independently. Document any hit-order change with K14.
 
@@ -75,17 +75,17 @@ Draw designator and value once at the preview transform, including custom offset
 
 ### 5 · P1 · Connect current mode to a real branch
 
-**Sequence after 3 for shared workspace ownership** — S3.4, SD4, STC-lin-01, STC-ac-01. Inspect `omnia-app/src/workspace.rs` and `instruments/multimeter.rs`.
+**Sequence after 3 for shared workspace ownership** — S3.4, SD4, SD10, HS3, STC-lin-01. Inspect `omnia-app/src/workspace.rs`, `sim/controller.rs` and `instruments/multimeter.rs`.
 
-The result helpers accept an optional current trace. The workspace passes None for the recorded differential voltage setup. Two voltage nodes alone do not identify a unique branch. The observed dash is consistent with missing input. It does not establish a solver failure.
+The result helpers accept an optional current trace. The workspace passes None for the recorded differential voltage setup. Two voltage nodes alone do not identify a unique branch. The observed dash is consistent with missing input. It does not establish a solver failure. `collect_run_probes` in `sim/controller.rs` requests only net voltages today, and `omnia-sim` accepts branch-current probes only on voltage-source branches.
 
-Proposed first version — offer an explicit available branch-current trace selector in current modes. Display branch and direction. When unavailable, explain how to obtain a supported trace. Keep voltage leads unchanged. Never silently insert a short, guess a branch or display zero for missing data. Treat a physical series-meter model as a separate simulation decision if needed.
+Proposed first version — offer an explicit available branch-current trace selector in current modes. Display branch and direction. When unavailable, explain how to obtain a supported trace. Keep voltage leads unchanged. Never silently insert a short, guess a branch or display zero for missing data. SD10 already decides that XMM1 current mode lowers to a V = 0 ammeter, and HS3 tracks that lowering as a follow-up. This selector is an interim step toward SD10 and does not amend it. Request the selected branch current from `collect_run_probes`.
 
-**Pass** — a 5 V source and 10 kΩ load yield 0.5 mA magnitude on the selected source branch, with sign checked against its reference direction. Verify RMS using a known transient, unsupported analyses, stale results and a removed branch. Repeat through the workspace UI. Return to DC V and verify the original differential reading.
+**Pass** — a 5 V source and 10 kΩ load yield 0.5 mA magnitude on the selected source branch, with sign checked against its reference direction. Verify DC (OP) and transient RMS using a known waveform, unsupported analyses, stale results and a removed branch. Repeat through the workspace UI. Return to DC V and verify the original differential reading.
 
 ### 6 · P2 · Use concept B for the placement toolbar
 
-**Selected design · 2026-12-13 · UK3, U4.2** — Increase the 12 placement category icons from 18 to 22 px with a 1.45 px stroke. Keep the 30 × 30 px buttons, 50 px toolbar height, spacing and overflow behavior. Leave the wire tool and other toolbar groups unchanged.
+**Selected design · 2026-12-13 · UK3, UD17, U4.2** — Increase the 12 placement category icons from 18 to 22 px with a 1.45 px stroke. Keep the 30 × 30 px buttons, 50 px toolbar height, spacing and overflow behavior. Leave the wire tool and other toolbar groups unchanged.
 
 <img src="../design/boards/omnia-5-toolbar.png" width="396" alt="Concept B with 22 px placement icons in the existing toolbar">
 
@@ -95,7 +95,7 @@ Redraw the source circle to give the polarity marks more room and widen the resi
 
 [Editable FigCraft toolbar reference](../design/omnia-5-toolbar.figcraft)
 
-**Implementation** — Scope the size change to the placement strip in `omnia-app/src/chrome/toolbar.rs` and its shared controls. Update the affected SVGs in `omnia-app/assets/ui/` and document the placement exception in UK3 in the implementation PR.
+**Implementation** — Scope the size change to the placement strip in `omnia-app/src/chrome/toolbar.rs` and its shared controls. Update the affected SVGs in `omnia-app/assets/ui/` and document the placement exception in UK3 and the 1.45 px stroke in UD17 in the implementation PR. UD17 keeps the twelfth category (`mcu`) on the vendored Tabler `cpu` icon. Concept B draws a custom chip, so add it as a custom SVG and record that in UD17.
 
 **Pass** — Compare with concept B at 1× and 2× in both themes. Check normal, hover, active and disabled states for clipping and legibility. Verify unchanged hit areas and narrow-window overflow.
 
@@ -107,19 +107,21 @@ Redraw the source circle to give the polarity marks more room and widen the resi
 
 [Editable FigCraft reference](../design/omnia-5-sources.figcraft)
 
-**Preferences** — Add a **Show part descriptions in dropdowns** toggle. Default it to on for new and existing users. When off, collapse every row to a single line and vertically center the icon and name. Keep grouping, order, keyboard navigation and selection unchanged. Save the choice per user in `prefs.ron`.
+**Preferences** — Add a **Show part descriptions in dropdowns** toggle. Default it to on for new and existing users. When off, collapse every row to a single line and vertically center the icon and name. Keep grouping, order, keyboard navigation and selection unchanged. Save the choice per user in `prefs.ron` under the Wiring category of UD14. Loading an older `prefs.ron` without the field defaults it to on and round-trips deterministically (UINV10).
 
-**Pass** — Compare Sources against concept E at recording scale. Toggle descriptions both ways without restarting, then verify the setting survives relaunch. Check long names, scrolling, screen-edge placement, keyboard navigation, Escape, focus restoration and correct part placement in both modes.
+**Pass** — Compare Sources against concept E at recording scale. Toggle descriptions both ways without restarting, then verify the setting survives relaunch. Check long names, scrolling, screen-edge placement, keyboard navigation, Escape restoring the previous `KeyTarget` without moving GPUI focus (UD3, UQ14) and correct part placement in both modes.
 
 ### 8 · P2 · Align instrument symbols and meter presentation
 
-**UK4, UK10, U4.1, S3.4** — compare strip SVGs, placed instrument symbols and floating views separately against approved design assets. Track missing artwork explicitly. Review XMM1 first, then Bode and scope. The recording requests a refreshed module without specifying a replacement layout. Preserve panel anchoring, terminal locations, polarity, saved identities and probe bindings.
+**Needs a human design selection before code · UK4, UK10, UD17, U4.1, S3.2, S3.3, S3.4** — compare strip SVGs, placed instrument symbols and floating views separately against approved design assets. Track missing artwork explicitly. Review XMM1 first, then Bode and scope. The recording requests a refreshed module without specifying a replacement layout. Preserve panel anchoring, terminal locations, polarity, saved identities and probe bindings.
 
-**Pass** — review side-by-side captures at toolbar and schematic sizes. Reopen a wired sheet and verify the same connections and readings while panning and zooming.
+Like items 3, 6 and 7, start implementation only after the owner selects a design for each surface.
+
+**Pass** — once a design is selected, compare captures against it at toolbar and schematic sizes. Reopen a wired sheet and verify the same connections and readings while panning and zooming.
 
 ### 9 · P1 · Place probes directly on the schematic
 
-**Design follow-up after the recording · SD10, SD11, SK12, ERC005** — Activate Probe with P or the existing floating toolbar button. Use the selected option 2 icon with the curved lead and staggered V/A. Preserve the button, shortcut and three-icon instrument strip.
+**Design follow-up after the recording · SD10, SD11, SK12, ERC005, UK4, UD3, UD17, UINV4** — Activate Probe from the existing drafting dock button, and add a new unmodified P binding scoped to `KeyContext::Sheet`. `window.instrument.probe` has no binding today. Use the selected option 2 icon with the curved lead and staggered V/A. Preserve the button and three-icon instrument strip. Turning the button from an instrument toggle into a placement tool with a Probes inspector updates UK4, UD3, UD17 and UINV4.
 
 <img src="../design/boards/omnia-5-probe-icon.png" width="88" alt="Curved test lead with raised V, slash and lowered A">
 
@@ -129,13 +131,14 @@ Redraw the source circle to give the polarity marks more room and widen the resi
 
 ![Two voltage probes with color-matched cables and expanded and compact readouts](../design/boards/omnia-5-probe-leads.png)
 
-[Editable FigCraft voltage example · Study A Graphite workspace](../design/omnia-5-probe-leads.figcraft). The displayed traces are illustrative. The same lead treatment applies to branch current, with a separate arrow showing positive direction.
+[Editable FigCraft voltage example · Study A Graphite workspace](../design/omnia-5-probe-leads.figcraft). The displayed traces are illustrative. Its V1 and V2 labels are superseded by PR1 and PR2 below. The same lead treatment applies to branch current, with a separate arrow showing positive direction.
 
 ![PR1 measuring loop current in the selected branch](../design/boards/omnia-5-probe.png)
 
 - **Place** — Highlight the target before committing. Voltage measures a net against ground or a chosen reference. Differential measures the first point minus the second. Current requires a branch and a visible direction arrow. If the target is ambiguous, ask the user to choose a branch. Escape cancels incomplete placement.
 - **Inspect** — Number probes PR1, PR2 and so on. Match each readout to its inspector row by ID and color. Support renaming, recoloring, hiding and removing probes. Let users drag, pin and collapse a readout independently of its electrical anchor. Open in Results selects the corresponding trace.
 - **Measure** — Show the signed reading, peak-to-peak, AC RMS with the DC offset removed, DC component and frequency when available. Reverse changes the arrow and signed values together. Show unavailable data as a dash and mark stale results after edits. Keep live updates local to readouts under SD11.
+- **Architecture** — Decide before splitting tasks: whether placed probes persist in `.omnia` (a D2 schema change) or stay session state; which canvas layer draws leads and live readouts so streaming keeps zero SheetView paints and zero warm allocations (SD11, INV11, B10); and how the Probes inspector coexists with the UK11 Toolbox and part inspector. Name the owning crates and files in the roadmap entries.
 - **Integrate** — Coordinate with item 5 on branch binding and trace availability. Respect the SK12 channel limit and ERC005 validation. Keep the circuit topology intact when selecting a trace. Any new sensing model requires an explicit simulation plan decision.
 
 **Pass** — The illustrated 6 V loop has 390 Ω, 560 Ω and 1.2 kΩ in series. Expect 2.79 mA rounded, then −2.79 mA on reversal. Steady DC has zero peak-to-peak and AC RMS, with frequency unavailable. Drag and collapse the readout, then pan and zoom. The tip must stay on its target and the cable must follow the card edge without creating an electrical junction. Verify differential polarity, ambiguous branches, deleted targets, stale data and toolbar legibility at 1× and 2×. These are expected values for the mockup, not measured solver results.
