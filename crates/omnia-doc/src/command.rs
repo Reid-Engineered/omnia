@@ -648,7 +648,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             def,
             params,
             acc,
-            |doc, pins, area| match body_collision(doc, area, |p| pins.contains(&p), |_| false) {
+            |doc, pins, body| match body_collision(doc, body, |p| pins.contains(&p), |_| false) {
                 Some(id) => Err(CommandError::Segment(Blocker::WireBody(id))),
                 None => Ok(()),
             },
@@ -976,6 +976,8 @@ fn apply_place_part(
     def: PlaceDef,
     params: Params,
     acc: &mut ChangeAcc,
+    // Receives the world pins and the transformed symbol body (not the
+    // pin-expanded envelope), as `PasteChecked` and follow test it (WD4).
     check: impl Fn(&Doc, &[Pt], Rect) -> Result<(), CommandError>,
 ) -> Result<UndoOp, CommandError> {
     // Every fallible check (definition validation, instance validation and world-space bounds)
@@ -997,7 +999,7 @@ fn apply_place_part(
                 ));
             }
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
-            check(doc, &pins, area)?;
+            check(doc, &pins, crate::hit::part_bounds(&part, local_bounds)?)?;
             let def_id = doc
                 .part_defs
                 .intern_unmodelled(part.symbol, &local_pins, local_bounds);
@@ -1018,7 +1020,7 @@ fn apply_place_part(
             )
             .map_err(CommandError::InvalidInstance)?;
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
-            check(doc, &pins, area)?;
+            check(doc, &pins, crate::hit::part_bounds(&part, local_bounds)?)?;
             (pins, area, def_id)
         }
         PlaceDef::Embed(embedded) => {
@@ -1033,7 +1035,7 @@ fn apply_place_part(
             )
             .map_err(CommandError::InvalidInstance)?;
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
-            check(doc, &pins, area)?;
+            check(doc, &pins, crate::hit::part_bounds(&part, local_bounds)?)?;
             let def_id = doc.part_defs.intern(embedded);
             (pins, area, def_id)
         }

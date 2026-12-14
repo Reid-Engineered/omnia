@@ -72,11 +72,22 @@ fn blocker_dev_rect_for_drag(
         // W5.1: a moved part's body is drawn at its dragged pose.
         Blocker::Body(id) if items.contains(&ItemId::Part(id)) => {
             let old = params.doc.part_body(id)?;
-            let moved = omnia_doc::Rect::from_points(
+            // Built directly, like the drag ghost, so a body clamped at the
+            // sheet limit still gets its highlight.
+            let (a, b) = (
                 transform_pt(transform, old.min).pt,
                 transform_pt(transform, old.max).pt,
-            )
-            .ok()?;
+            );
+            let moved = omnia_doc::Rect {
+                min: Pt {
+                    x: a.x.min(b.x),
+                    y: a.y.min(b.y),
+                },
+                max: Pt {
+                    x: a.x.max(b.x),
+                    y: a.y.max(b.y),
+                },
+            };
             if !moved.intersects(params.visible_padded) {
                 return None;
             }
