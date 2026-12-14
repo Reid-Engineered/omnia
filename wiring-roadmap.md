@@ -403,7 +403,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 ---
 
 ### W5.1 Checked drawing geometry · done
-- Depends: W4.5, T6.1. Read: WD4–6, WINV3, D2, INV2 and #331 item 1.
+- Lane: doc, canvas · Depends: W4.5, T6.1 · Read: WD4–6, WINV3, D2, INV2 and #331 item 1
 - Owns: omnia-doc route, command, clip and follow, canvas gestures and overlay, agent blocker
   schemas and CLI transcript fixtures, bench blocker reports and AB3 compatibility, plus
   associated regression tests including TC-move-05, the app and circuit movement fixtures.

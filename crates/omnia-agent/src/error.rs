@@ -94,6 +94,10 @@ error_codes! {
     SimNotReady => "sim_not_ready", true;
     SimSignalNotFound => "sim_signal_not_found", false;
     SimFailed => "sim_failed", false;
+    // Context (C2.1, CK12).
+    StaleCursor => "stale_cursor", false;
+    UnknownRevision => "unknown_revision", false;
+    AmbiguousHandle => "ambiguous_handle", false;
     // Other.
     Internal => "internal", false;
 }
@@ -116,6 +120,13 @@ impl ErrorCode {
             Self::UnknownSymbol => Some("read `omnia://symbols` for the symbol names"),
             Self::SimErcFailed => Some("resolve the ERC errors and retry `sim_run`"),
             Self::SimNotReady => Some("wait for the simulation job to reach `succeeded`"),
+            Self::StaleCursor => {
+                Some("re-run the view at the current revision instead of using the old cursor")
+            }
+            Self::UnknownRevision => {
+                Some("pass a revision at or below the current document revision")
+            }
+            Self::AmbiguousHandle => Some("pass one of the typed handles from candidates"),
             _ => None,
         }
     }
@@ -155,6 +166,10 @@ pub enum Limit {
     PageSize,
     /// AK6, open documents per session.
     OpenDocuments,
+    /// CK10, views per `context` request.
+    ContextViews,
+    /// CK10, byte budget per `context` request.
+    ContextBudget,
 }
 
 /// What an approval covers (`approval_required {effect}`, AD7).
@@ -268,6 +283,10 @@ pub enum ErrorKind {
     DocumentNotFound,
     UnknownSymbol,
     UnknownItem,
+    /// Context handle miss carrying a bounded prefix of close names (`CK13`).
+    UnknownHandle {
+        suggestions: Vec<String>,
+    },
     OutOfBounds,
     InvalidWire,
     MissingItem {
@@ -335,6 +354,12 @@ pub enum ErrorKind {
         parts: Vec<PartRef>,
         nets: Vec<NetKey>,
     },
+    StaleCursor,
+    UnknownRevision,
+    AmbiguousHandle {
+        candidate_count: u64,
+        candidates: Vec<String>,
+    },
     Internal,
 }
 
@@ -350,7 +375,7 @@ impl ErrorKind {
             Self::ProtocolVersionUnsupported => ErrorCode::ProtocolVersionUnsupported,
             Self::DocumentNotFound => ErrorCode::DocumentNotFound,
             Self::UnknownSymbol => ErrorCode::UnknownSymbol,
-            Self::UnknownItem => ErrorCode::UnknownItem,
+            Self::UnknownItem | Self::UnknownHandle { .. } => ErrorCode::UnknownItem,
             Self::OutOfBounds => ErrorCode::OutOfBounds,
             Self::InvalidWire => ErrorCode::InvalidWire,
             Self::MissingItem { .. } => ErrorCode::MissingItem,
@@ -379,6 +404,9 @@ impl ErrorKind {
             Self::SimNotReady { .. } => ErrorCode::SimNotReady,
             Self::SimSignalNotFound { .. } => ErrorCode::SimSignalNotFound,
             Self::SimFailed { .. } => ErrorCode::SimFailed,
+            Self::StaleCursor => ErrorCode::StaleCursor,
+            Self::UnknownRevision => ErrorCode::UnknownRevision,
+            Self::AmbiguousHandle { .. } => ErrorCode::AmbiguousHandle,
             Self::Internal => ErrorCode::Internal,
         }
     }
@@ -399,6 +427,9 @@ impl ErrorKind {
             Self::DocumentNotFound => "no open document has this id".into(),
             Self::UnknownSymbol => "no symbol in the library has this name".into(),
             Self::UnknownItem => "no item has this id".into(),
+            Self::UnknownHandle { suggestions } => {
+                format!("unknown handle ({} suggestion(s))", suggestions.len())
+            }
             Self::OutOfBounds => "an item or pin would lie outside the sheet limits".into(),
             Self::InvalidWire => "a wire must be axis-aligned with distinct ends".into(),
             Self::MissingItem { item } => format!("item {item} does not exist"),
@@ -475,6 +506,17 @@ impl ErrorKind {
                 }
                 SimFailureKind::LowerError => "circuit could not be lowered for simulation".into(),
             },
+            Self::StaleCursor => "the cursor belongs to another document state".into(),
+            Self::UnknownRevision => {
+                "the requested revision is unknown or ahead of the document".into()
+            }
+            Self::AmbiguousHandle {
+                candidate_count,
+                candidates,
+            } => format!(
+                "ambiguous handle: matched {candidate_count} candidates (showing {})",
+                candidates.len()
+            ),
             Self::Internal => "internal error".into(),
         }
     }
@@ -487,6 +529,8 @@ const fn limit_name(limit: Limit) -> &'static str {
         Limit::Operations => "the operation count",
         Limit::PageSize => "the page size",
         Limit::OpenDocuments => "the open document count",
+        Limit::ContextViews => "the view count per request",
+        Limit::ContextBudget => "the request budget in bytes",
     }
 }
 
@@ -691,6 +735,19 @@ struct SimFailedDetails {
     nets: Vec<NetKey>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnknownHandleDetails {
+    suggestions: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AmbiguousHandleDetails {
+    candidate_count: u64,
+    candidates: Vec<String>,
+}
+
 /// Serializes the `details` object of a kind, in field order.
 struct Details<'a>(&'a ErrorKind);
 
@@ -743,6 +800,17 @@ impl Serialize for Details<'_> {
             ErrorKind::SimFailed { kind, parts, nets } => {
                 SimFailedDetails { kind, parts, nets }.serialize(s)
             }
+            ErrorKind::UnknownHandle { suggestions } => {
+                UnknownHandleDetails { suggestions }.serialize(s)
+            }
+            ErrorKind::AmbiguousHandle {
+                candidate_count,
+                candidates,
+            } => AmbiguousHandleDetails {
+                candidate_count,
+                candidates,
+            }
+            .serialize(s),
             ErrorKind::InvalidRequest
             | ErrorKind::UnknownOperation
             | ErrorKind::UnsupportedInMode
@@ -764,6 +832,8 @@ impl Serialize for Details<'_> {
             | ErrorKind::UnsupportedFileVersion
             | ErrorKind::Cancelled
             | ErrorKind::JobNotFound
+            | ErrorKind::StaleCursor
+            | ErrorKind::UnknownRevision
             | ErrorKind::Internal => NoDetails {}.serialize(s),
         }
     }
@@ -849,7 +919,16 @@ fn decode_kind(code: ErrorCode, value: serde_json::Value) -> Result<ErrorKind, s
         }
         ErrorCode::DocumentNotFound => unit(value, ErrorKind::DocumentNotFound)?,
         ErrorCode::UnknownSymbol => unit(value, ErrorKind::UnknownSymbol)?,
-        ErrorCode::UnknownItem => unit(value, ErrorKind::UnknownItem)?,
+        ErrorCode::UnknownItem => {
+            if value.as_object().is_some_and(serde_json::Map::is_empty) {
+                ErrorKind::UnknownItem
+            } else {
+                let d: UnknownHandleDetails = details(value)?;
+                ErrorKind::UnknownHandle {
+                    suggestions: d.suggestions,
+                }
+            }
+        }
         ErrorCode::OutOfBounds => unit(value, ErrorKind::OutOfBounds)?,
         ErrorCode::InvalidWire => unit(value, ErrorKind::InvalidWire)?,
         ErrorCode::PreviewMismatch => unit(value, ErrorKind::PreviewMismatch)?,
@@ -886,6 +965,15 @@ fn decode_kind(code: ErrorCode, value: serde_json::Value) -> Result<ErrorKind, s
                 kind: d.kind,
                 parts: d.parts,
                 nets: d.nets,
+            }
+        }
+        ErrorCode::StaleCursor => unit(value, ErrorKind::StaleCursor)?,
+        ErrorCode::UnknownRevision => unit(value, ErrorKind::UnknownRevision)?,
+        ErrorCode::AmbiguousHandle => {
+            let d: AmbiguousHandleDetails = details(value)?;
+            ErrorKind::AmbiguousHandle {
+                candidate_count: d.candidate_count,
+                candidates: d.candidates,
             }
         }
         ErrorCode::Internal => unit(value, ErrorKind::Internal)?,

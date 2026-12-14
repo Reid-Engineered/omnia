@@ -97,6 +97,7 @@ names! {
         SimRun => "sim_run",
         SimResults => "sim_results",
         SimMeasure => "sim_measure",
+        Context => "context",
     }
 }
 
@@ -199,7 +200,8 @@ const fn document_scoped(op: OpName) -> bool {
         | OpName::SimErc
         | OpName::SimRun
         | OpName::SimResults
-        | OpName::SimMeasure => true,
+        | OpName::SimMeasure
+        | OpName::Context => true,
         OpName::Capabilities | OpName::RequestStatus | OpName::JobStatus | OpName::JobCancel => {
             false
         }
@@ -389,6 +391,13 @@ pub const fn spec(op: OpName) -> OpSpec {
             &[0],
             READ,
             "Measure vpp, vrms, freq and related quantities on a completed sim run signal (SD14).",
+        ),
+        OpName::Context => row(
+            op,
+            "omnia_context",
+            &[0],
+            READ,
+            "Read budgeted, deterministic circuit views at the current revision (CD9).",
         ),
     }
 }
