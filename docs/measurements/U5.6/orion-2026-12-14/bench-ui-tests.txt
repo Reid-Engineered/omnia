@@ -1,0 +1,68 @@
+   Compiling omnia-plugin v0.1.0 (/home/marcus/omnia/crates/omnia-plugin)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+warning: unused variable: `window`
+    --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
+     |
+1657 |         if let Err(err) = cx.open_window(options, move |window, cx| {
+     |                                                         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_window`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> crates/omnia-bench/src/ui.rs:6879:17
+     |
+6879 |             let mut app = TestAppContext::single();
+     |                 ----^^^
+     |                 |
+     |                 help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: `omnia-bench` (lib test) generated 2 warnings (run `cargo fix --lib -p omnia-bench --tests` to apply 2 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 22s
+     Running unittests src/lib.rs (target/debug/deps/omnia_bench-464a9e57e6ff0616)
+
+running 37 tests
+test ui::tests::dirty_label_applies_cleanly_on_empty_and_1k_docs ... ok
+test ui::tests::embedded_10k_roundtrip_loads_and_matches_counts ... ok
+test ui::tests::headless_drivers::headless_autosave_driver_checks_gesture_predicate_and_produces_ub10_report ... ok
+test ui::tests::headless_drivers::headless_chrome_hover_driver_sweeps_chrome_with_zero_sheet_paints ... ok
+test ui::tests::headless_drivers::headless_dialogs_driver_opens_and_closes_each_dialog_every_step ... ok
+test ui::tests::headless_drivers::headless_idle_shell_has_zero_renders_over_10s_with_modified_doc ... ok
+test ui::tests::headless_drivers::headless_instrument_drag_driver_drags_a_frame_200_px_with_zero_shell_sheet_paints ... ok
+test ui::tests::headless_drivers::headless_menus_driver_opens_and_closes_each_menu_with_zero_sheet_paints ... ok
+test ui::tests::headless_drivers::headless_open_driver_catches_inter_frame_ui_stall ... ok
+test ui::tests::headless_drivers::headless_open_driver_produces_ub10_report ... ok
+test ui::tests::headless_drivers::headless_panels_driver_toggles_each_dock_every_step ... ok
+test ui::tests::headless_drivers::headless_popovers_driver_opens_and_closes_the_picker_popover_every_step ... ok
+test ui::tests::headless_drivers::headless_resize_driver_drags_toolbox_splitter_within_ub3 ... ok
+test ui::tests::headless_drivers::headless_run_shell_hover_attributes_zero_allocs_and_zero_sheet_paints ... ok
+test ui::tests::headless_drivers::headless_run_shell_pan_and_zoom_attribute_zero_overlay_allocs ... ok
+test ui::tests::headless_drivers::headless_save_driver_produces_ub10_report ... ok
+test ui::tests::headless_drivers::headless_sim_idle_shell_has_zero_renders_with_xsc1_and_results ... ok
+test ui::tests::headless_drivers::headless_sim_live_driver_streams_wien_to_xsc1_and_populates_results ... ok
+test ui::tests::headless_drivers::headless_tabs_driver_preserves_uinv8_and_produces_ub2_ub6_report ... ok
+test ui::tests::headless_drivers::headless_theme_driver_switches_graphite_and_gray_and_reports_ub7 ... ok
+test ui::tests::headless_drivers::u1_10_shell_window_options_keeps_client_decorations_windowed_and_matches_bare_fullscreen ... ok
+test ui::tests::headless_drivers::u3_8_headless_home_mounts_all_20_seeded_2000_primitive_cards ... ok
+test ui::tests::s4_4_sim_live_and_sim_idle_config_validation ... ok
+test ui::tests::shell_idle_config_validation ... ok
+test ui::tests::shell_render_snapshot_delta_and_total ... ok
+test ui::tests::temp_state_dir_creates_and_cleans_up ... ok
+test ui::tests::u1_10_chrome_hover_points_never_land_on_the_sheet ... ok
+test ui::tests::u1_10_chrome_scripts_parse_with_their_defaults ... ok
+test ui::tests::u1_10_resize_wave_moves_every_step_within_the_toolbox_limits ... ok
+test ui::tests::u1_10_shell_run_config_validation ... ok
+test ui::tests::u3_8_home_seed_writes_recent_entries_that_load_back_as_existing_files ... ok
+test ui::tests::u3_8_theme_script_defaults_validation_and_switch_schedule ... ok
+test ui::tests::u4_7_dialog_cycle_opens_each_of_the_three_dialogs_in_turn ... ok
+test ui::tests::u4_7_instrument_drag_wave_travels_200_px_in_30_frames_and_back ... ok
+test ui::tests::u4_7_new_scripts_parse_with_their_defaults ... ok
+test ui::tests::ui_config_validation_rejects_invalid_combinations ... ok
+test ui::tests::ui_script_parsing_and_defaults ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 93 filtered out; finished in 18.40s
+
+
+exit_code=0

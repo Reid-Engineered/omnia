@@ -1,0 +1,490 @@
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
+   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
+   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
+   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 25s
+     Running unittests src/lib.rs (target/debug/deps/omnia_app-b289b180dda811c3)
+
+running 405 tests
+test actions::tests::canvas_edit_flags_default_to_off_and_gate_edits ... ok
+test actions::tests::representative_enabled_and_checked_table_for_every_action ... ok
+test actions::tests::uinv3_every_menu_and_toolbar_group_is_populated_in_order ... ok
+test actions::tests::uk4_dock_items_come_from_the_registry ... ok
+test actions::tests::uinv3_mouse_reachable_and_parameterized_actions_are_well_formed ... ok
+test actions::tests::workspace_canvas_edits_enables_all_edit_gates ... ok
+test actions::tests::uinv3_every_action_is_in_a_menu_and_unique ... ok
+test agent_host::tests::a_panic_mid_turn_returns_every_doc_to_its_tab ... ok
+test agent_host::tests::ainv13_agent_mutation_during_a_part_drag_is_refused_and_the_revision_does_not_change ... ok
+test agent_host::tests::agent_commits_update_the_tab_share_its_undo_history_and_detach_keeps_tabs ... ok
+test agent_ipc::tests::runtime_dir_from_env_never_falls_back_to_tmp_or_temp ... ok
+test agent_host::tests::a_closed_tab_is_document_not_found_and_close_closes_the_agents_tab ... ok
+test agent_ipc::tests::unix_tests::a4_4_a4_3_ipc_app_mode_approval_cancel_and_detach_clear_ghosts ... FAILED
+test agent_ipc::tests::unix_tests::a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down ... FAILED
+test agent_ipc::tests::unix_tests::a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply ... FAILED
+test agent_host::tests::closing_the_dock_mid_splitter_drag_clears_the_workspace_drag ... ok
+test agent_ipc::tests::unix_tests::a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs ... FAILED
+test agent_host::tests::gesture_gate_names_each_simulated_gesture_and_ignores_hover ... ok
+test approval::tests::agent_approval_dialog_focus_keyboard_nav_checkbox_tier3_and_inert_ad14 ... ok
+test approval::tests::app_policy_apply_job_approval_commit_reject_and_job_cancel ... ok
+test approval::tests::app_policy_live_staleness_tab_close_cancel_and_session_detach ... ok
+test approval::tests::app_policy_reject_returns_approval_denied_and_replays_idempotently ... ok
+test approval::tests::app_policy_tier0_allows_and_tier1_apply_mounts_ghost_with_zero_sheet_paints ... ok
+test approval::tests::app_policy_queue_cap_background_tab_switch_urgent_defer_and_tier1_session_toggle ... FAILED
+test approval::tests::apply_job_challenge_failure_settles_detached_job_failed ... ok
+test approval::tests::app_policy_undo_redo_and_tier2_tier3_save_close_and_file_exists_check ... FAILED
+test approval::tests::direct_handle_refuses_mutations_under_app_policy_and_drops_stale_challenge ... ok
+test approval::tests::keyed_apply_job_and_phase1_non_retryable_errors_preserve_idempotency ... ok
+test assets::tests::asset_source_loads_lists_and_returns_none_for_missing ... ok
+test approval::tests::oneshot_drop_wakes_and_dropped_document_settles_without_stalling_queue ... ok
+test assets::tests::icon_names_are_sorted_and_match_vendored_files ... ok
+test assets::tests::sheet_instrument_icons_match_their_embedded_glyphs ... ok
+test assets::tests::brand_marks_and_ui_glyphs_load_and_rasterize ... ok
+test assets::tests::svg_renderer_rasterizes_every_icon_at_shell_sizes ... ok
+test approval::tests::session_checkbox_click_bounds_and_reject_does_not_enable_auto_approve ... ok
+test chrome::dock::tests::uk4_dock_is_centred_above_the_sheet_bottom_at_every_scale ... ok
+test chrome::dock::tests::uk4_dock_probe_opens_and_unavailable_tools_are_disabled ... ok
+test chrome::dock::tests::uk4_dock_renders_once_per_theme_switch ... ok
+test approval::tests::phase1_refuses_active_gesture_immediately_and_preserves_crosstab_deferral ... ok
+test chrome::dock::tests::uk4_dock_tools_follow_clicks_and_keys_without_sheet_paints ... ok
+test chrome::menu_bar::tests::enter_esc_and_arrows_reach_an_open_menu_from_a_focused_text_field ... ok
+test chrome::menu_bar::tests::alt_letters_open_each_menu_and_bare_alt_opens_nothing ... ok
+test chrome::menu_bar::tests::macos_fullscreen_updates_cached_title_bar_inset ... ok
+test chrome::menu_bar::tests::place_part_mirrors_the_picker_categories_and_in_use_list ... ok
+test chrome::menu_bar::tests::esc_and_enter_reach_an_open_menu_over_a_tab_focused_toolbar_control ... ok
+test chrome::menu_bar::tests::pointer_activation_of_a_menu_item_runs_it_once ... ok
+test chrome::menu_bar::tests::pickers_by_pointer_and_keys_keep_focus_and_never_paint_the_sheet ... ok
+test chrome::menu_bar::tests::menus_come_from_the_registry_and_skip_disabled_items ... ok
+test chrome::menu_bar::tests::uk2_debug_bounds_of_the_title_and_menu_bar ... FAILED
+test chrome::menu_bar::tests::submenus_open_with_right_and_close_one_level_with_left_or_esc ... ok
+test chrome::tab_strip::scroll_tests::ud12_a_resize_keeps_the_keyboard_focused_tab_in_view ... ok
+test chrome::tab_strip::scroll_tests::ud12_a_tab_wider_than_the_viewport_is_stepped_through ... ok
+test chrome::tab_strip::scroll_tests::ud12_arithmetic_matches_the_drawn_row ... ok
+test chrome::tab_strip::scroll_tests::ud12_chevrons_appear_only_on_overflow ... ok
+test chrome::menu_bar::tests::utc_small_title_bar_keeps_title_clear_of_menus_at_960x600 ... ok
+test chrome::menu_bar::tests::utc_menu_keys_f10_right_right_down_enter_runs_zoom_in_once ... ok
+test chrome::tab_strip::tests::clicking_a_tab_emits_activate_and_setters_notify_only_on_change ... ok
+test chrome::tab_strip::scroll_tests::ud12_tab_viewport_arithmetic ... ok
+test chrome::toolbar::tests::format_sim_time_formats_none_ms_and_seconds ... ok
+test chrome::toolbar::tests::shown_state_projection_covers_every_command_state_field ... ok
+test chrome::tab_strip::scroll_tests::ud12_tabs_scroll_by_chevron_wheel_activation_and_focus ... ok
+test chrome::toolbar::tests::analysis_picker_never_moves_focus_or_renders_the_sheet ... ok
+test chrome::toolbar::tests::uk3_toolbar_debug_bounds_match_plan ... ok
+test chrome::toolbar::utc_small::ud12_toolbar_steps_follow_from_uk3_widths ... ok
+test chrome::toolbar::utc_small::uk1_the_window_cannot_go_below_960x600 ... ok
+test chrome::menu_bar::tests::utc_menu_mouse_hover_across_all_nine_labels_then_esc ... ok
+test chrome::toolbar::tests::toolbar_clicks_dispatch_registry_actions_and_disabled_clicks_do_nothing ... ok
+test chrome::toolbar::utc_small::utc_small_instruments_strip_fits_all_sheet_instruments ... ok
+test chrome::toolbar::tests::toolbar_renders_exactly_when_a_shown_value_changes ... ok
+test chrome::toolbar::utc_small::utc_small_in_use_picker_stays_until_the_second_step ... ok
+test chrome::toolbar::utc_small::utc_small_place_popover_places_a_part_by_pointer ... ok
+test chrome::toolbar::utc_small::utc_small_960x600_gives_way_and_nothing_overlaps ... ok
+test chrome::toolbar::utc_small::utc_small_overflow_popovers_by_keyboard ... ok
+test dialogs::about::tests::third_party_notices_match_third_party_md_headings_and_version_is_present ... ok
+test chrome::toolbar::utc_small::utc_small_resizing_strands_neither_popovers_nor_focus ... ok
+test dialogs::prefs::tests::s4_3_solver_options_validation_accepts_sk2_and_rejects_invalid ... ok
+test dialogs::prefs::tests::threshold_validation_accepts_positive_u16_and_rejects_zero_and_non_numeric ... ok
+test dialogs::about::tests::uinv12_uinv13_about_dialog_scrolls_reopens_with_parity_and_dismisses_cleanly ... ok
+test dialogs::shortcuts::tests::registry_shortcuts_equals_actions_registry_bindings ... ok
+test dialogs::prefs::tests::uinv12_uinv13_preferences_dialog_renders_tabs_validates_and_dismisses ... ok
+test dialogs::tests::cached_static_text_distinguishes_text_align_and_exact_color ... ok
+test dialogs::tests::cached_static_text_matches_plain_text_layout_and_reuses_cache ... ok
+test document::tests::sheet_canvas_undo_and_redo_drive_document_events ... ok
+test document::tests::ud6_history_cursor_tracks_saved_point_and_branches ... ok
+test document::tests::ud9_from_recovered_starts_modified_until_saved ... ok
+test files::tests::ensure_extension_appends_omnia_when_missing ... ok
+test files::tests::load_doc_refuses_bad_version_truncated_missing_and_unknown_symbol ... ok
+test files::tests::write_atomic_refuses_read_only_file_and_unwritable_parent_without_leaving_temp_files ... ok
+test dialogs::shortcuts::tests::uinv12_uinv13_shortcuts_dialog_reopens_with_parity_and_scrolls ... ok
+test first_boot::tests::s4_3_d8_initial_selftest_status_is_running_before_parked ... ok
+test chrome::toolbar::utc_small::utc_small_tab_scrolling_never_paints_the_sheet ... ok
+test chrome::toolbar::utc_small::utc_small_toolbar_gives_way_in_ud12_order ... ok
+test first_boot::tests::u3_5_choosing_gray_before_enter_writes_gray_and_renders_home_in_gray ... ok
+test first_boot::tests::u3_5_start_button_system_theme_disabled_sample_and_reserved_rows ... ok
+test first_boot::tests::u3_5_uinv5_first_boot_gates_disabled_actions_and_omits_menu_bar ... ok
+test home::cards::tests::ud12_grid_columns_follow_panel_width ... ok
+test home::preview::tests::empty_doc_produces_no_preview_and_small_doc_preserves_all_primitives ... ok
+test home::preview::tests::paint_quads_snaps_deterministically_and_handles_lod_and_1d_bounds ... ok
+test first_boot::tests::utc_first_boot_missing_prefs_enter_writes_defaults_and_opens_home ... ok
+test home::preview::tests::preview_summary_is_deterministic_across_insertion_orders ... ok
+test home::preview::tests::preview_summary_validation_and_base64_reject_invalid_inputs ... ok
+test home::preview::tests::preview_validation_allows_1d_wire_bounds_and_rejects_or_skips_collapsed_part_boxes ... ok
+test home::preview::tests::u4_6_base64_visitor_matches_decoder_and_preserves_rejections ... ok
+test home::preview::tests::u4_6_paint_quads_and_home_preview_element_paint_layer_stay_deterministic ... ok
+test home::tests::project_folders_and_relative_time_are_deterministic ... ok
+test home::preview::tests::preview_summary_caps_large_documents_at_2000_and_preserves_long_buses ... ok
+test home::tests::u3_4_clicking_missing_card_opens_error_dialog_with_remove ... ok
+test first_boot::tests::u3_5_uk9_bounds_small_window_and_startup_routing ... ok
+test home::tests::u3_4_grid_and_list_toggle_and_20_entry_cap ... ok
+test home::tests::u3_4_ctrl_shift_h_and_last_tab_close_transition_to_home ... ok
+test home::tests::u3_4_home_reuses_shell_router_for_menu_bar_over_focused_search ... ok
+test home::tests::u3_4_home_grid_caps_combined_cards_at_six_and_workspace_defers_home_io ... ok
+test home::tests::u3_4_missing_file_entry_is_shown_and_removable ... ok
+test first_boot::tests::u3_5_keyboard_navigation_reuses_shell_key_target_router ... ok
+test home::tests::u3_4_missing_card_with_open_tab_and_failed_recovery_stay_on_home ... ok
+test home::tests::u3_4_opening_from_home_card_switches_to_workspace_and_loads_doc ... ok
+test home::tests::u3_4_recovery_cards_restore_and_discard ... ok
+test home::tests::u3_4_open_app_starts_on_home_when_empty_or_flag_and_workspace_when_paths ... ok
+test home::tests::u3_4_responsive_columns_follow_ud12_as_window_narrows ... ok
+test home::tests::u3_4_template_row_hides_when_empty_and_shows_when_present ... ok
+test home::tests::ud15_bundled_examples_load_and_preview ... ok
+test home::tests::u3_4_search_filtering_updates_visible_cards_live ... ok
+test home::tests::u4_6_save_captures_preview_summary_in_recent_ron_and_renders_home_card_preview ... FAILED
+test home::tests::ud15_returning_home_has_no_welcome_and_recent_quick_jump_opens ... ok
+test home::tests::uk8_option_b_sidebar_collapses_to_icon_rail_and_expands ... ok
+test instruments::bode::tests::bode_handles_zero_magnitude_and_single_point_without_non_finite_db ... ok
+test home::tests::ud15_first_run_welcome_starters_and_examples_filter ... ok
+test instruments::bode::tests::phase_margin_marker_detects_unity_gain_crossover ... ok
+test instruments::bode::tests::set_transfer_from_result_skips_zero_input_and_handles_unsorted_inputs ... ok
+test instruments::bode::tests::stc_ac_01_rc_lowpass_cutoff_and_rlc_bandpass_markers ... ok
+test instruments::bode::tests::gpui_bode_cursors_markers_and_ub3_zero_sheet_paints ... ok
+test home::tests::uk8_settings_and_plugins_rows_open_their_surfaces ... ok
+test home::tests::u3_8_home_20_recent_entries_dedup_chirp_cache_and_new_design_transition ... ok
+test instruments::layer::tests::ud5_frames_drag_raise_clamp_and_release_key_target ... ok
+test instruments::multimeter::tests::si_formatting_covers_prefixes_zero_negative_and_overload ... ok
+test instruments::multimeter::tests::stc_lin_01_dc_sweep_reads_final_bias_point ... ok
+test instruments::multimeter::tests::stc_lin_01_readouts_match_closed_form_op_values ... ok
+test instruments::multimeter::tests::transient_ac_rms_separates_dc_offset_from_ac_component ... ok
+test instruments::scope::tests::channel_history_wrap_and_drop_accounting_and_single_normal_modes ... ok
+test instruments::scope::tests::cursor_deltas_and_live_vpp_freq_match_analytical_values ... ok
+test instruments::scope::tests::edge_trigger_finds_rising_and_falling_crossings ... ok
+test instruments::multimeter::tests::gpui_multimeter_modes_and_ub3_zero_sheet_paints ... ok
+test instruments::layer::tests::u5_5_frame_hosts_animated_stub_with_theme_and_lifecycle ... ok
+test instruments::scope::tests::single_trigger_freezes_history_past_65k_post_trigger_samples_without_backpressure ... ok
+test instruments::scope::tests::single_trigger_view_clears_held_trigger_time_on_rearm_mode_change_and_clear ... ok
+test instruments::scope::tests::interactive_controls_and_cursor_drag_update_state_without_stealing_focus ... ok
+test instruments::scope::tests::sinv9_warm_drain_and_paint_do_not_allocate ... ok
+test instruments::strip::tests::uk4_strip_lists_only_the_three_sheet_instruments_in_order ... ok
+test key_target::tests::a_dropped_overlay_never_swallows_navigation ... ok
+test key_target::tests::capture_routes_nav_to_the_overlay_before_a_focused_control ... ok
+test key_target::tests::enter_reaches_a_focused_key_down_listener_with_the_sheet_target ... ok
+test key_target::tests::instrument_target_intercepts_only_cancel_and_focus_sheet_reports_move ... ok
+test key_target::tests::overlays_stack_and_return_the_key_target ... ok
+test key_target::tests::sheet_target_cancels_the_sheet_and_lets_keys_reach_focus ... ok
+test keymap::tests::gpui_binds_default_keymap_and_resolves_contexts ... ok
+test keymap::tests::menu_access_keys_are_unique_first_letters ... ok
+test keymap::tests::shortcut_formatting_and_tooltips_match_ud2_and_ud3 ... ok
+test keymap::tests::uinv4_default_bindings_have_no_conflicts_or_disallowed_bare_keys ... ok
+test keymap::tests::uinv4_mutually_exclusive_leaf_contexts_do_not_conflict ... ok
+test keymap::tests::uinv4_nav_keys_are_bound_once_in_shell_and_resolve_without_workspace ... ok
+test keymap::tests::uinv4_planted_chord_prefix_conflict_fails ... ok
+test keymap::tests::uinv4_planted_coactive_parent_child_context_conflict_fails ... ok
+test keymap::tests::uinv4_planted_global_context_conflict_fails ... ok
+test keymap::tests::uinv4_planted_nav_key_conflicts_fail ... ok
+test keymap::tests::uinv4_planted_same_context_conflict_fails ... ok
+test keymap::tests::uinv4_planted_unmodified_key_outside_allowed_contexts_fails ... ok
+test panels::inspector::tests::catalog_variants_are_sorted_and_hidden_without_a_choice ... ok
+test panels::inspector::tests::inspector_text_pairs_meet_contrast_in_both_themes ... ok
+test panels::inspector::tests::parse_param_checks_kind_and_bounds ... ok
+test panels::inspector::workspace_tests::closing_tab_while_toolbox_closed_releases_document_handle ... ok
+test instruments::scope::tests::sinv9_full_shell_oscilloscope_streaming_leaves_all_sibling_views_untouched ... ok
+test instruments::layer::tests::u5_5_full_shell_animated_instrument_preserves_inv11_theme_and_tab_switches ... ok
+test panels::inspector::workspace_tests::designator_commits_and_rejects_empty ... ok
+test instruments::scope::tests::sinv9_live_60hz_streaming_in_u4_1_frame_never_repaints_sheet ... ok
+test panels::inspector::workspace_tests::dirty_draft_survives_undo_and_updates_restore_baseline ... ok
+test panels::inspector::workspace_tests::double_click_opens_inspector_and_instruments_still_open ... ok
+test panels::inspector::workspace_tests::dragging_part_after_valid_draft_commits_draft_and_completes_drag ... ok
+test panels::inspector::workspace_tests::flush_consumes_padded_draft_into_canonical_widget_text ... ok
+test panels::inspector::workspace_tests::invalid_values_error_inline_with_zero_sheet_paints_and_esc_restores ... ok
+test panels::inspector::workspace_tests::focus_primary_focuses_bool_and_enum_parameters ... ok
+test panels::inspector::workspace_tests::empty_rail_name_is_rejected_inline_while_non_rail_allows_empty ... ok
+test panels::inspector::workspace_tests::selection_drives_the_inspector_with_zero_sheet_paints ... ok
+test panels::inspector::workspace_tests::multiline_text_param_is_not_overridden_without_user_edit ... ok
+test panels::inspector::workspace_tests::resistance_edit_undo_redo_reset_and_sim_staleness ... ok
+test panels::inspector::workspace_tests::sheet_keys_in_an_inspector_field_edit_text ... ok
+test panels::inspector::workspace_tests::source_ac_stimulus_is_visible_when_ac_mag_is_non_zero ... ok
+test panels::inspector::workspace_tests::keyboard_tab_reaches_and_activates_model_bool_enum_and_reset ... ok
+test panels::inspector::workspace_tests::source_focus_primary_lands_on_a_rendered_control ... ok
+test panels::inspector::workspace_tests::theme_switch_rerenders_the_open_inspector ... ok
+test panels::inspector::workspace_tests::source_inspector_shows_active_waveform_controls_and_collapses_advanced ... ok
+test panels::inspector::workspace_tests::source_waveform_switch_discards_hidden_invalid_edit ... ok
+test panels::inspector::workspace_tests::unit_label_sits_outside_the_numeric_input_bounds ... ok
+test panels::inspector::workspace_tests::undo_of_model_switch_preserves_pending_designator_draft ... ok
+test panels::tests::a_drag_that_cannot_move_keeps_the_chosen_sizes ... ok
+test panels::tests::closed_docks_leave_the_whole_area_to_the_sheet ... ok
+test panels::tests::toggles_flip_one_panel ... ok
+test panels::tests::uk11_docks_give_way_then_collapse_before_the_sheet_goes_below_320x240 ... ok
+test panels::tests::uk11_drags_clamp_to_the_limits ... ok
+test panels::tests::uk11_open_docks_take_their_default_sizes ... ok
+test panels::tests::utc_small_docks_at_the_minimum_window ... ok
+test parts::picker::tests::choosing_with_place_off_changes_nothing ... ok
+test parts::picker::tests::choosing_with_place_on_dispatches_place_part_and_closes ... ok
+test parts::picker::tests::closing_by_a_second_press_leaves_focus_on_the_button ... ok
+test parts::picker::tests::component_strip_catalog_lists_each_non_instrument_symbol_once ... ok
+test panels::inspector::workspace_tests::unsaved_changes_check_includes_pending_draft_for_close_and_quit ... ok
+test panels::inspector::workspace_tests::variant_switch_changes_one_instance_and_undoes ... ok
+test parts::picker::tests::each_category_popover_opens_by_mouse_and_lists_its_symbols ... ok
+test parts::picker::tests::in_use_counts_match_the_document_in_any_insertion_order ... ok
+test parts::picker::tests::in_use_picker_lists_the_document_with_counts ... ok
+test parts::picker::tests::esc_and_tab_reach_an_open_popover_wherever_focus_is ... ok
+test parts::picker::tests::picker_renders_only_when_the_place_flag_flips ... ok
+test panels::inspector::workspace_tests::valid_drafts_commit_on_selection_change_clear_and_tab_switch ... ok
+test persist::tests::dirs_unix_xdg_and_home_fallbacks ... ok
+test persist::tests::dirs_windows_env_uses_appdata_and_localappdata ... ok
+test persist::tests::dirs_windows_missing_empty_or_relative_returns_none ... ok
+test persist::tests::invalid_wiring_threshold_in_file_is_rejected_and_reported ... ok
+test persist::tests::recent_files_deduplicates_on_reopen_and_removes_missing ... ok
+test persist::tests::recent_files_rejects_invalid_entries_and_caps_loaded_list ... ok
+test persist::tests::s4_3_prefs_backward_compat_and_simulator_validation ... ok
+test persist::tests::u3_8_recent_files_from_ron_deduplicates_and_caps_20_entries_in_order ... ok
+test persist::tests::u4_6_recent_files_backward_compat_and_preview_round_trip ... ok
+test persist::tests::ud10_missing_and_corrupt_files_behave_correctly ... ok
+test persist::tests::uinv10_prefs_round_trip_byte_for_byte ... ok
+test persist::tests::uinv10_recent_files_round_trip_byte_for_byte ... ok
+test persist::tests::uinv10_window_state_round_trip_byte_for_byte ... ok
+test persist::tests::utc_recent_keeps_20_newest_first_and_restores_third_camera ... ok
+test parts::picker::tests::each_popover_opens_and_closes_by_keyboard ... ok
+test persist::tests::window_state_rejects_non_finite_or_non_positive_values ... ok
+test persist::tests::window_state_restore_clamps_and_respects_wayland_position_rule ... ok
+test parts::picker::tests::pointer_open_and_dismissal_keep_focus_and_never_render_the_sheet ... ok
+test persist::tests::write_atomic_rename_failure_leaves_no_temp_file ... ok
+test persist::tests::window_state_capture_and_resolve_on_test_window ... ok
+test readout::tests::formats_readouts_in_ud18_order ... ok
+test readout::tests::follow_adopts_the_new_canvas_status ... ok
+test persist::tests::write_atomic_leaves_no_temp_file_on_failure_and_preserves_existing ... ok
+test readout::tests::ub5_warm_readout_update_allocates_nothing ... ok
+test readout::tests::ub5_warm_sim_time_update_allocates_nothing ... ok
+test readout::tests::ud12_readouts_drop_counts_then_simulation_time ... ok
+test readout::tests::ub5_warm_update_with_dropped_slots_allocates_nothing ... ok
+test parts::picker::tests::in_use_popover_keyboard_open_close_cycles_leave_sheet_paints_at_zero ... ok
+test readout::tests::ud12_painted_readouts_follow_the_view_width ... ok
+test recovery::tests::gpui_tests::ud9_ud11_failed_autosave_shows_one_toast_and_retries_next_interval ... ok
+test recovery::tests::gpui_tests::failed_restore_refreshes_open_multi_recovery_dialog ... ok
+test recovery::tests::gpui_tests::uinv2_autosave_and_input_tracking_cause_zero_sheet_paints ... ok
+test recovery::tests::gpui_tests::m1_live_instance_skips_recovery_files_locked_by_another_open_instance ... ok
+test recovery::tests::gpui_tests::uinv9_no_timer_when_clean_saved_undone_autosaved_or_disabled ... ok
+test recovery::tests::gpui_tests::uk12_defers_autosave_until_two_seconds_without_input ... ok
+test recovery::tests::gpui_tests::uk12_ub10_defers_autosave_during_active_gesture ... ok
+test recovery::tests::gpui_tests::utc_recovery_discard_deletes_both_files ... ok
+test recovery::tests::gpui_tests::ud9_deletion_on_save_discard_close_and_clean_quit ... ok
+test recovery::tests::next_recovery_id_is_unique_and_well_formed ... ok
+test recovery::tests::scan_recovery_dir_sorts_newest_first_and_skips_orphans_corrupt_and_tmp ... ok
+test recovery::tests::try_lock_and_scan_skip_locked_entries_until_released ... ok
+test recovery::tests::uinv10_recovery_meta_round_trips_byte_for_byte_and_rejects_invalid ... ok
+test recovery::tests::write_recovery_copy_honors_cancel_flag_before_writing ... ok
+test recovery::tests::gpui_tests::uk14_restoring_untitled_1_replaces_pristine_initial_tab_or_allocates_next_free_number ... ok
+test recovery::tests::gpui_tests::utc_recovery_restore_and_save_back_to_original_path ... ok
+test shell::tests::a_strip_press_places_the_instrument_and_esc_cancels_it_on_the_sheet ... ok
+test recovery::tests::gpui_tests::utc_recovery_untitled_multi_entry_and_later_escape ... ok
+test shell::tests::close_dirty_save_failure_hands_over_to_error_dialog ... ok
+test shell::tests::panel_toggles_redraw_the_strip_and_resize_the_sheet_once ... ok
+test shell::tests::inflight_save_waits_for_quit_save_all_and_dirty_close ... ok
+test shell::tests::k9_rendering_always_draw_sprites_pref_persists_and_syncs_canvas ... ok
+test shell::tests::queued_file_error_opens_after_open_modal_dismisses ... ok
+test shell::tests::error_dialog_interactive_retry_save_as_remove_recent_and_cancel ... ok
+test shell::tests::retry_failure_while_second_error_is_queued_acts_on_matching_document ... ok
+test shell::tests::quit_save_all_succeeds_and_error_aborts_quit_cleanly ... ok
+test shell::tests::shell_hosts_the_router_focuses_the_sheet_and_titles_the_window ... ok
+test shell::tests::the_modal_layer_opens_and_closes_without_painting_the_sheet ... ok
+test shell::tests::queued_multiple_file_errors_show_in_order_and_match_workspace_front ... ok
+test shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet ... FAILED
+test shell::tests::u3_3_shortcuts_and_about_dialogs_work_from_f1_menus_and_home_with_uinv5_uinv13 ... ok
+test shell::tests::unrelated_save_does_not_disrupt_close_after_save_or_save_all ... ok
+test shell::tests::uinv13_dialog_blocks_actions_and_mouse_events_and_esc_restores_focus ... ok
+test shell::tests::utc_close_window_returns_false_when_dirty_and_dont_save_closes_and_quits ... ok
+test shell::tests::s4_3_prefs_simulator_validation_persistence_and_ub3 ... ok
+test shell::tests::utc_quit_dirty_save_all_and_cancel_untitled_picker_stops_quit ... ok
+test shell::tests::utc_menu_keys_on_the_real_shell ... ok
+test sim::controller::tests::all_three_failure_paths_emit_run_failed ... ok
+test sim::controller::tests::debounced_erc_does_not_emit_run_blocked_but_explicit_run_does ... ok
+test sim::controller::tests::debounced_erc_waits_150ms_and_reports_diagnostics ... ok
+test sim::controller::tests::erc_error_blocks_run ... ok
+test sim::controller::tests::pause_during_prepare_latches_until_handle_starts ... ok
+test shell::tests::utc_toast_unreadable_prefs_launches_with_defaults_and_expires_after_8s ... ok
+test sim::controller::tests::pause_runs_off_ui_thread_without_blocking ... ok
+test sim::controller::tests::run_pause_resume_stop ... ok
+test sim::controller::tests::s3_6_analysis_spec_detects_ic_and_uses_40ms_default ... ok
+test sim::controller::tests::s3_6_collect_run_probes_preserves_grounded_port_semantics ... ok
+test sim::controller::tests::s3_6_collect_run_probes_prioritizes_placed_instruments ... ok
+test sim::controller::tests::s3_6_note_live_doc_during_reap_completed_discards_stale_result ... ok
+test sim::controller::tests::s3_6_reap_completed_sets_final_transient_sim_time_and_leaves_op_none ... ok
+test sim::controller::tests::schedule_erc_fresh_return_cancels_pending_other_doc ... ok
+test sim::controller::tests::stale_on_document_replaced_at_same_revision ... ok
+test sim::controller::tests::stale_on_set_param_only_edit_while_running ... ok
+test sim::erc_bar::tests::summary_labels_and_click_to_jump_cycle ... ok
+test sim::results_panel::tests::s3_5_compute_measurements_ac_dc_gain_picks_lowest_positive_finite_hz ... ok
+test sim::results_panel::tests::s3_5_csv_export_is_deterministic_across_insertion_order ... ok
+test sim::results_panel::tests::s3_5_csv_fallback_merge_handles_unsorted_real_and_ac_traces ... ok
+test sim::controller::tests::stale_on_update_part_def_unchanged_topology ... ok
+test sim::results_panel::tests::s3_5_plot_and_measure_real_op_dc_ac_tran_results ... ok
+test sim::results_panel::tests::s3_5_results_panel_tabs_diagnostics_jump_and_csv ... ok
+test sim::selftest::tests::s4_3_ngspice_selftest_passes_when_bundled_or_reports_unavailable_cleanly ... ok
+test sim::selftest::tests::s4_3_risc_selftest_passes_stc_lin_01_within_sk4_under_500ms ... ok
+test sim::selftest::tests::s4_3_stc_lin_01_ron_matches_catalog_builder ... ok
+test sim::selftest::tests::s4_3_selftest_reports_unavailable_and_sk4_mismatch_cleanly ... ok
+test status_bar::tests::default_message_and_erc_not_run ... ok
+test status_bar::tests::follow_resets_message_and_hint ... ok
+test status_bar::tests::message_lifetime_is_five_seconds_or_next_input ... ok
+test tests::u1_10_load_fonts_registers_and_prewarms_chrome_faces ... ok
+test theme::tests::active_theme_defaults_to_graphite ... ok
+test theme::tests::color_preserves_alpha_and_matches_gpui_conversion ... ok
+test theme::tests::ud13_system_maps_dark_appearances_to_graphite_and_light_ones_to_gray ... ok
+test theme::tests::uinv11_all_declared_pairs_meet_contrast_in_both_themes ... ok
+test theme::tests::uinv11_declared_pairs_cover_every_view_module ... ok
+test status_bar::tests::ud12_context_hint_drops_first_as_the_window_narrows ... ok
+test theme::tests::uinv11_rejects_failing_contrast_pairs ... ok
+test theme::tests::uinv11_theme_token_enum_covers_all_tokens ... ok
+test theme::tests::uinv11_wcag_luminance_alpha_blend_and_ud20_reference_values ... ok
+test theme::tests::uinv1_detector_ignores_lookalikes ... ok
+test theme::tests::uinv1_detector_finds_planted_literals ... ok
+test theme::tests::uq6_overlay_tokens_have_default_values ... ok
+test theme::utc_theme::ud10_quit_without_prefs_change_leaves_unreadable_prefs_untouched ... ok
+test shell::tests::utc_close_dirty_cancel_dont_save_and_save ... ok
+test theme::utc_theme::ud13_system_reads_the_window_appearance_at_launch ... ok
+test theme::utc_theme::ud14_quit_immediately_after_theme_switch_persists_latest_choice ... ok
+test theme::utc_theme::ud14_older_background_save_cannot_overwrite_quit_flush ... ok
+test theme::utc_theme::ud14_two_windows_serialize_saves_without_clearing_other_windows_pending_change ... ok
+test theme::tests::uinv1_omnia_app_has_no_colour_literal ... ok
+test theme::utc_theme::utc_theme_on_first_boot_the_screen_renders_once_per_switch ... ok
+test theme::utc_theme::ud14_view_theme_and_preferences_share_one_stored_choice ... ok
+test shell::tests::utc_wiring_prefs_storage_validation_and_restart_toast ... ok
+test theme::utc_theme::utc_theme_on_home_each_shown_view_renders_once_and_the_sheet_follows ... ok
+test theme::utc_theme::utc_theme_each_view_renders_and_each_shown_sheet_paints_once_per_switch ... ok
+test toast::tests::max_three_toasts_and_manual_dismiss_drops_timer ... ok
+test toast::tests::staggered_toasts_rearm_timer_for_remaining_toast ... ok
+test toast::tests::uinv9_timer_exists_only_while_a_toast_is_shown ... ok
+test widgets::button::tests::button_group_sizes_match_uk3_and_hover_notifies_only_widget_view ... ok
+test widgets::button::tests::buttons_support_click_keyboard_activation_focus_order_and_disabled ... ok
+test widgets::button::tests::pointer_press_and_release_keep_focus_and_refresh_nothing ... ok
+test widgets::icon::tests::icon_builder_defaults_and_overrides_work ... ok
+test theme::utc_theme::utc_theme_state_after_switching_equals_a_fresh_start_gray ... ok
+test widgets::popover::tests::popover_anchors_occludes_and_closes_on_escape_and_outside_click ... ok
+test widgets::popover::tests::popover_snaps_within_window_margin ... ok
+test widgets::splitter::tests::line_bounds_centers_1px_rule_inside_6px_hit_area ... ok
+test widgets::splitter::tests::splitter_hit_area_hover_isolation_and_drag ... ok
+test widgets::text_field::tests::click_double_click_and_drag_past_the_field ... ok
+test widgets::text_field::tests::ime_replaces_the_marked_range_and_reports_utf16_offsets ... ok
+test widgets::icon::tests::icon_renders_every_vendored_asset_headlessly_without_missing_assets ... ok
+test widgets::text_field::tests::u3_1_warm_paint_reuses_shaping_without_omnia_allocations ... ok
+test widgets::text_field::tests::navigation_selection_clipboard_and_deletion ... ok
+test widgets::text_field::tests::utc_type_r_field_keeps_editing_keys_with_sheet_target_and_yields_to_an_overlay ... ok
+test widgets::tooltip::tests::tooltip_delay_and_accessors_match_uk12 ... ok
+test widgets::text_field::tests::utc_type_r_threshold_field_leaves_document_shortcuts_alone ... ok
+test widgets::tooltip::tests::tooltip_shows_after_500ms_hides_on_exit_and_never_notifies_siblings ... ok
+test theme::utc_theme::utc_theme_state_after_switching_equals_a_fresh_start_system ... ok
+test workspace::tests::cli_paths_open_documents_and_surface_missing_path ... ok
+test workspace::tests::d7_inv11_overlay_hover_selection_and_tool_changes_never_repaint_static_sheet ... ok
+test workspace::tests::close_tab_handles_ctrl_w_middle_click_hover_x_and_dirty_guard ... ok
+test workspace::tests::next_and_previous_tab_gate_on_count_and_wrap ... ok
+test workspace::tests::s3_1_toolbar_run_controls_and_ub3 ... ok
+test workspace::tests::s3_1_toolbar_lifecycle_erc_jump_and_ub3 ... ok
+test workspace::tests::s3_5_results_dock_live_run_erc_jump_csv_and_ub3 ... ok
+test workspace::tests::u4_5_switching_to_loading_tab_updates_router_sheet_focus ... ok
+test workspace::tests::u2_5_undo_cancels_active_canvas_gesture_before_stepping_history ... ok
+test workspace::tests::u2_5_undo_and_redo_via_menu_keys_and_toolbar_update_modified_state ... ok
+test workspace::tests::u5_1_edit_and_wire_actions_work_from_menus_and_shortcuts ... ok
+test workspace::tests::u5_1_inv5_menu_undo_and_dock_shortcuts_step_canvas_drag_once ... ok
+test workspace::tests::u5_1_menu_canvas_actions_do_not_recurse_while_editing_label ... ok
+test workspace::tests::u5_2_committing_generic_opamp_through_picker_embeds_catalog_default_binding ... ok
+test workspace::tests::u5_2_paint_isolation_sheet_focused_vs_toolbar_focused_with_uq15_accounting ... ok
+test workspace::tests::u5_2_place_resistor_from_toolbar_and_place_part_menu_updates_in_use_and_ctrl_z_undoes ... ok
+test workspace::tests::u5_3_copy_and_paste_between_tabs_preserves_internal_connectivity_with_no_source_link ... ok
+test workspace::tests::u5_3_cut_paste_menu_toolbar_focus_uq14_and_uinv5_gate ... ok
+test workspace::tests::u5_3_menu_and_toolbar_clipboard_actions_are_noops_while_editing_label ... ok
+test workspace::tests::u4_6_recent_saver_serializes_concurrent_writes_and_quit_flush ... ok
+test workspace::tests::u4_6_edit_during_save_records_saved_parts_and_preview_snapshot ... FAILED
+test workspace::tests::ud7_edit_during_save_keeps_modified_and_reopen_restores_camera ... ok
+test workspace::tests::ub10_open_and_restore_seed_painted_canvas_text_cache ... ok
+test workspace::tests::uinv14_scanner_catches_planted_calls_and_respects_test_scopes ... ok
+test workspace::tests::uinv14_omnia_app_has_no_doc_apply_outside_tests ... ok
+test workspace::tests::uinv2_tab_hover_active_click_and_doc_events_do_not_paint_the_sheet ... ok
+test theme::utc_theme::utc_theme_twenty_switches_with_prefs_save_render_exact_twenty_times ... ok
+test workspace::tests::uinv5_every_disabled_action_in_registry_changes_nothing ... ok
+test workspace::tests::u5_4_utc_wiring_prefs_end_to_end ... ok
+test workspace::tests::uk11_docks_at_1440x900 ... ok
+test workspace::tests::uinv6_modified_dot_title_command_state_and_part_picker_sync_in_same_frame ... ok
+test workspace::tests::uinv8_select_mask_does_not_overflow_past_eight_items ... ok
+test workspace::tests::uk4_sheet_area_and_instruments_strip_at_1440x900 ... ok
+test workspace::tests::uk5_a_modified_tab_is_12_wider_with_its_dot ... ok
+test workspace::tests::uk5_tab_row_at_1440x900 ... ok
+test workspace::tests::uk6_status_slots_at_1440x900_and_at_minimum_width ... ok
+test workspace::tests::uq14_tab_switch_preserves_chrome_focus_and_focuses_sheet_when_unfocused ... ok
+test workspace::tests::utc_dock_toggles_draw_next_frame_and_a_splitter_drag_paints_at_most_once_per_frame ... ok
+test workspace::tests::utc_new_creates_sequential_untitled_tabs_and_activates_them ... ok
+test workspace::tests::utc_open_bad_closes_placeholder_leaves_no_empty_tab_and_offers_remove_recent ... ok
+test workspace::tests::utc_open_drop_opens_valid_files_and_rejects_non_omnia ... ok
+test workspace::tests::utc_instrument_open_drag_raise_esc_clamp_and_close_with_zero_sheet_paints ... ok
+test workspace::tests::utc_open_twice_activates_existing_tab_without_duplicating ... ok
+test workspace::tests::utc_disabled_edit_actions_with_no_selection_change_nothing ... ok
+test workspace::tests::utc_open_loads_100_parts_via_picker_shows_loading_tab_and_records_recent ... ok
+test workspace::tests::utc_save_cancel_writes_nothing_keeps_modified_and_raises_no_error ... ok
+test workspace::tests::utc_save_untitled_writes_file_clears_modified_and_updates_status_and_recent ... ok
+test workspace::tests::utc_save_fail_keeps_existing_file_modified_state_and_no_temp_files ... ok
+test workspace::tests::utc_tabs_preserves_camera_selection_undo_and_cursor_across_switches ... ok
+test workspace::tests::uinv8_random_tab_switches_preserve_every_documents_state ... ok
+
+failures:
+
+---- agent_ipc::tests::unix_tests::a4_4_a4_3_ipc_app_mode_approval_cancel_and_detach_clear_ghosts stdout ----
+
+thread 'agent_ipc::tests::unix_tests::a4_4_a4_3_ipc_app_mode_approval_cancel_and_detach_clear_ghosts' (7571) panicked at crates/omnia-app/src/agent_ipc.rs:2666:78:
+start_in_dir: Custom { kind: InvalidInput, error: "runtime directory must be absolute" }
+
+---- agent_ipc::tests::unix_tests::a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down stdout ----
+
+thread 'agent_ipc::tests::unix_tests::a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down' (7572) panicked at crates/omnia-app/src/agent_ipc.rs:2300:53:
+start_in_dir: Custom { kind: InvalidInput, error: "runtime directory must be absolute" }
+
+---- agent_ipc::tests::unix_tests::a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply stdout ----
+
+thread 'agent_ipc::tests::unix_tests::a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply' (7573) panicked at crates/omnia-app/src/agent_ipc.rs:2214:53:
+start_in_dir: Custom { kind: InvalidInput, error: "runtime directory must be absolute" }
+
+---- agent_ipc::tests::unix_tests::a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs stdout ----
+
+thread 'agent_ipc::tests::unix_tests::a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs' (7574) panicked at crates/omnia-app/src/agent_ipc.rs:2478:75:
+start_in_dir: Custom { kind: InvalidInput, error: "runtime directory must be absolute" }
+
+---- approval::tests::app_policy_queue_cap_background_tab_switch_urgent_defer_and_tier1_session_toggle stdout ----
+
+thread 'approval::tests::app_policy_queue_cap_background_tab_switch_urgent_defer_and_tier1_session_toggle' (7578) panicked at crates/omnia-app/src/approval.rs:5036:68:
+called `Option::unwrap()` on a `None` value
+
+---- approval::tests::app_policy_undo_redo_and_tier2_tier3_save_close_and_file_exists_check stdout ----
+
+thread 'approval::tests::app_policy_undo_redo_and_tier2_tier3_save_close_and_file_exists_check' (7581) panicked at crates/omnia-app/src/approval.rs:4675:71:
+called `Option::unwrap()` on a `None` value
+
+---- chrome::menu_bar::tests::uk2_debug_bounds_of_the_title_and_menu_bar stdout ----
+
+thread 'chrome::menu_bar::tests::uk2_debug_bounds_of_the_title_and_menu_bar' (7606) panicked at crates/omnia-app/src/chrome/menu_bar.rs:1861:66:
+control
+
+---- home::tests::u4_6_save_captures_preview_summary_in_recent_ron_and_renders_home_card_preview stdout ----
+
+thread 'home::tests::u4_6_save_captures_preview_summary_in_recent_ron_and_renders_home_card_preview' (7704) panicked at crates/omnia-app/src/home/mod.rs:2018:45:
+saved entry recorded
+
+---- shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet stdout ----
+
+thread 'shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet' (7863) panicked at crates/omnia-app/src/shell.rs:1715:32:
+window-minimize is not drawn
+
+---- workspace::tests::u4_6_edit_during_save_records_saved_parts_and_preview_snapshot stdout ----
+
+thread 'workspace::tests::u4_6_edit_during_save_records_saved_parts_and_preview_snapshot' (7974) panicked at crates/omnia-app/src/workspace.rs:9774:43:
+recent entry recorded on save
+
+
+failures:
+    agent_ipc::tests::unix_tests::a4_4_a4_3_ipc_app_mode_approval_cancel_and_detach_clear_ghosts
+    agent_ipc::tests::unix_tests::a4_4_ipc_binds_tabs_dispatches_requests_emits_updates_detaches_and_shuts_down
+    agent_ipc::tests::unix_tests::a4_4_ipc_rejects_bad_token_malformed_hello_and_oversized_frame_without_reply
+    agent_ipc::tests::unix_tests::a4_4_shutdown_unblocks_queued_attach_prehandshake_and_cancels_active_session_jobs
+    approval::tests::app_policy_queue_cap_background_tab_switch_urgent_defer_and_tier1_session_toggle
+    approval::tests::app_policy_undo_redo_and_tier2_tier3_save_close_and_file_exists_check
+    chrome::menu_bar::tests::uk2_debug_bounds_of_the_title_and_menu_bar
+    home::tests::u4_6_save_captures_preview_summary_in_recent_ron_and_renders_home_card_preview
+    shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet
+    workspace::tests::u4_6_edit_during_save_records_saved_parts_and_preview_snapshot
+
+test result: FAILED. 395 passed; 10 failed; 0 ignored; 0 measured; 0 filtered out; finished in 51.19s
+
+error: test failed, to rerun pass `-p omnia-app --lib`
+
+exit_code=101

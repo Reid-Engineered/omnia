@@ -1,0 +1,64 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.82s
+     Running unittests src/lib.rs (target/debug/deps/omnia_app-b289b180dda811c3)
+
+running 42 tests
+test actions::tests::uinv3_every_menu_and_toolbar_group_is_populated_in_order ... ok
+test actions::tests::uinv3_every_action_is_in_a_menu_and_unique ... ok
+test actions::tests::uinv3_mouse_reachable_and_parameterized_actions_are_well_formed ... ok
+test dialogs::about::tests::uinv12_uinv13_about_dialog_scrolls_reopens_with_parity_and_dismisses_cleanly ... ok
+test keymap::tests::uinv4_default_bindings_have_no_conflicts_or_disallowed_bare_keys ... ok
+test keymap::tests::uinv4_mutually_exclusive_leaf_contexts_do_not_conflict ... ok
+test keymap::tests::uinv4_nav_keys_are_bound_once_in_shell_and_resolve_without_workspace ... ok
+test keymap::tests::uinv4_planted_chord_prefix_conflict_fails ... ok
+test keymap::tests::uinv4_planted_coactive_parent_child_context_conflict_fails ... ok
+test keymap::tests::uinv4_planted_global_context_conflict_fails ... ok
+test keymap::tests::uinv4_planted_nav_key_conflicts_fail ... ok
+test keymap::tests::uinv4_planted_same_context_conflict_fails ... ok
+test keymap::tests::uinv4_planted_unmodified_key_outside_allowed_contexts_fails ... ok
+test dialogs::prefs::tests::uinv12_uinv13_preferences_dialog_renders_tabs_validates_and_dismisses ... ok
+test persist::tests::uinv10_prefs_round_trip_byte_for_byte ... ok
+test persist::tests::uinv10_recent_files_round_trip_byte_for_byte ... ok
+test persist::tests::uinv10_window_state_round_trip_byte_for_byte ... ok
+test first_boot::tests::u3_5_uinv5_first_boot_gates_disabled_actions_and_omits_menu_bar ... ok
+test recovery::tests::uinv10_recovery_meta_round_trips_byte_for_byte_and_rejects_invalid ... ok
+test dialogs::shortcuts::tests::uinv12_uinv13_shortcuts_dialog_reopens_with_parity_and_scrolls ... ok
+test recovery::tests::gpui_tests::uinv2_autosave_and_input_tracking_cause_zero_sheet_paints ... ok
+test shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet ... FAILED
+test theme::tests::uinv11_all_declared_pairs_meet_contrast_in_both_themes ... ok
+test theme::tests::uinv11_declared_pairs_cover_every_view_module ... ok
+test theme::tests::uinv11_rejects_failing_contrast_pairs ... ok
+test theme::tests::uinv11_theme_token_enum_covers_all_tokens ... ok
+test theme::tests::uinv11_wcag_luminance_alpha_blend_and_ud20_reference_values ... ok
+test theme::tests::uinv1_detector_finds_planted_literals ... ok
+test theme::tests::uinv1_detector_ignores_lookalikes ... ok
+test recovery::tests::gpui_tests::uinv9_no_timer_when_clean_saved_undone_autosaved_or_disabled ... ok
+test toast::tests::uinv9_timer_exists_only_while_a_toast_is_shown ... ok
+test shell::tests::u3_3_shortcuts_and_about_dialogs_work_from_f1_menus_and_home_with_uinv5_uinv13 ... ok
+test shell::tests::uinv13_dialog_blocks_actions_and_mouse_events_and_esc_restores_focus ... ok
+test workspace::tests::uinv14_scanner_catches_planted_calls_and_respects_test_scopes ... ok
+test workspace::tests::uinv14_omnia_app_has_no_doc_apply_outside_tests ... ok
+test theme::tests::uinv1_omnia_app_has_no_colour_literal ... ok
+test workspace::tests::uinv2_tab_hover_active_click_and_doc_events_do_not_paint_the_sheet ... ok
+test workspace::tests::u5_3_cut_paste_menu_toolbar_focus_uq14_and_uinv5_gate ... ok
+test workspace::tests::uinv5_every_disabled_action_in_registry_changes_nothing ... ok
+test workspace::tests::uinv6_modified_dot_title_command_state_and_part_picker_sync_in_same_frame ... ok
+test workspace::tests::uinv8_select_mask_does_not_overflow_past_eight_items ... ok
+test workspace::tests::uinv8_random_tab_switches_preserve_every_documents_state ... ok
+
+failures:
+
+---- shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet stdout ----
+
+thread 'shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet' (8052) panicked at crates/omnia-app/src/shell.rs:1715:32:
+window-minimize is not drawn
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    shell::tests::uinv2_chrome_tab_strip_toggle_and_strip_hover_never_paint_the_sheet
+
+test result: FAILED. 41 passed; 1 failed; 0 ignored; 0 measured; 363 filtered out; finished in 18.82s
+
+error: test failed, to rerun pass `-p omnia-app --lib`
+
+exit_code=101

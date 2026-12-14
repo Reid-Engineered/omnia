@@ -1,0 +1,31 @@
+   Compiling serde_core v1.0.229
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling rustix v1.1.6
+   Compiling linux-raw-sys v0.12.1
+   Compiling num-traits v0.2.19
+   Compiling once_cell v1.21.4
+   Compiling serde v1.0.229
+   Compiling syn v3.0.10
+   Compiling smallvec v1.16.5
+   Compiling bitflags v2.13.2
+   Compiling serde_derive v1.0.229
+   Compiling tempfile v3.27.0
+   Compiling rusty-fork v0.3.1
+   Compiling proptest v1.12.0
+   Compiling ron v0.12.3
+   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 48.89s
+     Running unittests src/lib.rs (target/debug/deps/omnia_doc-2981c8a0ff9d2880)
+
+running 5 tests
+test undo::tests::utc_branch_at_doc_level ... ok
+test undo::tests::u2_1_noops_and_failures_change_nothing ... ok
+test undo::tests::u2_1_cursor_moves_with_history_and_counts ... ok
+test undo::tests::utc_saved_point_at_doc_level ... ok
+test undo::tests::u2_1_cursor_identity_over_random_command_undo_redo ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 271 filtered out; finished in 0.64s
+
+
+exit_code=0
