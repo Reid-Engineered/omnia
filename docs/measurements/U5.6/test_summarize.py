@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,8 +37,13 @@ def make_env(scale: int, logical: list[float], windowed: bool = True) -> dict:
     return env
 
 
-def make_trace(startup: int, warmup: int, frames: int, over_limit_ns: int | None = None,
-               compositor_side: bool = False) -> dict:
+def make_trace(
+    startup: int,
+    warmup: int,
+    frames: int,
+    over_limit_ns: int | None = None,
+    compositor_side: bool = False,
+) -> dict:
     events = []
     t = 10_000_000
     total = startup + warmup + frames
@@ -46,14 +52,12 @@ def make_trace(startup: int, warmup: int, frames: int, over_limit_ns: int | None
         step = idx - startup - warmup
         if over_limit_ns is not None and step == 5:
             if compositor_side:
-                # Idle wait > 1R, then signal->present < 1R (passes (a)-(e)).
                 signal = prev_end + over_limit_ns - 2_000_000
                 draw_start = signal + 100_000
                 draw_end = draw_start + 800_000
                 present_start = draw_end + 100_000
                 present_end = present_start + 1_000_000
             else:
-                # Signal on time, slow work > limit (counts as Omnia miss).
                 signal = prev_end + 1_000_000
                 draw_start = signal + 100_000
                 draw_end = signal + over_limit_ns - 500_000
@@ -115,24 +119,31 @@ def make_report(case: str, scale: int, logical: list[float]) -> dict:
         }
 
     if case == "idle-shell":
+        # Matches real bench idle --shell output (crates/omnia-bench/src/ui.rs:1289-1308):
+        # shell.* fields, no `details` key.
         return {
             "schema": 1,
             "kind": "idle",
             "config": {
+                "sheet": "empty",
                 "shell": True,
                 "docs": 2,
                 "modified": True,
                 "seconds": 10.0,
+                "settle_ms": 1000,
                 "window_logical": logical,
             },
             "environment": make_env(scale, logical),
-            "warnings": [],
-            "details": {
+            "startup": {"frames": 2, "renders": 12},
+            "shell": {
+                "docs": 2,
                 "modified_docs": 1,
                 "toasts": 0,
                 "toast_timer_armed": False,
                 "autosave_timer_armed": True,
+                "view_renders": {"shell": 0},
             },
+            "measured_s": 10.0,
             "metrics": {"frames": 0, "renders": 0, "memory_mb": 120.0},
         }
 
@@ -183,13 +194,13 @@ def make_report(case: str, scale: int, logical: list[float]) -> dict:
         "panels-1k": ("panels", "1k", 180, 20, None),
         "popovers-1k": ("popovers", "1k", 240, 20, None),
         "dialogs-1k": ("dialogs", "1k", 120, 20, None),
-        "chrome-hover-1k": ("chrome-hover", "1k", 300, 20, None),
-        "instrument-drag-1k": ("instrument-drag", "1k", 600, 20, None),
-        "resize-1k": ("resize", "1k", 240, 20, None),
+        "chrome-hover-1k": ("chrome-hover", "1k", 600, 60, None),
+        "instrument-drag-1k": ("instrument-drag", "1k", 600, 60, None),
+        "resize-1k": ("resize", "1k", 600, 60, None),
         "tabs-1k": ("tabs", "1k", 60, 10, 2),
         "tabs-10k": ("tabs", "10k", 60, 10, 2),
-        "theme-1k": ("theme", "1k", 600, 30, None),
-        "theme-10k": ("theme", "10k", 600, 30, None),
+        "theme-1k": ("theme", "1k", 600, 60, None),
+        "theme-10k": ("theme", "10k", 600, 60, None),
         "open-10k": ("open", "10k", 5, 1, None),
         "save-10k": ("save", "10k", 20, 2, None),
         "autosave-10k": ("autosave", "10k", 20, 2, None),
@@ -280,8 +291,8 @@ def build_valid_attempt(root: Path) -> Path:
     (attempt / "binary-before.sha256").write_text(sha, encoding="utf-8")
     (attempt / "binary-after.sha256").write_text(sha, encoding="utf-8")
 
+    (attempt / "app-lib-tests.txt").write_text("test result: ok. 405 passed; 0 failed;\n", encoding="utf-8")
     (attempt / "uinv-app-tests.txt").write_text("test result: ok. 42 passed; 0 failed;\n", encoding="utf-8")
-    (attempt / "utc-app-tests.txt").write_text("test result: ok. 36 passed; 0 failed;\n", encoding="utf-8")
     (attempt / "focus-tests.txt").write_text("test result: ok. 11 passed; 0 failed;\n", encoding="utf-8")
     (attempt / "scale-tests.txt").write_text(
         "test headless_workspace ... ok\n"
@@ -291,7 +302,7 @@ def build_valid_attempt(root: Path) -> Path:
         encoding="utf-8",
     )
     (attempt / "doc-undo-tests.txt").write_text("test result: ok. 5 passed; 0 failed;\n", encoding="utf-8")
-    (attempt / "bench-ui-tests.txt").write_text("test result: ok. 30 passed; 0 failed;\n", encoding="utf-8")
+    (attempt / "bench-ui-tests.txt").write_text("test result: ok. 37 passed; 0 failed;\n", encoding="utf-8")
 
     for scale, logical in summarize.SCALES:
         for rep in range(1, summarize.REPS + 1):
@@ -314,7 +325,7 @@ def mutate_case(attempt: Path, scale: int, case: str, fn, reps=range(1, summariz
 
 
 class SummarizeTests(unittest.TestCase):
-    def test_valid_campaign_passes_and_writes_markdown(self):
+    def test_valid_campaign_passes_and_marks_ub8_pending_windows_rc3(self):
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
             md_out = Path(td) / "table.md"
@@ -324,16 +335,41 @@ class SummarizeTests(unittest.TestCase):
             for i in range(1, 11):
                 self.assertIn(f"| **UB{i}** |", table)
             self.assertNotIn("**MISS**", table)
+            # UB8 must never be reported as PASS without Windows golden evidence.
+            ub8_row = next(line for line in table.splitlines() if line.startswith("| **UB8** |"))
+            self.assertIn("**PENDING (Windows RC3)**", ub8_row)
+            self.assertNotIn("| **PASS** |", ub8_row)
 
-    def test_ub1_shell_share_fail(self):
+    def test_real_archived_orion_reports_match_expected_schema(self):
+        """Regression guard against invented fixture keys (e.g. idle-shell shell.* vs details.*)."""
+        measurements = Path(__file__).resolve().parent.parent
+        u28_tar = measurements / "U2.8" / "orion-2026-12-01-pass" / "raw-reports.tar.gz"
+        if u28_tar.is_file():
+            with tarfile.open(u28_tar, "r:gz") as tf:
+                idle_member = next(m for m in tf.getmembers() if m.name.endswith("rep01-idle-shell.json") and "s100" in m.name)
+                idle_report = json.loads(tf.extractfile(idle_member).read().decode("utf-8"))
+                summarize.verify_env(idle_report, "idle-shell", 100, [1920.0, 1080.0], "u28-idle")
+                summarize.verify_workload(idle_report, "idle-shell", [1920.0, 1080.0], "u28-idle")
+                self.assertEqual(summarize.get_path(idle_report, "shell", "modified_docs", label="u28-idle"), 1)
+                self.assertEqual(summarize.get_path(idle_report, "shell", "toasts", label="u28-idle"), 0)
+                self.assertIs(summarize.get_path(idle_report, "shell", "toast_timer_armed", label="u28-idle"), False)
+                self.assertIs(summarize.get_path(idle_report, "shell", "autosave_timer_armed", label="u28-idle"), True)
+
+                tabs_member = next(m for m in tf.getmembers() if m.name.endswith("rep01-tabs-10k.json") and "s100" in m.name)
+                tabs_report = json.loads(tf.extractfile(tabs_member).read().decode("utf-8"))
+                summarize.verify_env(tabs_report, "tabs-10k", 100, [1920.0, 1080.0], "u28-tabs10k")
+                summarize.verify_workload(tabs_report, "tabs-10k", [1920.0, 1080.0], "u28-tabs10k")
+
+    def test_ub1_shell_share_fail_and_ub8_reflects_scale_failure(self):
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
             mutate_case(attempt, 125, "start-shell", lambda d: d["metrics"]["start_ms"].update({"median": 280.0}))
             lines, passed, md = summarize.evaluate(attempt)
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in l and "UB1 shell share" in l for l in lines))
-            self.assertIn("| **UB1** |", md)
-            self.assertIn("**MISS**", md)
+            ub8_row = next(line for line in md.splitlines() if line.startswith("| **UB8** |"))
+            self.assertIn("Orion `125%` FAIL", ub8_row)
+            self.assertIn("**MISS**", ub8_row)
 
     def test_ub2_dialogs_fail(self):
         with tempfile.TemporaryDirectory() as td:
@@ -351,7 +387,7 @@ class SummarizeTests(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in l and "hover-1k-shell sheet_paints" in l for l in lines))
 
-    def test_ub4_idle_renders_fail(self):
+    def test_ub4_idle_renders_and_timer_fail(self):
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
             mutate_case(attempt, 125, "idle-shell", lambda d: d["metrics"].update({"renders": 1}), reps=[2])
@@ -359,7 +395,14 @@ class SummarizeTests(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in l and "UB4 idle-shell" in l for l in lines))
 
-    def test_ub5_warm_alloc_fail(self):
+        with tempfile.TemporaryDirectory() as td:
+            attempt = build_valid_attempt(Path(td))
+            mutate_case(attempt, 100, "idle-shell", lambda d: d["shell"].update({"autosave_timer_armed": False}), reps=[1])
+            lines, passed, _ = summarize.evaluate(attempt)
+            self.assertFalse(passed)
+            self.assertTrue(any("FAIL" in l and "UB4 idle-shell" in l for l in lines))
+
+    def test_ub5_warm_alloc_and_low_readouts_fail(self):
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
             mutate_case(attempt, 100, "hover-1k-shell", lambda d: d["metrics"]["allocs_per_frame"]["ours"].update({"max": 1.0}), reps=[1])
@@ -367,10 +410,17 @@ class SummarizeTests(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in l and "UB5/B10 hover-1k-shell" in l for l in lines))
 
+        with tempfile.TemporaryDirectory() as td:
+            attempt = build_valid_attempt(Path(td))
+            mutate_case(attempt, 100, "pan-1k-shell", lambda d: d["details"]["view_renders"].update({"readouts": 100}), reps=[1])
+            lines, passed, _ = summarize.evaluate(attempt)
+            self.assertFalse(passed)
+            self.assertTrue(any("FAIL" in l and "UB5/B10 pan-1k-shell" in l for l in lines))
+
     def test_b3_compositor_side_miss_excluded_while_omnia_miss_fails(self):
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
-            # Compositor-side >1.5R skip must still PASS under T1.6 attribution.
+
             def add_comp_miss(d):
                 d["metrics"]["missed_refreshes"] = 1
                 d["diagnostic_trace"] = make_trace(3, 60, 600, over_limit_ns=int(2.1 * REFRESH_NS), compositor_side=True)
@@ -379,7 +429,6 @@ class SummarizeTests(unittest.TestCase):
             _, passed, _ = summarize.evaluate(attempt)
             self.assertTrue(passed)
 
-            # Omnia-side >1.5R miss must FAIL.
             def add_omnia_miss(d):
                 d["metrics"]["missed_refreshes"] = 1
                 d["diagnostic_trace"] = make_trace(3, 60, 600, over_limit_ns=int(2.1 * REFRESH_NS), compositor_side=False)
@@ -395,7 +444,7 @@ class SummarizeTests(unittest.TestCase):
             mutate_case(attempt, 100, "tabs-10k", lambda d: d["metrics"]["dirty_to_present_ms"].update({"p99": 51.0}))
             lines, passed, _ = summarize.evaluate(attempt)
             self.assertFalse(passed)
-            self.assertTrue(any("FAIL" in l and "UB6 tabs-10k d2p" in l for l in lines))
+            self.assertTrue(any("FAIL" in l and "UB6 tabs-10k dirty_to_present_ms" in l for l in lines))
 
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
@@ -404,13 +453,19 @@ class SummarizeTests(unittest.TestCase):
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in l and "UB6/UINV8" in l for l in lines))
 
-    def test_ub7_theme_interval_fail(self):
+    def test_ub7_theme_interval_and_malformed_paints_fail(self):
         with tempfile.TemporaryDirectory() as td:
             attempt = build_valid_attempt(Path(td))
             mutate_case(attempt, 100, "theme-1k", lambda d: d["metrics"].update({"present_intervals_over_2_refreshes": 1}), reps=[7])
             lines, passed, _ = summarize.evaluate(attempt)
             self.assertFalse(passed)
             self.assertTrue(any("FAIL" in l and "UB7 theme-1k" in l for l in lines))
+
+        with tempfile.TemporaryDirectory() as td:
+            attempt = build_valid_attempt(Path(td))
+            mutate_case(attempt, 100, "theme-1k", lambda d: d["metrics"].update({"sheet_paints_per_switch": 1}), reps=[1])
+            with self.assertRaises(summarize.ValidationError):
+                summarize.evaluate(attempt)
 
     def test_ub9_memory_1x_and_2x_fail(self):
         with tempfile.TemporaryDirectory() as td:
