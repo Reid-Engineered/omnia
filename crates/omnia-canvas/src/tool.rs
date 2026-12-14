@@ -439,9 +439,9 @@ impl ToolMachine {
 
     /// Space while wiring (T6.2, WD6): flips the active L-preview's first corner.
     /// Returns an unhandled outcome when not actively drawing a wire segment.
-    pub fn flip_wire_corner(&mut self) -> ToolOutcome {
+    pub fn flip_wire_corner(&mut self, doc: &Doc) -> ToolOutcome {
         if let ToolState::Wiring(wire) = &mut self.state
-            && wire.flip_corner()
+            && wire.flip_corner(Some(doc), &mut self.scratch)
         {
             ToolOutcome::preview()
         } else {
@@ -2131,6 +2131,8 @@ mod tests {
                 cursor: Some(pt(3, 1)),
                 snap: Some(omnia_doc::Snap::Grid(pt(3, 1))),
                 first_leg: None,
+                bend: None,
+                blocker: None,
             })
         );
         assert!(m.cancel().handled);

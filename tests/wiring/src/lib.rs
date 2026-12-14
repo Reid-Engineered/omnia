@@ -1221,7 +1221,7 @@ fn run_wire_corner_action(
                 }
             }
             CornerStepSpec::FlipSpace { expected_first_leg } => {
-                if !g.flip_corner() {
+                if !g.flip_corner(Some(doc), &mut scratch) {
                     return Err(format!("step #{idx} FlipSpace: flip_corner returned false"));
                 }
                 let expected = Some(expected_first_leg.to_axis());
