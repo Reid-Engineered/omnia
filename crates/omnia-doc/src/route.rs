@@ -4050,6 +4050,29 @@ mod tests {
         }
     }
 
+    /// WD4: a pin on a centre line may leave either way along that axis.
+    #[test]
+    fn w51_review_centre_line_pin_leaves_both_ways() {
+        let doc = sheet(&[((-2, -2, 2, 2), vec![(0, 0)])], &[]);
+        for w in [
+            lw(0, 0, -4, 0),
+            lw(0, 0, 4, 0),
+            lw(0, 0, 0, -4),
+            lw(0, 0, 0, 4),
+        ] {
+            doc.fork().apply(Command::DrawWires(vec![w])).unwrap();
+        }
+        let doc = sheet(&[((-2, -2, 2, 2), vec![(0, 1)])], &[]);
+        doc.fork()
+            .apply(Command::DrawWires(vec![lw(0, 1, 4, 1)]))
+            .unwrap();
+        assert!(
+            doc.fork()
+                .apply(Command::DrawWires(vec![lw(0, 1, 0, -4)]))
+                .is_err()
+        );
+    }
+
     /// Review of W5.1: blocker choice is geometric, never insertion or end order.
     #[test]
     fn w51_review_body_blockers_ignore_insertion_and_end_order() {
@@ -4120,6 +4143,24 @@ mod tests {
             doc.apply(place).unwrap_err(),
             crate::CommandError::OutOfBounds
         );
+        // The body check uses the symbol bounds, not the pin-expanded
+        // envelope: a pin outside the bounds may sit beside a wire.
+        let clear = Command::PlacePart {
+            part: Part {
+                symbol: SymbolId(0),
+                at: lp(0, 10),
+                orient: Orient::IDENTITY,
+                designator: "R2".into(),
+                value: "1k".into(),
+            },
+            local_pins: vec![lp(3, 0)],
+            local_bounds: Rect::from_points(lp(-1, -1), lp(1, 1)).unwrap(),
+            def: crate::PlaceDef::Unmodelled,
+            params: Default::default(),
+        }
+        .checked_placement();
+        let mut beside = sheet(&[], &[lw(2, 6, 2, 14)]);
+        beside.apply(clear).unwrap();
         let diagonal = vec![
             Wire {
                 a: lp(0, 3),
