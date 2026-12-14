@@ -71,6 +71,42 @@
       ],
       "type": "object"
     },
+    "CheckViewArgs": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "net": {
+              "type": "string"
+            },
+            "pin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pin",
+            "net"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "type": "string"
+            },
+            "b": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "a",
+            "b"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "CloseArgs": {
       "additionalProperties": false,
       "properties": {
@@ -88,6 +124,229 @@
         "doc_id"
       ],
       "type": "object"
+    },
+    "ContextArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "maximum": 32768,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "format": {
+          "enum": [
+            "lines",
+            "json"
+          ],
+          "type": "string"
+        },
+        "views": {
+          "items": {
+            "$ref": "#/$defs/ContextViewSpec"
+          },
+          "maxItems": 8,
+          "minItems": 0,
+          "type": "array"
+        }
+      },
+      "required": [
+        "doc_id",
+        "views"
+      ],
+      "type": "object"
+    },
+    "ContextViewSpec": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "outline": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "maximum": 4294967295,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "outline"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "cursor"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "focus": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "depth": {
+                  "maximum": 3,
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "focus"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "net": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "net"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "since": {
+              "additionalProperties": false,
+              "properties": {
+                "revision": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "revision"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "since"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "findings": {
+              "additionalProperties": false,
+              "properties": {
+                "handle": {
+                  "type": "string"
+                },
+                "tier": {
+                  "maximum": 3,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "findings"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "check": {
+              "$ref": "#/$defs/CheckViewArgs"
+            }
+          },
+          "required": [
+            "check"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "additionalProperties": false,
+              "properties": {
+                "cursor": {
+                  "type": "string"
+                },
+                "of": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "of"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "DocId": {
       "description": "A document id, never reused within a session.",
@@ -1460,6 +1719,22 @@
         },
         "params": {
           "$ref": "#/$defs/SimMeasureArgs"
+        }
+      },
+      "required": [
+        "op",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "context"
+        },
+        "params": {
+          "$ref": "#/$defs/ContextArgs"
         }
       },
       "required": [
