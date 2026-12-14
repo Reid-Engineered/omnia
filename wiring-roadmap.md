@@ -410,7 +410,7 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 - Done when: checked drawing refuses body penetration and retraces atomically while preserving crossings, joins and low-level union. Route, follow and drag share the body rule.
 
 ### W5.2 Clear bend choice and preview/commit parity · done
-- Depends: W5.1, W3.1. Read: WD4–6, WINV6, B10, INV11 and #331 item 2.
+- Lane: canvas · Depends: W5.1, W3.1 · Read: WD4–6, WINV4, WINV7, INV5, B10, INV11 and #331 item 2
 - Owns: `crates/omnia-canvas/src/tool/wire.rs`, the wire-preview obstruction hook in
   `overlay.rs` and `overlay/snap_marker.rs`, the `flip_wire_corner` signature in `tool.rs`, the
   `flip_corner` call in `tests/wiring/src/lib.rs` and the WD6 amendment.
@@ -1181,7 +1181,7 @@ doctests, formatting, both Clippy runs and dependency policy. The workspace run 
 The toast expiry failure reproduced on main, and Windows golden checks remain for CI.
 No budget certified.
 
-2026-12-13 W5.2 done — #331 item 2. WD6 (amended), WD4, WINV6, B10, INV11. The WD6 first leg is
+2026-12-13 W5.2 done — #331 item 2. WD6 (amended), WD4, WINV4, WINV7, INV5, B10, INV11. The WD6 first leg is
 now a preference: preview and click share the `DrawWires` check, try the other L only when the
 preference is blocked, and keep the preference for later motion. A blocked straight path or two
 blocked bends keep the anchor and reuse the WD7 refusal ghost. Space no longer bypasses
