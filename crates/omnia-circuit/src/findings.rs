@@ -2130,10 +2130,12 @@ fn collect_net_role_stats(pin_roles: &[PinRole], pins: &[PinRow]) -> (usize, boo
                 output_count += 1;
                 has_driver = true;
             }
-            PinRole::Bidir => has_driver = true,
+            // Section 9.4 (owner, 2026-12-14): passive and power pins also drive an input,
+            // so a base bias network or a meter lead across a resistor is not undriven.
+            PinRole::Bidir | PinRole::Passive | PinRole::Power => has_driver = true,
             PinRole::Input => has_input = true,
             PinRole::NoConnect => has_nc = true,
-            PinRole::Passive | PinRole::Power | PinRole::Ground | PinRole::Unspecified => {}
+            PinRole::Ground | PinRole::Unspecified => {}
         }
     }
     (output_count, has_driver, has_input, has_nc)

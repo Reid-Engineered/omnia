@@ -940,4 +940,7 @@ line-form pin-name view, `CINV8`/`CINV14`, and `CINV6` Tier 1 warm zero-alloc te
 macOS (non-reference development machine) with pinned `rustc 1.98.1` (`cargo fmt`, `cargo clippy
 -p omnia-circuit --all-targets -- -D warnings`, `cargo test -p omnia-circuit` 133/133 passed,
 `cargo test --release -p omnia-circuit --test alloc_circuit` 6/6 passed, `cargo deny check`, and
-`python3 -m unittest discover -s .github/wiki`).
+`python3 -m unittest discover -s .github/wiki`). Review (Claude Opus 5.5, 2026-12-14): owner decided that
+`passive` and `power` pins count as drivers for `input.undriven` (section 9.4 amended), so
+bias networks and meters across resistors are not reported; the library's VCVS/VCCS `out-`
+terminals still carry role `output` and can raise `output.conflict`, left to the owner.

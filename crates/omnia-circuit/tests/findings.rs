@@ -531,9 +531,13 @@ fn oracle_tier1_findings(doc: &Doc, circuit: &Circuit) -> BTreeSet<OracleFinding
             ));
         }
 
-        let has_driver = pins
-            .iter()
-            .any(|&(_, _, r)| matches!(r, Some(PinRole::Output | PinRole::Bidir)));
+        let has_driver = pins.iter().any(|&(_, _, r)| {
+            // Section 9.4 (owner, 2026-12-14): passive and power pins drive too.
+            matches!(
+                r,
+                Some(PinRole::Output | PinRole::Bidir | PinRole::Passive | PinRole::Power)
+            )
+        });
         for &(pid, idx, role) in pins {
             if role == Some(PinRole::Input) && !has_driver {
                 let mut hs = BTreeSet::new();
@@ -2576,6 +2580,83 @@ fn make_opamp_role_def(
         primary_param: Some(Arc::from("variant_note")),
         sim: EmbeddedSimBinding::None,
     })
+}
+
+/// Section 9.4 (owner, 2026-12-14): `passive` and `power` pins drive an input, `ground` does not.
+/// Incremental update agrees with a fresh build (CINV2).
+#[test]
+fn c3_1_passive_and_power_pins_drive_inputs() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let place = |doc: &mut Doc, def: &Arc<EmbeddedPartDef>, x: i32, des: &str| {
+        let [ItemId::Part(id)] = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: def.symbol,
+                    at: pt(x, 0),
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from(des),
+                    value: Arc::from("not_a_value"),
+                },
+                local_pins: def.local_pins.clone(),
+                local_bounds: def.local_bounds,
+                def: PlaceDef::Embed(def.clone()),
+                params: Params::new(),
+            })
+            .unwrap()
+            .added[..]
+        else {
+            panic!();
+        };
+        id
+    };
+    let inputs = make_opamp_role_def(
+        &symbols,
+        "test:inputs-c31",
+        vec![
+            ("1", "A", PinRole::Input),
+            ("2", "B", PinRole::Input),
+            ("3", "C", PinRole::Input),
+        ],
+    );
+    let sources = make_opamp_role_def(
+        &symbols,
+        "test:sources-c31",
+        vec![
+            ("1", "R", PinRole::Passive),
+            ("2", "V", PinRole::Power),
+            ("3", "G", PinRole::Ground),
+        ],
+    );
+    let u1 = place(&mut doc, &inputs, 0, "U1");
+    let u2 = place(&mut doc, &sources, 10, "U2");
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let undriven = |c: &Circuit| {
+        c.tier1_findings()
+            .iter()
+            .filter(|f| f.id == "input.undriven")
+            .map(|f| f.handles[0].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(undriven(&circuit).len(), 3);
+
+    let u1_pins = doc.pins(u1).unwrap().to_vec();
+    let u2_pins = doc.pins(u2).unwrap().to_vec();
+    let ch = doc
+        .apply(Command::AddWires(
+            (0..3)
+                .map(|i| Wire {
+                    a: u1_pins[i],
+                    b: u2_pins[i],
+                })
+                .collect(),
+        ))
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    // Only C, wired to the ground-role pin, stays undriven.
+    assert_eq!(undriven(&circuit), vec![format!("part:{}#2", u1.0)]);
 }
 
 /// CTC-find-02 + Section 9.4 Tier 1 findings + `NoConnect` single-pin exemption + `CQ2` default

@@ -817,7 +817,9 @@ The JSON form, and the typed header of the line form, carry for each view: `view
 | `source_loop` | 2 | error | Yes |
 
 Tier 1 pair rules over PD5's roles: two `output` pins on one net is `output.conflict`; an
-`input` net with no `output` or `bidir` pin is `input.undriven`; a `power` net with no source is
+`input` net with no `output`, `bidir`, `passive` or `power` pin is `input.undriven` (passive
+and power count as drivers, owner decision 2026-12-14 at the C3.1 review, so a bias network
+or a meter across a resistor is not reported); a `power` net with no source is
 `power.undriven`, which needs a source role PD5 lacks (CQ2) and is off until answered.
 
 `ground.missing`: the sheet has at least one part whose symbol class is not `Ground`, and no
