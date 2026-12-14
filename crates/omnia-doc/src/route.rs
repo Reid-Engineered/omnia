@@ -1753,7 +1753,10 @@ fn strictly_inside(body: Rect, p: Pt) -> bool {
     body.min.x < p.x && p.x < body.max.x && body.min.y < p.y && p.y < body.max.y
 }
 
-/// Permit only a direct exit from an inset pin through a closest face.
+/// Permit only a direct exit from an inset pin through a face on its outer side
+/// of the body centre (WD4). Padded symbol bounds make the nearest face
+/// unreliable: the XMM, XSC and XBP terminals sit nearer a side than the top
+/// they exit through.
 pub(crate) fn blocks_body(w: Wire, body: Rect, pins: &[Pt]) -> bool {
     blocks_body_with(w, body, |p| pins.contains(&p))
 }
@@ -1766,22 +1769,21 @@ pub(crate) fn blocks_body_with(w: Wire, body: Rect, is_pin: impl Fn(Pt) -> bool)
         if !strictly_inside(body, p) || !is_pin(p) || strictly_inside(body, q) {
             continue;
         }
-        let distances = [
-            p.x.abs_diff(body.min.x),
-            body.max.x.abs_diff(p.x),
-            p.y.abs_diff(body.min.y),
-            body.max.y.abs_diff(p.y),
-        ];
-        let side = if q.x < p.x {
-            0
+        // Doubled coordinates keep the centre exact. A pin on a centre line
+        // may leave either way along that axis, as a nearest-face tie did.
+        let (px, py) = (2 * i64::from(p.x), 2 * i64::from(p.y));
+        let cx = i64::from(body.min.x) + i64::from(body.max.x);
+        let cy = i64::from(body.min.y) + i64::from(body.max.y);
+        let outward = if q.x < p.x {
+            px <= cx
         } else if q.x > p.x {
-            1
+            px >= cx
         } else if q.y < p.y {
-            2
+            py <= cy
         } else {
-            3
+            py >= cy
         };
-        if distances.iter().all(|&d| d >= distances[side]) {
+        if outward {
             return false;
         }
     }
@@ -3982,6 +3984,69 @@ mod tests {
             assert!(!doc.can_undo());
             assert_eq!(doc.parts().count(), 1);
             assert_eq!(doc.part(PartId(0)).unwrap().at, Pt::ZERO);
+        }
+    }
+
+    /// Review of W5.1: the inset XMM, XSC and XBP terminals (`omnia-symbols`
+    /// geometry, in nm) leave upward or outward in every orientation, never
+    /// back across the case.
+    #[test]
+    fn w51_review_inset_instrument_terminals_exit_outward() {
+        let half = 9_525_000;
+        let pins = [
+            Pt {
+                x: 3_810_000,
+                y: -2_540_000,
+            },
+            Pt {
+                x: -3_810_000,
+                y: -2_540_000,
+            },
+        ];
+        let far = 12 * 2_540_000;
+        for orient in Orient::ALL {
+            let doc = Doc::from_items(
+                [(
+                    Part {
+                        symbol: SymbolId(20),
+                        at: Pt::ZERO,
+                        orient,
+                        designator: "XMM1".into(),
+                        value: "".into(),
+                    },
+                    pins.to_vec(),
+                    Rect::from_points(Pt { x: -half, y: -half }, Pt { x: half, y: half }).unwrap(),
+                )],
+                [],
+                [],
+            )
+            .unwrap();
+            for pin in pins {
+                let p = orient.apply(pin);
+                let ray = |dx: i32, dy: i32| {
+                    let local = Pt {
+                        x: pin.x + dx * far,
+                        y: pin.y + dy * far,
+                    };
+                    Wire {
+                        a: p,
+                        b: orient.apply(local),
+                    }
+                };
+                let sign = pin.x.signum();
+                for (w, ok) in [
+                    (ray(0, -1), true),
+                    (ray(sign, 0), true),
+                    (ray(0, 1), false),
+                    (ray(-sign, 0), false),
+                ] {
+                    for w in [w, Wire { a: w.b, b: w.a }] {
+                        let mut d = doc.fork();
+                        let r = d.apply(Command::DrawWires(vec![w]));
+                        assert_eq!(r.is_ok(), ok, "{orient:?} {w:?}: {r:?}");
+                    }
+                }
+            }
         }
     }
 
