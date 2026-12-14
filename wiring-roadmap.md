@@ -1190,6 +1190,6 @@ checked placement validates before testing the body. Follow-up, not in W5.1: the
 now a preference: preview and click share the `DrawWires` check, try the other L only when the
 preference is blocked, and keep the preference for later motion. A blocked straight path or two
 blocked bends keep the anchor and reuse the WD7 refusal ghost. Space no longer bypasses
-validation. Stacked on W5.1 (#334, not yet merged). Tests TC-bend-01 to TC-bend-04 (unit and
+validation. Builds on W5.1 (#334, merged). Tests TC-bend-01 to TC-bend-04 (unit and
 simulated input) and a warm-path allocation test. Local macOS checks only; Windows goldens left
 to CI. No budget certified.
