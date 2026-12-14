@@ -121,7 +121,8 @@ mode = next((m for m in edp.get("modes", []) if m.get("id") == mode_id), None)
 size = (mode or {}).get("size", {})
 w, h = size.get("width", 0), size.get("height", 0)
 hz = (mode or {}).get("refreshRate", 0.0)
-print(f"{edp.get(\"scale\", \"\")} {w} {h} {hz}")'
+scale = edp.get("scale", "")
+print(f"{scale} {w} {h} {hz}")'
 }
 
 read_edp_scale() {
