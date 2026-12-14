@@ -2245,7 +2245,8 @@ mod tests {
         let _cb = fork_b
             .apply(Command::Move {
                 items: vec![ItemId::Part(r2)],
-                delta: lpt(0, 1),
+                // Move clear of the detached wire, which also enters R2 in this legacy fixture.
+                delta: lpt(0, 5),
                 follow: follow_policy(false),
             })
             .unwrap();

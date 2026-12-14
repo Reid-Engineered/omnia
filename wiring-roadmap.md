@@ -402,6 +402,13 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
 
 ---
 
+### W5.1 Checked drawing geometry · done
+- Lane: doc, canvas · Depends: W4.5, T6.1 · Read: WD4–6, WINV3, D2, INV2 and #331 item 1
+- Owns: omnia-doc route, command, clip and follow, canvas gestures and overlay, agent blocker
+  schemas and CLI transcript fixtures, bench blocker reports and AB3 compatibility, plus
+  associated regression tests including TC-move-05, the app and circuit movement fixtures.
+- Done when: checked drawing refuses body penetration and retraces atomically while preserving crossings, joins and low-level union. Route, follow and drag share the body rule.
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1153,3 +1160,19 @@ See [W3.7 measurement record](docs/measurements/W3.7.md).
 2026-12-07 W4.5 done — certified `WB5` on Orion (`8eb586548a8c98639d96a4d529e2352bd9ba57ac`, Intel Core i5-7300U, Intel HD 620, Arch Linux 7.2.7 KDE Wayland, `eDP-1` 1920×1080 @ 60 Hz 100%, AC mains online, `performance` governor on all 4 CPUs with `powersave` restored on exit, Baloo idle, DPMS on, `omnia-bench` SHA-256 `8beb884babd8652a1e27077f635926886193fa2672abf0ce15af8f7f7a8d703f` matched before and after) via `docs/measurements/W4.5/owner-run.sh --remote` (10 rotating passes): `hit-10k-snap` (`WB5`) median p99 `0.0008 [0.0008, 0.0009] ms` (p50 `0.0003 ms`, worst `0.0491 ms`, limit `< 0.2 ms` → PASS) and `hit-dense-snap` diagnostic median p99 `0.0007 [0.0007, 0.0007] ms` (p50 `0.0003 ms`, worst `0.0096 ms`). Post-timing Orion verification on `8eb5865` passed: `omnia-wiring-tests` `52/52` (`0.14 s`), `omnia-doc --lib` `256/256` (`91.87 s`), `omnia-canvas --lib` `237/237` (`27.37 s`). Fixed `docs/measurements/W4.5/gate.py` (`verify_journal` checking exact types for `"case"`/`"exit"` matching `docs/measurements/W3.7/gate.py::write_record` plus chronological `time_utc` ordering) and `test_gate.py` (`11/11` pass); replayed `gate.py summarize docs/measurements/W4.5/orion-2026-12-07/gate` (`Verdict: pass`, archived with all 20 JSONs and logs in `docs/measurements/W4.5/orion-2026-12-07/`). Updated `docs/wiring-report.md` and recorded owner `HW4` approval (`2026-12-07`), closing `W4.5` as `done`. Verified locally: `python3 -B docs/measurements/W4.5/test_gate.py -v` (`11/11`), `python3 -B docs/measurements/W4.5/gate.py summarize docs/measurements/W4.5/orion-2026-12-07/gate` (exit 0), `bash -n docs/measurements/W4.5/owner-run.sh`, `python3 -m unittest discover -s .github/wiki` (`35/35`), `git diff --check` clean on edited code/docs (raw Orion transcripts/conditions preserved verbatim), and Hard Rule 1 scan; Rust workspace checks left to CI.
 
 2026-12-07 W2.3 done — owner waived the remaining interactive Orion Linux/Wayland `Alt`-during-drag desktop session check to keep development momentum (revisiting later if needed); recorded the dated waiver in `docs/measurements/W2.3.md` (automated `WINV5`/`WINV11`/`TC-move-04`/`TC-move-05`/`TC-move-13`/`B10 = 0` tests, `72/72` overlay goldens, and `W4.2` macOS interactive `Option`/`Alt` checks already pass). Updated `W4.4` heading from `blocked (not needed)` to `not needed (W4.3 / HW3 kept WQ7 = Refuse)` so the wiki counts the declined optional router consistently with `T6.3`'s `replaced` status and reports the wiring roadmap 100% done (`24/24`, `1` other). Verified locally: `python3 -m unittest discover -s .github/wiki` (`35/35`), `build_wiki.py` render check (Wiring `100%`, `all done`), `git diff --check`, and Hard Rule 1 scan.
+
+2026-12-13 W5.1 done — #331 item 1. WD4, D2, T6.1, INV2 and WINV3. Checked canvas drawing
+rejects retraces and body penetration before union. Follow, segment drag, interactive placement
+and paste check transformed bodies. The low-level union and load paths remain available.
+TC-move-05 covers a tangent detach and a separate regression covers the original blocked step.
+Updated AINV11 schemas and transcripts. AB3 now moves attached stubs with four movable parts
+on the same stress sheets. Its previous certification does not cover the revised workload.
+Local macOS checks passed for all 52 wiring scenarios, affected suites, allocation tests,
+doctests, formatting, both Clippy runs and dependency policy. The workspace run was not green.
+The toast expiry failure reproduced on main, and Windows golden checks remain for CI.
+No budget certified.
+Review (Gemini 4 Neon, 2026-12-14): inset terminals now escape through any face on their
+outer side of the body centre (WD4 amended), so XMM, XSC and XBP accept upward leads in all
+orientations. Moved-wire, paste and stationary-wire blockers rank by geometry before id, and
+checked placement validates before testing the body. Follow-up, not in W5.1: the padded
+150-unit instrument bounds still refuse wires up to about 7 mm above the drawn case.

@@ -2266,7 +2266,7 @@ impl ToolHost for OverlayView {
                     orient,
                     self.place_provider.as_ref(),
                 );
-                if let Some(command) = command {
+                if let Some(command) = command.map(Command::checked_placement) {
                     tool::apply(self, tool::Commit { command, base }, cx);
                 }
             }
@@ -2281,7 +2281,7 @@ impl ToolHost for OverlayView {
                     .iter()
                     .filter_map(|&w| offset_wire_in_bounds(at, w))
                     .collect();
-                let command = Command::Paste { clip: oriented, at };
+                let command = Command::PasteChecked { clip: oriented, at };
                 if let Some(change) = tool::apply_change(self, tool::Commit { command, base }, cx) {
                     let pasted = pasted_selection(self.doc.read(cx), &change.added, &pasted_wires);
                     if !pasted.is_empty() {

@@ -248,8 +248,25 @@ A candidate is **valid** when all of these hold:
   to foreign labels on 2026-11-30 so auto-routing cannot short unrelated nets through floating
   labels under WD9/WINV1).
 - No segment lies along a foreign wire with a shared stretch of non-zero length.
+- W5.1 (#331): a segment may touch a transformed body boundary but cannot enter the open
+  interior. A terminal inside the bounds may escape directly through any face on its outer
+  side of the body centre, never across a centre line; a terminal on a centre line may leave
+  either way along that axis (amended 2026-12-14 after review:
+  the nearest face refused the upward exit of the inset XMM, XSC and XBP terminals).
+  Point obstacles take precedence within a segment. Rank body hits by entry distance,
+  geometry and part id. Keep body count for
+  ranking invalid candidates. Interactive `DrawWires` checks one straight or elbow before
+  normalisation, including at commit. A refused click keeps the anchor. A successful
+  click on a pin or wire terminates the path.
 
-`Blocker::Overlap` applies to router, follow and segment-drag output, not user
+Use the symbol definition’s transformed local bounds without labels or selection padding.
+Placement and paste from the canvas use `PlaceChecked` and `PasteChecked` to check stationary
+wires before mutation. Paste also checks incoming wires against existing bodies. Low-level
+`PlacePart`, `Paste`, file loading and existing unmoved geometry retain their prior semantics.
+For a move, test the final body against stationary wires after follow planning, excluding
+selected and replaced wires. Segment drags and replacement runs use the same interior rule.
+
+`Blocker::Overlap` applies to interactive drawing, router, follow and segment-drag output, not low-level
 `AddWires`, which unites collinear overlaps locally (T6.1, canvas-plan.md D2).
 
 Crossing a foreign wire's interior at one point is valid: by INV2 it is not a connection.
@@ -427,7 +444,7 @@ review. Parts sit on the grid; "R" is a two-pin resistor.
 | TC-move-02 | Part with 9 connected pins; move | All 9 runs follow | yes |
 | TC-move-03 | Part with 10 connected pins; move | No run moves; 10 free ends | yes |
 | TC-move-04 | TC-move-03 with Alt held | All 10 runs follow | yes (modifier check) |
-| TC-move-05 | TC-move-01 with Alt held | Both runs detach | yes (modifier check) |
+| TC-move-05 | TC-move-01 with Alt held and a step (1, −1) tangent to the detached wire (W5.1) | Both runs detach | yes (modifier check) |
 | TC-move-06 | Two parts joined by a three-segment run; move both | The run is translated, shape intact | yes |
 | TC-move-07 | TC-move-06 with Alt held | Same as TC-move-06: rigid ignores the modifier | yes |
 | TC-move-08 | TC-move-06, but the translated run would land on a third part's pin | Rigid not accepted; the run is re-routed; the third pin is not connected | yes |
@@ -562,7 +579,7 @@ impl Doc {
 }
 pub enum Axis { Horizontal, Vertical }
 pub enum Blocker { Pin { part: PartId, pin: usize }, WireEnd(WireId), WireBody(WireId),
-                   Label(LabelId), Overlap(WireId), Sheet }
+                   Label(LabelId), Overlap(WireId), Body(PartId), Sheet }
 // Sheet also covers off-lattice/malformed candidates; pins use Doc::pins indices.
 // WireBody (W1.5): a corner (a vertex that is not an own end) in a foreign wire's interior.
 // Label (2026-11-30): a foreign label on a segment's interior or corner (WD9/WINV1).

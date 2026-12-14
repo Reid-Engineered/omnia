@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 364c72db1bddc26b959e17f84bcaeed386044aee12fd0ef5775f06d4f0e397e3 # shrinks to ops = [AddWire { x: 0, y: 0, horiz: false }, AddWire { x: 0, y: 0, horiz: true }, PatchPlaceWithExt { x: 0, y: 0, ns_idx: 0, text: "" }, PatchPlaceWithExt { x: 0, y: 0, ns_idx: 0, text: "" }, PatchPlaceWithExt { x: 0, y: 0, ns_idx: 0, text: "" }, PatchPlaceWithExt { x: 0, y: 0, ns_idx: 0, text: "" }, PatchPlaceWithExt { x: 0, y: 0, ns_idx: 0, text: "" }, PatchInvalidTarget { x: 2540000, y: 2540000 }, DeleteOne { pick: 4 }, PatchPlaceWithExt { x: -5080000, y: 7620000, ns_idx: 2, text: "9   1p6" }]

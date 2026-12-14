@@ -587,6 +587,20 @@ pub(super) fn blocker_dev_rect(
             )
             .map(|rect| (rect, Some(at)))
         }
+        Blocker::Body(id) => {
+            let bounds = params.doc.part_body(id)?;
+            if !bounds.intersects(params.visible_padded) {
+                return None;
+            }
+            padded_rect_dev(
+                bounds,
+                BLOCKER_WIRE_PAD_PX,
+                params.camera,
+                params.sf,
+                params.clip,
+            )
+            .map(|rect| (rect, None))
+        }
         Blocker::Sheet => None,
     }
 }
@@ -2031,6 +2045,7 @@ mod tests {
             Some(Blocker::WireBody(WireId(0))),
             Some(Blocker::Label(LabelId(0))),
             Some(Blocker::Overlap(WireId(0))),
+            Some(Blocker::Body(PartId(0))),
             Some(Blocker::Sheet),
         ] {
             view.update(cx, |v, cx| {
