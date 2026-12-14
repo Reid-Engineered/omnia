@@ -20,6 +20,7 @@ use super::codec::{
     Bounds, DocId, FiniteNum, ItemRef, JobId, LabelRef, OrientName, PartRef, Point, PreviewId,
     WireRef,
 };
+use super::context::ContextResult;
 use super::{
     json::schema_value,
     request::{EngineName, MeasureName, is_sim_op, parse_sim_raw, parse_strict_raw},
@@ -698,6 +699,7 @@ pub enum Output {
     SimRun(JobState),
     SimResults(SimResultsResult),
     SimMeasure(SimMeasureResult),
+    Context(ContextResult),
 }
 
 fn result_of<T: DeserializeOwned>(value: Value) -> Result<T, serde_json::Error> {
@@ -730,6 +732,7 @@ impl Output {
             OpName::SimRun => Self::SimRun(result_of(value)?),
             OpName::SimResults => Self::SimResults(result_of(value)?),
             OpName::SimMeasure => Self::SimMeasure(result_of(value)?),
+            OpName::Context => Self::Context(result_of(value)?),
         })
     }
 
@@ -755,7 +758,8 @@ impl Output {
             | Self::SimErc(_)
             | Self::SimRun(_)
             | Self::SimResults(_)
-            | Self::SimMeasure(_) => true,
+            | Self::SimMeasure(_)
+            | Self::Context(_) => true,
             Self::Capabilities(_) | Self::RequestStatus(_) | Self::Job(_) => false,
         }
     }
@@ -786,6 +790,7 @@ impl Output {
                 | (Self::SimRun(_), OpName::SimRun)
                 | (Self::SimResults(_), OpName::SimResults)
                 | (Self::SimMeasure(_), OpName::SimMeasure)
+                | (Self::Context(_), OpName::Context)
         )
     }
 }
@@ -813,6 +818,7 @@ impl Serialize for Output {
             Self::SimErc(v) => v.serialize(s),
             Self::SimResults(v) => v.serialize(s),
             Self::SimMeasure(v) => v.serialize(s),
+            Self::Context(v) => v.serialize(s),
         }
     }
 }

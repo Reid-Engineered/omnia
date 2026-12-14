@@ -255,10 +255,13 @@ journal and the views, so that sim S1.2 can start.
 
 ## Milestone C2: agent surface
 
-### C2.1 The `context` operation · todo
+### C2.1 The `context` operation · done
 - Lane: agent · Depends: C1.8, A1.8 · Read: CD9, CK12, CK13, CINV5, CINV11; mcp-plan.md 9
 - Owns: `crates/omnia-agent/src/context.rs`; the `context` DTOs in `src/schema/`; its schema
-  file and catalog entry; `omnia-circuit` ownership in the service's document entry
+  file and catalog entry; `omnia-circuit` ownership in the service's document entry (extended
+  per coordinator guidance to `crates/omnia-agent/src/error.rs` for `CK12`/`CK13`/`CK10` errors,
+  and minimal mechanical lockstep in `docs/agent/omnia-agent.md` plus `atc-mcp-01`,
+  `jobs-handshake`, `jobs-stateless` `.out.jsonl` transcripts)
 - Do: decode, dispatch, render through `omnia-circuit`, enforce budgets; the host updates the
   circuit after every `apply`, `undo` and `redo`.
 - Done when: AINV5 and AINV11 cover `context`; CINV11 holds; unknown handles list a bounded
@@ -889,3 +892,37 @@ off CI-green `c2cba52`): `summarize.py --self-test`, byte-identical `orion-2026-
 and `local-dev/raw.tar.gz` replays, `.github/wiki` unit tests, `git diff --check`, and Rule-1 scan
 passed; full workspace Rust CI left to PR checks. Milestones `C2`, `C3`, `C4`, and `C5.1` are now
 unblocked.
+
+2026-12-13 C2.1 done — implemented the composite `context` operation (`CD9`, `CK10`–`CK15`,
+`mcp-plan.md` §9) in `crates/omnia-agent`: added `src/schema/context.rs` (`ContextArgs`,
+`ContextViewSpec`, `ContextFormat`, `ContextResult` wrapping `omnia_circuit::RenderedView`),
+wired `Operation::Context`, `Output::Context`, and `check_limits` (`ContextViews`, `ContextBudget`)
+into `src/schema/{mod,request,response}.rs`, added `OpName::Context` (`omnia_context`, tier 0,
+read-only/idempotent, doc-scoped) to `src/catalog.rs`, added JSON Schema 2020-12 definitions in
+`src/schema/json.rs` (committing `context.{params,arguments,response}.json` and updating
+`request.json`, `response.json`, and `*.response.json` to 80 schema files), added `context.rs`
+(`CircuitState` + `run` rendering via `Circuit::render_structured`, outer agent envelope reserve
+adjustment for `CINV11`, bounded handle prefix fitting for `AmbiguousHandle` and `UnknownHandle`
+using `Response::to_json()` byte length + `bound_handles_for_json_budget`, exact cursor/depth
+envelope-space `SchemaViolation` paths), and added `circuit: Option<CircuitState>` to `DocEntry`
+in `src/service.rs` (eagerly populated on `adopt`, lazily initialized on `bind_doc` so app-mode
+tabs outside turns remain supported, incrementally updated via `Journal::update` and
+`OutlineCache::update` after `apply`, `undo`, `redo`, and succeeded `apply_job` commits in
+`poll_job`, and resynced on `context` if edited directly through `DocHost`). Extended per
+coordinator guidance to: (1) `src/error.rs` for `CK12` codes (`stale_cursor`, `unknown_revision`,
+`ambiguous_handle {candidate_count, candidates}`), `Limit::{ContextViews, ContextBudget}`, and
+`ErrorKind::UnknownHandle {suggestions}` mapping to `unknown_item` (`{suggestions}` for context
+handle misses while preserving `{}` on `ErrorKind::UnknownItem` for `nets`), updating
+`mcp-plan.md` §9.4 and `context-plan.md` `CK12` accordingly; and (2) minimal mechanical lockstep
+updates in `docs/agent/omnia-agent.md` (26 operations, 41 errors, 80 schemas) and re-blessed
+`crates/omnia-cli/tests/transcripts/{atc-mcp-01,jobs-handshake,jobs-stateless}.out.jsonl` (leaving
+`C2.2` `circuit` deltas and `C2.3` MCP `lines` dual-channel / `omnia://doc/{doc_id}/context` to
+those tasks). Added proptest and scenario coverage in `schema/tests.rs`, `service.rs` (`ainv3`),
+and `context.rs` (`c2_1_*`, `AINV5`, `AINV11`, `CINV5`, `CINV11`, `CINV13`, `CTC-handle-02`,
+`CTC-view-05`). Verified on macOS (non-reference development machine) with pinned `rustc 1.98.1`
+and independent review (approved, 0 blockers): zero `#[allow]`/`#[expect]` added; `Rule-1`
+neutral-reference scan clean; `cargo fmt --all --check` pass; `cargo clippy -p omnia-agent -p
+omnia-circuit -p omnia-cli --all-targets -- -D warnings` 0 warnings; `cargo deny check` pass;
+`.github/wiki` `35/35` ok; `omnia-agent` `182/182` ok (`179` lib + `3` `render_svg`); `omnia-cli`
+`53/53` ok; `omnia-circuit --test invariants` `3/3` ok (`cinv10` pass under pinned `1.98.1`). Full
+GPUI/Windows CI left to PR checks.

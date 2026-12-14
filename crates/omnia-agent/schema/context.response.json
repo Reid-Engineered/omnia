@@ -1,0 +1,3244 @@
+{
+  "$defs": {
+    "Blocker": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "pin"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            },
+            "pin": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "pin"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "body"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            }
+          },
+          "required": [
+            "kind",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "wire_end"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "wire_body"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "label"
+            },
+            "label": {
+              "$ref": "#/$defs/LabelRef"
+            }
+          },
+          "required": [
+            "kind",
+            "label"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "overlap"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "sheet"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ContextCheckNetEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "hub": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "net_kind": {
+          "enum": [
+            "signal",
+            "power",
+            "ground"
+          ],
+          "type": "string"
+        },
+        "pins": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "name",
+        "key",
+        "net_kind",
+        "pins",
+        "hub"
+      ],
+      "type": "object"
+    },
+    "ContextCheckRow": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_nets": {
+          "items": {
+            "$ref": "#/$defs/ContextCheckNetEvidence"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "check"
+        },
+        "left": {
+          "type": "string"
+        },
+        "matched": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "pin_on_net",
+            "share_net"
+          ],
+          "type": "string"
+        },
+        "of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "right": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "mode",
+        "matched",
+        "left",
+        "right",
+        "evidence_nets"
+      ],
+      "type": "object"
+    },
+    "ContextElidedInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "next": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "count",
+        "next"
+      ],
+      "type": "object"
+    },
+    "ContextFindingRow": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence": {
+          "type": "string"
+        },
+        "handle_of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handle_part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "handles": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "id_of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id_part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "finding"
+        },
+        "of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        },
+        "tier": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "tier",
+        "severity",
+        "evidence",
+        "handles"
+      ],
+      "type": "object"
+    },
+    "ContextFocusRow": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "part"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pins": {
+              "items": {
+                "$ref": "#/$defs/ContextPinNet"
+              },
+              "type": "array"
+            },
+            "row_type": {
+              "const": "part"
+            },
+            "symbol": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "row_type",
+            "kind",
+            "id",
+            "designator",
+            "symbol",
+            "value",
+            "pins"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ground_reference": {
+              "type": "boolean"
+            },
+            "hub": {
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "net"
+            },
+            "members": {
+              "items": {
+                "$ref": "#/$defs/ContextNetMember"
+              },
+              "type": "array"
+            },
+            "members_truncated": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "net_kind": {
+              "enum": [
+                "signal",
+                "power",
+                "ground"
+              ],
+              "type": "string"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pins": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "row_type": {
+              "const": "net"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "row_type",
+            "kind",
+            "key",
+            "name",
+            "net_kind",
+            "pins",
+            "hub",
+            "ground_reference",
+            "summary"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ContextNetEndpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "key_of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "key_part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "name_of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name_part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ContextNetMember": {
+      "additionalProperties": false,
+      "properties": {
+        "designator": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "index": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "type": "string"
+        },
+        "pin": {
+          "type": "string"
+        },
+        "text_handles": {
+          "items": {
+            "$ref": "#/$defs/ContextTextTruncation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "handle",
+        "part",
+        "designator",
+        "pin",
+        "index"
+      ],
+      "type": "object"
+    },
+    "ContextNetRow": {
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ground_reference": {
+          "type": "boolean"
+        },
+        "hub": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "net"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/ContextNetMember"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "net_kind": {
+          "enum": [
+            "signal",
+            "power",
+            "ground"
+          ],
+          "type": "string"
+        },
+        "of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pins": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text_handles": {
+          "items": {
+            "$ref": "#/$defs/ContextTextTruncation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "key",
+        "name",
+        "net_kind",
+        "pins",
+        "hub",
+        "ground_reference",
+        "members"
+      ],
+      "type": "object"
+    },
+    "ContextPartRow": {
+      "additionalProperties": false,
+      "properties": {
+        "designator": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "part"
+        },
+        "of": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "part": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pins": {
+          "items": {
+            "$ref": "#/$defs/ContextPinNet"
+          },
+          "type": "array"
+        },
+        "symbol": {
+          "type": "string"
+        },
+        "text_handles": {
+          "items": {
+            "$ref": "#/$defs/ContextTextTruncation"
+          },
+          "type": "array"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "designator",
+        "symbol",
+        "value",
+        "pins"
+      ],
+      "type": "object"
+    },
+    "ContextPathStep": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "part"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "path_role": {
+              "const": "part"
+            },
+            "pins": {
+              "items": {
+                "$ref": "#/$defs/ContextPinNet"
+              },
+              "type": "array"
+            },
+            "symbol": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path_role",
+            "kind",
+            "id",
+            "designator",
+            "symbol",
+            "value",
+            "pins"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hub": {
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "net"
+            },
+            "name": {
+              "type": "string"
+            },
+            "net_kind": {
+              "enum": [
+                "signal",
+                "power",
+                "ground"
+              ],
+              "type": "string"
+            },
+            "path_role": {
+              "const": "net"
+            },
+            "pins": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "path_role",
+            "kind",
+            "key",
+            "name",
+            "net_kind",
+            "pins",
+            "hub"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ContextPinNet": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "net": {
+          "type": "string"
+        },
+        "net_key": {
+          "type": "string"
+        },
+        "pin": {
+          "type": "string"
+        },
+        "text_handles": {
+          "items": {
+            "$ref": "#/$defs/ContextTextTruncation"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "pin",
+        "index",
+        "net",
+        "net_key"
+      ],
+      "type": "object"
+    },
+    "ContextRenderedView": {
+      "additionalProperties": false,
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/ContextViewCounts"
+        },
+        "elided": {
+          "$ref": "#/$defs/ContextElidedInfo"
+        },
+        "lines": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/ContextViewRow"
+          },
+          "type": "array"
+        },
+        "view": {
+          "enum": [
+            "summary",
+            "outline",
+            "net",
+            "focus",
+            "since",
+            "findings",
+            "path",
+            "check",
+            "text"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "view",
+        "revision",
+        "counts"
+      ],
+      "type": "object"
+    },
+    "ContextResult": {
+      "additionalProperties": false,
+      "properties": {
+        "views": {
+          "items": {
+            "$ref": "#/$defs/ContextRenderedView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "views"
+      ],
+      "type": "object"
+    },
+    "ContextSinceRow": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "current": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "truncated"
+            },
+            "message": {
+              "type": "string"
+            },
+            "requested": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "message",
+            "requested",
+            "base",
+            "current"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "endpoint_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "endpoint_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            },
+            "from_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "split"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "items": {
+                "$ref": "#/$defs/ContextNetEndpoint"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "endpoint_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "endpoint_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "items": {
+                "$ref": "#/$defs/ContextNetEndpoint"
+              },
+              "type": "array"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "merge"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            },
+            "to_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "rename"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            }
+          },
+          "required": [
+            "kind",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "move"
+            },
+            "member": {
+              "type": "string"
+            },
+            "member_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "member_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            }
+          },
+          "required": [
+            "kind",
+            "member",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "designator_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "designator_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "type": "string"
+            },
+            "from_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "value"
+            },
+            "part": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "type": "string"
+            },
+            "to_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "designator",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "designator_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "designator_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "from_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "param"
+            },
+            "name": {
+              "type": "string"
+            },
+            "name_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "to_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "designator",
+            "name",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "designator_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "designator_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_source_id": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "def"
+            },
+            "part": {
+              "type": "string"
+            },
+            "to_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_source_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "designator",
+            "from_source_id",
+            "to_source_id"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "frag_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from": {
+              "type": "string"
+            },
+            "from_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "designator"
+            },
+            "part": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "type": "string"
+            },
+            "to_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "from_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "from_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "label"
+            },
+            "label": {
+              "type": "string"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "to": {
+              "type": "string"
+            },
+            "to_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "to_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "designator_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "designator_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "add_part"
+            },
+            "part": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "value": {
+              "type": "string"
+            },
+            "value_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "designator",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "designator": {
+              "type": "string"
+            },
+            "designator_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "designator_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "frag_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove_part"
+            },
+            "part": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "value_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "value_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "designator",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "add_label"
+            },
+            "label": {
+              "type": "string"
+            },
+            "net": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "text_handles": {
+              "items": {
+                "$ref": "#/$defs/ContextTextTruncation"
+              },
+              "type": "array"
+            },
+            "text_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "remove_label"
+            },
+            "label": {
+              "type": "string"
+            },
+            "net": {
+              "$ref": "#/$defs/ContextNetEndpoint"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "text_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "added": {
+              "type": "boolean"
+            },
+            "handle_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "handle_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "handles": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "id": {
+              "type": "string"
+            },
+            "id_of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id_part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "finding"
+            },
+            "of": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "part": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "added",
+            "id",
+            "handles"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ContextSummaryRow": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "ground_reference": {
+              "type": "boolean"
+            },
+            "hub": {
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "rail"
+            },
+            "name": {
+              "type": "string"
+            },
+            "net_kind": {
+              "enum": [
+                "signal",
+                "power",
+                "ground"
+              ],
+              "type": "string"
+            },
+            "pins": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "key",
+            "net_kind",
+            "pins",
+            "hub",
+            "ground_reference"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "hub": {
+              "type": "boolean"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "top_net"
+            },
+            "name": {
+              "type": "string"
+            },
+            "net_kind": {
+              "enum": [
+                "signal",
+                "power",
+                "ground"
+              ],
+              "type": "string"
+            },
+            "pins": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "key",
+            "net_kind",
+            "pins",
+            "hub"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "finding_summary"
+            },
+            "tier0": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tier1": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tier2": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "tier3": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "total": {
+              "maximum": 18446744073709551615,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "tier0",
+            "tier1",
+            "tier2",
+            "tier3",
+            "total"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ContextTextRow": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "kind": {
+          "const": "text"
+        },
+        "offset": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "total_bytes": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "handle",
+        "offset",
+        "total_bytes",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ContextTextTruncation": {
+      "additionalProperties": false,
+      "properties": {
+        "field": {
+          "type": "string"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "omitted_bytes": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "preview_bytes": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total_bytes": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "field",
+        "handle",
+        "total_bytes",
+        "preview_bytes",
+        "omitted_bytes"
+      ],
+      "type": "object"
+    },
+    "ContextViewCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "depth": {
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "events": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "found": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hops": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "hubs": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "matched": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nets": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "parts": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pins": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rails": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shown": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tier0": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tier1": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tier2": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tier3": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "total": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ContextViewRow": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ContextFocusRow"
+        },
+        {
+          "$ref": "#/$defs/ContextPathStep"
+        },
+        {
+          "$ref": "#/$defs/ContextPartRow"
+        },
+        {
+          "$ref": "#/$defs/ContextNetRow"
+        },
+        {
+          "$ref": "#/$defs/ContextSinceRow"
+        },
+        {
+          "$ref": "#/$defs/ContextFindingRow"
+        },
+        {
+          "$ref": "#/$defs/ContextCheckRow"
+        },
+        {
+          "$ref": "#/$defs/ContextSummaryRow"
+        },
+        {
+          "$ref": "#/$defs/ContextTextRow"
+        }
+      ]
+    },
+    "DocId": {
+      "description": "A document id, never reused within a session.",
+      "pattern": "^d(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-4]|18446744073709551615)$",
+      "type": "string"
+    },
+    "EngineName": {
+      "enum": [
+        "ngspice",
+        "risc"
+      ],
+      "type": "string"
+    },
+    "ErcDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "ERC001",
+            "ERC002",
+            "ERC003",
+            "ERC004",
+            "ERC005",
+            "ERC006",
+            "ERC008",
+            "ERC009",
+            "ERC010"
+          ],
+          "type": "string"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "nets": {
+          "items": {
+            "$ref": "#/$defs/NetKey"
+          },
+          "type": "array"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/PartRef"
+          },
+          "type": "array"
+        },
+        "pin": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "probe": {
+          "type": "string"
+        },
+        "requested_net": {
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning",
+            "info"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "severity",
+        "code",
+        "parts",
+        "message"
+      ],
+      "type": "object"
+    },
+    "Error": {
+      "additionalProperties": false,
+      "description": "A structured error (AD6, section 9.4).",
+      "oneOf": [
+        {
+          "properties": {
+            "code": {
+              "const": "invalid_request"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "schema_violation"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unknown_operation"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "limit_exceeded"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "limit": {
+                  "enum": [
+                    "request_bytes",
+                    "file_bytes",
+                    "operations",
+                    "page_size",
+                    "open_documents",
+                    "context_views",
+                    "context_budget"
+                  ],
+                  "type": "string"
+                },
+                "value": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "limit",
+                "value"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unsupported_in_mode"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "protocol_version_unsupported"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "document_not_found"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unknown_symbol"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unknown_item"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "suggestions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "out_of_bounds"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "invalid_wire"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "missing_item"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemRef"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "duplicate_item"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "item": {
+                  "$ref": "#/$defs/ItemRef"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "invalid_text_field"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "field": {
+                  "enum": [
+                    "designator",
+                    "value",
+                    "label"
+                  ],
+                  "type": "string"
+                },
+                "item": {
+                  "$ref": "#/$defs/ItemRef"
+                }
+              },
+              "required": [
+                "item",
+                "field"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "follow_no_route"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "blocker": {
+                  "$ref": "#/$defs/Blocker"
+                },
+                "from": {
+                  "$ref": "#/$defs/Point"
+                },
+                "to": {
+                  "$ref": "#/$defs/Point"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "blocker"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "segment_blocked"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "blocker": {
+                  "$ref": "#/$defs/Blocker"
+                }
+              },
+              "required": [
+                "blocker"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "wire_capture"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "blocker": {
+                  "$ref": "#/$defs/Blocker"
+                },
+                "wire": {
+                  "$ref": "#/$defs/WireRef"
+                }
+              },
+              "required": [
+                "wire",
+                "blocker"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "off_lattice"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {
+                  "$ref": "#/$defs/Point"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "stale_revision"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "actual": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "expected": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "expected",
+                "actual"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "preview_mismatch"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "idempotency_conflict"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "user_gesture_in_progress"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "nothing_to_undo"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "nothing_to_redo"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "approval_required"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "approval_id": {
+                  "type": "string"
+                },
+                "effect": {
+                  "enum": [
+                    "edit",
+                    "write_file",
+                    "overwrite_file",
+                    "discard_unsaved"
+                  ],
+                  "type": "string"
+                },
+                "effect_digest": {
+                  "type": "string"
+                },
+                "tier": {
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "approval_id",
+                "tier",
+                "effect",
+                "effect_digest"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "approval_denied"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "path_outside_root"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "file_exists"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "io_error"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unsupported_file_version"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "cancelled"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "job_not_found"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_erc_failed"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "diagnostics": {
+                  "items": {
+                    "$ref": "#/$defs/ErcDiagnostic"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "diagnostics"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_engine_unavailable"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "engine": {
+                  "$ref": "#/$defs/EngineName"
+                }
+              },
+              "required": [
+                "engine"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_not_ready"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "sim_run_id": {
+                  "$ref": "#/$defs/JobId"
+                },
+                "state": {
+                  "enum": [
+                    "queued",
+                    "running",
+                    "succeeded",
+                    "failed",
+                    "cancelled_by_client",
+                    "cancelled_by_system"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sim_run_id",
+                "state"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": true
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_signal_not_found"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "sim_run_id": {
+                  "$ref": "#/$defs/JobId"
+                }
+              },
+              "required": [
+                "sim_run_id"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "sim_failed"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "singular_matrix",
+                    "no_convergence",
+                    "timestep_too_small",
+                    "worker_crashed",
+                    "result_cap_reached",
+                    "invalid_analysis",
+                    "lower_error"
+                  ],
+                  "type": "string"
+                },
+                "nets": {
+                  "items": {
+                    "$ref": "#/$defs/NetKey"
+                  },
+                  "type": "array"
+                },
+                "parts": {
+                  "items": {
+                    "$ref": "#/$defs/PartRef"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "parts",
+                "nets"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "stale_cursor"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unknown_revision"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "ambiguous_handle"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "candidate_count": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "candidates": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "candidate_count",
+                "candidates"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "internal"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        }
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "details": {
+          "type": "object"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "retryable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable",
+        "details"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "enum": [
+        "invalid_request",
+        "schema_violation",
+        "unknown_operation",
+        "limit_exceeded",
+        "unsupported_in_mode",
+        "protocol_version_unsupported",
+        "document_not_found",
+        "unknown_symbol",
+        "unknown_item",
+        "out_of_bounds",
+        "invalid_wire",
+        "missing_item",
+        "duplicate_item",
+        "invalid_text_field",
+        "follow_no_route",
+        "segment_blocked",
+        "wire_capture",
+        "off_lattice",
+        "stale_revision",
+        "preview_mismatch",
+        "idempotency_conflict",
+        "user_gesture_in_progress",
+        "nothing_to_undo",
+        "nothing_to_redo",
+        "approval_required",
+        "approval_denied",
+        "path_outside_root",
+        "file_exists",
+        "io_error",
+        "unsupported_file_version",
+        "cancelled",
+        "job_not_found",
+        "sim_erc_failed",
+        "sim_engine_unavailable",
+        "sim_not_ready",
+        "sim_signal_not_found",
+        "sim_failed",
+        "stale_cursor",
+        "unknown_revision",
+        "ambiguous_handle",
+        "internal"
+      ],
+      "type": "string"
+    },
+    "ItemRef": {
+      "description": "An item id, 0-based (AQ5).",
+      "pattern": "^(part|wire|label):(0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4]|4294967295)$",
+      "type": "string"
+    },
+    "JobId": {
+      "description": "A job id.",
+      "pattern": "^j(0|[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]|1844674407370955161[0-4]|18446744073709551615)$",
+      "type": "string"
+    },
+    "LabelRef": {
+      "description": "A label id, 0-based (AQ5).",
+      "pattern": "^label:(0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4]|4294967295)$",
+      "type": "string"
+    },
+    "NetKey": {
+      "description": "Lowest pin, else lowest wire, else lowest label (AD8).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "pin"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            },
+            "pin": {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "part",
+            "pin"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "wire"
+            },
+            "wire": {
+              "$ref": "#/$defs/WireRef"
+            }
+          },
+          "required": [
+            "kind",
+            "wire"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "label"
+            },
+            "label": {
+              "$ref": "#/$defs/LabelRef"
+            }
+          },
+          "required": [
+            "kind",
+            "label"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PartRef": {
+      "description": "A part id, 0-based (AQ5).",
+      "pattern": "^part:(0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4]|4294967295)$",
+      "type": "string"
+    },
+    "Point": {
+      "description": "[x, y] in integer nanometres (AK8).",
+      "items": false,
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        },
+        {
+          "maximum": 2147483647,
+          "minimum": -2147483648,
+          "type": "integer"
+        }
+      ],
+      "type": "array"
+    },
+    "Warning": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "WireRef": {
+      "description": "A wire id, 0-based (AQ5).",
+      "pattern": "^wire:(0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4]|4294967295)$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "not": {
+    "required": [
+      "result",
+      "error"
+    ]
+  },
+  "oneOf": [
+    {
+      "required": [
+        "result",
+        "doc_id",
+        "revision"
+      ]
+    },
+    {
+      "required": [
+        "error"
+      ]
+    }
+  ],
+  "properties": {
+    "doc_id": {
+      "$ref": "#/$defs/DocId"
+    },
+    "error": {
+      "$ref": "#/$defs/Error"
+    },
+    "result": {
+      "$ref": "#/$defs/ContextResult"
+    },
+    "revision": {
+      "maximum": 18446744073709551615,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "schema": {
+      "const": "omnia.agent/1"
+    },
+    "warnings": {
+      "items": {
+        "$ref": "#/$defs/Warning"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "warnings"
+  ],
+  "title": "context.response",
+  "type": "object"
+}

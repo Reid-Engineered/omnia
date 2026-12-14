@@ -31,13 +31,13 @@ All counts match `omnia capabilities`, `omnia schema`, and `omnia mcp` for schem
 | --- | --- | --- |
 | Schema version | `omnia.agent/1` | `AK7` |
 | Pinned MCP protocol revisions | `3` | `AK1` (`2026-07-28`, `2025-11-25`, `2025-06-18`) |
-| Available operations / MCP tools | `25` | `omnia capabilities` (`operations`) |
+| Available operations / MCP tools | `26` | `omnia capabilities` (`operations`) |
 | Edit operations | `7` | `omnia capabilities` (`edit_operations`) |
-| Structured error codes | `38` | `omnia capabilities` (`error_codes`) |
+| Structured error codes | `41` | `omnia capabilities` (`error_codes`) |
 | Retryable error codes | `5` | `stale_revision`, `user_gesture_in_progress`, `approval_required`, `io_error`, `sim_not_ready` |
 | Orientations | `8` | `omnia capabilities` (`orientations`) |
 | Text fields | `3` | `omnia capabilities` (`text_fields`) |
-| Committed JSON Schema files | `77` | `crates/omnia-agent/schema/` (`omnia schema`) |
+| Committed JSON Schema files | `80` | `crates/omnia-agent/schema/` (`omnia schema`) |
 | MCP-published symbol schemas | `2` | `omnia://schema/symbols`, `omnia://schema/symbol` |
 | Static MCP prompts | `3` | `prompts/list` |
 | Exact CI transcript fixture pairs | `8` | `crates/omnia-cli/tests/transcripts/` |
@@ -102,6 +102,7 @@ and MCP `tools/list`.
 | `sim_run` | `omnia_sim_run` | `0` | `true` | `false` | `false` | `false` | `sim_run.params`, `sim_run.arguments`, `sim_run.response` | `implemented and tested` |
 | `sim_results` | `omnia_sim_results` | `0` | `true` | `false` | `true` | `false` | `sim_results.params`, `sim_results.arguments`, `sim_results.response` | `implemented and tested` |
 | `sim_measure` | `omnia_sim_measure` | `0` | `true` | `false` | `true` | `false` | `sim_measure.params`, `sim_measure.arguments`, `sim_measure.response` | `implemented and tested` |
+| `context` | `omnia_context` | `0` | `true` | `false` | `true` | `false` | `context.params`, `context.arguments`, `context.response` | `implemented and tested` |
 
 ### Edit operations
 
@@ -137,7 +138,7 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | `protocol_version_unsupported` | `false` | `{}` (reserved; schema/decoder tested — MCP returns JSON-RPC `-32022`) | `implemented (read in code)` |
 | `document_not_found` | `false` | `{}` | `implemented and tested` |
 | `unknown_symbol` | `false` | `{}` | `implemented and tested` |
-| `unknown_item` | `false` | `{}` | `implemented and tested` |
+| `unknown_item` | `false` | `{}` or `{suggestions}` (`CK13` context handle suggestions) | `implemented and tested` |
 | `out_of_bounds` | `false` | `{}` | `implemented and tested` |
 | `invalid_wire` | `false` | `{}` | `implemented and tested` |
 | `missing_item` | `false` | `{item}` | `implemented and tested` |
@@ -166,6 +167,9 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | `sim_not_ready` | `true` | `{sim_run_id, state}` (`sim_results`/`sim_measure` called before `succeeded`) | `implemented and tested` |
 | `sim_signal_not_found` | `false` | `{sim_run_id}` (requested signal not in run traces) | `implemented and tested` |
 | `sim_failed` | `false` | `{kind, parts, nets}` (solver, lowering, or analysis failure, `SD13`) | `implemented and tested` |
+| `stale_cursor` | `false` | `{}` (context cursor belongs to another document state, `CK12`) | `implemented and tested` |
+| `unknown_revision` | `false` | `{}` (requested `since` revision is ahead of document revision, `CK12`) | `implemented and tested` |
+| `ambiguous_handle` | `false` | `{candidate_count, candidates}` (bounded sorted prefix matching alias, `CK12`, `CK13`) | `implemented and tested` |
 | `internal` | `false` | `{}` | `implemented and tested` |
 
 ### Transports, MCP resources and prompts
@@ -173,7 +177,7 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | Surface | Details | Evidence |
 | --- | --- | --- |
 | `omnia capabilities` | Prints the `capabilities` result JSON byte-for-byte | `implemented and tested` |
-| `omnia schema [NAME]` | Lists the 77 committed schema names or prints one schema | `implemented and tested` |
+| `omnia schema [NAME]` | Lists the 80 committed schema names or prints one schema | `implemented and tested` |
 | `omnia call [--root DIR]... [--] REQUEST` | One-shot request envelope (or `-` for stdin); exit `0` ok, `1` tool/I/O error, `2` usage error | `implemented and tested` |
 | `omnia serve [--root DIR]...` | Long-lived JSON-lines session on stdin/stdout with optional echoed `"id"` | `implemented and tested` |
 | `omnia mcp [--root DIR]...` | Dual-era MCP server over stdio (`2026-07-28` stateless; `2025-11-25` and `2025-06-18` handshake); one era per process; tasks never advertised (`AQ15`) | `implemented and tested` |
@@ -197,7 +201,7 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
 | App-hosted `DocHost`, gesture gate, preview ghosts, approval dialog, local IPC bridge | A4.1–A4.4 | `planned` |
-| `omnia_context`, `omnia://doc/{doc_id}/context`, optional `circuit` delta on preview and apply | Context C2.1–C2.3 | `planned` |
+| `omnia://doc/{doc_id}/context`, optional `circuit` delta on edits, MCP dual-channel text formatting | Context C2.2–C2.3 | `planned` |
 | `set_param`, `list_parts`, `update_part_def` | Parts P2 adoption (`XD8`) | `planned` |
 | Network transport (Streamable HTTP) | A5 (gated by `HA3`) | `planned` |
 
@@ -212,8 +216,11 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
-4. **No circuit context yet.** `omnia_context` is not yet available. Jobs are wired
-   (`omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2; `apply_job` starts atomic edit jobs since A3.3.
+4. **Circuit context over `omnia-agent` (`C2.1`).** The `context` operation (`CD9`) is active
+   in `omnia-agent` and exposed in the catalog. MCP dual-channel `lines` formatting (`CD10`),
+   `omnia://doc/{doc_id}/context`, and edit-delta `circuit` fields arrive in C2.2–C2.3. Jobs are
+   wired (`omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2; `apply_job`
+   starts atomic edit jobs since A3.3.
 5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
    session, `AQ11`), and pending tier-3 approval challenges live in memory for the lifetime of
    the `omnia serve` / `omnia mcp` process and expire on exit.

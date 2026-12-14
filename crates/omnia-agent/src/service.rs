@@ -41,7 +41,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use omnia_doc::{Doc, prefs::WiringPrefs};
+use omnia_doc::{Change, Doc, prefs::WiringPrefs};
 use omnia_symbols::SymbolLibrary;
 use rustc_hash::FxHasher;
 
@@ -49,6 +49,7 @@ use crate::{
     AgentError, Catalog, ErrorKind, IDEMPOTENCY_CACHE_ENTRIES, MAX_OPEN_DOCUMENTS, OpName,
     Operation, Output, Request, Response,
     approval::{ApprovalStore, GuardedEffect, Policy},
+    context::{self, CircuitState},
     diff,
     error::Limit,
     files::{self, Roots},
@@ -56,10 +57,10 @@ use crate::{
     jobs::{CallContext, CancelReason, CancelToken, JobRegistry, NoopProgress},
     ops, plan_tools, preview, read, render,
     schema::{
-        ApplyArgs, ChangeResult, CloseArgs, CloseResult, DocId, DocInfo, EditArgs, EditResult,
-        JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewResult, Progress, RequestStatus,
-        RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs, SimRunArgs, StoredResponse,
-        ValidateResult,
+        ApplyArgs, ChangeResult, CloseArgs, CloseResult, ContextArgs, DocId, DocInfo, EditArgs,
+        EditResult, JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewResult, Progress,
+        RequestStatus, RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs, SimRunArgs,
+        StoredResponse, ValidateResult,
     },
     sim::{self, NgspiceStartupTracker, SimRunJob, SimRunRecord},
 };
@@ -95,13 +96,16 @@ pub struct SessionDoc {
 }
 
 /// An open document of a session (section 11.1).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct DocEntry {
     handle: DocHandle,
     /// Canonical path on disk (from `open` or last `save`), if backed by a file.
     path: Option<PathBuf>,
     /// The revision at open or last save; the document is dirty when its revision differs.
     saved_revision: u64,
+    /// Derived circuit model, revision journal, and outline cache (`C2.1`), initialized lazily
+    /// when a host binds a handle before check-out.
+    circuit: Option<CircuitState>,
 }
 
 /// One stored keyed request (section 11.2).
@@ -152,6 +156,8 @@ struct Session {
     approvals: ApprovalStore,
     /// The session's jobs (section 11.5); hosts enqueue, [`AgentService::poll_job`] advances.
     jobs: JobRegistry,
+    /// Document handles targeted by editing jobs so committed changes update `DocEntry.circuit`.
+    job_targets: BTreeMap<JobId, DocHandle>,
     /// Completed and in-flight simulation runs owned by this session (`S4.1`, `SD14`).
     sim_runs: BTreeMap<JobId, SimRunRecord>,
 }
@@ -315,6 +321,11 @@ impl<H: DocHost> AgentService<H> {
             return Ok(existing);
         }
         self.check_open_capacity(session)?;
+        let circuit = self
+            .host
+            .doc(handle)
+            .ok()
+            .map(|doc| CircuitState::new(doc, &self.symbols));
         let s = self.session_mut(session);
         let doc_id = DocId(s.next_doc);
         s.next_doc += 1;
@@ -324,6 +335,7 @@ impl<H: DocHost> AgentService<H> {
                 handle,
                 path,
                 saved_revision,
+                circuit,
             },
         );
         Ok(doc_id)
@@ -336,6 +348,7 @@ impl<H: DocHost> AgentService<H> {
         let s = self.session_mut(session);
         s.docs.remove(&doc_id);
         s.jobs.cancel_document(handle);
+        s.job_targets.retain(|_, h| *h != handle);
         s.sim_runs.retain(|_, r| r.doc_id != doc_id);
         Some(doc_id)
     }
@@ -460,8 +473,25 @@ impl<H: DocHost> AgentService<H> {
     /// progress through `cx`. Returns the job's new state, or `None` when no steppable
     /// job is active.
     pub fn poll_job(&mut self, session: SessionId, cx: &mut CallContext<'_>) -> Option<JobState> {
-        let s = self.sessions.get_mut(&session)?;
-        s.jobs.step_next_with_sink(&mut self.host, cx.progress)
+        let (state, handle, change) = {
+            let s = self.sessions.get_mut(&session)?;
+            let state = s.jobs.step_next_with_sink(&mut self.host, cx.progress)?;
+            let handle = if state.state.is_terminal() {
+                s.job_targets.remove(&state.job_id)
+            } else {
+                None
+            };
+            let change = if state.state == JobPhase::Succeeded {
+                s.jobs.last_change(state.job_id).ok().flatten().cloned()
+            } else {
+                None
+            };
+            (state, handle, change)
+        };
+        if let (Some(handle), Some(change)) = (handle, change) {
+            self.update_circuits_for_handle(handle, &change);
+        }
+        Some(state)
     }
 
     /// Registers `doc` as an open document of `session` (`new` and `open`), refusing a
@@ -474,6 +504,7 @@ impl<H: DocHost> AgentService<H> {
     ) -> Result<(DocId, u64), AgentError> {
         let revision = doc.revision();
         self.check_open_capacity(session)?;
+        let circuit = Some(CircuitState::new(&doc, &self.symbols));
         let handle = self.host.insert(doc)?;
         let s = self.session_mut(session);
         let doc_id = DocId(s.next_doc);
@@ -484,6 +515,7 @@ impl<H: DocHost> AgentService<H> {
                 handle,
                 path,
                 saved_revision: revision,
+                circuit,
             },
         );
         Ok((doc_id, revision))
@@ -646,6 +678,9 @@ impl<H: DocHost> AgentService<H> {
             Operation::SimMeasure(a) => {
                 self.on_doc(session, a.doc_id, |svc, t| svc.sim_measure(session, t, a))
             }
+            Operation::Context(a) => {
+                self.on_doc(session, a.doc_id, |svc, t| svc.context(session, t, a))
+            }
         }
     }
 
@@ -761,6 +796,7 @@ impl<H: DocHost> AgentService<H> {
             cx.cancel,
             move |fork| crate::batch::BatchJob::new(fork, operations, symbols, prefs),
         )?;
+        s.job_targets.insert(id, t.handle);
         cx.report(crate::schema::Progress::new(0, Some(total), "steps"));
         Ok(Output::JobStarted(s.jobs.status(id)?))
     }
@@ -794,6 +830,7 @@ impl<H: DocHost> AgentService<H> {
             change.same_effect(&forecast),
             "AINV2: the commit has the previewed effect"
         );
+        self.update_circuits_for_handle(t.handle, &change);
         Ok(Output::Applied(EditResult {
             change: (&change).into(),
             diff,
@@ -813,9 +850,49 @@ impl<H: DocHost> AgentService<H> {
                 .redo(t.handle)?
                 .ok_or_else(|| AgentError::new(ErrorKind::NothingToRedo))?,
         };
+        self.update_circuits_for_handle(t.handle, &change);
         Ok(Output::Change(ChangeResult {
             change: (&change).into(),
         }))
+    }
+
+    fn update_circuits_for_handle(&mut self, handle: DocHandle, change: &Change) {
+        let Ok(doc) = self.host.doc(handle) else {
+            return;
+        };
+        let symbols = &self.symbols;
+        for s in self.sessions.values_mut() {
+            for entry in s.docs.values_mut() {
+                if entry.handle == handle {
+                    match entry.circuit.as_mut() {
+                        Some(state) => state.apply_change(doc, symbols, change),
+                        None => entry.circuit = Some(CircuitState::new(doc, symbols)),
+                    }
+                }
+            }
+        }
+    }
+
+    fn context(
+        &mut self,
+        session: SessionId,
+        t: Target,
+        a: &ContextArgs,
+    ) -> Result<Output, AgentError> {
+        let doc = self.host.doc(t.handle)?;
+        let symbols = &self.symbols;
+        let entry = self
+            .sessions
+            .get_mut(&session)
+            .expect("target checked session")
+            .docs
+            .get_mut(&t.doc_id)
+            .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))?;
+        let state = entry
+            .circuit
+            .get_or_insert_with(|| CircuitState::new(doc, symbols));
+        state.ensure_current(doc, symbols);
+        context::run(t.doc_id, a, doc, symbols, state).map(Output::Context)
     }
 
     fn open(&mut self, session: SessionId, a: &OpenArgs) -> Response {
@@ -936,6 +1013,7 @@ impl<H: DocHost> AgentService<H> {
         s.approvals.consume(grant);
         s.docs.remove(&t.doc_id);
         s.jobs.cancel_document(t.handle);
+        s.job_targets.retain(|_, h| *h != t.handle);
         s.sim_runs.retain(|_, r| r.doc_id != t.doc_id);
         Ok(Output::Closed(CloseResult { discarded: dirty }))
     }
@@ -4381,6 +4459,30 @@ mod tests {
                     doc_id: da,
                     area: Some(area(rect)),
                     theme: crate::schema::ThemeName::Gray,
+                }),
+                Operation::Context(ContextArgs {
+                    doc_id: da,
+                    views: vec![
+                        crate::schema::ContextViewSpec::Outline(
+                            crate::schema::OutlineViewArgs::default(),
+                        ),
+                        crate::schema::ContextViewSpec::Findings(
+                            crate::schema::FindingsViewArgs::default(),
+                        ),
+                    ],
+                    budget: None,
+                    format: None,
+                }),
+                Operation::Context(ContextArgs {
+                    doc_id: da,
+                    views: vec![crate::schema::ContextViewSpec::Focus(
+                        crate::schema::FocusViewArgs {
+                            at: "bogus".into(),
+                            depth: None,
+                        },
+                    )],
+                    budget: None,
+                    format: Some(crate::schema::ContextFormat::Json),
                 }),
                 Operation::RequestStatus(KeyArgs { idempotency_key: "k".into() }),
             ];

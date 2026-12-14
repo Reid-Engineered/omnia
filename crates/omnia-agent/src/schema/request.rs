@@ -22,6 +22,7 @@ use super::codec::{
     Bounds, DocId, FiniteNum, ItemRef, JobId, OrientName, PartRef, Point, PreviewId, TextFieldName,
     WireRef,
 };
+use super::context::ContextArgs;
 use super::{
     json::schema_value,
     response::NetKey,
@@ -522,6 +523,7 @@ pub enum Operation {
     SimRun(SimRunArgs),
     SimResults(SimResultsArgs),
     SimMeasure(SimMeasureArgs),
+    Context(ContextArgs),
 }
 
 impl Operation {
@@ -553,6 +555,7 @@ impl Operation {
             Self::SimRun(_) => OpName::SimRun,
             Self::SimResults(_) => OpName::SimResults,
             Self::SimMeasure(_) => OpName::SimMeasure,
+            Self::Context(_) => OpName::Context,
         }
     }
 
@@ -587,6 +590,7 @@ impl Operation {
             OpName::SimRun => Self::SimRun(typed(params, base)?),
             OpName::SimResults => Self::SimResults(typed(params, base)?),
             OpName::SimMeasure => Self::SimMeasure(typed(params, base)?),
+            OpName::Context => Self::Context(typed(params, base)?),
         })
     }
 }
@@ -624,6 +628,21 @@ fn check_limits(op: OpName, params: &Value) -> Result<(), AgentError> {
         && n > u64::from(MAX_PAGE_SIZE)
     {
         return exceeded(Limit::PageSize, n);
+    }
+    if op == OpName::Context {
+        if let Some(views) = params.get("views").and_then(Value::as_array) {
+            let count = u64::try_from(views.len()).unwrap_or(u64::MAX);
+            let max_views = u64::try_from(omnia_circuit::MAX_VIEWS_PER_REQUEST).unwrap_or(u64::MAX);
+            if count > max_views {
+                return exceeded(Limit::ContextViews, count);
+            }
+        }
+        if let Some(budget) = params.get("budget").and_then(Value::as_u64) {
+            let max_budget = u64::try_from(omnia_circuit::MAX_BUDGET_BYTES).unwrap_or(u64::MAX);
+            if budget > max_budget {
+                return exceeded(Limit::ContextBudget, budget);
+            }
+        }
     }
     Ok(())
 }
@@ -920,6 +939,7 @@ impl Serialize for Params<'_> {
             Operation::SimRun(a) => a.serialize(s),
             Operation::SimResults(a) => a.serialize(s),
             Operation::SimMeasure(a) => a.serialize(s),
+            Operation::Context(a) => a.serialize(s),
         }
     }
 }
