@@ -1286,3 +1286,7 @@ Each has a default. Build to the default; the owner's answer replaces it here.
 | Q6 | When a part moves, do attached wires stretch? | **Answered 2026-11-16:** Yes (WQ1) — attached wires follow a moved part per [wiring-plan.md](wiring-plan.md) WD3 (implemented in [wiring-roadmap.md](wiring-roadmap.md) W2.1 to W2.5, replacing T6.3). |
 | Q7 | If the spike lands on Plan C, is a patched GPUI fork acceptable? | No default. Stop and ask. |
 | Q8 | Do manual part label offsets (`designator_offset`, `value_offset`, K15) need a document `version` bump? They are optional fields added to the version 3 and 4 part records, and an older build's strict part record refuses any file that has one. | Keep `version: 3` (and 4). The fields are optional and omitted when unset, so only files with moved labels are refused by older builds. |
+
+### W5.1 · Interactive drawing (#331)
+
+D2 and T6.1 retain low-level AddWires union. Interactive clicks use Command::DrawWires(Vec<Wire>) for a checked straight or elbow under WD4 before applying the existing normaliser.

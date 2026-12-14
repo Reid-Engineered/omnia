@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3d363cd3ce325d4c85d84db8df611782011495698a32cc641ad9d3cac8334364 # shrinks to seeds = [Part { sym: 3, x: 1, y: 0, orient: 0 }, Wire { x: 8, y: 0, len: 1, horizontal: false }, Part { sym: 22, x: 0, y: 0, orient: 0 }, Part { sym: 0, x: 0, y: 0, orient: 0 }], mutations = [Apply { raws: [Move { picks: [3369646359], dx: 0, dy: -1, off_lattice: false, invert_follow: false }], offset: 0, preview: 0 }]
+cc 873c6303a52a8a954b1e8532b439642281bcb7d03af5cd2ffaf932940c695ab2 # shrinks to seeds = [Label { x: 0, y: 0, text: 0 }, Wire { x: 0, y: -5, len: 4, horizontal: true }, Part { sym: 26, x: 0, y: -9, orient: 0 }, Wire { x: 0, y: 0, len: 1, horizontal: false }, Wire { x: 0, y: 0, len: 1, horizontal: true }], steps = [(0, None, Apply { raws: [Move { picks: [559915796], dx: 0, dy: -1, off_lattice: false, invert_follow: false }], offset: 0, preview: 0 })]
+cc c9031be31d8b8172354a1d8c321f3104592f8ef9b4d905dd878fd01d43be6d08 # shrinks to seeds = [Part { sym: 11, x: 1, y: 3, orient: 0 }, Part { sym: 0, x: 6, y: 0, orient: 0 }, Wire { x: 5, y: 0, len: 1, horizontal: false }], mutations = [Apply { raws: [Wires { x: 0, y: 0, len: -1, horizontal: false }, Place { sym: 0, x: 9, y: 0, orient: 0, unknown: false }, Wires { x: 0, y: 0, len: -1, horizontal: true }], offset: 0, preview: 0 }, Apply { raws: [Move { picks: [105298059], dx: 0, dy: -1, off_lattice: false, invert_follow: false }], offset: 0, preview: 0 }]

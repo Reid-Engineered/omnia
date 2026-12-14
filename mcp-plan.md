@@ -564,7 +564,7 @@ holds. `nothing_to_redo` is added for `omnia_redo`. `limit` is one of `request_b
 `file_bytes`, `operations`, `page_size`, `open_documents`, plus `context_views` and
 `context_budget` (added at context `C2.1` for `CK10`); `effect` one of `edit`,
 `write_file`, `overwrite_file`, `discard_unsaved`. A `blocker` is
-`{"kind": "pin", "part", "pin"}`, `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
+`{"kind": "pin", "part", "pin"}`, `{"kind": "body", "part"}` (W5.1), `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
 `{"kind": "label", "label"}` or `{"kind": "sheet"}`. Codes without details carry `"details": {}`.
 `retryable` is fixed per code: true for `stale_revision`, `user_gesture_in_progress`, `approval_required` and `io_error`. The
 schema pins it per code and the decoder refuses an error whose flag contradicts its code.
@@ -950,6 +950,12 @@ queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic 
   it (`io_error`, retryable); a closed or dropped tab returns `document_not_found`.
 - **Non-destructive detach.** Unlike headless `HeadlessHost`, closing an agent session detaches
   the session's `doc_id` bindings without closing the user's open tabs in `Workspace`.
+
+**AB3 workload after W5.1.** The stress sheets contain synthetic stubs inside symbol
+bounds. At setup, select the nearest four parts that can move out and back with their
+attached wires under WD4. Reject an incomplete group. Record the workload version and
+part ids. The sheets, cadence, displacement, text and label operations and budget stay
+fixed. Prior timing evidence applies only to the original workload.
 
 **UI-thread scheduling and background compute (`D8`, `AB3`).**
 

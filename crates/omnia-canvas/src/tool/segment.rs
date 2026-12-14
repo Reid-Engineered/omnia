@@ -605,8 +605,12 @@ mod tests {
         assert!(!g.update(Some(&doc), pt(3, 0)));
         assert!(!g.is_lifted());
 
-        // Moving down by +1G is valid: inserts a jog at R1's right pin (-4, 0).
+        // W5.1: +1G misses the pins but cuts through R2.
         assert!(g.update(Some(&doc), pt(0, 1)));
+        assert_eq!(g.blocker(), Some(Blocker::Body(PartId(1))));
+        assert_eq!(g.command(), None);
+        // The opposite jog at R1's right pin is clear.
+        assert!(g.update(Some(&doc), pt(0, -1)));
         assert!(g.is_lifted());
         assert_eq!(g.preview(), SegmentPreview::Accepted);
         assert_eq!(g.preview_wires().len(), 2);
@@ -614,7 +618,7 @@ mod tests {
             g.command(),
             Some(Command::DragSegment {
                 wire: WireId(0),
-                offset: G,
+                offset: -G,
             })
         );
 
@@ -714,8 +718,8 @@ mod tests {
         //   clamps to zero and adds a jog back to the label at (4, 0);
         // - an unlabelled stretching corner at (10, 0) with far end (10, -4) and collinear
         //   continuation (10, -4)-(14, -4), so dragging to -4G clamps and merges collinearly;
-        // - R1 at (7, 3) whose pins at (5, 3) and (9, 3) block +3G (WD4 refusal) without
-        //   blocking +4G or -4G or pressing the wire at (7, 0).
+        // - R1 at (7, 3) whose pins at (5, 3) and (9, 3) block +3G and whose body blocks +4G
+        //   without blocking -4G or pressing the wire at (7, 0).
         let make_doc = || {
             Doc::from_items(
                 [(
@@ -807,7 +811,7 @@ mod tests {
         {
             let mut cold_plan = SegmentDragPlan::default();
             let mut cold_scratch = SegmentDragScratch::new();
-            let _ = plan_segment_drag_in(&doc, dragged, 4 * G, &mut cold_plan, &mut cold_scratch);
+            let _ = plan_segment_drag_in(&doc, dragged, -4 * G, &mut cold_plan, &mut cold_scratch);
         }
         let cold_allocs = crate::sheet::replace_alloc_counter(prev_cold).unwrap_or(0);
         assert!(

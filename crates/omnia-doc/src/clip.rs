@@ -351,6 +351,7 @@ pub(crate) fn apply_paste(
     clip: Clip,
     at: Pt,
     acc: &mut ChangeAcc,
+    checked: bool,
 ) -> Result<UndoOp, CommandError> {
     if clip.is_empty() {
         return Ok(UndoOp::Batch(Vec::new()));
@@ -358,6 +359,8 @@ pub(crate) fn apply_paste(
 
     // Phase 1: full transactional validation before any document or arena mutation.
     let mut resolved_parts = Vec::with_capacity(clip.parts.len());
+    // W5.1: report the geometrically lowest collision, not the first in clip order.
+    let mut part_blocker = None;
     for cp in clip.parts {
         validate(&cp.def).map_err(CommandError::InvalidDef)?;
         validate_instance(
@@ -390,6 +393,16 @@ pub(crate) fn apply_paste(
         }
         let mut part = cp.part;
         part.at = new_at;
+        let body = crate::hit::part_bounds(&part, cp.local_bounds)?;
+        if checked
+            && let Some(id) =
+                crate::command::body_collision(doc, body, |p| world_pins.contains(&p), |_| false)
+        {
+            let key = (body.min.x, body.min.y, body.max.x, body.max.y, id.0);
+            if part_blocker.is_none_or(|(k, _)| key < k) {
+                part_blocker = Some((key, id));
+            }
+        }
         let offsets = (cp.designator_offset, cp.value_offset);
         resolved_parts.push((
             part,
@@ -402,14 +415,29 @@ pub(crate) fn apply_paste(
         ));
     }
 
+    if let Some((_, id)) = part_blocker {
+        return Err(CommandError::Segment(crate::route::Blocker::WireBody(id)));
+    }
+
     let mut resolved_wires = Vec::with_capacity(clip.wires.len());
+    let mut wire_blocker = None;
     for w in clip.wires {
         let wire = Wire {
             a: offset_pt(at, w.a)?,
             b: offset_pt(at, w.b)?,
         };
         Doc::validate_wire(wire)?;
+        if checked && let Some(blocker) = crate::route::wire_body_blocker(doc, wire) {
+            let bounds = Rect::from_points(wire.a, wire.b)?;
+            let key = (bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y);
+            if wire_blocker.is_none_or(|(k, _)| key < k) {
+                wire_blocker = Some((key, blocker));
+            }
+        }
         resolved_wires.push(wire);
+    }
+    if let Some((_, blocker)) = wire_blocker {
+        return Err(CommandError::Segment(blocker));
     }
 
     let mut resolved_labels = Vec::with_capacity(clip.labels.len());

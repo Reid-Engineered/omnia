@@ -10316,7 +10316,9 @@ mod tests {
                         let place_change = doc
                             .apply(lib.place_command(
                                 opamp,
-                                Pt::ZERO,
+                                // Put pin 0 on K2 as the placement tool does. Otherwise the
+                                // first vertical drag also snaps sideways onto detached wires.
+                                Pt { x: g / 2, y: g / 2 },
                                 omnia_doc::Orient::default(),
                                 "U1".into(),
                                 "OPAMP".into(),
