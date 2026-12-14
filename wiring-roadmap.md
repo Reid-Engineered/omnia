@@ -409,6 +409,15 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   associated regression tests including TC-move-05, the app and circuit movement fixtures.
 - Done when: checked drawing refuses body penetration and retraces atomically while preserving crossings, joins and low-level union. Route, follow and drag share the body rule.
 
+### W5.2 Clear bend choice and preview/commit parity · done
+- Lane: canvas · Depends: W5.1, W3.1 · Read: WD4–6, WINV4, WINV7, INV5, B10, INV11 and #331 item 2
+- Owns: `crates/omnia-canvas/src/tool/wire.rs`, the wire-preview obstruction hook in
+  `overlay.rs` and `overlay/snap_marker.rs`, the `flip_wire_corner` signature in `tool.rs`, the
+  `flip_corner` call in `tests/wiring/src/lib.rs` and the WD6 amendment.
+- Done when: the 07:30 recording previews and commits the clear vertical-first route in both
+  directions; tests cover both-clear ties, both-blocked, explicit flip, Escape, chained clicks,
+  snap changes and a document edit between preview and click; warm pointer moves allocate nothing.
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1176,3 +1185,11 @@ outer side of the body centre (WD4 amended), so XMM, XSC and XBP accept upward l
 orientations. Moved-wire, paste and stationary-wire blockers rank by geometry before id, and
 checked placement validates before testing the body. Follow-up, not in W5.1: the padded
 150-unit instrument bounds still refuse wires up to about 7 mm above the drawn case.
+
+2026-12-13 W5.2 done — #331 item 2. WD6 (amended), WD4, WINV4, WINV7, INV5, B10, INV11. The WD6 first leg is
+now a preference: preview and click share the `DrawWires` check, try the other L only when the
+preference is blocked, and keep the preference for later motion. A blocked straight path or two
+blocked bends keep the anchor and reuse the WD7 refusal ghost. Space no longer bypasses
+validation. Builds on W5.1 (#334, merged). Tests TC-bend-01 to TC-bend-04 (unit and
+simulated input) and a warm-path allocation test. Local macOS checks only; Windows goldens left
+to CI. No budget certified.

@@ -388,7 +388,13 @@ pub(super) fn paint_wire_preview(
     let preview_ink = gpui_color(params.theme.stage_ink).opacity(WIRE_PREVIEW_INK_ALPHA);
     let preview_halo = snap_color.opacity(WIRE_PREVIEW_HALO_ALPHA);
 
-    let wires = gesture.preview_wires();
+    // W5.2: a refused route is painted by the conflict ghost instead, so only the anchor and the
+    // snap target are drawn here.
+    let wires = if gesture.blocker.is_some() {
+        [None, None]
+    } else {
+        gesture.preview_wires()
+    };
     let has_wires = wires[0].is_some() || wires[1].is_some();
     let visible_snap = gesture
         .snap
