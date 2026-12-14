@@ -1242,10 +1242,20 @@ fn check_stationary_wires(
             to: from,
             blocker: Blocker::Sheet,
         };
-        let to = t.apply(from).map_err(|_| invalid)?;
-        let body =
+        // W5.1: an off-sheet part competes on geometry like a collision, so
+        // `items` order never decides which refusal is reported.
+        let body = t.apply(from).ok().and_then(|to| {
             Doc::part_bounds_at(to, stored.part.orient.then(t.orient()), stored.local_bounds)
-                .map_err(|_| invalid)?;
+                .ok()
+                .map(|body| (to, body))
+        });
+        let Some((to, body)) = body else {
+            let key = (from.x, from.y, from.x, from.y, id.0);
+            if best.is_none_or(|(k, _)| key < k) {
+                best = Some((key, invalid));
+            }
+            continue;
+        };
         let is_pin = |p| stored.pins.iter().any(|&pin| t.apply(pin).ok() == Some(p));
         if let Some(wire) = crate::command::body_collision(doc, body, is_pin, |w| {
             plan.remove.contains(&w) || items.contains(&ItemId::Wire(w))

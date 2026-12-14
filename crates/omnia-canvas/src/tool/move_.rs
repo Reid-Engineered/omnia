@@ -267,6 +267,10 @@ pub fn format_command_refusal(verb: RefusalVerb, error: CommandError) -> SharedS
     let prefix = verb.prefix();
     match error {
         CommandError::Follow(err) => format_follow_refusal_for(verb, err),
+        CommandError::Capture {
+            blocker: Blocker::Body(_),
+            ..
+        } => format!("{prefix}: moved wire would cross a component").into(),
         CommandError::Capture { .. } => {
             format!("{prefix}: moved wire would connect across a foreign pin or wire").into()
         }

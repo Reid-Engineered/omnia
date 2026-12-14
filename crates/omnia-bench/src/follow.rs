@@ -547,6 +547,7 @@ mod tests {
         assert_eq!(blocker_index(Blocker::Label(omnia_doc::LabelId(0))), 3);
         assert_eq!(blocker_index(Blocker::Overlap(omnia_doc::WireId(0))), 4);
         assert_eq!(blocker_index(Blocker::Sheet), 5);
+        assert_eq!(blocker_index(Blocker::Body(PartId(0))), 6);
     }
 
     #[test]

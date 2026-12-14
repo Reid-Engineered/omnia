@@ -624,27 +624,39 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             local_bounds,
             def,
             params,
-        } => apply_place_part(doc, part, local_pins, local_bounds, def, params, acc),
+        } => apply_place_part(
+            doc,
+            part,
+            (local_pins, local_bounds),
+            def,
+            params,
+            acc,
+            |_, _, _| Ok(()),
+        ),
+        // W5.1: the body check runs after definition, instance and bounds
+        // validation, so a malformed command reports its own error first.
         Command::PlaceChecked {
             part,
             local_pins,
             local_bounds,
             def,
             params,
-        } => {
-            let body = crate::hit::part_bounds(&part, local_bounds)?;
-            let is_pin = |p| {
-                local_pins.iter().any(|&pin| {
-                    pin.is_in_bounds()
-                        && part.at.checked_add(part.orient.apply(pin)).ok() == Some(p)
-                })
-            };
-            if let Some(id) = body_collision(doc, body, is_pin, |_| false) {
-                return Err(CommandError::Segment(Blocker::WireBody(id)));
-            }
-            apply_place_part(doc, part, local_pins, local_bounds, def, params, acc)
-        }
+        } => apply_place_part(
+            doc,
+            part,
+            (local_pins, local_bounds),
+            def,
+            params,
+            acc,
+            |doc, pins, area| match body_collision(doc, area, |p| pins.contains(&p), |_| false) {
+                Some(id) => Err(CommandError::Segment(Blocker::WireBody(id))),
+                None => Ok(()),
+            },
+        ),
         Command::DrawWires(wires) => {
+            if wires.iter().any(|w| w.a.x != w.b.x && w.a.y != w.b.y) {
+                return Err(CommandError::InvalidWire);
+            }
             let (a, b) = match wires.as_slice() {
                 [w] => (w.a, w.b),
                 [u, v] if u.b == v.a && (u.a.x == u.b.x) != (v.a.x == v.b.x) => (u.a, v.b),
@@ -960,11 +972,11 @@ pub(crate) fn body_collision(
 fn apply_place_part(
     doc: &mut Doc,
     part: Part,
-    local_pins: Vec<Pt>,
-    local_bounds: Rect,
+    (local_pins, local_bounds): (Vec<Pt>, Rect),
     def: PlaceDef,
     params: Params,
     acc: &mut ChangeAcc,
+    check: impl Fn(&Doc, &[Pt], Rect) -> Result<(), CommandError>,
 ) -> Result<UndoOp, CommandError> {
     // Every fallible check (definition validation, instance validation and world-space bounds)
     // precedes interning and insertion so a refused command mutates nothing (`PD8`, `PINV7`).
@@ -985,6 +997,7 @@ fn apply_place_part(
                 ));
             }
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
+            check(doc, &pins, area)?;
             let def_id = doc
                 .part_defs
                 .intern_unmodelled(part.symbol, &local_pins, local_bounds);
@@ -1005,6 +1018,7 @@ fn apply_place_part(
             )
             .map_err(CommandError::InvalidInstance)?;
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
+            check(doc, &pins, area)?;
             (pins, area, def_id)
         }
         PlaceDef::Embed(embedded) => {
@@ -1019,6 +1033,7 @@ fn apply_place_part(
             )
             .map_err(CommandError::InvalidInstance)?;
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
+            check(doc, &pins, area)?;
             let def_id = doc.part_defs.intern(embedded);
             (pins, area, def_id)
         }
@@ -1711,7 +1726,7 @@ fn validate_moved_wires(
         let low = bounds.min;
         let interior = |p| p != wire.a && p != wire.b && bounds.contains(p);
         doc.query(bounds, &mut scratch);
-        let mut consider = |rule, p, kind, id, pin, blocker| {
+        let mut consider = |rule, p: Pt, kind, geometry: [i32; 4], id, pin, blocker| {
             let key = (
                 rule,
                 order,
@@ -1719,6 +1734,7 @@ fn validate_moved_wires(
                 p.x,
                 p.y,
                 kind,
+                geometry,
                 id,
                 pin,
             );
@@ -1757,7 +1773,7 @@ fn validate_moved_wires(
                     .min_by_key(|id| id.0)
                     .or_else(|| plan.remove.iter().copied().min_by_key(|id| id.0))
                     .expect("replacement wires have an original run");
-                consider(0, p, 1, source.0, 0, Blocker::WireEnd(source));
+                consider(0, p, 1, [0; 4], source.0, 0, Blocker::WireEnd(source));
             }
         }
         for &item in &scratch {
@@ -1766,16 +1782,20 @@ fn validate_moved_wires(
             }
             match item {
                 ItemId::Part(part) => {
-                    if crate::route::blocks_body(
-                        wire,
-                        doc.part_body(part).unwrap(),
-                        doc.pins(part).unwrap(),
-                    ) {
-                        consider(2, low, 0, part.0, 0, Blocker::Body(part));
+                    let body = doc.part_body(part).unwrap();
+                    if crate::route::blocks_body(wire, body, doc.pins(part).unwrap()) {
+                        // WD4: rank by entry point, then body geometry, then id;
+                        // a body outranks an overlap as in `check_new_wires`.
+                        let entry = Pt {
+                            x: low.x.clamp(body.min.x, body.max.x),
+                            y: low.y.clamp(body.min.y, body.max.y),
+                        };
+                        let geometry = [body.min.x, body.min.y, body.max.x, body.max.y];
+                        consider(1, entry, 0, geometry, part.0, 0, Blocker::Body(part));
                     }
                     for (pin, &p) in doc.pins(part).unwrap().iter().enumerate() {
                         if interior(p) {
-                            consider(0, p, 0, part.0, pin, Blocker::Pin { part, pin });
+                            consider(0, p, 0, [0; 4], part.0, pin, Blocker::Pin { part, pin });
                         }
                     }
                 }
@@ -1783,7 +1803,7 @@ fn validate_moved_wires(
                     let other = *doc.wire(id).unwrap();
                     for p in [other.a, other.b] {
                         if interior(p) {
-                            consider(0, p, 1, id.0, 0, Blocker::WireEnd(id));
+                            consider(0, p, 1, [0; 4], id.0, 0, Blocker::WireEnd(id));
                         }
                     }
                     let other_bounds = Rect::from_points(other.a, other.b).unwrap();
@@ -1802,7 +1822,7 @@ fn validate_moved_wires(
                             x: low.x.clamp(other_bounds.min.x, other_bounds.max.x),
                             y: low.y.clamp(other_bounds.min.y, other_bounds.max.y),
                         };
-                        consider(1, first, 1, id.0, 0, Blocker::Overlap(id));
+                        consider(2, first, 1, [0; 4], id.0, 0, Blocker::Overlap(id));
                     }
                 }
                 _ => {}

@@ -714,6 +714,7 @@ fn blocker() -> impl Strategy<Value = BlockerDto> {
         label_ref().prop_map(|label| BlockerDto::Label { label }),
         wire_ref().prop_map(|wire| BlockerDto::Overlap { wire }),
         Just(BlockerDto::Sheet),
+        part_ref().prop_map(|part| BlockerDto::Body { part }),
     ]
 }
 
