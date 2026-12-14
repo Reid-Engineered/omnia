@@ -9,9 +9,9 @@ use std::{
 };
 
 use omnia_circuit::{
-    Circuit, EvidenceTier, FindingItem, FindingSeverity, Format, OutlineCache, ParsedField,
-    ParsedLine, RenderBudget, SymbolClass, Tier, ViewContext, ViewRequest, ViewRowJson, ViewSpec,
-    parse_lines,
+    Circuit, Entity, EntityKinds, EvidenceTier, FindingItem, FindingSeverity, Format, OutlineCache,
+    ParsedField, ParsedLine, PinRole as CircuitPinRole, RenderBudget, Resolution, SymbolClass,
+    Tier, ViewContext, ViewRequest, ViewRowJson, ViewSpec, parse_lines,
 };
 use omnia_doc::{
     Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
@@ -183,6 +183,7 @@ fn oracle_tier0_findings(
     let mut out = BTreeSet::new();
 
     let mut net_pins: BTreeMap<NetId, Vec<(PartId, u32)>> = BTreeMap::new();
+    let mut net_wires: BTreeSet<NetId> = BTreeSet::new();
     let mut net_labels: BTreeMap<NetId, Vec<(LabelId, String)>> = BTreeMap::new();
     let mut net_declared_gnd: BTreeSet<NetId> = BTreeSet::new();
     let mut net_gnd_hint: BTreeSet<NetId> = BTreeSet::new();
@@ -190,8 +191,17 @@ fn oracle_tier0_findings(
     for (wid, _) in doc.wires() {
         if let Some(nid) = doc.net_of(wid) {
             net_pins.entry(nid).or_default();
+            net_wires.insert(nid);
         }
     }
+
+    let oracle_pin_role = |pid: PartId, pin_idx: usize| -> Option<PinRole> {
+        doc.part_def_id(pid)
+            .and_then(|id| doc.part_def(id))
+            .filter(|def| !def.pins.is_empty())
+            .and_then(|def| def.pins.get(pin_idx))
+            .map(|p| p.role)
+    };
 
     let mut non_ground_parts: Vec<PartId> = Vec::new();
     let mut dup_groups: BTreeMap<String, Vec<PartId>> = BTreeMap::new();
@@ -356,25 +366,27 @@ fn oracle_tier0_findings(
             }
             1 => {
                 let (pid, pin_idx) = pins[0];
-                let mut nhs = BTreeSet::new();
-                nhs.insert(net_key.clone());
-                out.insert((
-                    "net.single_pin".to_owned(),
-                    0,
-                    FindingSeverity::Warning,
-                    evidence_rank(EvidenceTier::Declared),
-                    nhs,
-                ));
+                if oracle_pin_role(pid, pin_idx as usize) != Some(PinRole::NoConnect) {
+                    let mut nhs = BTreeSet::new();
+                    nhs.insert(net_key.clone());
+                    out.insert((
+                        "net.single_pin".to_owned(),
+                        0,
+                        FindingSeverity::Warning,
+                        evidence_rank(EvidenceTier::Declared),
+                        nhs,
+                    ));
 
-                let mut phs = BTreeSet::new();
-                phs.insert(format!("part:{}#{pin_idx}", pid.0));
-                out.insert((
-                    "pin.unconnected".to_owned(),
-                    0,
-                    FindingSeverity::Warning,
-                    evidence_rank(EvidenceTier::Declared),
-                    phs,
-                ));
+                    let mut phs = BTreeSet::new();
+                    phs.insert(format!("part:{}#{pin_idx}", pid.0));
+                    out.insert((
+                        "pin.unconnected".to_owned(),
+                        0,
+                        FindingSeverity::Warning,
+                        evidence_rank(EvidenceTier::Declared),
+                        phs,
+                    ));
+                }
             }
             _ => {}
         }
@@ -408,6 +420,7 @@ fn oracle_tier0_findings(
             ));
         }
     }
+    let _ = net_wires;
 
     if !non_ground_parts.is_empty() && net_declared_gnd.is_empty() {
         let mut min_handle: Option<(String, String, String, u16, Pt, u8, PartId)> = None;
@@ -451,6 +464,109 @@ fn oracle_tier0_findings(
         ));
     }
 
+    out
+}
+
+fn oracle_tier1_findings(doc: &Doc, circuit: &Circuit) -> BTreeSet<OracleFindingKey> {
+    let mut out = BTreeSet::new();
+    let mut net_pins: BTreeMap<NetId, Vec<(PartId, u32, Option<PinRole>)>> = BTreeMap::new();
+    let mut net_labels: BTreeSet<NetId> = BTreeSet::new();
+    let mut net_wires: BTreeSet<NetId> = BTreeSet::new();
+
+    for (wid, _) in doc.wires() {
+        if let Some(nid) = doc.net_of(wid) {
+            net_pins.entry(nid).or_default();
+            net_wires.insert(nid);
+        }
+    }
+    for (_, label) in doc.labels() {
+        if let Some(nid) = doc.net_at(label.at) {
+            net_pins.entry(nid).or_default();
+            net_labels.insert(nid);
+        }
+    }
+    for (pid, _) in doc.parts() {
+        let def_pins = doc
+            .part_def_id(pid)
+            .and_then(|id| doc.part_def(id))
+            .filter(|def| !def.pins.is_empty())
+            .map(|def| def.pins.clone());
+        for (pin_idx, &pin_pt) in doc.pins(pid).unwrap_or(&[]).iter().enumerate() {
+            if let Some(nid) = doc.net_at(pin_pt) {
+                let role = def_pins
+                    .as_ref()
+                    .and_then(|ps| ps.get(pin_idx))
+                    .map(|p| p.role);
+                net_pins
+                    .entry(nid)
+                    .or_default()
+                    .push((pid, u32::try_from(pin_idx).unwrap(), role));
+            }
+        }
+    }
+
+    for (nid, pins) in &net_pins {
+        let net_row = circuit
+            .net_row_by_doc_id(*nid)
+            .expect("oracle net exists in circuit");
+        let net_key = circuit.net_key(net_row).to_string();
+
+        let outputs: Vec<(PartId, u32)> = pins
+            .iter()
+            .filter(|&&(_, _, r)| r == Some(PinRole::Output))
+            .map(|&(pid, idx, _)| (pid, idx))
+            .collect();
+        if outputs.len() >= 2 {
+            let mut hs = BTreeSet::new();
+            hs.insert(net_key.clone());
+            for (pid, idx) in outputs {
+                hs.insert(format!("part:{}#{idx}", pid.0));
+            }
+            out.insert((
+                "output.conflict".to_owned(),
+                1,
+                FindingSeverity::Error,
+                evidence_rank(EvidenceTier::Declared),
+                hs,
+            ));
+        }
+
+        let has_driver = pins.iter().any(|&(_, _, r)| {
+            // Section 9.4 (owner, 2026-12-14): passive and power pins drive too.
+            matches!(
+                r,
+                Some(PinRole::Output | PinRole::Bidir | PinRole::Passive | PinRole::Power)
+            )
+        });
+        for &(pid, idx, role) in pins {
+            if role == Some(PinRole::Input) && !has_driver {
+                let mut hs = BTreeSet::new();
+                hs.insert(format!("part:{}#{idx}", pid.0));
+                hs.insert(net_key.clone());
+                out.insert((
+                    "input.undriven".to_owned(),
+                    1,
+                    FindingSeverity::Warning,
+                    evidence_rank(EvidenceTier::Declared),
+                    hs,
+                ));
+            }
+            if role == Some(PinRole::NoConnect)
+                && (pins.len() > 1 || net_labels.contains(nid) || net_wires.contains(nid))
+            {
+                let mut hs = BTreeSet::new();
+                hs.insert(format!("part:{}#{idx}", pid.0));
+                hs.insert(net_key.clone());
+                out.insert((
+                    "pin.no_connect_wired".to_owned(),
+                    1,
+                    FindingSeverity::Error,
+                    evidence_rank(EvidenceTier::Declared),
+                    hs,
+                ));
+            }
+        }
+    }
     out
 }
 
@@ -2422,4 +2538,738 @@ fn lazy_tier0_findings_match_eager_across_updates_and_ground_missing_handle_chan
     let fresh3b = Circuit::build(&doc3b, &symbols);
     assert_eq!(lazy3b.finding_tier_counts(), fresh3b.finding_tier_counts());
     assert_eq!(lazy3b.tier0_findings(), fresh3b.tier0_findings());
+}
+
+/// Helper building an embedded multi-role op-amp / mixed-role test definition.
+fn make_opamp_role_def(
+    symbols: &SymbolLibrary,
+    source_id: &str,
+    pins: Vec<(&str, &str, PinRole)>,
+) -> Arc<EmbeddedPartDef> {
+    let sym = symbols.by_name("IC-COM-OpAmp").unwrap();
+    let sdef = symbols.get(sym);
+    let count = pins.len();
+    let local_pins: Vec<Pt> = (0..count).map(|i| pt(0, i as i32)).collect();
+    let local_bounds = Rect::new(pt(-1, -1), pt(1, count.max(1) as i32)).unwrap();
+    let _ = sdef;
+    Arc::new(EmbeddedPartDef {
+        source_id: Arc::from(source_id),
+        content_hash: Some([0x44; 32]),
+        name: Arc::from(source_id),
+        category: Arc::from("Test"),
+        description: Arc::from("C3.1 test role device"),
+        designator_prefix: Arc::from("U"),
+        symbol: sym,
+        local_pins,
+        local_bounds,
+        pins: pins
+            .into_iter()
+            .map(|(num, name, role)| EmbeddedPin {
+                number: Arc::from(num),
+                name: Arc::from(name),
+                role,
+            })
+            .collect(),
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("variant_note"),
+            label: Arc::from("Model"),
+            kind: ParamKind::Text,
+            default: ParamValue::Text(Arc::from("not_a_value")),
+            optional: false,
+        }],
+        primary_param: Some(Arc::from("variant_note")),
+        sim: EmbeddedSimBinding::None,
+    })
+}
+
+/// Section 9.4 (owner, 2026-12-14): `passive` and `power` pins drive an input; `ground` and
+/// `unspecified` (an unmodelled legacy part) do not.
+/// Incremental update agrees with a fresh build (CINV2).
+#[test]
+fn c3_1_passive_and_power_pins_drive_inputs() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+    let place = |doc: &mut Doc, def: &Arc<EmbeddedPartDef>, x: i32, des: &str| {
+        let [ItemId::Part(id)] = doc
+            .apply(Command::PlacePart {
+                part: Part {
+                    symbol: def.symbol,
+                    at: pt(x, 0),
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from(des),
+                    value: Arc::from("not_a_value"),
+                },
+                local_pins: def.local_pins.clone(),
+                local_bounds: def.local_bounds,
+                def: PlaceDef::Embed(def.clone()),
+                params: Params::new(),
+            })
+            .unwrap()
+            .added[..]
+        else {
+            panic!();
+        };
+        id
+    };
+    let inputs = make_opamp_role_def(
+        &symbols,
+        "test:inputs-c31",
+        vec![
+            ("1", "A", PinRole::Input),
+            ("2", "B", PinRole::Input),
+            ("3", "C", PinRole::Input),
+            ("4", "D", PinRole::Input),
+        ],
+    );
+    let sources = make_opamp_role_def(
+        &symbols,
+        "test:sources-c31",
+        vec![
+            ("1", "R", PinRole::Passive),
+            ("2", "V", PinRole::Power),
+            ("3", "G", PinRole::Ground),
+        ],
+    );
+    let u1 = place(&mut doc, &inputs, 0, "U1");
+    let u2 = place(&mut doc, &sources, 10, "U2");
+    // An unmodelled resistor: its pins are `unspecified`.
+    let r1 = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        pt(30, 3),
+        Orient::IDENTITY,
+        "R1",
+        "1k",
+    );
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let undriven = |c: &Circuit| {
+        c.tier1_findings()
+            .iter()
+            .filter(|f| f.id == "input.undriven")
+            .map(|f| f.handles[0].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(undriven(&circuit).len(), 4);
+    let r1_pin = *doc.pins(r1).unwrap().iter().min_by_key(|p| p.x).unwrap();
+    assert_eq!(
+        circuit.pin_role(circuit.pin_row(r1, 0).unwrap()),
+        CircuitPinRole::Unspecified
+    );
+
+    let u1_pins = doc.pins(u1).unwrap().to_vec();
+    let u2_pins = doc.pins(u2).unwrap().to_vec();
+    let ch = doc
+        .apply(Command::AddWires(
+            (0..3)
+                .map(|i| Wire {
+                    a: u1_pins[i],
+                    b: u2_pins[i],
+                })
+                .chain([Wire {
+                    a: u1_pins[3],
+                    b: r1_pin,
+                }])
+                .collect(),
+        ))
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    assert_eq!(doc.net_at(u1_pins[3]), doc.net_at(r1_pin), "D reaches R1");
+    // C on the ground-role pin and D on the unmodelled resistor stay undriven.
+    let mut left = undriven(&circuit);
+    left.sort();
+    assert_eq!(
+        left,
+        vec![format!("part:{}#2", u1.0), format!("part:{}#3", u1.0)]
+    );
+}
+
+/// CTC-find-02 + Section 9.4 Tier 1 findings + `NoConnect` single-pin exemption + `CQ2` default
+/// (`power.undriven` stays off) + incremental `SetPartDef` role changes.
+#[test]
+fn ctc_find_02_tier1_findings_opamp_and_nc_lifecycle() {
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+
+    // U1: 5-pin op-amp style device (IN+ Input, IN- Input, OUT Output, V+ Power, NC NoConnect).
+    let opamp_def = make_opamp_role_def(
+        &symbols,
+        "test:opamp-c31",
+        vec![
+            ("3", "IN+", PinRole::Input),
+            ("2", "IN-", PinRole::Input),
+            ("1", "OUT", PinRole::Output),
+            ("5", "V+", PinRole::Power),
+            ("6", "NC", PinRole::NoConnect),
+        ],
+    );
+    let [ItemId::Part(u1)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp_def.symbol,
+                at: pt(0, 0),
+                orient: Orient::IDENTITY,
+                designator: Arc::from("U1"),
+                value: Arc::from("not_a_value"),
+            },
+            local_pins: opamp_def.local_pins.clone(),
+            local_bounds: opamp_def.local_bounds,
+            def: PlaceDef::Embed(opamp_def.clone()),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let u1_pins = doc.pins(u1).unwrap().to_vec();
+
+    // Ground the circuit so `ground.missing` does not clutter assertions.
+    let gnd = place_symbol(
+        &mut doc,
+        &symbols,
+        "Ground-COM-General",
+        pt(30, 0),
+        Orient::IDENTITY,
+        "",
+        "",
+    );
+    let _ = gnd;
+
+    // Driver part U2 (two outputs, one bidir) at x=10.
+    let drv_def = make_opamp_role_def(
+        &symbols,
+        "test:driver-c31",
+        vec![
+            ("1", "Y1", PinRole::Output),
+            ("2", "Y2", PinRole::Output),
+            ("3", "IO", PinRole::Bidir),
+        ],
+    );
+    let [ItemId::Part(u2)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: drv_def.symbol,
+                at: pt(10, 0),
+                orient: Orient::IDENTITY,
+                designator: Arc::from("U2"),
+                value: Arc::from("not_a_value"),
+            },
+            local_pins: drv_def.local_pins.clone(),
+            local_bounds: drv_def.local_bounds,
+            def: PlaceDef::Embed(drv_def.clone()),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let u2_pins = doc.pins(u2).unwrap().to_vec();
+
+    let mut circuit = Circuit::build(&doc, &symbols);
+    assert_eq!(
+        circuit.pin_role(circuit.pin_row(u1, 0).unwrap()),
+        CircuitPinRole::Input
+    );
+
+    // 1. Modelled U1 with free/non-numeric value must NEVER trigger `value.unparsed`.
+    assert!(
+        circuit
+            .tier0_findings()
+            .iter()
+            .all(|f| f.id != "value.unparsed"),
+        "modelled part cannot raise value.unparsed: {:?}",
+        circuit.tier0_findings()
+    );
+
+    // 2. `V+` (PinRole::Power) must NEVER emit `power.undriven` (CQ2 default).
+    assert!(
+        circuit
+            .all_findings()
+            .iter()
+            .all(|f| f.id != "power.undriven"),
+        "CQ2 default keeps power.undriven off"
+    );
+
+    // 3. Isolated `NoConnect` pin (u1 pin 4) emits NEITHER `net.single_pin` / `pin.unconnected`
+    // NOR `pin.no_connect_wired`.
+    let nc_handle = format!("part:{}#4", u1.0);
+    let nc_net_key = circuit
+        .net_key(circuit.net_of_pin(u1, 4).unwrap().row())
+        .to_string();
+    assert!(
+        !circuit
+            .tier0_findings()
+            .iter()
+            .any(|f| f.handles.contains(&nc_handle) || f.handles.contains(&nc_net_key)),
+        "isolated NC must suppress net.single_pin and pin.unconnected: {:?}",
+        circuit.tier0_findings()
+    );
+    assert!(
+        !circuit
+            .tier1_findings()
+            .iter()
+            .any(|f| f.id == "pin.no_connect_wired"),
+        "isolated NC must not emit pin.no_connect_wired"
+    );
+
+    // 4. `input.undriven` (CTC-find-02) fires for U1 IN+ (#0) and IN- (#1) with handles [pin, net].
+    let undriven: Vec<_> = circuit
+        .tier1_findings()
+        .iter()
+        .filter(|f| f.id == "input.undriven")
+        .collect();
+    assert_eq!(undriven.len(), 2);
+    assert_eq!(undriven[0].tier, 1);
+    assert_eq!(undriven[0].severity, FindingSeverity::Warning);
+    assert_eq!(undriven[0].evidence, EvidenceTier::Declared);
+    let in_minus_net_key = circuit
+        .net_key(circuit.net_of_pin(u1, 1).unwrap().row())
+        .to_string();
+    let in_plus_net_key = circuit
+        .net_key(circuit.net_of_pin(u1, 0).unwrap().row())
+        .to_string();
+    // CD18 orders pin numbers naturally ("2" < "3"), so pin idx 1 (IN-) sorts before pin idx 0 (IN+).
+    assert_eq!(
+        undriven[0].handles,
+        vec![format!("part:{}#1", u1.0), in_minus_net_key]
+    );
+    assert_eq!(
+        undriven[1].handles,
+        vec![format!("part:{}#0", u1.0), in_plus_net_key]
+    );
+    assert_eq!(circuit.finding_tier_counts().tier1, 2);
+    assert_eq!(circuit.findings(Tier::Tier1).len(), 2);
+    assert_eq!(
+        circuit.findings(Tier::All).len(),
+        circuit.finding_tier_counts().tier0 + circuit.finding_tier_counts().tier1
+    );
+
+    // Check `Circuit::resolve` for pin number and pin name aliases (`U1.3` and `U1.IN+`).
+    assert_eq!(
+        circuit.resolve("U1.3", EntityKinds::PIN),
+        Resolution::One(Entity::Pin(circuit.pin_row(u1, 0).unwrap()))
+    );
+    assert_eq!(
+        circuit.resolve("U1.IN+", EntityKinds::PIN),
+        Resolution::One(Entity::Pin(circuit.pin_row(u1, 0).unwrap()))
+    );
+
+    // 5. Wire U1.IN+ to U2.Y1 (Output) -> clears U1.IN+ `input.undriven`; wire U1.IN- to U2.IO
+    // (Bidir) -> clears U1.IN- `input.undriven` too! (Axis-aligned segments for U1.IN- and U1.OUT.)
+    let ch = doc
+        .apply(Command::AddWires(vec![
+            Wire {
+                a: u1_pins[0],
+                b: u2_pins[0],
+            },
+            Wire {
+                a: u1_pins[1],
+                b: pt(u2_pins[2].x / STEP, 1),
+            },
+            Wire {
+                a: pt(u2_pins[2].x / STEP, 1),
+                b: u2_pins[2],
+            },
+        ]))
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    assert!(
+        !circuit
+            .tier1_findings()
+            .iter()
+            .any(|f| f.id == "input.undriven"),
+        "Output and Bidir drivers both clear input.undriven"
+    );
+
+    // 6. Wire U1.OUT (#2) onto U2.Y2 (#1) (two Output pins on one net) -> `output.conflict`
+    // with handles [net_key, out_pin_0, out_pin_1] sorted by CD18.
+    let mut conflict_wires = Vec::new();
+    let ch = doc
+        .apply(Command::AddWires(vec![
+            Wire {
+                a: u1_pins[2],
+                b: pt(12, 2),
+            },
+            Wire {
+                a: pt(12, 2),
+                b: pt(12, 1),
+            },
+            Wire {
+                a: pt(12, 1),
+                b: u2_pins[1],
+            },
+        ]))
+        .unwrap();
+    for item in &ch.added {
+        if let ItemId::Wire(wid) = *item {
+            conflict_wires.push(ItemId::Wire(wid));
+        }
+    }
+    assert!(!conflict_wires.is_empty());
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    let conflict = circuit
+        .tier1_findings()
+        .iter()
+        .find(|f| f.id == "output.conflict")
+        .expect("output.conflict expected when 2 Output pins share a net");
+    assert_eq!(conflict.tier, 1);
+    assert_eq!(conflict.severity, FindingSeverity::Error);
+    assert_eq!(conflict.evidence, EvidenceTier::Declared);
+    let out_net_key = circuit
+        .net_key(circuit.net_of_pin(u1, 2).unwrap().row())
+        .to_string();
+    assert_eq!(
+        conflict.handles,
+        vec![
+            out_net_key,
+            format!("part:{}#2", u1.0),
+            format!("part:{}#1", u2.0),
+        ]
+    );
+
+    // Delete the conflict wire -> `output.conflict` clears cleanly.
+    let ch = doc
+        .apply(Command::Delete {
+            items: conflict_wires,
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    assert!(
+        !circuit
+            .tier1_findings()
+            .iter()
+            .any(|f| f.id == "output.conflict")
+    );
+
+    // 7a. Dangling wire on 1-pin unlabelled `NoConnect` net triggers `pin.no_connect_wired`
+    // incrementally, and deleting the wire clears it!
+    let ch = doc
+        .apply(Command::AddWires(vec![Wire {
+            a: u1_pins[4],
+            b: pt(2, 4),
+        }]))
+        .unwrap();
+    let nc_wire_id = match ch.added[..] {
+        [ItemId::Wire(wid)] => wid,
+        ref other => panic!("{other:?}"),
+    };
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier0_findings(), fresh.tier0_findings());
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    let nc_wired = circuit
+        .tier1_findings()
+        .iter()
+        .find(|f| f.id == "pin.no_connect_wired")
+        .expect("dangling wire on 1-pin NC triggers pin.no_connect_wired");
+    assert_eq!(nc_wired.severity, FindingSeverity::Error);
+    assert_eq!(nc_wired.handles[0], format!("part:{}#4", u1.0));
+
+    let ch = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Wire(nc_wire_id)],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    assert!(
+        !circuit
+            .tier1_findings()
+            .iter()
+            .any(|f| f.id == "pin.no_connect_wired")
+    );
+
+    // 7b. Label on 1-pin `NoConnect` triggers `pin.no_connect_wired` while keeping
+    // `net.single_pin`/`pin.unconnected` suppressed; deleting label clears it.
+    let ch = doc
+        .apply(Command::AddLabel(Label {
+            at: u1_pins[4],
+            text: Arc::from("NC_NET"),
+        }))
+        .unwrap();
+    let ItemId::Label(nc_lbl) = ch.added[0] else {
+        panic!();
+    };
+    circuit.update(&doc, &symbols, &ch);
+    assert!(
+        circuit
+            .tier1_findings()
+            .iter()
+            .any(|f| f.id == "pin.no_connect_wired")
+    );
+    assert!(
+        !circuit.tier0_findings().iter().any(
+            |f| f.handles.iter().any(|h| h == "label:NC_NET") || f.handles.contains(&nc_handle)
+        )
+    );
+    let ch = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Label(nc_lbl)],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    assert!(
+        !circuit
+            .tier1_findings()
+            .iter()
+            .any(|f| f.id == "pin.no_connect_wired")
+    );
+
+    // 8. `SetPartDef` changing NC -> Input toggles Tier 0 (`net.single_pin` + `pin.unconnected`)
+    // AND Tier 1 (`input.undriven`), and `SetPartDef` changing U2 Output -> Passive clears
+    // findings incrementally matching fresh rebuild.
+    let swapped_def = make_opamp_role_def(
+        &symbols,
+        "test:opamp-swapped",
+        vec![
+            ("3", "IN+", PinRole::Input),
+            ("2", "IN-", PinRole::Input),
+            ("1", "OUT", PinRole::Output),
+            ("5", "V+", PinRole::Power),
+            ("6", "GPIO", PinRole::Input),
+        ],
+    );
+    let ch = doc
+        .apply(Command::SetPartDef {
+            part: u1,
+            to: swapped_def,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.tier0_findings(), fresh.tier0_findings());
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    assert_eq!(circuit.all_findings(), fresh.all_findings());
+    assert_eq!(circuit.finding_tier_counts(), fresh.finding_tier_counts());
+}
+
+#[derive(Clone, Debug)]
+enum RoleGenOp {
+    Wire { a: usize, b: usize },
+    DanglingWire { pin_pick: usize, dx: i32 },
+    Label { pin_pick: usize, idx: usize },
+    MovePart { part_pick: usize, dx: i32, dy: i32 },
+    SwitchDef { part_pick: usize, def_pick: usize },
+    DeleteItem { item_pick: usize },
+    Undo,
+    Redo,
+}
+
+fn role_gen_ops_strategy() -> impl Strategy<Value = Vec<RoleGenOp>> {
+    let op = prop_oneof![
+        (0usize..12, 0usize..12).prop_map(|(a, b)| RoleGenOp::Wire { a, b }),
+        (0usize..12, 1i32..4).prop_map(|(pin_pick, dx)| RoleGenOp::DanglingWire { pin_pick, dx }),
+        (0usize..12, 0usize..4).prop_map(|(pin_pick, idx)| RoleGenOp::Label { pin_pick, idx }),
+        (0usize..4, -1i32..2, -1i32..2).prop_map(|(part_pick, dx, dy)| RoleGenOp::MovePart {
+            part_pick,
+            dx,
+            dy
+        }),
+        (0usize..4, 0usize..3).prop_map(|(part_pick, def_pick)| RoleGenOp::SwitchDef {
+            part_pick,
+            def_pick
+        }),
+        (0usize..16).prop_map(|item_pick| RoleGenOp::DeleteItem { item_pick }),
+        Just(RoleGenOp::Undo),
+        Just(RoleGenOp::Redo),
+    ];
+    proptest::collection::vec(op, 12..30)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+
+    /// `CINV2` + `CINV8` + `CINV14` with embedded `PinRole`s (`Input`, `Output`, `Bidir`,
+    /// `NoConnect`, `Power`, `Ground`, `Passive`), `SetPartDef`, dangling NC wires, labels,
+    /// moves, deletes, and undo/redo: incremental `tier0`, `tier1`, `all`, and views match fresh
+    /// rebuild and independent Tier 0/Tier 1 oracles.
+    #[test]
+    fn cinv8_tier0_tier1_random_edit_sequences_with_roles_proptest(ops in role_gen_ops_strategy()) {
+        let symbols = SymbolLibrary::builtin();
+        let def_a = make_opamp_role_def(
+            &symbols,
+            "prop:def-a",
+            vec![
+                ("1", "IN", PinRole::Input),
+                ("2", "OUT", PinRole::Output),
+                ("3", "NC", PinRole::NoConnect),
+            ],
+        );
+        let def_b = make_opamp_role_def(
+            &symbols,
+            "prop:def-b",
+            vec![
+                ("1", "IO", PinRole::Bidir),
+                ("2", "GND", PinRole::Ground),
+                ("3", "PWR", PinRole::Power),
+            ],
+        );
+        let def_c = make_opamp_role_def(
+            &symbols,
+            "prop:def-c",
+            vec![
+                ("1", "OUT2", PinRole::Output),
+                ("2", "IN2", PinRole::Input),
+                ("3", "PAS", PinRole::Passive),
+            ],
+        );
+        let defs = [def_a.clone(), def_b, def_c];
+
+        let mut doc = Doc::new();
+        for (i, def) in defs.iter().enumerate() {
+            doc.apply(Command::PlacePart {
+                part: Part {
+                    symbol: def.symbol,
+                    at: pt((i as i32) * 8, 0),
+                    orient: Orient::IDENTITY,
+                    designator: Arc::from(format!("U{}", i + 1)),
+                    value: Arc::from("not_a_value"),
+                },
+                local_pins: def.local_pins.clone(),
+                local_bounds: def.local_bounds,
+                def: PlaceDef::Embed(def.clone()),
+                params: Params::new(),
+            })
+            .unwrap();
+        }
+        place_symbol(
+            &mut doc,
+            &symbols,
+            "Ground-COM-General",
+            pt(30, 0),
+            Orient::IDENTITY,
+            "",
+            "",
+        );
+
+        let follow = FollowPolicy::new(false, 10, false).unwrap();
+        let label_pool = ["SIG", "GND", "VCC", "CLK"];
+        let mut circuit = Circuit::build(&doc, &symbols);
+
+        for op in ops {
+            let all_pins: Vec<Pt> = doc
+                .parts()
+                .flat_map(|(pid, _)| doc.pins(pid).unwrap_or(&[]).iter().copied())
+                .collect();
+            let change = match op {
+                RoleGenOp::Wire { a, b } if !all_pins.is_empty() => {
+                    let pa = all_pins[a % all_pins.len()];
+                    let pb = all_pins[b % all_pins.len()];
+                    if pa == pb {
+                        None
+                    } else {
+                        doc.apply(Command::AddWires(vec![Wire { a: pa, b: pb }])).ok()
+                    }
+                }
+                RoleGenOp::DanglingWire { pin_pick, dx } if !all_pins.is_empty() => {
+                    let pa = all_pins[pin_pick % all_pins.len()];
+                    let pb = Pt { x: pa.x + dx * STEP, y: pa.y + STEP };
+                    doc.apply(Command::AddWires(vec![Wire { a: pa, b: pb }])).ok()
+                }
+                RoleGenOp::Label { pin_pick, idx } if !all_pins.is_empty() => {
+                    let at = all_pins[pin_pick % all_pins.len()];
+                    doc.apply(Command::AddLabel(Label {
+                        at,
+                        text: Arc::from(label_pool[idx % label_pool.len()]),
+                    }))
+                    .ok()
+                }
+                RoleGenOp::MovePart { part_pick, dx, dy } => {
+                    let pids: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+                    if pids.is_empty() || (dx == 0 && dy == 0) {
+                        None
+                    } else {
+                        let pid = pids[part_pick % pids.len()];
+                        doc.apply(Command::Move {
+                            follow,
+                            items: vec![ItemId::Part(pid)],
+                            delta: pt(dx, dy),
+                        })
+                        .ok()
+                    }
+                }
+                RoleGenOp::SwitchDef { part_pick, def_pick } => {
+                    let modelled: Vec<PartId> = doc
+                        .parts()
+                        .filter(|(pid, _)| doc.pins(*pid).is_some_and(|p| p.len() == 3))
+                        .map(|(pid, _)| pid)
+                        .collect();
+                    if modelled.is_empty() {
+                        None
+                    } else {
+                        let pid = modelled[part_pick % modelled.len()];
+                        let def = defs[def_pick % defs.len()].clone();
+                        doc.apply(Command::SetPartDef {
+                            part: pid,
+                            to: def,
+                        })
+                        .ok()
+                    }
+                }
+                RoleGenOp::DeleteItem { item_pick } => {
+                    let mut items: Vec<ItemId> = doc.wires().map(|(id, _)| ItemId::Wire(id)).collect();
+                    items.extend(doc.labels().map(|(id, _)| ItemId::Label(id)));
+                    if items.is_empty() {
+                        None
+                    } else {
+                        let item = items[item_pick % items.len()];
+                        doc.apply(Command::Delete {
+                            items: vec![item],
+                            with_wires: false,
+                        })
+                        .ok()
+                    }
+                }
+                RoleGenOp::Undo => doc.undo(),
+                RoleGenOp::Redo => doc.redo(),
+                _ => None,
+            };
+
+            let Some(ch) = change else {
+                continue;
+            };
+            circuit.update(&doc, &symbols, &ch);
+            let fresh = Circuit::build(&doc, &symbols);
+
+            prop_assert_eq!(circuit.tier0_findings(), fresh.tier0_findings());
+            prop_assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+            prop_assert_eq!(circuit.all_findings(), fresh.all_findings());
+            prop_assert_eq!(circuit.finding_tier_counts(), fresh.finding_tier_counts());
+
+            prop_assert_eq!(
+                items_to_oracle_set(circuit.tier0_findings()),
+                oracle_tier0_findings(&doc, &symbols, &fresh)
+            );
+            prop_assert_eq!(
+                items_to_oracle_set(circuit.tier1_findings()),
+                oracle_tier1_findings(&doc, &fresh)
+            );
+
+            for fmt in [Format::Lines, Format::Json] {
+                let req = ViewRequest {
+                    views: vec![
+                        ViewSpec::Outline { limit: None },
+                        ViewSpec::Findings { tier: None, handle: None },
+                    ],
+                    budget: RenderBudget::Unlimited,
+                    format: fmt,
+                };
+                let mut inc_out = Vec::new();
+                let mut fresh_out = Vec::new();
+                Circuit::render_with_context(&mut ViewContext::new(&circuit, &doc, &symbols), &req, &mut inc_out).unwrap();
+                Circuit::render_with_context(&mut ViewContext::new(&fresh, &doc, &symbols), &req, &mut fresh_out).unwrap();
+                prop_assert_eq!(inc_out, fresh_out);
+            }
+        }
+    }
 }

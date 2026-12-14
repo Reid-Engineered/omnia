@@ -3130,8 +3130,8 @@ fn push_pin_net_pair_budgeted(
     field_budget: usize,
     out: &mut String,
 ) {
-    match circuit.pin_number(pin_row) {
-        Some(num) => push_ck9_field(out, num),
+    match circuit.pin_line_label(pin_row) {
+        Some(label) => push_ck9_field(out, label),
         None => {
             let _ = write!(out, "#{}", circuit.pin_index(pin_row));
         }
@@ -4332,7 +4332,7 @@ fn render_since_inner(
                 )));
             }
         };
-    let findings = findings.unwrap_or_else(|| circuit.tier0_findings());
+    let findings = findings.unwrap_or_else(|| circuit.all_findings());
     Ok(Some(render_since_truncated(
         circuit,
         findings,
@@ -4885,7 +4885,7 @@ fn render_findings_view(
     let (tier, handle) = filter;
     let (start_pos, start_sub) = pos;
     let rev = circuit.revision();
-    let pre_sorted = std::ptr::eq(findings, circuit.tier0_findings());
+    let pre_sorted = circuit.is_pre_sorted_findings(findings);
     collect_filtered_findings_indices_with(
         circuit,
         doc,

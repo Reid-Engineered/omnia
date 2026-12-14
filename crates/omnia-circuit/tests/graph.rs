@@ -459,7 +459,7 @@ fn key_form_wire_island_anchor_and_direction_independence() {
 }
 
 /// CK3, CK4, CK6, CK7 and CD18 net ordering:
-/// - All pins start with `PinRole::Unspecified` until C3.1.
+/// - Unmodelled/pinless parts keep `PinRole::Unspecified`.
 /// - `Ground-COM-General` and `"0"` label produce declared ground reference + hub.
 /// - `"GND"` alone produces heuristic ground + hub, with `is_ground_reference == false`.
 /// - Signal net hub cutoff is strictly > 32 pins (`HUB_PIN_THRESHOLD`).
@@ -516,7 +516,7 @@ fn ck3_roles_ck4_ground_ck7_hubs_and_cd18_net_groups() {
 
     let circuit = Circuit::build(&doc, &symbols);
 
-    // Every pin has PinRole::Unspecified until C3.1.
+    // Unmodelled/pinless parts keep PinRole::Unspecified.
     for part_row in circuit.part_rows() {
         for pin_row in circuit.part_pin_rows(part_row) {
             assert_eq!(circuit.pin_role(pin_row), PinRole::Unspecified);
@@ -750,4 +750,415 @@ fn out_of_range_pin_queries_do_not_overflow_or_panic() {
     assert_eq!(circuit.pin_row(r2, u32::MAX), None);
     assert_eq!(circuit.net_of_pin(r2, 2), None);
     assert_eq!(circuit.net_of_pin(r2, u32::MAX), None);
+}
+
+/// C3.1: Embedded part definitions supply authoritative pin roles (`PD5`, `XD5`) and pin names
+/// (`pin_name`, `pin_line_label`), `PD6` supplies effective part values (override else default),
+/// unmodelled parts fall back to `PinRole::Unspecified` / symbol pin numbers / free value text,
+/// `SetParam`/`UpdatePartDef`/`SetPartDef` update incrementally, and `CINV14` stays invariant.
+#[test]
+fn c3_1_embedded_pins_roles_pd6_values_and_cinv14_invariance() {
+    use omnia_doc::{
+        EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64, ParamKind,
+        ParamValue, Params, PinRole as DocPinRole, PlaceDef,
+    };
+
+    let symbols = SymbolLibrary::builtin();
+    let opamp_sym = symbols.by_name("IC-COM-OpAmp").unwrap();
+    let res_sym = symbols.by_name("Resistor-IEEE-Standard").unwrap();
+    let gnd_sym = symbols.by_name("Ground-COM-General").unwrap();
+    let opamp_sdef = symbols.get(opamp_sym);
+    let res_sdef = symbols.get(res_sym);
+
+    let all_roles_points: Vec<Pt> = (0..7).map(|i| Pt { x: 0, y: i * STEP }).collect();
+    let all_roles_bounds = Rect::new(
+        Pt { x: -STEP, y: -STEP },
+        Pt {
+            x: STEP,
+            y: 7 * STEP,
+        },
+    )
+    .unwrap();
+    let make_def_pins = |name_suffix: &str, r0: DocPinRole, r6: DocPinRole| {
+        vec![
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from(format!("IN{name_suffix}")),
+                role: r0,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("OUT"),
+                role: DocPinRole::Output,
+            },
+            EmbeddedPin {
+                number: Arc::from("3"),
+                name: Arc::from("IO"),
+                role: DocPinRole::Bidir,
+            },
+            EmbeddedPin {
+                number: Arc::from("4"),
+                name: Arc::from("VCC"),
+                role: DocPinRole::Power,
+            },
+            EmbeddedPin {
+                number: Arc::from("5"),
+                name: Arc::from("GND"),
+                role: DocPinRole::Ground,
+            },
+            EmbeddedPin {
+                number: Arc::from("6"),
+                name: Arc::from("PAS"),
+                role: DocPinRole::Passive,
+            },
+            EmbeddedPin {
+                number: Arc::from("7"),
+                name: Arc::from("NC"),
+                role: r6,
+            },
+        ]
+    };
+
+    let dev_def_v1 = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("test:all-roles"),
+        content_hash: Some([0x11; 32]),
+        name: Arc::from("AllRoles"),
+        category: Arc::from("Test"),
+        description: Arc::from("Seven-role device"),
+        designator_prefix: Arc::from("U"),
+        symbol: opamp_sym,
+        local_pins: all_roles_points.clone(),
+        local_bounds: all_roles_bounds,
+        pins: make_def_pins("+", DocPinRole::Input, DocPinRole::NoConnect),
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("gain"),
+            label: Arc::from("Gain"),
+            kind: ParamKind::Real {
+                unit: Some(Arc::from("Ohm")),
+                min: None,
+                max: None,
+            },
+            default: ParamValue::Real {
+                raw: Arc::from("10k"),
+                value: FiniteF64::new(10_000.0).unwrap(),
+            },
+            optional: false,
+        }],
+        primary_param: Some(Arc::from("gain")),
+        sim: EmbeddedSimBinding::None,
+    });
+
+    let res_def_v1 = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("test:res-modelled"),
+        content_hash: Some([0x22; 32]),
+        name: Arc::from("ModRes"),
+        category: Arc::from("Passives"),
+        description: Arc::from("Modelled resistor"),
+        designator_prefix: Arc::from("R"),
+        symbol: res_sym,
+        local_pins: res_sdef.pins.iter().map(|p| p.at).collect(),
+        local_bounds: res_sdef.bounds,
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("A"),
+                role: DocPinRole::Passive,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("B"),
+                role: DocPinRole::Passive,
+            },
+        ],
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("resistance"),
+            label: Arc::from("Resistance"),
+            kind: ParamKind::Real {
+                unit: Some(Arc::from("Ohm")),
+                min: None,
+                max: None,
+            },
+            default: ParamValue::Real {
+                raw: Arc::from("10k"),
+                value: FiniteF64::new(10_000.0).unwrap(),
+            },
+            optional: false,
+        }],
+        primary_param: Some(Arc::from("resistance")),
+        sim: EmbeddedSimBinding::None,
+    });
+
+    let mut doc = Doc::new();
+    let [ItemId::Part(u1)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp_sym,
+                at: Pt { x: 0, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: Arc::from("U1"),
+                value: Arc::from("10k"),
+            },
+            local_pins: all_roles_points.clone(),
+            local_bounds: all_roles_bounds,
+            def: PlaceDef::Embed(dev_def_v1.clone()),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let [ItemId::Part(r1)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: res_sym,
+                at: Pt { x: 10 * STEP, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R1"),
+                value: Arc::from("10k"),
+            },
+            local_pins: res_def_v1.local_pins.clone(),
+            local_bounds: res_def_v1.local_bounds,
+            def: PlaceDef::Embed(res_def_v1.clone()),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let [ItemId::Part(r2)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: res_sym,
+                at: Pt { x: 18 * STEP, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R2"),
+                value: Arc::from("10k"),
+            },
+            local_pins: res_def_v1.local_pins.clone(),
+            local_bounds: res_def_v1.local_bounds,
+            def: PlaceDef::Embed(res_def_v1.clone()),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let r_unmodelled = place_symbol(
+        &mut doc,
+        &symbols,
+        "Resistor-IEEE-Standard",
+        Pt { x: 26 * STEP, y: 0 },
+        Orient::IDENTITY,
+        "R3",
+        "free 4k7 text",
+    );
+    let _gnd = place_symbol(
+        &mut doc,
+        &symbols,
+        "Ground-COM-General",
+        Pt { x: 34 * STEP, y: 0 },
+        Orient::IDENTITY,
+        "",
+        "",
+    );
+    let _ = opamp_sdef;
+    let _ = gnd_sym;
+
+    let mut circuit = Circuit::build(&doc, &symbols);
+
+    // Verify all 7 roles + pin names + PD6 values on U1, R1, R2, R3.
+    let expected_roles = [
+        PinRole::Input,
+        PinRole::Output,
+        PinRole::Bidir,
+        PinRole::Power,
+        PinRole::Ground,
+        PinRole::Passive,
+        PinRole::NoConnect,
+    ];
+    let expected_names = ["IN+", "OUT", "IO", "VCC", "GND", "PAS", "NC"];
+    for idx in 0..7 {
+        let pin_row = circuit.pin_row(u1, idx as u32).unwrap();
+        assert_eq!(circuit.pin_role(pin_row), expected_roles[idx]);
+        assert_eq!(circuit.pin_name(pin_row), Some(expected_names[idx]));
+        assert_eq!(circuit.pin_number(pin_row), Some(&*format!("{}", idx + 1)));
+    }
+    let u1_row = circuit.part_row(u1).unwrap();
+    assert_ne!(circuit.part_value(u1_row), "ignored-stale-free-text");
+    assert_eq!(circuit.part_value(u1_row), "10k");
+    assert_eq!(circuit.part_value(circuit.part_row(r1).unwrap()), "10k");
+    assert_eq!(circuit.part_value(circuit.part_row(r2).unwrap()), "10k");
+
+    // Unmodelled part keeps Unspecified roles, None pin names, symbol numbers, and free value.
+    let r3_row = circuit.part_row(r_unmodelled).unwrap();
+    assert_eq!(circuit.part_value(r3_row), "free 4k7 text");
+    let r3_p0 = circuit.pin_row(r_unmodelled, 0).unwrap();
+    assert_eq!(circuit.pin_role(r3_p0), PinRole::Unspecified);
+    assert_eq!(circuit.pin_name(r3_p0), None);
+    assert_eq!(circuit.pin_number(r3_p0), Some("1"));
+
+    // SetParam overrides R1 to "4.7k" cleanly.
+    let ch = doc
+        .apply(Command::SetParam {
+            part: r1,
+            name: Arc::from("resistance"),
+            value: Some(ParamValue::Real {
+                raw: Arc::from("4.7k"),
+                value: FiniteF64::new(4_700.0).unwrap(),
+            }),
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    assert_eq!(circuit.part_value(circuit.part_row(r1).unwrap()), "4.7k");
+    assert_eq!(circuit.part_value(circuit.part_row(r2).unwrap()), "10k");
+
+    // UpdatePartDef updates default to "22k" (R2 follows default; R1 keeps "4.7k" override).
+    let res_def_id = doc.part_def_id(r1).unwrap();
+    let mut updated_res_def = (*doc.part_def(res_def_id).unwrap()).clone();
+    updated_res_def.params[0].default = ParamValue::Real {
+        raw: Arc::from("22k"),
+        value: FiniteF64::new(22_000.0).unwrap(),
+    };
+    let ch = doc
+        .apply(Command::UpdatePartDef {
+            from: res_def_id,
+            to: Arc::new(updated_res_def),
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+    assert_eq!(circuit.part_value(circuit.part_row(r1).unwrap()), "4.7k");
+    assert_eq!(circuit.part_value(circuit.part_row(r2).unwrap()), "22k");
+
+    // SetPartDef replaces U1's definition -> roles, pin names, and default value update incrementally.
+    let dev_def_v2 = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("test:all-roles-v2"),
+        content_hash: Some([0x12; 32]),
+        name: Arc::from("AllRolesV2"),
+        category: Arc::from("Test"),
+        description: Arc::from("Updated roles"),
+        designator_prefix: Arc::from("U"),
+        symbol: opamp_sym,
+        local_pins: all_roles_points.clone(),
+        local_bounds: all_roles_bounds,
+        pins: make_def_pins("_ALT", DocPinRole::Passive, DocPinRole::Input),
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("gain"),
+            label: Arc::from("Gain"),
+            kind: ParamKind::Text,
+            default: ParamValue::Text(Arc::from("99x")),
+            optional: false,
+        }],
+        primary_param: Some(Arc::from("gain")),
+        sim: EmbeddedSimBinding::None,
+    });
+    let ch = doc
+        .apply(Command::SetPartDef {
+            part: u1,
+            to: dev_def_v2.clone(),
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &ch);
+
+    let fresh = Circuit::build(&doc, &symbols);
+    assert_eq!(circuit.part_value(circuit.part_row(u1).unwrap()), "99x");
+    assert_eq!(
+        circuit.pin_role(circuit.pin_row(u1, 0).unwrap()),
+        PinRole::Passive
+    );
+    assert_eq!(
+        circuit.pin_name(circuit.pin_row(u1, 0).unwrap()),
+        Some("IN_ALT")
+    );
+    assert_eq!(
+        circuit.pin_role(circuit.pin_row(u1, 6).unwrap()),
+        PinRole::Input
+    );
+    assert_eq!(circuit.tier0_findings(), fresh.tier0_findings());
+    assert_eq!(circuit.tier1_findings(), fresh.tier1_findings());
+    assert_eq!(circuit.all_findings(), fresh.all_findings());
+
+    // CINV14: Reversed insertion order produces identical roles, names, net kinds, and bindings.
+    let build_pair = |reverse: bool| {
+        let mut d = Doc::new();
+        let mut specs = vec![
+            (
+                "U1",
+                Pt { x: 0, y: 0 },
+                PlaceDef::Embed(dev_def_v1.clone()),
+                "10k",
+            ),
+            (
+                "R1",
+                Pt { x: 10 * STEP, y: 0 },
+                PlaceDef::Embed(res_def_v1.clone()),
+                "10k",
+            ),
+            ("R2", Pt { x: 18 * STEP, y: 0 }, PlaceDef::Unmodelled, "5k6"),
+        ];
+        if reverse {
+            specs.reverse();
+        }
+        let mut ids = std::collections::BTreeMap::new();
+        for (des, at, def, val) in specs {
+            let (sym, lpins, lbounds) = match des {
+                "U1" => (opamp_sym, all_roles_points.clone(), all_roles_bounds),
+                _ => (
+                    res_sym,
+                    res_def_v1.local_pins.clone(),
+                    res_def_v1.local_bounds,
+                ),
+            };
+            let [ItemId::Part(pid)] = d
+                .apply(Command::PlacePart {
+                    part: Part {
+                        symbol: sym,
+                        at,
+                        orient: Orient::IDENTITY,
+                        designator: Arc::from(des),
+                        value: Arc::from(val),
+                    },
+                    local_pins: lpins,
+                    local_bounds: lbounds,
+                    def,
+                    params: Params::new(),
+                })
+                .unwrap()
+                .added[..]
+            else {
+                panic!();
+            };
+            ids.insert(des, pid);
+        }
+        let c = Circuit::build(&d, &symbols);
+        (d, c, ids)
+    };
+    let (da, ca, id_a) = build_pair(false);
+    let (db, cb, id_b) = build_pair(true);
+    let ba = ca.bindings(&da).unwrap();
+    let bb = cb.bindings(&db).unwrap();
+    for des in ["U1", "R1", "R2"] {
+        let pa = id_a[des];
+        let pb = id_b[des];
+        let pra = ca.part_row(pa).unwrap();
+        let prb = cb.part_row(pb).unwrap();
+        assert_eq!(ca.part_value(pra), cb.part_value(prb));
+        for pin_idx in 0..ca.part_pin_rows(pra).len() as u32 {
+            let r_a = ca.pin_row(pa, pin_idx).unwrap();
+            let r_b = cb.pin_row(pb, pin_idx).unwrap();
+            assert_eq!(ca.pin_role(r_a), cb.pin_role(r_b));
+            assert_eq!(ca.pin_name(r_a), cb.pin_name(r_b));
+            assert_eq!(ca.pin_number(r_a), cb.pin_number(r_b));
+            let na = ca.net_of_pin(pa, pin_idx).unwrap().row();
+            let nb = cb.net_of_pin(pb, pin_idx).unwrap().row();
+            assert_eq!(ca.net_kind(na), cb.net_kind(nb));
+            assert_eq!(ca.net_kind_evidence(na), cb.net_kind_evidence(nb));
+            assert_eq!(
+                ba.net_of_pin(pa, pin_idx).unwrap().is_ground_reference(),
+                bb.net_of_pin(pb, pin_idx).unwrap().is_ground_reference()
+            );
+        }
+    }
 }

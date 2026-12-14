@@ -580,10 +580,10 @@ pub(crate) fn format_part_outline_line(
 /// the net name or pin number exceeds 1,024 bytes.
 pub(crate) fn push_pin_net_pair(circuit: &Circuit, pin_row: PinRow, out: &mut String) -> bool {
     let mut long = false;
-    match circuit.pin_number(pin_row) {
-        Some(num) => {
-            long |= num.len() > STRING_TRUNCATE_THRESHOLD;
-            crate::keys::push_ck9_field(out, num);
+    match circuit.pin_line_label(pin_row) {
+        Some(label) => {
+            long |= label.len() > STRING_TRUNCATE_THRESHOLD;
+            crate::keys::push_ck9_field(out, label);
         }
         None => {
             let _ = write!(out, "#{}", circuit.pin_index(pin_row));

@@ -12,8 +12,9 @@ use omnia_circuit::{
 };
 use omnia_doc::prefs::FollowPolicy;
 use omnia_doc::{
-    Command, Doc, ItemId, Label, LabelId, Orient, Params, Part, PartId, PlaceDef, Pt, Rect,
-    TextField, Wire, WireId,
+    Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, ItemId,
+    Label, LabelId, Orient, ParamKind, ParamValue, Params, Part, PartId, PinRole, PlaceDef, Pt,
+    Rect, TextField, Wire, WireId,
 };
 use omnia_symbols::SymbolLibrary;
 
@@ -1831,6 +1832,310 @@ fn cinv6_first_edit_removing_finding_before_read_warms_pool_for_zero_alloc_updat
                 },
                 "CINV6/CB9: warm value edit {val} on finding-free legacy circuit must not allocate"
             );
+        }
+    }
+}
+
+/// C3.1 / CINV6 / CB9: Warm incremental updates and view renders allocate zero heap memory with
+/// embedded roles, named pins, Tier 1 finding toggles (`input.undriven`, `output.conflict`,
+/// `pin.no_connect_wired` incl. 1-pin dangling wire), and `SetParam` edits on modelled parts.
+#[test]
+fn c3_1_warm_tier1_findings_roles_and_pin_names_zero_allocs() {
+    let guard = lock_allocator();
+    let symbols = SymbolLibrary::builtin();
+    let opamp_sym = symbols.by_name("IC-COM-OpAmp").unwrap();
+
+    let opamp_def = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("alloc:opamp"),
+        content_hash: Some([0x55; 32]),
+        name: Arc::from("AllocOpamp"),
+        category: Arc::from("Test"),
+        description: Arc::from("Alloc test opamp"),
+        designator_prefix: Arc::from("U"),
+        symbol: opamp_sym,
+        local_pins: vec![pt(0, 0), pt(0, 2), pt(0, 4), pt(0, 6)],
+        local_bounds: Rect::new(pt(-1, -1), pt(1, 7)).unwrap(),
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("3"),
+                name: Arc::from("IN+"),
+                role: PinRole::Input,
+            },
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("OUT"),
+                role: PinRole::Output,
+            },
+            EmbeddedPin {
+                number: Arc::from("5"),
+                name: Arc::from("V+"),
+                role: PinRole::Power,
+            },
+            EmbeddedPin {
+                number: Arc::from("6"),
+                name: Arc::from("NC"),
+                role: PinRole::NoConnect,
+            },
+        ],
+        params: vec![EmbeddedParamSpec {
+            name: Arc::from("variant_note"),
+            label: Arc::from("Model"),
+            kind: ParamKind::Text,
+            default: ParamValue::Text(Arc::from("M1")),
+            optional: false,
+        }],
+        primary_param: Some(Arc::from("variant_note")),
+        sim: EmbeddedSimBinding::None,
+    });
+    let drv_def = Arc::new(EmbeddedPartDef {
+        source_id: Arc::from("alloc:drv"),
+        content_hash: Some([0x56; 32]),
+        name: Arc::from("AllocDriver"),
+        category: Arc::from("Test"),
+        description: Arc::from("Alloc test driver"),
+        designator_prefix: Arc::from("U"),
+        symbol: opamp_sym,
+        local_pins: vec![pt(0, 0), pt(0, 2)],
+        local_bounds: Rect::new(pt(-1, -1), pt(1, 3)).unwrap(),
+        pins: vec![
+            EmbeddedPin {
+                number: Arc::from("1"),
+                name: Arc::from("Y1"),
+                role: PinRole::Output,
+            },
+            EmbeddedPin {
+                number: Arc::from("2"),
+                name: Arc::from("Y2"),
+                role: PinRole::Output,
+            },
+        ],
+        params: vec![],
+        primary_param: None,
+        sim: EmbeddedSimBinding::None,
+    });
+
+    let mut doc = Doc::new();
+    let [ItemId::Part(u1)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp_sym,
+                at: pt(0, 0),
+                orient: Orient::IDENTITY,
+                designator: Arc::from("U1"),
+                value: Arc::from("M1"),
+            },
+            local_pins: opamp_def.local_pins.clone(),
+            local_bounds: opamp_def.local_bounds,
+            def: PlaceDef::Embed(opamp_def.clone()),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let [ItemId::Part(u2)] = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: opamp_sym,
+                at: pt(10, 0),
+                orient: Orient::IDENTITY,
+                designator: Arc::from("U2"),
+                value: Arc::from("D1"),
+            },
+            local_pins: drv_def.local_pins.clone(),
+            local_bounds: drv_def.local_bounds,
+            def: PlaceDef::Embed(drv_def),
+            params: Params::new(),
+        })
+        .unwrap()
+        .added[..]
+    else {
+        panic!();
+    };
+    let gnd_sym = symbols.by_name("Ground-COM-General").unwrap();
+    doc.apply(symbols.place_command(
+        gnd_sym,
+        pt(20, 0),
+        Orient::IDENTITY,
+        Arc::from(""),
+        Arc::from(""),
+    ))
+    .unwrap();
+
+    let u1_pins = doc.pins(u1).unwrap().to_vec();
+    let u2_pins = doc.pins(u2).unwrap().to_vec();
+
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut journal = Journal::open(&circuit, &doc);
+    let mut outline_cache = OutlineCache::build(&circuit, &doc, &symbols);
+    let mut render_scratch = RenderScratch::new();
+    let mut out = Vec::with_capacity(8_192);
+
+    let requests = [
+        ViewRequest {
+            views: vec![ViewSpec::Outline { limit: None }],
+            budget: RenderBudget::Bytes(4_096),
+            format: Format::Lines,
+        },
+        ViewRequest {
+            views: vec![ViewSpec::Outline { limit: None }],
+            budget: RenderBudget::Bytes(4_096),
+            format: Format::Json,
+        },
+        ViewRequest {
+            views: vec![ViewSpec::Focus {
+                at: "U1".to_owned(),
+                depth: Some(1),
+            }],
+            budget: RenderBudget::Bytes(4_096),
+            format: Format::Lines,
+        },
+        ViewRequest {
+            views: vec![ViewSpec::Findings {
+                tier: None,
+                handle: None,
+            }],
+            budget: RenderBudget::Bytes(4_096),
+            format: Format::Lines,
+        },
+    ];
+
+    let apply_measured = |doc: &mut Doc,
+                          circuit: &mut Circuit,
+                          journal: &mut Journal,
+                          outline_cache: &mut OutlineCache,
+                          cmd: Command|
+     -> (AllocCounts, Vec<ItemId>) {
+        let ch = doc.apply(cmd).unwrap();
+        let (_, counts) = measure(&guard, || {
+            circuit.update(doc, &symbols, &ch);
+            journal.record(circuit, doc, &ch);
+            outline_cache.update(circuit, doc, &symbols, &ch);
+            assert!(circuit.bindings(doc).is_ok());
+        });
+        (counts, ch.added)
+    };
+
+    let zero = AllocCounts {
+        alloc: 0,
+        realloc: 0,
+        bytes: 0,
+    };
+
+    // Cycles 0..2 warm both Tier 1 finding pools and net-slot free-list orderings; cycles
+    // 2..4 verify zero heap allocations (`CINV6`, `CB9`).
+    for cycle in 0..4 {
+        // Drive IN+ then undo -> toggles `input.undriven`.
+        let (c_drv, _) = apply_measured(
+            &mut doc,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::AddWires(vec![Wire {
+                a: u1_pins[0],
+                b: u2_pins[0],
+            }]),
+        );
+        let u1_ch = doc.undo().unwrap();
+        let (_, c_undrv) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &u1_ch);
+            journal.record(&circuit, &doc, &u1_ch);
+            outline_cache.update(&circuit, &doc, &symbols, &u1_ch);
+        });
+
+        // Short OUT + Y2 then undo -> toggles `output.conflict`.
+        let (c_conf, _) = apply_measured(
+            &mut doc,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::AddWires(vec![Wire {
+                a: u1_pins[1],
+                b: u2_pins[1],
+            }]),
+        );
+        let u2_ch = doc.undo().unwrap();
+        let (_, c_unconf) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &u2_ch);
+            journal.record(&circuit, &doc, &u2_ch);
+            outline_cache.update(&circuit, &doc, &symbols, &u2_ch);
+        });
+
+        // Dangling wire on 1-pin NC then undo -> toggles `pin.no_connect_wired`.
+        let (c_nc, _) = apply_measured(
+            &mut doc,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::AddWires(vec![Wire {
+                a: u1_pins[3],
+                b: pt(2, 6),
+            }]),
+        );
+        let u3_ch = doc.undo().unwrap();
+        let (_, c_unnc) = measure(&guard, || {
+            circuit.update(&doc, &symbols, &u3_ch);
+            journal.record(&circuit, &doc, &u3_ch);
+            outline_cache.update(&circuit, &doc, &symbols, &u3_ch);
+        });
+
+        // `SetParam` alternating on modelled part ("M2" / "M1") updating effective value.
+        let val = if cycle % 2 == 0 { "M2" } else { "M1" };
+        let (c_param, _) = apply_measured(
+            &mut doc,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetParam {
+                part: u1,
+                name: Arc::from("variant_note"),
+                value: Some(ParamValue::Text(Arc::from(val))),
+            },
+        );
+        let _ = apply_measured(
+            &mut doc,
+            &mut circuit,
+            &mut journal,
+            &mut outline_cache,
+            Command::SetParam {
+                part: u1,
+                name: Arc::from("variant_note"),
+                value: Some(ParamValue::Text(Arc::from(if val == "M2" {
+                    "M1"
+                } else {
+                    "M2"
+                }))),
+            },
+        );
+
+        let (_, c_render) = measure(&guard, || {
+            for req in &requests {
+                out.clear();
+                let mut ctx = ViewContext::new(&circuit, &doc, &symbols)
+                    .with_journal(&journal)
+                    .with_outline_cache(&mut outline_cache)
+                    .with_scratch(&mut render_scratch);
+                Circuit::render_with_context(&mut ctx, req, &mut out).unwrap();
+            }
+        });
+
+        if cycle == 0 {
+            let warm_total = c_drv.total_calls()
+                + c_conf.total_calls()
+                + c_nc.total_calls()
+                + c_param.total_calls()
+                + c_render.total_calls();
+            assert!(warm_total > 0, "negative control: pass 0 must warm buffers");
+        } else if cycle >= 2 {
+            assert_eq!(c_drv, zero, "cycle {cycle} drive IN+");
+            assert_eq!(c_undrv, zero, "cycle {cycle} undo IN+");
+            assert_eq!(c_conf, zero, "cycle {cycle} output conflict");
+            assert_eq!(c_unconf, zero, "cycle {cycle} undo conflict");
+            assert_eq!(c_nc, zero, "cycle {cycle} NC wire");
+            assert_eq!(c_unnc, zero, "cycle {cycle} undo NC wire");
+            assert_eq!(c_param, zero, "cycle {cycle} modelled SetParam");
+            assert_eq!(c_render, zero, "cycle {cycle} views render");
         }
     }
 }
