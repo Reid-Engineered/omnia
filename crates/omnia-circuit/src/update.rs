@@ -12,6 +12,7 @@ use crate::{
     graph::{
         Circuit, CsrRange, FreeRanges, NetComputeInputs, NetRow, PartRow, PinRole, PinRow,
         ROW_NONE, classify_symbol, compute_net_derived, make_label_sort_key,
+        resolve_effective_part_value_str, resolve_pin_metadata,
     },
     intern::StrId,
     keys::{CircuitKey, WireSortKey},
@@ -494,7 +495,15 @@ impl Circuit {
                         return false;
                     };
                     let des_id = self.interner.intern(&part.designator);
-                    let val_id = self.interner.intern(&part.value);
+                    let val_id = {
+                        let (eff_val, _) = resolve_effective_part_value_str(
+                            doc,
+                            part_id,
+                            part,
+                            &mut self.scratch.name_buf,
+                        );
+                        self.interner.intern(eff_val)
+                    };
                     let sym_class = classify_symbol(symbols, part.symbol);
                     let body = doc.part_body(part_id).unwrap_or(omnia_doc::Rect {
                         min: part.at,
@@ -502,6 +511,7 @@ impl Circuit {
                     });
                     let sym_def =
                         (part.symbol.index() < symbols.len()).then(|| symbols.get(part.symbol));
+                    let part_def = doc.part_def_id(part_id).and_then(|id| doc.part_def(id));
                     let world_pins = doc.pins(part_id).unwrap_or(&[]);
                     let pin_len = u32::try_from(world_pins.len()).expect("part pin count overflow");
 
@@ -555,9 +565,8 @@ impl Circuit {
                         let pin_idx = u32::try_from(idx).expect("pin index overflow");
                         let pin_row = PinRow(pin_range.start + pin_idx);
                         let p_idx = pin_row.index();
-                        let pin_num_id = sym_def
-                            .and_then(|def| def.pins.get(idx))
-                            .map(|p| self.interner.intern(p.number));
+                        let (pin_num_id, pin_name_id, pin_role) =
+                            resolve_pin_metadata(part_def, sym_def, idx, &mut self.interner);
 
                         let Some(net_id) = doc.net_at(at) else {
                             return false;
@@ -569,7 +578,8 @@ impl Circuit {
                         self.pin_part_rows[p_idx] = part_row;
                         self.pin_indices[p_idx] = pin_idx;
                         self.pin_numbers[p_idx] = pin_num_id;
-                        self.pin_roles[p_idx] = PinRole::Unspecified;
+                        self.pin_names[p_idx] = pin_name_id;
+                        self.pin_roles[p_idx] = pin_role;
                         self.pin_positions[p_idx] = at;
                         self.pin_nets[p_idx] = net_row;
                         self.scratch.pin_incoming_gen[p_idx] = stamp;
@@ -631,10 +641,12 @@ impl Circuit {
         self.pin_part_rows.resize(new_len, PartRow(0));
         self.pin_indices.resize(new_len, 0);
         self.pin_numbers.resize(new_len, None);
+        self.pin_names.resize(new_len, None);
         self.pin_roles.resize(new_len, PinRole::Unspecified);
         self.pin_nets.resize(new_len, NetRow(ROW_NONE));
         self.pin_positions.resize(new_len, omnia_doc::Pt::ZERO);
         self.scratch.pin_incoming_gen.resize(new_len, 0);
+        self.tier0_ensure_pin_cap(new_len);
         CsrRange::packed(start, pin_len)
     }
 
@@ -644,6 +656,7 @@ impl Circuit {
         symbols: &SymbolLibrary,
         change: &Change,
     ) -> bool {
+        let stamp = self.scratch.mark_gen;
         for &part_id in &change.edited_parts {
             let Some(part_row) = self.part_row(part_id) else {
                 return false;
@@ -661,8 +674,16 @@ impl Circuit {
                 self.part_designators[pr] = self.interner.intern(&part.designator);
                 self.scratch.part_des_changed_gen[pr] = self.scratch.mark_gen;
             }
-            if self.interner.resolve(self.part_values[pr]) != part.value.as_ref() {
-                self.part_values[pr] = self.interner.intern(&part.value);
+            {
+                let (eff_val, _) = resolve_effective_part_value_str(
+                    doc,
+                    part_id,
+                    part,
+                    &mut self.scratch.name_buf,
+                );
+                if self.interner.resolve(self.part_values[pr]) != eff_val {
+                    self.part_values[pr] = self.interner.intern(eff_val);
+                }
             }
             self.part_bodies[pr] = doc.part_body(part_id).unwrap_or(omnia_doc::Rect {
                 min: part.at,
@@ -690,8 +711,16 @@ impl Circuit {
                 return false;
             };
             let pr = part_row.index();
-            if self.interner.resolve(self.part_values[pr]) != part.value.as_ref() {
-                self.part_values[pr] = self.interner.intern(&part.value);
+            {
+                let (eff_val, _) = resolve_effective_part_value_str(
+                    doc,
+                    part_id,
+                    part,
+                    &mut self.scratch.name_buf,
+                );
+                if self.interner.resolve(self.part_values[pr]) != eff_val {
+                    self.part_values[pr] = self.interner.intern(eff_val);
+                }
             }
             self.part_symbols[pr] = part.symbol;
             self.part_symbol_classes[pr] = classify_symbol(symbols, part.symbol);
@@ -699,8 +728,22 @@ impl Circuit {
                 min: part.at,
                 max: part.at,
             });
+            let sym_def = (part.symbol.index() < symbols.len()).then(|| symbols.get(part.symbol));
+            let part_def = doc.part_def_id(part_id).and_then(|id| doc.part_def(id));
             let range = self.part_pin_ranges[pr];
-            for p_idx in range.as_usize_range() {
+            for (idx, p_idx) in range.as_usize_range().enumerate() {
+                let (pin_num_id, pin_name_id, pin_role) =
+                    resolve_pin_metadata(part_def, sym_def, idx, &mut self.interner);
+                let old_role = self.pin_roles[p_idx];
+                self.pin_numbers[p_idx] = pin_num_id;
+                self.pin_names[p_idx] = pin_name_id;
+                self.pin_roles[p_idx] = pin_role;
+                if old_role != pin_role {
+                    let nr = self.pin_nets[p_idx].index();
+                    if nr < self.scratch.net_displaced.len() {
+                        self.scratch.net_displaced[nr] = stamp;
+                    }
+                }
                 if !self.mark_pin_edited(PinRow(p_idx as u32)) {
                     return false;
                 }
@@ -796,9 +839,14 @@ impl Circuit {
             let pin_in = group_of(&self.scratch.incoming_pins, &mut pin_cursor, net_row);
             let label_in = group_of(&self.scratch.incoming_labels, &mut label_cursor, net_row);
 
-            // Only wires touched a net that has pins or labels: nothing derived reads wires there.
+            // Only wires touched a net that has pins or labels: nothing derived reads wires there
+            // except a 1-pin unlabelled `NoConnect` net whose dangling-wire status affects findings.
             let is_island = self.net_pin_ranges[r].len == 0 && self.net_label_ranges[r].len == 0;
-            if !is_stale && !is_island {
+            let is_single_nc_candidate = self.net_pin_ranges[r].len == 1
+                && self.net_label_ranges[r].len == 0
+                && self.pin_roles[self.csr_pin_rows[self.net_pin_ranges[r].start as usize].index()]
+                    == PinRole::NoConnect;
+            if !is_stale && !is_island && !is_single_nc_candidate {
                 continue;
             }
             self.derived_nets.push(net_row);
@@ -870,6 +918,16 @@ impl Circuit {
             }
             let anchor_wire = island_anchor.map(|(w, _)| w);
 
+            let net_id = self.net_ids[r];
+            let single_nc_wired = self.scratch.pins.len() == 1
+                && self.scratch.labels.is_empty()
+                && self.pin_roles[self.scratch.pins[0].index()] == PinRole::NoConnect
+                && {
+                    self.scratch.wires.clear();
+                    doc.net_wires(net_id, &mut self.scratch.wires);
+                    !self.scratch.wires.is_empty()
+                };
+
             let derived = compute_net_derived(
                 NetComputeInputs {
                     doc,
@@ -884,6 +942,7 @@ impl Circuit {
                     pins: &self.scratch.pins,
                     labels: &self.scratch.labels,
                     anchor_wire,
+                    single_nc_wired,
                 },
                 &mut self.scratch.pin_refs,
                 &mut self.scratch.candidates,
@@ -927,6 +986,9 @@ impl Circuit {
                 self.scratch.order_check_in_place.push(net_row);
             }
 
+            if pin_rows_changed {
+                self.tier0_clear_net_pin_tier1_before_csr(net_row);
+            }
             if is_created {
                 write_pin_csr_slice(
                     &mut self.net_pin_ranges[r],

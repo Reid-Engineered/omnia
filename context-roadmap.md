@@ -306,7 +306,7 @@ journal and the views, so that sim S1.2 can start.
 
 ## Milestone C3: electrical semantics
 
-### C3.1 Roles, kinds and ground · todo
+### C3.1 Roles, kinds and ground · done
 - Lane: circuit · Depends: C1.8, parts P2 · Read: CK3, CK4, CD13, PD5, PD6, section 6.1 (XD5)
 - Owns: role and kind columns in `crates/omnia-circuit/src/graph.rs`; tier 1 in `findings.rs`
 - Do: read pin names and roles from embedded definitions (authoritative for roles, XD5); set
@@ -926,3 +926,22 @@ omnia-circuit -p omnia-cli --all-targets -- -D warnings` 0 warnings; `cargo deny
 `.github/wiki` `35/35` ok; `omnia-agent` `182/182` ok (`179` lib + `3` `render_svg`); `omnia-cli`
 `53/53` ok; `omnia-circuit --test invariants` `3/3` ok (`cinv10` pass under pinned `1.98.1`). Full
 GPUI/Windows CI left to PR checks.
+
+2026-12-13 C3.1 done — Implemented authoritative embedded pin roles and pin names (`CK3`, `PD5`,
+`XD5`), declared/heuristic net kinds preserving `C1.9` declared ground evidence (`CK4`, `CD13`),
+`PD6` effective part values (override else default; unmodelled free-text `value.unparsed` scope),
+line-form pin names in `lines/1` (`Outline`, `Net`, `Focus`) while keeping pin numbers in JSON and
+`CK2` generated net names plus `<des>.<number>` / `<des>.<name>` handle resolution, and Tier 1
+findings (`output.conflict`, `pin.no_connect_wired`, `input.undriven`, with `power.undriven` kept off
+per `CQ2` and 1-pin `NoConnect` exempted from `net.single_pin`/`pin.unconnected` per §9.4 /
+ERC006) incrementally in `omnia-circuit`. Updated `context-plan.md` (§9.4 `net.single_pin` note,
+§12 `tier1_findings` / `all_findings`) and added `CTC-find-02`, full `CTC-gnd-02`, `PD6`/`XD5`,
+line-form pin-name view, `CINV8`/`CINV14`, and `CINV6` Tier 1 warm zero-alloc tests. Verified on
+macOS (non-reference development machine) with pinned `rustc 1.98.1` (`cargo fmt`, `cargo clippy
+-p omnia-circuit --all-targets -- -D warnings`, `cargo test -p omnia-circuit` 133/133 passed,
+`cargo test --release -p omnia-circuit --test alloc_circuit` 6/6 passed, `cargo deny check`, and
+`python3 -m unittest discover -s .github/wiki`). Review (Claude Opus 5.5, 2026-12-14): owner decided that
+`passive` and `power` pins count as drivers for `input.undriven` (section 9.4 amended), so
+bias networks and meters across resistors are not reported; the library's VCVS/VCCS `out-`
+terminals still carry role `output` and can raise `output.conflict`, left to the owner. After the
+change: `cargo test -p omnia-circuit` 134/134 (one test added), `alloc_circuit` (release) 6/6, workspace Clippy clean.
