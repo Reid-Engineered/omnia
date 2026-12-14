@@ -96,10 +96,10 @@ pub(crate) fn format_member_pin_token(
     let (des_text, trunc) =
         fit_document_string_cow(des, TextTarget::PartDesignator(part_id), inner_budget);
     write_ck9_possibly_truncated(out, &des_text, trunc.as_ref());
-    match circuit.pin_number(pin_row) {
-        Some(num) => {
+    match circuit.pin_line_label(pin_row) {
+        Some(label) => {
             out.push('.');
-            crate::keys::push_ck9_field(out, num);
+            crate::keys::push_ck9_field(out, label);
         }
         None => {
             let _ = write!(out, "#{}", circuit.pin_index(pin_row));

@@ -1,9 +1,12 @@
 //! Derived circuit graph: dense SoA rows, CSR net membership, keys, names, roles and ground
 //! evidence (CD1, CD7, CK1–CK4, CK6–CK7, CD18, section 11.2).
 
-use std::{cmp::Ordering, ops::Range, sync::Arc};
+use std::{cmp::Ordering, fmt::Write as _, ops::Range, sync::Arc};
 
-use omnia_doc::{Doc, DocLineage, LabelId, NetId, PartId, Pt, Rect, SymbolId, WireId};
+use omnia_doc::{
+    Doc, DocLineage, LabelId, NetId, ParamValue, PartId, PinRole as DocPinRole, Pt, Rect, SymbolId,
+    WireId,
+};
 use omnia_symbols::SymbolLibrary;
 use smallvec::SmallVec;
 
@@ -90,8 +93,8 @@ impl NetRef {
     }
 }
 
-/// Per-pin electrical role (CK3, PD5). Every pin is [`PinRole::Unspecified`] until C3.1 reads
-/// embedded part definitions.
+/// Per-pin electrical role (CK3, PD5). Reads embedded definitions when present, falling back to
+/// [`PinRole::Unspecified`] for unmodelled definitions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PinRole {
     Passive,
@@ -102,6 +105,22 @@ pub enum PinRole {
     Ground,
     NoConnect,
     Unspecified,
+}
+
+impl PinRole {
+    /// Maps an embedded part-definition pin role (`PD5`) to [`PinRole`] (`CK3`).
+    #[inline]
+    pub(crate) const fn from_doc(role: DocPinRole) -> Self {
+        match role {
+            DocPinRole::Passive => Self::Passive,
+            DocPinRole::Input => Self::Input,
+            DocPinRole::Output => Self::Output,
+            DocPinRole::Bidir => Self::Bidir,
+            DocPinRole::Power => Self::Power,
+            DocPinRole::Ground => Self::Ground,
+            DocPinRole::NoConnect => Self::NoConnect,
+        }
+    }
 }
 
 /// Logical net kind (CK4).
@@ -137,6 +156,7 @@ impl NetFlags {
     pub const EMPTY: Self = Self(0);
     const GROUND_REFERENCE: u8 = 1 << 0;
     const HUB: u8 = 1 << 1;
+    const SINGLE_NC_WIRED: u8 = 1 << 2;
 
     #[inline]
     pub const fn new(is_ground_reference: bool, is_hub: bool) -> Self {
@@ -148,6 +168,20 @@ impl NetFlags {
             bits |= Self::HUB;
         }
         Self(bits)
+    }
+
+    #[inline]
+    pub(crate) const fn with_single_nc_wired(self, wired: bool) -> Self {
+        if wired {
+            Self(self.0 | Self::SINGLE_NC_WIRED)
+        } else {
+            Self(self.0 & !Self::SINGLE_NC_WIRED)
+        }
+    }
+
+    #[inline]
+    pub(crate) const fn is_single_nc_wired(self) -> bool {
+        (self.0 & Self::SINGLE_NC_WIRED) != 0
     }
 
     /// `true` iff the net carries declared ground evidence (CK4).
@@ -557,6 +591,7 @@ pub struct Circuit {
     pub(crate) pin_part_rows: Vec<PartRow>,
     pub(crate) pin_indices: Vec<u32>,
     pub(crate) pin_numbers: Vec<Option<StrId>>,
+    pub(crate) pin_names: Vec<Option<StrId>>,
     pub(crate) pin_roles: Vec<PinRole>,
     pub(crate) pin_nets: Vec<NetRow>,
     pub(crate) pin_positions: Vec<Pt>,
@@ -708,13 +743,25 @@ impl Circuit {
         let mut pin_part_rows: Vec<PartRow> = Vec::with_capacity(est_pins);
         let mut pin_indices: Vec<u32> = Vec::with_capacity(est_pins);
         let mut pin_numbers: Vec<Option<StrId>> = Vec::with_capacity(est_pins);
+        let mut pin_names: Vec<Option<StrId>> = Vec::with_capacity(est_pins);
+        let mut pin_roles: Vec<PinRole> = Vec::with_capacity(est_pins);
         let mut pin_positions: Vec<Pt> = Vec::with_capacity(est_pins);
 
-        // Cache interned pin-number `StrId`s per `SymbolId` so we intern each symbol's pin
-        // numbers once rather than once per placed pin, together with the CD18 pin order within
-        // a single-part run when pin numbers are strictly ordered.
+        // Cache interned pin-number/name/role tuples per `PartDefId` (embedded definitions, PD5/XD5)
+        // and fallback pin numbers per `SymbolId` (unmodelled definitions), together with the CD18
+        // pin order within a single-part run when pin numbers are strictly ordered.
+        struct CachedDefPins {
+            numbers: SmallVec<[Option<StrId>; 8]>,
+            names: SmallVec<[Option<StrId>; 8]>,
+            roles: SmallVec<[PinRole; 8]>,
+            order: SymPinOrder,
+        }
+        let mut def_pin_map: LookupMap<omnia_doc::PartDefId, u32> = LookupMap::default();
+        let mut cached_def_pins: Vec<CachedDefPins> = Vec::new();
+        let mut part_def_pin_idx: Vec<u32> = Vec::with_capacity(part_total);
         let mut sym_pin_num_cache: Vec<Option<(SmallVec<[StrId; 8]>, SymPinOrder)>> =
             vec![None; symbols.len()];
+        let mut temp_val_buf = String::with_capacity(32);
 
         // Temporary net numbering in discovery order.
         let mut nets = TempNets::with_capacity(estimated_nets);
@@ -731,14 +778,19 @@ impl Circuit {
             part_id_to_row[id_idx] = part_row.0;
 
             let des_id = interner.intern(&part.designator);
-            let val_ptr = Arc::as_ptr(&part.value) as *const () as usize;
-            let cache_slot = (val_ptr >> 4) & 15;
-            let val_id = if val_ptr_cache[cache_slot].0 == val_ptr {
-                val_ptr_cache[cache_slot].1
+            let (val_str, val_ptr_opt) =
+                resolve_effective_part_value_str(doc, part_id, part, &mut temp_val_buf);
+            let val_id = if let Some(val_ptr) = val_ptr_opt {
+                let cache_slot = (val_ptr >> 4) & 15;
+                if val_ptr_cache[cache_slot].0 == val_ptr {
+                    val_ptr_cache[cache_slot].1
+                } else {
+                    let id = interner.intern(val_str);
+                    val_ptr_cache[cache_slot] = (val_ptr, id);
+                    id
+                }
             } else {
-                let id = interner.intern(&part.value);
-                val_ptr_cache[cache_slot] = (val_ptr, id);
-                id
+                interner.intern(val_str)
             };
             let symbol = part.symbol;
             let sym_class = classify_symbol(symbols, symbol);
@@ -760,7 +812,43 @@ impl Circuit {
             ));
             part_bodies.push(body);
 
-            let cached_pin_nums: Option<&[StrId]> = if symbol.index() < symbols.len() {
+            let def_id_opt = doc.part_def_id(part_id);
+            let def_cache_idx = if let Some(def_id) = def_id_opt
+                && let Some(def) = doc.part_def(def_id)
+                && !def.pins.is_empty()
+            {
+                if let Some(&idx) = def_pin_map.get(&def_id) {
+                    idx
+                } else {
+                    let mut numbers: SmallVec<[Option<StrId>; 8]> =
+                        SmallVec::with_capacity(def.pins.len());
+                    let mut names: SmallVec<[Option<StrId>; 8]> =
+                        SmallVec::with_capacity(def.pins.len());
+                    let mut roles: SmallVec<[PinRole; 8]> = SmallVec::with_capacity(def.pins.len());
+                    for p in &def.pins {
+                        numbers.push((!p.number.is_empty()).then(|| interner.intern(&p.number)));
+                        names.push((!p.name.is_empty()).then(|| interner.intern(&p.name)));
+                        roles.push(PinRole::from_doc(p.role));
+                    }
+                    let order = compute_pin_order(def.pins.len(), |i| &def.pins[i].number);
+                    let idx = u32::try_from(cached_def_pins.len()).expect("def cache overflow");
+                    cached_def_pins.push(CachedDefPins {
+                        numbers,
+                        names,
+                        roles,
+                        order,
+                    });
+                    def_pin_map.insert(def_id, idx);
+                    idx
+                }
+            } else {
+                ROW_NONE
+            };
+            part_def_pin_idx.push(def_cache_idx);
+
+            let cached_sym_nums: Option<&[StrId]> = if def_cache_idx == ROW_NONE
+                && symbol.index() < symbols.len()
+            {
                 let slot = &mut sym_pin_num_cache[symbol.index()];
                 if slot.is_none() {
                     let sym_def = symbols.get(symbol);
@@ -768,43 +856,40 @@ impl Circuit {
                     for p in sym_def.pins {
                         ids.push(interner.intern(p.number));
                     }
-                    let pin_order = if sym_def.pins.len() <= 1
-                        || sym_def.pins.windows(2).all(|w| {
-                            cmp_pin_number(Some(w[0].number), Some(w[1].number)) == Ordering::Less
-                        }) {
-                        SymPinOrder::Identity
-                    } else if sym_def.pins.len() <= u8::MAX as usize {
-                        let mut perm: SmallVec<[u8; 8]> = (0..sym_def.pins.len() as u8).collect();
-                        perm.sort_by(|&a, &b| {
-                            cmp_pin_number(
-                                Some(sym_def.pins[a as usize].number),
-                                Some(sym_def.pins[b as usize].number),
-                            )
-                        });
-                        if perm.windows(2).all(|w| {
-                            cmp_pin_number(
-                                Some(sym_def.pins[w[0] as usize].number),
-                                Some(sym_def.pins[w[1] as usize].number),
-                            ) == Ordering::Less
-                        }) {
-                            SymPinOrder::Perm(perm)
-                        } else {
-                            SymPinOrder::NeedsSort
-                        }
-                    } else {
-                        SymPinOrder::NeedsSort
-                    };
+                    let pin_order =
+                        compute_pin_order(sym_def.pins.len(), |i| sym_def.pins[i].number);
                     *slot = Some((ids, pin_order));
                 }
                 slot.as_ref().map(|(ids, _)| ids.as_slice())
             } else {
                 None
             };
+
+            let def_entry =
+                (def_cache_idx != ROW_NONE).then(|| &cached_def_pins[def_cache_idx as usize]);
             for (idx, &at) in pins.iter().enumerate() {
-                let pin_num_id = cached_pin_nums.and_then(|nums| nums.get(idx).copied());
+                let (pin_num_id, pin_name_id, pin_role) = if let Some(entry) = def_entry {
+                    (
+                        entry.numbers.get(idx).copied().flatten(),
+                        entry.names.get(idx).copied().flatten(),
+                        entry
+                            .roles
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(PinRole::Unspecified),
+                    )
+                } else {
+                    (
+                        cached_sym_nums.and_then(|nums| nums.get(idx).copied()),
+                        None,
+                        PinRole::Unspecified,
+                    )
+                };
                 pin_part_rows.push(part_row);
                 pin_indices.push(u32::try_from(idx).expect("pin index overflow"));
                 pin_numbers.push(pin_num_id);
+                pin_names.push(pin_name_id);
+                pin_roles.push(pin_role);
                 pin_positions.push(at);
 
                 let net_id = doc
@@ -817,8 +902,6 @@ impl Circuit {
         }
 
         let total_pins = pin_part_rows.len();
-        // CK3 / C1.2: roles are `Unspecified` until C3.1 reads embedded definitions.
-        let pin_roles: Vec<PinRole> = vec![PinRole::Unspecified; total_pins];
 
         // 2. Collect labels in CD18 order (before wires so wire-only islands are identifiable).
         let mut sorted_labels: Vec<(LabelId, u32)> = Vec::new();
@@ -934,13 +1017,23 @@ impl Circuit {
                 let single_part_order = if run_end - run_start == 1 {
                     let part = keyed_parts[run_start].1 as usize;
                     let range = part_pin_ranges[part];
-                    let sym_idx = part_symbols[part].index();
-                    match sym_pin_num_cache.get(sym_idx).and_then(Option::as_ref) {
-                        Some((ids, SymPinOrder::Identity)) if (range.len as usize) <= ids.len() => {
+                    let def_idx = part_def_pin_idx[part];
+                    let order_and_len = if def_idx != ROW_NONE {
+                        let entry = &cached_def_pins[def_idx as usize];
+                        Some((&entry.order, entry.numbers.len()))
+                    } else {
+                        let sym_idx = part_symbols[part].index();
+                        sym_pin_num_cache
+                            .get(sym_idx)
+                            .and_then(Option::as_ref)
+                            .map(|(ids, order)| (order, ids.len()))
+                    };
+                    match order_and_len {
+                        Some((SymPinOrder::Identity, len)) if (range.len as usize) <= len => {
                             sorted_pins.extend((range.start..range.start + range.len).map(PinRow));
                             true
                         }
-                        Some((_, SymPinOrder::Perm(perm)))
+                        Some((SymPinOrder::Perm(perm), _))
                             if (range.len as usize) == perm.len() =>
                         {
                             sorted_pins.extend(
@@ -1062,6 +1155,7 @@ impl Circuit {
 
         let mut scratch_candidates: Vec<StrId> = Vec::new();
         let mut scratch_ground: Vec<GroundEvidence> = Vec::new();
+        let mut scratch_wires: Vec<WireId> = Vec::with_capacity(16);
         let mut scratch_name = String::with_capacity(64);
         let mut seen_ground_parts: SmallVec<[PartId; 4]> = SmallVec::new();
         let mut net_ground_name_hint: Vec<bool> = Vec::with_capacity(net_count);
@@ -1078,6 +1172,14 @@ impl Circuit {
             } else {
                 None
             };
+            let single_nc_wired = pins.len() == 1
+                && labels.is_empty()
+                && pin_roles[pins[0].index()] == PinRole::NoConnect
+                && {
+                    scratch_wires.clear();
+                    doc.net_wires(nets.doc_ids[temp], &mut scratch_wires);
+                    !scratch_wires.is_empty()
+                };
 
             let derived = append_net_derived(
                 NetComputeInputs {
@@ -1089,12 +1191,11 @@ impl Circuit {
                     pin_part_rows: &pin_part_rows,
                     pin_indices: &pin_indices,
                     pin_numbers: &pin_numbers,
-                    // During `Circuit::build` every pin role is `Unspecified`; passing an empty
-                    // slice avoids touching the 25 KB `pin_roles` column on every pin.
-                    pin_roles: &[],
+                    pin_roles: &pin_roles,
                     pins,
                     labels,
                     anchor_wire: island_anchor,
+                    single_nc_wired,
                 },
                 &mut csr_pin_refs,
                 &mut scratch_candidates,
@@ -1178,6 +1279,7 @@ impl Circuit {
             pin_part_rows,
             pin_indices,
             pin_numbers,
+            pin_names,
             pin_roles,
             pin_nets,
             pin_positions,
@@ -1215,7 +1317,13 @@ impl Circuit {
             derived_has_moved_pin: false,
             derived_has_moved_pin_or_label: false,
             derived_revision: None,
-            scratch: UpdateScratch::pre_sized(),
+            scratch: {
+                let mut s = UpdateScratch::pre_sized();
+                if scratch_wires.capacity() > s.wires.capacity() {
+                    s.wires = scratch_wires;
+                }
+                s
+            },
             tier0: Tier0State {
                 net_ground_name_hint,
                 ..Tier0State::default()
@@ -1357,6 +1465,16 @@ impl Circuit {
     #[inline]
     pub fn pin_number(&self, row: PinRow) -> Option<&str> {
         self.pin_numbers[row.index()].map(|id| self.interner.resolve(id))
+    }
+
+    #[inline]
+    pub fn pin_name(&self, row: PinRow) -> Option<&str> {
+        self.pin_names[row.index()].map(|id| self.interner.resolve(id))
+    }
+
+    #[inline]
+    pub(crate) fn pin_line_label(&self, row: PinRow) -> Option<&str> {
+        self.pin_name(row).or_else(|| self.pin_number(row))
     }
 
     #[inline]
@@ -1596,6 +1714,7 @@ pub(crate) struct NetComputeInputs<'a> {
     pub(crate) pins: &'a [PinRow],
     pub(crate) labels: &'a [LabelId],
     pub(crate) anchor_wire: Option<WireId>,
+    pub(crate) single_nc_wired: bool,
 }
 
 pub(crate) struct NetDerived {
@@ -1747,8 +1866,92 @@ fn append_net_derived(
         display_name_id,
         kind,
         evidence,
-        flags: NetFlags::new(is_ground_reference, is_hub),
+        flags: NetFlags::new(is_ground_reference, is_hub)
+            .with_single_nc_wired(inputs.single_nc_wired),
         has_ground_name_hint,
+    }
+}
+
+fn compute_pin_order<'a>(pin_count: usize, num_at: impl Fn(usize) -> &'a str) -> SymPinOrder {
+    if pin_count <= 1
+        || (0..pin_count - 1)
+            .all(|i| cmp_pin_number(Some(num_at(i)), Some(num_at(i + 1))) == Ordering::Less)
+    {
+        SymPinOrder::Identity
+    } else if pin_count <= u8::MAX as usize {
+        let mut perm: SmallVec<[u8; 8]> = (0..pin_count as u8).collect();
+        perm.sort_by(|&a, &b| cmp_pin_number(Some(num_at(a as usize)), Some(num_at(b as usize))));
+        if perm.windows(2).all(|w| {
+            cmp_pin_number(Some(num_at(w[0] as usize)), Some(num_at(w[1] as usize)))
+                == Ordering::Less
+        }) {
+            SymPinOrder::Perm(perm)
+        } else {
+            SymPinOrder::NeedsSort
+        }
+    } else {
+        SymPinOrder::NeedsSort
+    }
+}
+
+/// Resolves a part's effective display value (`PD6`): primary parameter override, else its
+/// definition default, or free `part.value` text when `primary_param` is `None`.
+/// Returns `(text, optional Arc<str> pointer identity for fast build-time caching)`.
+#[inline]
+pub(crate) fn resolve_effective_part_value_str<'a>(
+    doc: &'a Doc,
+    part_id: PartId,
+    part: &'a omnia_doc::Part,
+    scratch: &'a mut String,
+) -> (&'a str, Option<usize>) {
+    if let Some(def) = doc.part_def_id(part_id).and_then(|id| doc.part_def(id))
+        && let Some(primary) = def.primary_param.as_deref()
+        && let Some(val) = doc.resolved_param(part_id, primary)
+    {
+        return match val {
+            ParamValue::Real { raw, .. } => {
+                (raw.as_ref(), Some(Arc::as_ptr(raw) as *const () as usize))
+            }
+            ParamValue::Enum(s) | ParamValue::Text(s) => {
+                (s.as_ref(), Some(Arc::as_ptr(s) as *const () as usize))
+            }
+            ParamValue::Bool(b) => (if *b { "true" } else { "false" }, None),
+            ParamValue::Int(n) => {
+                scratch.clear();
+                let _ = write!(scratch, "{n}");
+                (scratch.as_str(), None)
+            }
+        };
+    }
+    (
+        part.value.as_ref(),
+        Some(Arc::as_ptr(&part.value) as *const () as usize),
+    )
+}
+
+/// Resolves pin `(number, name, role)` at stored pin index `idx` from the authoritative embedded
+/// definition (`XD5`, `PD5`, `CK3`), falling back to `sym_def` when unmodelled.
+#[inline]
+pub(crate) fn resolve_pin_metadata(
+    def: Option<&omnia_doc::EmbeddedPartDef>,
+    sym_def: Option<&omnia_symbols::SymbolDef>,
+    idx: usize,
+    interner: &mut Interner,
+) -> (Option<StrId>, Option<StrId>, PinRole) {
+    if let Some(epin) = def
+        .filter(|d| !d.pins.is_empty())
+        .and_then(|d| d.pins.get(idx))
+    {
+        let num = (!epin.number.is_empty()).then(|| interner.intern(&epin.number));
+        let name = (!epin.name.is_empty()).then(|| interner.intern(&epin.name));
+        (num, name, PinRole::from_doc(epin.role))
+    } else if def.is_some_and(|d| !d.pins.is_empty()) {
+        (None, None, PinRole::Unspecified)
+    } else {
+        let num = sym_def
+            .and_then(|d| d.pins.get(idx))
+            .map(|p| interner.intern(p.number));
+        (num, None, PinRole::Unspecified)
     }
 }
 

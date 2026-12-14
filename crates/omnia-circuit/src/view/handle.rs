@@ -210,11 +210,23 @@ impl Circuit {
         {
             match pin_alias {
                 PinAlias::Number { designator, number } => {
+                    let before = matched.len();
                     for part_row in self.part_rows() {
                         if self.part_designator(part_row) == designator.as_ref() {
                             for pin_row in self.part_pin_rows(part_row) {
                                 if self.pin_number(pin_row) == Some(number.as_ref()) {
                                     matched.push(Entity::Pin(pin_row));
+                                }
+                            }
+                        }
+                    }
+                    if matched.len() == before {
+                        for part_row in self.part_rows() {
+                            if self.part_designator(part_row) == designator.as_ref() {
+                                for pin_row in self.part_pin_rows(part_row) {
+                                    if self.pin_name(pin_row) == Some(number.as_ref()) {
+                                        matched.push(Entity::Pin(pin_row));
+                                    }
                                 }
                             }
                         }
@@ -314,6 +326,7 @@ impl Circuit {
             for part_row in self.part_rows() {
                 let des = self.part_designator(part_row);
                 for pin_row in self.part_pin_rows(part_row) {
+                    let typed = Entity::Pin(pin_row).typed_handle(self);
                     pin_alias_buf.clear();
                     pin_alias_buf.push_str(des);
                     if let Some(num) = self.pin_number(pin_row) {
@@ -322,8 +335,17 @@ impl Circuit {
                     } else {
                         let _ = write!(pin_alias_buf, "#{}", self.pin_index(pin_row));
                     }
-                    let typed = Entity::Pin(pin_row).typed_handle(self);
-                    let score = alias_closeness(query, &query_lower, &pin_alias_buf, &typed);
+                    let mut score = alias_closeness(query, &query_lower, &pin_alias_buf, &typed);
+                    if let Some(name) = self.pin_name(pin_row)
+                        && self.pin_number(pin_row) != Some(name)
+                    {
+                        pin_alias_buf.clear();
+                        pin_alias_buf.push_str(des);
+                        pin_alias_buf.push('.');
+                        pin_alias_buf.push_str(name);
+                        score =
+                            score.min(alias_closeness(query, &query_lower, &pin_alias_buf, &typed));
+                    }
                     scored.push((score, typed));
                 }
             }
