@@ -56,15 +56,23 @@ use omnia_theme::Theme;
 /// Logical padding around a part body for hover/selection frames.
 const PART_FRAME_PAD_PX: f64 = 4.0;
 /// Logical outline thickness for selected items.
-const SELECT_OUTLINE_PX: f64 = 1.5;
+const SELECT_OUTLINE_PX: f64 = 1.25;
 /// Logical outline thickness for hovered items.
-const HOVER_OUTLINE_PX: f64 = 1.5;
+const HOVER_OUTLINE_PX: f64 = 1.25;
 /// Extra logical thickness for the translucent halo around selected/hovered wires.
 const WIRE_HALO_EXTRA_PX: f64 = 6.0;
 /// Extra logical thickness for the crisp highlight over selected wires.
 const WIRE_SELECT_EXTRA_PX: f64 = 1.0;
 /// Logical side of corner handles on selected parts and endpoint markers on selected wires.
-const HANDLE_PX: f64 = 5.0;
+const HANDLE_PX: f64 = 6.0;
+/// Logical corner radius of a selected/hovered part frame (matches Study A `R1 · selected`).
+const PART_FRAME_RADIUS_PX: f32 = 5.0;
+/// Border opacity of a hovered part frame (`stage/hover`); a selected frame uses full `stage/select`.
+const PART_HOVER_BORDER_OPACITY: f32 = 0.6;
+/// Wash opacity inside a hovered part frame (`stage/hover`).
+const PART_HOVER_WASH_OPACITY: f32 = 0.06;
+/// Wash opacity inside a selected part frame (`stage/select-halo`).
+const PART_SELECT_WASH_OPACITY: f32 = 0.14;
 /// Half-extent in logical px of the selection/hover box around a label anchor (WD8).
 const LABEL_HALF_PX: f64 = 6.0;
 /// Logical dash and gap lengths for Intersecting-mode rubber-band borders.
@@ -96,6 +104,38 @@ pub enum OverlayEvent {
     PartActivated(omnia_doc::PartId),
 }
 
+/// Threshold in logical px before a pressed part-label drag lifts off its start position.
+const PART_LABEL_DRAG_THRESHOLD_PX: f64 = 3.0;
+
+#[derive(Clone, Copy, Debug)]
+struct PartLabelDrag {
+    part: omnia_doc::PartId,
+    field: omnia_doc::TextField,
+    base: tool::DocStamp,
+    press_screen: gpui::Point<f64>,
+    press_world: Pt,
+    start_world_origin: Pt,
+    current_offset: Pt,
+    lifted: bool,
+}
+
+/// One axis of a dragged part label's offset from its part, clamped to `K15`
+/// ([`omnia_doc::MAX_PART_LABEL_OFFSET_NM`]) so a drag can never exceed what
+/// `Command::SetPartLabelOffset` accepts.
+fn label_drag_offset(start_origin: i32, part_at: i32, delta: i64) -> i32 {
+    let max = i64::from(omnia_doc::MAX_PART_LABEL_OFFSET_NM);
+    (i64::from(start_origin) - i64::from(part_at) + delta).clamp(-max, max) as i32
+}
+
+impl PartLabelDrag {
+    fn world_origin(self, part_at: Pt) -> Pt {
+        Pt {
+            x: part_at.x.saturating_add(self.current_offset.x),
+            y: part_at.y.saturating_add(self.current_offset.y),
+        }
+    }
+}
+
 /// Cached view wrapping [`SheetView`] with a real paint counter (D7, G6, INV11).
 ///
 /// Never notified by hover, selection, or rubber-band drag updates.
@@ -105,6 +145,8 @@ pub struct CachedSheet {
     document: Option<SheetDocument>,
     /// T5.3: dragged items hidden from `SheetView` while rendered as overlay ghosts (D7).
     hidden: Option<Rc<[ItemId]>>,
+    /// Single part label hidden on `SheetView` while dragged independently in `OverlayView`.
+    hidden_part_label: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
     /// W3.6 / K9: count of hidden follow labels competing in the overlay under the shared cap.
     reserved_follow_labels: usize,
     /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
@@ -120,6 +162,7 @@ impl CachedSheet {
             theme,
             document,
             hidden: None,
+            hidden_part_label: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
             paints: Rc::new(Cell::new(0)),
@@ -166,6 +209,7 @@ impl Render for CachedSheet {
             Some(document) => {
                 SheetView::with_document(self.camera.clone(), self.theme, document.clone())
                     .with_hidden(self.hidden.clone())
+                    .with_hidden_part_label(self.hidden_part_label)
                     .with_reserved_follow_labels(self.reserved_follow_labels)
                     .with_always_draw_sprites(self.always_draw_sprites)
             }
@@ -290,7 +334,54 @@ pub(super) fn paint_quad_scoped(
     quad: gpui::PaintQuad,
     scope: Option<&dyn OverlayPaintScope>,
 ) {
+    #[cfg(test)]
+    test_quads::record(&quad);
     run_gpui(scope, || window.paint_quad(quad));
+}
+
+/// Test-only log of every overlay quad, in paint order, for z-order assertions.
+#[cfg(test)]
+pub(crate) mod test_quads {
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) struct Recorded {
+        pub corner_radius: f32,
+        pub border_width: f32,
+        pub background_alpha: f32,
+        pub border_color: gpui::Hsla,
+    }
+
+    thread_local! {
+        static LOG: RefCell<Vec<Recorded>> = const { RefCell::new(Vec::new()) };
+        static ENABLED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Recording is opt-in so allocation-counting (B10) tests never see the log's growth.
+    pub(crate) fn record(quad: &gpui::PaintQuad) {
+        if !ENABLED.with(Cell::get) {
+            return;
+        }
+        let background = quad.background.as_solid().unwrap_or_default();
+        LOG.with(|l| {
+            l.borrow_mut().push(Recorded {
+                corner_radius: f32::from(quad.corner_radii.top_left),
+                border_width: f32::from(quad.border_widths.top),
+                background_alpha: background.a,
+                border_color: quad.border_color,
+            });
+        });
+    }
+
+    pub(crate) fn start() {
+        LOG.with(|l| l.borrow_mut().clear());
+        ENABLED.with(|e| e.set(true));
+    }
+
+    pub(crate) fn take() -> Vec<Recorded> {
+        ENABLED.with(|e| e.set(false));
+        LOG.with(|l| std::mem::take(&mut *l.borrow_mut()))
+    }
 }
 
 /// T5.2: pointer capture taken by an [`OverlayView`] gesture (contract C4).
@@ -384,6 +475,10 @@ pub struct OverlayView {
     /// release: [`OverlayEvent::PartActivated`] is emitted only when that press ends as a click,
     /// never when it lifts into a drag or is cancelled (`t7_2_quick_select_then_drag...`).
     pending_activation: Option<omnia_doc::PartId>,
+    /// Hovered part designator or value label in `Tool::Select`.
+    hovered_part_label: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
+    /// Active independent drag of a part's designator or value label in `Tool::Select`.
+    part_label_drag: Option<PartLabelDrag>,
 }
 
 impl EventEmitter<OverlayEvent> for OverlayView {}
@@ -435,6 +530,8 @@ impl OverlayView {
             external_sheet: false,
             always_draw_sprites: false,
             pending_activation: None,
+            hovered_part_label: None,
+            part_label_drag: None,
         }
     }
 
@@ -457,7 +554,10 @@ impl OverlayView {
     }
 
     pub(crate) fn end_pointer_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.capture.get().is_some() || self.tools.has_pending_press() {
+        if self.capture.get().is_some()
+            || self.tools.has_pending_press()
+            || self.part_label_drag.is_some()
+        {
             self.end_gesture(GestureEndReason::LostCapture, Some(window), Some(cx));
         }
     }
@@ -524,8 +624,13 @@ impl OverlayView {
                 }
                 _ => (None, 0),
             };
+        let hidden_part_label = self
+            .part_label_drag
+            .filter(|drag| drag.lifted)
+            .map(|drag| (drag.part, drag.field));
         let sheet_ref = self.sheet.read(cx);
         if sheet_ref.hidden.as_deref() == lifted_items
+            && sheet_ref.hidden_part_label == hidden_part_label
             && sheet_ref.reserved_follow_labels == reserved_follow_labels
         {
             return;
@@ -537,6 +642,7 @@ impl OverlayView {
         let next = lifted_items.map(Rc::from);
         self.sheet.update(cx, |sheet, cx| {
             sheet.hidden = next;
+            sheet.hidden_part_label = hidden_part_label;
             sheet.reserved_follow_labels = reserved_follow_labels;
             cx.notify();
         });
@@ -628,7 +734,8 @@ impl OverlayView {
             ToolState::Pasting(paste) => paste.pressed,
             ToolState::ZoomingArea(zoom) => zoom.is_dragging(),
         };
-        tool || (self.capture.get().is_some() && !self.is_rubber_banding())
+        tool || self.part_label_drag.is_some()
+            || (self.capture.get().is_some() && !self.is_rubber_banding())
     }
 
     /// Whether a person's gesture is in progress on this overlay (INV5, AINV13, EINV11): a tool
@@ -968,7 +1075,7 @@ impl OverlayView {
     /// Space while wiring (T6.2, WD6): flips the active wire preview's first corner.
     /// Returns `true` if a live wire preview handled it. Never notifies `SheetView` (INV11).
     pub fn flip_wire_corner(&mut self, cx: &mut Context<Self>) -> bool {
-        let outcome = self.tools.flip_wire_corner();
+        let outcome = self.tools.flip_wire_corner(self.doc.read(cx));
         let handled = outcome.handled;
         tool::finish(self, outcome, cx);
         handled
@@ -1099,15 +1206,25 @@ impl OverlayView {
             self.tools.clear_label_editing();
             return;
         }
-        if let tool::LabelEditTarget::Existing { id, .. } = target
-            && self.doc.read(cx).label(id).is_none()
-        {
-            self.tools.clear_label_editing();
-            return;
+        match target {
+            tool::LabelEditTarget::Existing { id, .. } if self.doc.read(cx).label(id).is_none() => {
+                self.tools.clear_label_editing();
+                return;
+            }
+            tool::LabelEditTarget::PartField { part, .. }
+                if self.doc.read(cx).part(part).is_none() =>
+            {
+                self.tools.clear_label_editing();
+                return;
+            }
+            _ => {}
         }
         let focus = self.focus.clone();
         let theme = self.theme;
-        let select_all = matches!(target, tool::LabelEditTarget::Existing { .. });
+        let select_all = matches!(
+            target,
+            tool::LabelEditTarget::Existing { .. } | tool::LabelEditTarget::PartField { .. }
+        );
         let initial = target.initial_text().to_owned();
         let editor =
             cx.new(|cx| tool::label::LabelEditor::new(focus, theme, &initial, select_all, cx));
@@ -1347,6 +1464,24 @@ impl OverlayView {
     /// clears those fields or releases capture. Releases immediately when `window` is the
     /// capture's window, or otherwise via a deferred update against the recorded window handle
     /// guarded by the capture generation so a newer capture is never released.
+    fn hit_test_part_label(
+        &self,
+        screen_pos: gpui::Point<f64>,
+        scale_factor: f32,
+        cx: &App,
+    ) -> Option<crate::sheet::text::PartLabelHit> {
+        let sheet = self.sheet.read(cx);
+        let text_cache = sheet.text_cache()?;
+        let doc = self.doc.read(cx);
+        text_cache.borrow_mut().hit_test_part_label(
+            doc,
+            &self.camera,
+            screen_pos,
+            scale_factor,
+            hit_tolerance_nm(&self.camera),
+        )
+    }
+
     pub(crate) fn end_gesture(
         &mut self,
         reason: GestureEndReason<'_>,
@@ -1361,6 +1496,56 @@ impl OverlayView {
         );
         if lifted || !matches!(reason, GestureEndReason::Release { .. }) {
             self.pending_activation = None;
+        }
+        if let Some(drag) = self.part_label_drag.take() {
+            let mut commit_cmd: Option<tool::Commit> = None;
+            let mut select_part: Option<omnia_doc::PartId> = None;
+            if let GestureEndReason::Release { owns_capture, .. } = reason
+                && owns_capture
+            {
+                if drag.lifted {
+                    commit_cmd = Some(tool::Commit {
+                        command: Command::SetPartLabelOffset {
+                            part: drag.part,
+                            field: drag.field,
+                            offset: Some(drag.current_offset),
+                        },
+                        base: drag.base,
+                    });
+                } else {
+                    select_part = Some(drag.part);
+                }
+            }
+            if let Some(cx) = cx.as_deref_mut() {
+                self.sync_hidden_items(cx);
+                if let Some(commit) = commit_cmd {
+                    tool::apply(self, commit, cx);
+                } else if let Some(part) = select_part
+                    && !self.state.is_selected(ItemId::Part(part))
+                {
+                    self.set_selection([ItemId::Part(part)], cx);
+                }
+                cx.notify();
+            }
+            if !matches!(
+                reason,
+                GestureEndReason::ToolChange(_)
+                    | GestureEndReason::DocumentSwitch
+                    | GestureEndReason::Attach
+                    | GestureEndReason::Detach
+                    | GestureEndReason::Drop
+            ) {
+                if !self.tools.holds_capture()
+                    && !self.state.is_rubber_banding()
+                    && let Some(record) = self.capture.take()
+                    && let Some(window) = window
+                    && window.window_handle() == record.window
+                    && window.captured_hitbox() == Some(record.hitbox)
+                {
+                    window.release_pointer();
+                }
+                return true;
+            }
         }
         let handled = match reason {
             GestureEndReason::Release {
@@ -1553,6 +1738,7 @@ impl OverlayView {
 
         if !self.tools.holds_capture()
             && !self.state.is_rubber_banding()
+            && self.part_label_drag.is_none()
             && let Some(record) = self.capture.take()
         {
             match window {
@@ -1665,6 +1851,59 @@ impl OverlayView {
             self.open_label_editor(target, base, cx);
             return false;
         }
+        // Independent part-label interaction in `Tool::Select`:
+        // - Double-click opens inline editing for that designator or value without moving the part.
+        // - Single-click drag repositions that label independently of the part and other label.
+        if self.tools.tool() == tool::Tool::Select
+            && event.button == MouseButton::Left
+            && !event.modifiers.shift
+            && let Some(hit) = self.hit_test_part_label(screen_pos, window.scale_factor(), cx)
+            && let Some(part) = self.doc.read(cx).part(hit.part)
+        {
+            let base = tool::DocStamp {
+                key: tool::doc_key(&self.doc),
+                revision: self.doc.read(cx).revision(),
+            };
+            if event.click_count == 2 {
+                let original = match hit.field {
+                    omnia_doc::TextField::Designator => Arc::clone(&part.designator),
+                    omnia_doc::TextField::Value => Arc::clone(&part.value),
+                    omnia_doc::TextField::Label => Arc::from(""),
+                };
+                if !self.state.is_selected(ItemId::Part(hit.part)) {
+                    self.set_selection([ItemId::Part(hit.part)], cx);
+                }
+                self.open_label_editor(
+                    tool::LabelEditTarget::PartField {
+                        part: hit.part,
+                        field: hit.field,
+                        at: hit.world_origin,
+                        original,
+                    },
+                    base,
+                    cx,
+                );
+                return false;
+            }
+            let initial_offset = Pt {
+                x: label_drag_offset(hit.world_origin.x, part.at.x, 0),
+                y: label_drag_offset(hit.world_origin.y, part.at.y, 0),
+            };
+            self.hovered_part_label = Some((hit.part, hit.field));
+            self.part_label_drag = Some(PartLabelDrag {
+                part: hit.part,
+                field: hit.field,
+                base,
+                press_screen: screen_pos,
+                press_world: world,
+                start_world_origin: hit.world_origin,
+                current_offset: initial_offset,
+                lifted: false,
+            });
+            self.take_capture(hitbox, window);
+            cx.notify();
+            return true;
+        }
         if self.tools.tool() == tool::Tool::Select
             && event.button == MouseButton::Left
             && event.click_count == 2
@@ -1764,6 +2003,57 @@ impl OverlayView {
             self.pointer_screen = hovered.then(|| to_f64(event.position));
             return;
         }
+        if self.part_label_drag.is_some() {
+            self.viewport = bounds;
+            self.camera.set_viewport(bounds);
+            let screen_pos = to_f64(event.position);
+            self.pointer_screen = hovered.then_some(screen_pos);
+            let left_held = event.pressed_button == Some(MouseButton::Left);
+            if !owns_capture || !left_held {
+                let reason = if hovered {
+                    GestureEndReason::LostCapture
+                } else {
+                    GestureEndReason::MoveOffSheet
+                };
+                run_gpui(scope.as_deref(), || {
+                    self.end_gesture(reason, Some(window), Some(cx));
+                });
+                return;
+            }
+            let world = self.camera.screen_to_world(screen_pos);
+            let mut just_lifted = false;
+            let mut changed = false;
+            if let Some(drag) = self.part_label_drag.as_mut()
+                && let Some(part) = self.doc.read(cx).part(drag.part)
+            {
+                let dx_px = screen_pos.x - drag.press_screen.x;
+                let dy_px = screen_pos.y - drag.press_screen.y;
+                if !drag.lifted && dx_px.hypot(dy_px) >= PART_LABEL_DRAG_THRESHOLD_PX {
+                    drag.lifted = true;
+                    just_lifted = true;
+                    changed = true;
+                }
+                if drag.lifted {
+                    let delta_x = i64::from(world.x) - i64::from(drag.press_world.x);
+                    let delta_y = i64::from(world.y) - i64::from(drag.press_world.y);
+                    let next_offset = Pt {
+                        x: label_drag_offset(drag.start_world_origin.x, part.at.x, delta_x),
+                        y: label_drag_offset(drag.start_world_origin.y, part.at.y, delta_y),
+                    };
+                    if drag.current_offset != next_offset {
+                        drag.current_offset = next_offset;
+                        changed = true;
+                    }
+                }
+            }
+            if just_lifted {
+                self.sync_hidden_items(cx);
+            }
+            if changed {
+                cx.notify();
+            }
+            return;
+        }
         if self.tools.routes_pointer() {
             // T5.2: a gesture holds the pointer; hover and selection wait for it to end.
             self.viewport = bounds;
@@ -1826,12 +2116,28 @@ impl OverlayView {
                 return;
             }
         }
+        let sf = window.scale_factor();
         let update = run_omnia(scope.as_deref(), || {
             self.viewport = bounds;
             self.camera.set_viewport(bounds);
-            self.pointer_screen = hovered.then(|| to_f64(event.position));
+            let screen_pos = to_f64(event.position);
+            self.pointer_screen = hovered.then_some(screen_pos);
+            let next_part_label = if hovered
+                && self.tools.tool() == tool::Tool::Select
+                && !self.state.is_rubber_banding()
+            {
+                self.hit_test_part_label(screen_pos, sf, cx)
+                    .map(|hit| (hit.part, hit.field))
+            } else {
+                None
+            };
+            let part_label_changed = self.hovered_part_label != next_part_label;
+            self.hovered_part_label = next_part_label;
             let doc = self.doc.read(cx);
-            let update = self.state.mouse_move(doc, &self.camera, event);
+            let mut update = self.state.mouse_move(doc, &self.camera, event);
+            if part_label_changed {
+                update.visual_changed = true;
+            }
             if update.visual_changed || update.selection_changed {
                 self.net_highlight
                     .sync(doc, self.state.hovered(), self.state.selection());
@@ -1845,10 +2151,14 @@ impl OverlayView {
 
     fn on_mouse_leave(&mut self, cx: &mut Context<Self>) {
         self.pointer_screen = None;
-        if self.tools.routes_pointer() {
+        let cleared_part_label = self.hovered_part_label.take().is_some();
+        if self.tools.routes_pointer() || self.part_label_drag.is_some() {
             return;
         }
-        let update = self.state.mouse_leave();
+        let mut update = self.state.mouse_leave();
+        if cleared_part_label {
+            update.visual_changed = true;
+        }
         self.tools.hover(self.state.hovered());
         self.apply_update(update, cx);
     }
@@ -1956,7 +2266,7 @@ impl ToolHost for OverlayView {
                     orient,
                     self.place_provider.as_ref(),
                 );
-                if let Some(command) = command {
+                if let Some(command) = command.map(Command::checked_placement) {
                     tool::apply(self, tool::Commit { command, base }, cx);
                 }
             }
@@ -1971,7 +2281,7 @@ impl ToolHost for OverlayView {
                     .iter()
                     .filter_map(|&w| offset_wire_in_bounds(at, w))
                     .collect();
-                let command = Command::Paste { clip: oriented, at };
+                let command = Command::PasteChecked { clip: oriented, at };
                 if let Some(change) = tool::apply_change(self, tool::Commit { command, base }, cx) {
                     let pasted = pasted_selection(self.doc.read(cx), &change.added, &pasted_wires);
                     if !pasted.is_empty() {
@@ -2122,7 +2432,13 @@ impl Render for OverlayView {
             })
         };
         let editor_layer = self.label_editor.as_ref().map(|active| {
-            let (left, top) = label_editor_offset(&self.camera, self.viewport, active.target.at());
+            let is_part_field = matches!(active.target, tool::LabelEditTarget::PartField { .. });
+            let (left, top) = label_editor_offset(
+                &self.camera,
+                self.viewport,
+                active.target.at(),
+                is_part_field,
+            );
             div()
                 .absolute()
                 .left(left)
@@ -2150,7 +2466,9 @@ impl Render for OverlayView {
                 camera: self.camera.clone(),
                 theme: self.theme,
                 focus: self.focus.clone(),
-                dragging: self.state.is_rubber_banding() || self.tools.holds_capture(),
+                dragging: self.state.is_rubber_banding()
+                    || self.tools.holds_capture()
+                    || self.part_label_drag.is_some(),
                 paints: self.paints.clone(),
                 scope: self.scope.clone(),
                 capture: self.capture.clone(),
@@ -2161,14 +2479,25 @@ impl Render for OverlayView {
     }
 }
 
-fn label_editor_offset(camera: &Camera, viewport: Bounds<Pixels>, at: Pt) -> (Pixels, Pixels) {
+fn label_editor_offset(
+    camera: &Camera,
+    viewport: Bounds<Pixels>,
+    at: Pt,
+    is_part_field: bool,
+) -> (Pixels, Pixels) {
     let screen = camera.world_to_screen(at);
     let vp_left = f64::from(viewport.left());
     let vp_top = f64::from(viewport.top());
     let vp_w = f64::from(viewport.size.width);
     let vp_h = f64::from(viewport.size.height);
-    let mut local_x = screen.x - vp_left + LABEL_EDITOR_OFFSET_X_PX;
-    let mut local_y = screen.y - vp_top - LABEL_EDITOR_OFFSET_Y_PX;
+    let (mut local_x, mut local_y) = if is_part_field {
+        (screen.x - vp_left - 4.0, screen.y - vp_top - 2.0)
+    } else {
+        (
+            screen.x - vp_left + LABEL_EDITOR_OFFSET_X_PX,
+            screen.y - vp_top - LABEL_EDITOR_OFFSET_Y_PX,
+        )
+    };
     if vp_w > 0.0 && vp_h > 0.0 {
         local_x = local_x.clamp(
             LABEL_EDITOR_MARGIN_PX,
@@ -2281,6 +2610,12 @@ impl Element for OverlayLayer {
                 let mut camera = self.camera.clone();
                 camera.set_viewport(bounds);
                 let sf = window.scale_factor();
+                // W5.2: a blocked wire preview reuses the WD7 refusal ghost (route in
+                // `mark/conflict`, obstruction outlined) while the anchor stays put.
+                let wire_blocked = match view.tools.state() {
+                    tool::ToolState::Wiring(wire) => wire.blocked_route(),
+                    _ => None,
+                };
                 let ghost_preview = match view.tools.state() {
                     tool::ToolState::Placing(place) => match place.at {
                         Some(at) => ghosts::GhostPreview::Place {
@@ -2329,7 +2664,13 @@ impl Element for OverlayLayer {
                             blocker: seg.blocker(),
                         }
                     }
-                    _ => ghosts::GhostPreview::None,
+                    _ => match &wire_blocked {
+                        Some((wires, n, blocker)) => ghosts::GhostPreview::Segment {
+                            wires: &wires[..*n],
+                            blocker: Some(*blocker),
+                        },
+                        None => ghosts::GhostPreview::None,
+                    },
                 };
                 let zoom_area = match view.tools.state() {
                     tool::ToolState::ZoomingArea(zoom) => {
@@ -2345,7 +2686,10 @@ impl Element for OverlayLayer {
                     tool::ToolState::Labeling(label) => Some(label),
                     _ => None,
                 };
-                let label_edit_at = view.label_editor.as_ref().map(|active| active.target.at());
+                let label_edit_at = view.label_editor.as_ref().and_then(|active| {
+                    (!matches!(active.target, tool::LabelEditTarget::PartField { .. }))
+                        .then(|| active.target.at())
+                });
                 let ctx = OverlayPaintContext {
                     doc,
                     camera: &camera,
@@ -2367,6 +2711,8 @@ impl Element for OverlayLayer {
                         label: label_preview,
                         label_edit_at,
                         zoom_area,
+                        hovered_part_label: view.hovered_part_label,
+                        part_label_drag: view.part_label_drag.filter(|d| d.lifted),
                     },
                     &ctx,
                     window,
@@ -2427,7 +2773,10 @@ impl Element for OverlayLayer {
             // leaving the sheet.
             let lost = overlay
                 .read_with(cx, |overlay, _| {
-                    (!owns && (overlay.tools.holds_capture() || overlay.state.is_rubber_banding()))
+                    (!owns
+                        && (overlay.tools.holds_capture()
+                            || overlay.state.is_rubber_banding()
+                            || overlay.part_label_drag.is_some()))
                         || (!left_held && overlay.tools.has_pending_press())
                 })
                 .unwrap_or(false);
@@ -2718,7 +3067,8 @@ pub(super) fn paint_dashed_outline(
 fn paint_corner_handles(
     rect: DevRect,
     side: u32,
-    color: Hsla,
+    border_color: Hsla,
+    fill_color: Hsla,
     sf: f32,
     scope: Option<&dyn OverlayPaintScope>,
     window: &mut Window,
@@ -2726,6 +3076,7 @@ fn paint_corner_handles(
     let right = rect.left + f64::from(rect.width);
     let bottom = rect.top + f64::from(rect.height);
     let scale = f64::from(sf);
+    let border_w = px((stroke_device_px(1.0, sf) as f32) / sf);
     for (x, y) in [
         (rect.left, rect.top),
         (right, rect.top),
@@ -2734,13 +3085,62 @@ fn paint_corner_handles(
     ] {
         paint_quad_scoped(
             window,
-            fill(
-                centered_square(point(x / scale, y / scale), side, sf),
-                color,
-            ),
+            gpui::PaintQuad {
+                bounds: centered_square(point(x / scale, y / scale), side, sf),
+                corner_radii: gpui::Corners::all(px(1.0)),
+                background: fill_color.into(),
+                border_widths: Edges::all(border_w),
+                border_color,
+                border_style: gpui::BorderStyle::Solid,
+            },
             scope,
         );
     }
+}
+
+/// Soft wash inside a part frame (halo pass, underneath wire highlights).
+fn paint_part_frame_wash(
+    rect: DevRect,
+    fill_color: Hsla,
+    sf: f32,
+    scope: Option<&dyn OverlayPaintScope>,
+    window: &mut Window,
+) {
+    paint_quad_scoped(
+        window,
+        gpui::PaintQuad {
+            bounds: rect.bounds(sf),
+            corner_radii: gpui::Corners::all(px(PART_FRAME_RADIUS_PX)),
+            background: fill_color.into(),
+            border_widths: Edges::all(px(0.0)),
+            border_color: gpui::transparent_black(),
+            border_style: gpui::BorderStyle::Solid,
+        },
+        scope,
+    );
+}
+
+/// Rounded border of a part frame (top outline pass, above wire highlights).
+fn paint_part_frame_border(
+    rect: DevRect,
+    thickness: u32,
+    border_color: Hsla,
+    sf: f32,
+    scope: Option<&dyn OverlayPaintScope>,
+    window: &mut Window,
+) {
+    paint_quad_scoped(
+        window,
+        gpui::PaintQuad {
+            bounds: rect.bounds(sf),
+            corner_radii: gpui::Corners::all(px(PART_FRAME_RADIUS_PX)),
+            background: gpui::transparent_black().into(),
+            border_widths: Edges::all(px((thickness as f32) / sf)),
+            border_color,
+            border_style: gpui::BorderStyle::Solid,
+        },
+        scope,
+    );
 }
 
 fn item_world_bounds(doc: &Doc, item: ItemId) -> Option<Rect> {
@@ -2785,6 +3185,8 @@ struct OverlayPreviews<'a> {
     label: Option<&'a tool::LabelGesture>,
     label_edit_at: Option<Pt>,
     zoom_area: Option<Rect>,
+    hovered_part_label: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
+    part_label_drag: Option<PartLabelDrag>,
 }
 
 fn paint_overlay(
@@ -2802,6 +3204,8 @@ fn paint_overlay(
         label: label_preview,
         label_edit_at,
         zoom_area,
+        hovered_part_label,
+        part_label_drag,
     } = previews;
     let OverlayPaintContext {
         doc,
@@ -2814,12 +3218,15 @@ fn paint_overlay(
         scope,
         always_draw_sprites,
     } = *ctx;
+    // W5.2: a wire-tool refusal reuses the Segment ghost but hides nothing on the sheet, so it
+    // must not suppress selection, hover or net highlights the way a real drag does.
     let is_dragging_ghosts = matches!(
         ghost_preview,
         ghosts::GhostPreview::Drag { .. }
             | ghosts::GhostPreview::Follow { .. }
             | ghosts::GhostPreview::Segment { .. }
-    );
+    ) && !(matches!(ghost_preview, ghosts::GhostPreview::Segment { .. })
+        && wire_preview.is_some());
     let hovered = if is_dragging_ghosts {
         None
     } else {
@@ -2836,6 +3243,8 @@ fn paint_overlay(
         || label_preview.is_some_and(|l| l.target.is_some() || l.editing.is_some());
     let has_agent_ghost = agent_ghost.is_some_and(|g| !g.is_empty());
     if hovered.is_none()
+        && hovered_part_label.is_none()
+        && part_label_drag.is_none()
         && selection.is_empty()
         && band.is_none()
         && zoom_area.is_none()
@@ -2851,6 +3260,10 @@ fn paint_overlay(
     let select_color = gpui_color(theme.stage_select);
     let halo_color = gpui_color(theme.stage_select_halo);
     let hover_color = gpui_color(theme.stage_hover);
+    let handle_fill = gpui_color(theme.stage_paper);
+    // Selection is full `stage/select`; hover is the softer `stage/hover` at reduced opacity.
+    let part_select_border = select_color;
+    let part_hover_border = hover_color.opacity(PART_HOVER_BORDER_OPACITY);
 
     let wire_dev = wires::width(camera, sf);
     let wire_base_px = wires::WIDTH_NM * camera.scale();
@@ -2901,10 +3314,12 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_quad_scoped(
-                                        window,
-                                        fill(rect.bounds(sf), hover_color.opacity(0.18)),
+                                    paint_part_frame_wash(
+                                        rect,
+                                        hover_color.opacity(PART_HOVER_WASH_OPACITY),
+                                        sf,
                                         scope,
+                                        window,
                                     );
                                 }
                             }
@@ -2948,10 +3363,12 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_quad_scoped(
-                                        window,
-                                        fill(rect.bounds(sf), halo_color.opacity(0.22)),
+                                    paint_part_frame_wash(
+                                        rect,
+                                        halo_color.opacity(PART_SELECT_WASH_OPACITY),
+                                        sf,
                                         scope,
+                                        window,
                                     );
                                 }
                             }
@@ -3038,10 +3455,10 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_solid_outline(
+                                    paint_part_frame_border(
                                         rect,
                                         hover_outline_dev,
-                                        hover_color,
+                                        part_hover_border,
                                         sf,
                                         scope,
                                         window,
@@ -3080,10 +3497,10 @@ fn paint_overlay(
                                     && let Some(rect) =
                                         padded_rect_dev(body, PART_FRAME_PAD_PX, camera, sf, clip)
                                 {
-                                    paint_solid_outline(
+                                    paint_part_frame_border(
                                         rect,
                                         select_outline_dev,
-                                        select_color,
+                                        part_select_border,
                                         sf,
                                         scope,
                                         window,
@@ -3091,7 +3508,8 @@ fn paint_overlay(
                                     paint_corner_handles(
                                         rect,
                                         handle_dev,
-                                        select_color,
+                                        part_select_border,
+                                        handle_fill,
                                         sf,
                                         scope,
                                         window,
@@ -3183,8 +3601,73 @@ fn paint_overlay(
                     {
                         paint_solid_outline(rect, band_border_dev, select_color, sf, scope, window);
                     }
+
+                    // Subtle hover outline around an independently interactive part designator or
+                    // value label in `Tool::Select`.
+                    if part_label_drag.is_none()
+                        && let Some((part_id, field)) = hovered_part_label
+                        && let Some(text_cache) = text_cache
+                        && let Some((label_bounds, _)) = text_cache
+                            .borrow_mut()
+                            .part_label_screen_bounds(doc, part_id, field, camera, sf)
+                        && let Some(rect) = DevRect::from_edges(
+                            round_device(to_device(f64::from(label_bounds.left()) - 3.0, sf)),
+                            round_device(to_device(f64::from(label_bounds.top()) - 2.0, sf)),
+                            round_device(to_device(f64::from(label_bounds.right()) + 3.0, sf)),
+                            round_device(to_device(f64::from(label_bounds.bottom()) + 2.0, sf)),
+                            clip,
+                        )
+                    {
+                        paint_solid_outline(
+                            rect,
+                            stroke_device_px(1.0, sf),
+                            hover_color,
+                            sf,
+                            scope,
+                            window,
+                        );
+                    }
                 });
             });
+
+            // Live overlay preview while dragging a part's designator or value label independently.
+            if let Some(drag) = part_label_drag
+                && let Some(part) = doc.part(drag.part)
+                && let Some(text_cache) = text_cache
+            {
+                let world_origin = drag.world_origin(part.at);
+                window.paint_layer(|window| {
+                    let drawn_bounds = text_cache.borrow_mut().paint_dragged_part_label(
+                        doc,
+                        drag.part,
+                        drag.field,
+                        world_origin,
+                        select_color,
+                        camera,
+                        sf,
+                        window,
+                        |gpui_work| run_gpui(scope, gpui_work),
+                    );
+                    if let Some(label_bounds) = drawn_bounds
+                        && let Some(rect) = DevRect::from_edges(
+                            round_device(to_device(f64::from(label_bounds.left()) - 3.0, sf)),
+                            round_device(to_device(f64::from(label_bounds.top()) - 2.0, sf)),
+                            round_device(to_device(f64::from(label_bounds.right()) + 3.0, sf)),
+                            round_device(to_device(f64::from(label_bounds.bottom()) + 2.0, sf)),
+                            clip,
+                        )
+                    {
+                        paint_solid_outline(
+                            rect,
+                            stroke_device_px(1.0, sf),
+                            select_color.opacity(0.75),
+                            sf,
+                            scope,
+                            window,
+                        );
+                    }
+                });
+            }
 
             let has_any_ghost =
                 (agent_ghost.is_some() && has_agent_ghost) || ghost_preview.is_active();
@@ -4277,6 +4760,85 @@ mod tests {
         );
     }
 
+    /// Recorded quads of the most recent overlay frame, split at the last frame boundary.
+    fn painted_part_frame_order(
+        cx: &mut gpui::VisualTestContext,
+        overlay: &Entity<OverlayView>,
+        hovered: Option<ItemId>,
+        selection: Vec<ItemId>,
+    ) -> Vec<test_quads::Recorded> {
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| {
+                v.set_hovered(hovered, cx);
+                v.set_selection(selection, cx);
+            })
+        });
+        test_quads::start();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        test_quads::take()
+    }
+
+    /// First opaque, unbordered, square quad: the net/wire highlight stroke in the top pass.
+    fn first_wire_highlight(quads: &[test_quads::Recorded]) -> Option<usize> {
+        quads.iter().position(|q| {
+            q.corner_radius == 0.0 && q.border_width == 0.0 && q.background_alpha >= 1.0
+        })
+    }
+
+    fn part_frame_border_indices(quads: &[test_quads::Recorded]) -> Vec<usize> {
+        quads
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| {
+                q.corner_radius == PART_FRAME_RADIUS_PX
+                    && q.border_width > 0.0
+                    && q.background_alpha == 0.0
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    #[gpui::test]
+    fn part_frame_border_paints_above_wire_highlights(cx: &mut TestAppContext) {
+        let (fx, cx) = open_overlay(cx);
+        let part = ItemId::Part(PartId(0));
+        let wire = ItemId::Wire(WireId(0));
+
+        // Selected part with a selected wire (net highlighted): border after the wire strokes.
+        let quads = painted_part_frame_order(cx, &fx.overlay, None, vec![part, wire]);
+        let wire_at = first_wire_highlight(&quads).expect("wire highlight painted");
+        let borders = part_frame_border_indices(&quads);
+        assert_eq!(borders.len(), 1, "one selected part frame border");
+        assert!(
+            borders[0] > wire_at,
+            "selected part border ({}) must paint after wire highlights ({wire_at})",
+            borders[0]
+        );
+        let select_alpha = quads[borders[0]].border_color.a;
+        assert_eq!(select_alpha, 1.0, "selected border is full stage/select");
+
+        // Hovered part with a selected wire: same ordering.
+        let hovered = ItemId::Part(PartId(1));
+        let quads = painted_part_frame_order(cx, &fx.overlay, Some(hovered), vec![wire]);
+        let wire_at = first_wire_highlight(&quads).expect("wire highlight painted");
+        let borders = part_frame_border_indices(&quads);
+        assert_eq!(borders.len(), 1, "one hovered part frame border");
+        assert!(
+            borders[0] > wire_at,
+            "hovered part border ({}) must paint after wire highlights ({wire_at})",
+            borders[0]
+        );
+        assert!(
+            quads[borders[0]].border_color.a < select_alpha,
+            "hover border must be softer than the selection border"
+        );
+    }
+
+    // Selection is full-opacity `stage/select`; hover is a softer `stage/hover` with a lighter wash.
+    const _: () = assert!(PART_HOVER_BORDER_OPACITY < 1.0);
+    const _: () = assert!(PART_SELECT_WASH_OPACITY >= 2.0 * PART_HOVER_WASH_OPACITY);
+
     #[gpui::test]
     fn overlay_paint_scope_attributes_mouse_move_and_paint(cx: &mut TestAppContext) {
         struct CountingScope {
@@ -4821,5 +5383,311 @@ mod tests {
             wires_before,
             "stale wire must not complete after command cancellation"
         );
+    }
+
+    #[gpui::test]
+    fn part_labels_can_drag_and_edit_independently_and_preserve_manual_placement_across_zoom(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext;
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let dc_sym = library.by_name("Source-COM-DC").unwrap();
+        let mut initial = Doc::new();
+        let placed = initial
+            .apply(library.place_command(dc_sym, Pt::ZERO, Orient::ROT_90, "X1".into(), "5".into()))
+            .unwrap();
+        let ItemId::Part(source_id) = placed.added[0] else {
+            panic!("expected placed DC source");
+        };
+
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &omnia_theme::GRAPHITE, cx);
+            window.activate_window();
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+
+        // 1. Independently drag designator `X1` up and right without moving the component or `5`.
+        let (desig_bounds, _) = cx
+            .update(|_, cx| {
+                let v = overlay.read(cx);
+                let sheet = v.sheet.read(cx);
+                sheet
+                    .text_cache()
+                    .unwrap()
+                    .borrow_mut()
+                    .part_label_screen_bounds(
+                        doc.read(cx),
+                        source_id,
+                        omnia_doc::TextField::Designator,
+                        v.camera(),
+                        1.0,
+                    )
+            })
+            .expect("designator bounds");
+        let start_px = desig_bounds.center();
+        let dest_px = point(start_px.x + px(48.0), start_px.y - px(32.0));
+
+        cx.simulate_mouse_down(start_px, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest_px, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest_px, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        let (part_at_after_drag, desig_offset, val_offset) = cx.update(|_, cx| {
+            let d = doc.read(cx);
+            (
+                d.part(source_id).unwrap().at,
+                d.part_label_offset(source_id, omnia_doc::TextField::Designator),
+                d.part_label_offset(source_id, omnia_doc::TextField::Value),
+            )
+        });
+        assert_eq!(
+            part_at_after_drag,
+            Pt::ZERO,
+            "dragging a label must not move the part"
+        );
+        let manual_offset = desig_offset.expect("designator drag must store manual offset");
+        assert_eq!(
+            val_offset, None,
+            "dragging designator must leave value label untouched"
+        );
+
+        // 2. Zooming in preserves the exact manual world-space placement.
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| {
+                let vp = v.viewport();
+                v.set_camera(Camera::new(Pt::ZERO, 4.0, vp), cx);
+            });
+        });
+        cx.run_until_parked();
+        let (_, zoomed_world_origin) = cx
+            .update(|_, cx| {
+                let v = overlay.read(cx);
+                let sheet = v.sheet.read(cx);
+                sheet
+                    .text_cache()
+                    .unwrap()
+                    .borrow_mut()
+                    .part_label_screen_bounds(
+                        doc.read(cx),
+                        source_id,
+                        omnia_doc::TextField::Designator,
+                        v.camera(),
+                        1.0,
+                    )
+            })
+            .expect("designator visible at 400% zoom");
+        assert_eq!(
+            zoomed_world_origin, manual_offset,
+            "manual label placement must be preserved after zooming"
+        );
+
+        // 3. Double-clicking the value label edits it inline without moving the component.
+        let (val_bounds, _) = cx
+            .update(|_, cx| {
+                let v = overlay.read(cx);
+                let sheet = v.sheet.read(cx);
+                sheet
+                    .text_cache()
+                    .unwrap()
+                    .borrow_mut()
+                    .part_label_screen_bounds(
+                        doc.read(cx),
+                        source_id,
+                        omnia_doc::TextField::Value,
+                        v.camera(),
+                        1.0,
+                    )
+            })
+            .expect("value bounds");
+        let val_center = val_bounds.center();
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: val_center,
+            modifiers: Modifiers::none(),
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(val_center, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| overlay.read(cx).is_editing_label()),
+            "double-clicking a part label must open inline editor"
+        );
+        cx.simulate_keystrokes("1 2 enter");
+        cx.run_until_parked();
+
+        let (part_at_after_edit, new_value) = cx.update(|_, cx| {
+            let p = doc.read(cx).part(source_id).unwrap();
+            (p.at, p.value.to_string())
+        });
+        assert_eq!(part_at_after_edit, Pt::ZERO);
+        assert_eq!(new_value, "12");
+    }
+
+    /// Builds an overlay over one rotated DC source and returns it with its doc and part id.
+    fn open_source_overlay(
+        cx: &mut gpui::TestAppContext,
+    ) -> (
+        Entity<OverlayView>,
+        Entity<Doc>,
+        omnia_doc::PartId,
+        &mut gpui::VisualTestContext,
+    ) {
+        use gpui::AppContext;
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let dc_sym = library.by_name("Source-COM-DC").unwrap();
+        let mut initial = Doc::new();
+        let placed = initial
+            .apply(library.place_command(dc_sym, Pt::ZERO, Orient::ROT_90, "X1".into(), "5".into()))
+            .unwrap();
+        let ItemId::Part(source_id) = placed.added[0] else {
+            panic!("expected placed DC source");
+        };
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &omnia_theme::GRAPHITE, cx);
+            window.activate_window();
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+        (overlay, doc, source_id, cx)
+    }
+
+    fn label_bounds(
+        cx: &mut gpui::VisualTestContext,
+        overlay: &Entity<OverlayView>,
+        doc: &Entity<Doc>,
+        part: omnia_doc::PartId,
+        field: omnia_doc::TextField,
+    ) -> Bounds<Pixels> {
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            let sheet = v.sheet.read(cx);
+            sheet
+                .text_cache()
+                .unwrap()
+                .borrow_mut()
+                .part_label_screen_bounds(doc.read(cx), part, field, v.camera(), 1.0)
+        })
+        .expect("label bounds")
+        .0
+    }
+
+    /// B10/K14: a press just outside a label's text box (inside the old 4 px tolerance) does not
+    /// start a label drag.
+    #[gpui::test]
+    fn pressing_beside_a_part_label_does_not_drag_it(cx: &mut gpui::TestAppContext) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let bounds = label_bounds(
+            cx,
+            &overlay,
+            &doc,
+            source_id,
+            omnia_doc::TextField::Designator,
+        );
+        let start = point(bounds.left() - px(2.0), bounds.center().y);
+        assert!(!bounds.contains(&start));
+        let dest = point(start.x + px(40.0), start.y - px(30.0));
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(
+                d.part_label_offset(source_id, omnia_doc::TextField::Designator),
+                None
+            );
+            // The press may land within the part body's own tolerance and move the part; it must
+            // not have moved the label independently.
+        });
+    }
+
+    /// B10: a pin under the pointer keeps priority over a label drawn across it, so the press
+    /// moves the part and leaves the label offset untouched.
+    #[gpui::test]
+    fn pressing_a_pin_under_a_label_moves_the_part_not_the_label(cx: &mut gpui::TestAppContext) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let pin = cx.update(|_, cx| doc.read(cx).pins(source_id).unwrap()[0]);
+        let offset = Pt {
+            x: pin.x - GRID_NM / 20,
+            y: pin.y - GRID_NM / 20,
+        };
+        cx.update(|_, cx| {
+            doc.update(cx, |d, _| {
+                d.apply(Command::SetPartLabelOffset {
+                    part: source_id,
+                    field: omnia_doc::TextField::Designator,
+                    offset: Some(offset),
+                })
+                .unwrap();
+            });
+        });
+        cx.run_until_parked();
+        let bounds = label_bounds(
+            cx,
+            &overlay,
+            &doc,
+            source_id,
+            omnia_doc::TextField::Designator,
+        );
+        let at_pin = cx.update(|_, cx| overlay.read(cx).camera().world_to_screen(pin));
+        let start = point(px(at_pin.x as f32), px(at_pin.y as f32));
+        assert!(
+            bounds.contains(&start),
+            "fixture: the label box must cover the pin"
+        );
+        let dest = point(start.x + px(3.0 * 20.0), start.y);
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_ne!(d.part(source_id).unwrap().at, Pt::ZERO, "the part moved");
+            assert_eq!(
+                d.part_label_offset(source_id, omnia_doc::TextField::Designator),
+                Some(offset),
+                "the label offset is relative to the part and unchanged"
+            );
+        });
+    }
+
+    /// K15: dragging a label arbitrarily far stores an offset clamped to the bound.
+    #[gpui::test]
+    fn dragging_a_part_label_far_clamps_its_offset(cx: &mut gpui::TestAppContext) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let bounds = label_bounds(
+            cx,
+            &overlay,
+            &doc,
+            source_id,
+            omnia_doc::TextField::Designator,
+        );
+        let start = bounds.center();
+        // 3000 px at 100% zoom is far beyond `MAX_PART_LABEL_OFFSET_NM` (about 800 px).
+        let dest = point(start.x + px(3000.0), start.y - px(2500.0));
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let max = omnia_doc::MAX_PART_LABEL_OFFSET_NM;
+        cx.update(|_, cx| {
+            let offset = doc
+                .read(cx)
+                .part_label_offset(source_id, omnia_doc::TextField::Designator)
+                .expect("the clamped drag still commits");
+            assert_eq!(offset, Pt { x: max, y: -max });
+        });
     }
 }

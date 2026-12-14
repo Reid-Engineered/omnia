@@ -439,9 +439,9 @@ impl ToolMachine {
 
     /// Space while wiring (T6.2, WD6): flips the active L-preview's first corner.
     /// Returns an unhandled outcome when not actively drawing a wire segment.
-    pub fn flip_wire_corner(&mut self) -> ToolOutcome {
+    pub fn flip_wire_corner(&mut self, doc: &Doc) -> ToolOutcome {
         if let ToolState::Wiring(wire) = &mut self.state
-            && wire.flip_corner()
+            && wire.flip_corner(Some(doc), &mut self.scratch)
         {
             ToolOutcome::preview()
         } else {
@@ -2111,24 +2111,28 @@ mod tests {
         assert!(m.pointer_move(pt(1, 1), false).preview_changed);
         let first = press(&mut m, &doc, pt(1, 1), &[]);
         assert!(first.preview_changed && first.commit.is_none());
+        // W5.1: entering C1 leaves the anchor unchanged.
+        assert!(press(&mut m, &doc, pt(5, 1), &[]).commit.is_none());
         // T6.2: a second click on empty grid commits the segment and continues from its end.
-        let second = press(&mut m, &doc, pt(5, 1), &[]);
+        let second = press(&mut m, &doc, pt(3, 1), &[]);
         assert!(second.handled);
         assert_eq!(
             command(second),
-            Some(Command::AddWires(vec![Wire {
+            Some(Command::DrawWires(vec![Wire {
                 a: pt(1, 1),
-                b: pt(5, 1),
+                b: pt(3, 1),
             }]))
         );
-        assert!(m.pointer_up(pt(5, 1), false).commit.is_none());
+        assert!(m.pointer_up(pt(3, 1), false).commit.is_none());
         assert_eq!(
             m.state(),
             &ToolState::Wiring(WireGesture {
-                start: Some(pt(5, 1)),
-                cursor: Some(pt(5, 1)),
-                snap: Some(omnia_doc::Snap::Grid(pt(5, 1))),
+                start: Some(pt(3, 1)),
+                cursor: Some(pt(3, 1)),
+                snap: Some(omnia_doc::Snap::Grid(pt(3, 1))),
                 first_leg: None,
+                bend: None,
+                blocker: None,
             })
         );
         assert!(m.cancel().handled);
@@ -4079,7 +4083,7 @@ mod tests {
         // Move pointer to an off-grid coordinate, then press R and X before placing.
         let raw = Pt {
             x: 2 * G + G / 4,
-            y: -3 * G - G / 5,
+            y: -7 * G - G / 5,
         };
         let raw_screen = screen(&overlay, cx, raw);
         cx.simulate_mouse_move(raw_screen, None, Modifiers::none());
@@ -6549,7 +6553,7 @@ mod tests {
     }
 
     /// T6.2 done-when: W starts wiring, moving near a pin marks `Snap::Pin` before clicking,
-    /// clicking two resistors pin to pin commits one `Command::AddWires` putting both pins in one
+    /// clicking two resistors pin to pin commits one `Command::DrawWires` putting both pins in one
     /// net, ends the wire on the second pin, and supports exact-id undo/redo (`INV2`, `INV4`,
     /// `INV5`, `INV10`).
     #[gpui::test]
@@ -6641,7 +6645,7 @@ mod tests {
         }
         assert_eq!(revision(&doc, rig.cx), rev0);
 
-        // Click near pin2: commits one AddWires, connects both resistors into one net, and ends wire.
+        // Click near pin2: commits one DrawWires, connects both resistors into one net, and ends wire.
         click_world(&overlay, rig.cx, near_pin2);
         assert_eq!(revision(&doc, rig.cx), rev0 + 1);
         assert_eq!(rig.history.borrow().len(), 1);
@@ -6776,6 +6780,15 @@ mod tests {
                 ..
             }) if at == pt(-6, -6)
         ));
+        click_world(&overlay, rig.cx, pt(-6, -6));
+        // Both elbows retrace the junction arms. Approach from below.
+        assert_eq!(revision(&doc, rig.cx), rev0 + 2);
+        assert!(
+            matches!(rig.cx.update(|_, cx| overlay.read(cx).tool_state().clone()),
+            ToolState::Wiring(WireGesture { start: Some(p), .. }) if p == pt(-2,-8))
+        );
+        rig.cx.simulate_keystrokes("escape");
+        click_world(&overlay, rig.cx, pt(-6, -4));
         click_world(&overlay, rig.cx, pt(-6, -6));
         assert_eq!(revision(&doc, rig.cx), rev0 + 3);
         assert!(matches!(
@@ -7564,7 +7577,7 @@ mod tests {
                     Part {
                         symbol: res,
                         at: pt(0, 0),
-                        orient: Orient::IDENTITY,
+                        orient: Orient::ROT_90,
                         designator: "R1".into(),
                         value: "1k".into(),
                     },
@@ -7590,7 +7603,8 @@ mod tests {
                 del_wire((0, -10), (4, -10)),
             ],
             [Label {
-                at: pt(2, 0),
+                // Pin and label split the wire at distinct points along the body edge.
+                at: pt(2, -2),
                 text: "SIG".into(),
             }],
         )
@@ -7607,8 +7621,8 @@ mod tests {
             crate::tool::paste::write_clip(split_clip, cx);
             canvas.update(cx, |c, cx| c.paste(window, cx));
         });
-        move_to(&overlay, rig.cx, pt(5, 10));
-        click_world(&overlay, rig.cx, pt(5, 10));
+        move_to(&overlay, rig.cx, pt(5, 12));
+        click_world(&overlay, rig.cx, pt(5, 12));
 
         let pasted_part = rig.cx.update(|_, cx| {
             let d = doc.read(cx);

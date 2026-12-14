@@ -1106,7 +1106,8 @@ fn ck8_oversized_journal_entry_alloc_eviction_and_next_ordinary_edit_zero_alloc(
     for px in 0..256i32 {
         local_pins.push(pt(px & 1, 0));
     }
-    let local_bounds = Rect::new(pt(0, -1), pt(1, 1)).unwrap();
+    // W5.1: both pins land along the bus-facing edge, so neither bus cuts through the body.
+    let local_bounds = Rect::new(pt(0, 0), pt(1, 2)).unwrap();
 
     let mut doc = Doc::new();
     let anchor = place_resistor(&mut doc, &symbols, pt(-360, -360), "R0", "10k");

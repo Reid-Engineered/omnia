@@ -1,0 +1,15 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+     Running unittests src/lib.rs (target/debug/deps/omnia_app-b289b180dda811c3)
+
+running 8 tests
+test theme::tests::uinv11_declared_pairs_cover_every_view_module ... ok
+test theme::tests::uinv11_wcag_luminance_alpha_blend_and_ud20_reference_values ... ok
+test theme::tests::uinv11_rejects_failing_contrast_pairs ... ok
+test theme::tests::uinv11_theme_token_enum_covers_all_tokens ... ok
+test theme::tests::uinv11_all_declared_pairs_meet_contrast_in_both_themes ... ok
+test theme::tests::uinv1_detector_finds_planted_literals ... ok
+test theme::tests::uinv1_detector_ignores_lookalikes ... ok
+test theme::tests::uinv1_omnia_app_has_no_colour_literal ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 392 filtered out; finished in 0.48s
+

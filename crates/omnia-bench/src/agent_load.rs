@@ -97,10 +97,33 @@ impl Drop for TempStateDir {
     }
 }
 
-/// Picks up to `limit` deterministic parts closest to the sheet origin (`Pt::ZERO`),
+// W5.1: synthetic stubs can face into their own symbol. Move connected
+// wires with the part to preserve these legacy shapes without drawing them.
+fn move_items(doc: &Doc, parts: &[PartId]) -> Vec<ItemId> {
+    let mut wires = Vec::new();
+    let mut connected = Vec::new();
+    for &part in parts {
+        for &pin in doc.pins(part).unwrap_or_default() {
+            if let Some(net) = doc.net_at(pin) {
+                doc.net_wires(net, &mut connected);
+                wires.extend_from_slice(&connected);
+            }
+        }
+    }
+    wires.sort_unstable_by_key(|id| id.0);
+    wires.dedup();
+    parts
+        .iter()
+        .copied()
+        .map(ItemId::Part)
+        .chain(wires.into_iter().map(ItemId::Wire))
+        .collect()
+}
+
+/// Picks up to `limit` movable parts closest to the sheet origin (`Pt::ZERO`),
 /// breaking ties by lowest `PartId`. These parts lie inside the initial viewport so
 /// `OverlayView::on_doc_change` (`D7`) treats agent edits as visible.
-pub fn select_visible_parts(doc: &Doc, limit: usize) -> Vec<PartId> {
+pub fn select_visible_parts(doc: &Doc, limit: usize, invert_follow: bool) -> Vec<PartId> {
     let mut ranked: Vec<(u128, PartId)> = doc
         .parts()
         .map(|(id, part)| {
@@ -114,18 +137,50 @@ pub fn select_visible_parts(doc: &Doc, limit: usize) -> Vec<PartId> {
         })
         .collect();
     ranked.sort_unstable_by_key(|&(dist2, id)| (dist2, id.0));
-    ranked.into_iter().take(limit).map(|(_, id)| id).collect()
+    // W5.1: the synthetic sheets include inward-facing wire stubs. Select the
+    // nearest group that can make the complete round trip under WD4, once at
+    // setup. Keep the workload size, cadence, delta and all measured edits fixed.
+    let follow = omnia_doc::prefs::WiringPrefs::default().follow_policy(invert_follow);
+    let mut parts = Vec::new();
+    let mut scratch = doc.fork();
+    for (_, id) in ranked {
+        if parts.len() == limit {
+            break;
+        }
+        parts.push(id);
+        let mut applied = 0;
+        for step in [GRID_NM, -GRID_NM] {
+            if scratch
+                .apply(omnia_doc::Command::Move {
+                    items: move_items(&scratch, &parts),
+                    delta: Pt { x: step, y: step },
+                    follow,
+                })
+                .is_err()
+            {
+                break;
+            }
+            applied += 1;
+        }
+        for _ in 0..applied {
+            scratch.undo().expect("undo setup move");
+        }
+        if applied != 2 {
+            parts.pop();
+        }
+    }
+    parts
 }
 
 /// Builds one deterministic multi-operation `apply` batch for `batch_index` and round-trips it
 /// through the strict `omnia-agent` JSON wire codec (`Request::from_slice`).
 ///
-/// Even batches move `parts` by `(+GRID_NM, +GRID_NM)`, update the first part's value text,
+/// Even batches move `parts` and their attached wires by `(+GRID_NM, +GRID_NM)`, update the first part's value text,
 /// and add a visible label near the origin. Odd batches move `parts` back by
 /// `(-GRID_NM, -GRID_NM)`, update the value text, and delete the label added on the previous batch.
 pub fn build_batch_request(
     doc_id: DocId,
-    expected_revision: u64,
+    doc: &Doc,
     batch_index: u64,
     parts: &[PartId],
     pending_label: Option<ItemRef>,
@@ -145,9 +200,10 @@ pub fn build_batch_request(
             y: -GRID_NM,
         }
     };
+    let expected_revision = doc.revision();
     let mut operations = Vec::with_capacity(3);
     operations.push(EditOp::Move {
-        items: parts.iter().map(|&id| ItemRef(ItemId::Part(id))).collect(),
+        items: move_items(doc, parts).into_iter().map(ItemRef).collect(),
         delta: WirePoint(delta),
         invert_follow,
     });
@@ -306,15 +362,16 @@ impl AgentLoadDriver {
                     break;
                 }
 
-                let expected_revision = cx.update(|cx| doc.read(cx).doc().read(cx).revision());
-                let req = match build_batch_request(
-                    doc_id,
-                    expected_revision,
-                    batch_index,
-                    &target_parts,
-                    pending_label,
-                    invert_follow,
-                ) {
+                let req = match cx.update(|cx| {
+                    build_batch_request(
+                        doc_id,
+                        doc.read(cx).doc().read(cx),
+                        batch_index,
+                        &target_parts,
+                        pending_label,
+                        invert_follow,
+                    )
+                }) {
                     Ok(req) => req,
                     Err(err) => {
                         let mut s = stats.borrow_mut();
@@ -547,6 +604,8 @@ impl AgentLoadDriver {
         let agent_summary = json!({
             "interval_ms": AGENT_BATCH_INTERVAL.as_millis() as u64,
             "moved_parts": self.target_parts.len(),
+            "workload": "W5.1-connected-wires",
+            "part_ids": self.target_parts.iter().map(|id| id.0).collect::<Vec<_>>(),
             "warmup_submitted": s.warmup_submitted,
             "warmup_succeeded": s.warmup_succeeded,
             "warmup_failed": s.warmup_failed,
@@ -611,14 +670,11 @@ pub fn run_agent_load(config: RunConfig) -> Result<Value, String> {
 
     let state = Rc::new(TempStateDir::new("agent-load")?);
     let doc_value = generate(stress, STRESS_SEED);
-    let target_parts = select_visible_parts(&doc_value, AGENT_BATCH_MOVE_PARTS);
-    if target_parts.is_empty() {
-        return Err("stress sheet contains no parts for agent-load".into());
-    }
-    // DenseWiring surrounds every pin with unit rays in all four directions, so follow-routing
-    // legitimately refuses diagonal moves there; standard sheets (`1k`, `100`, `10k`, `text`, ...)
-    // run with full follow enabled (`invert_follow = false`).
     let invert_follow = stress == StressSheet::DenseWiring;
+    let target_parts = select_visible_parts(&doc_value, AGENT_BATCH_MOVE_PARTS, invert_follow);
+    if target_parts.len() != AGENT_BATCH_MOVE_PARTS {
+        return Err("stress sheet lacks a complete movable agent-load group".into());
+    }
     let (parts, wires) = stress.counts();
     let scene_details = json!({ "seed": STRESS_SEED, "parts": parts, "wires": wires });
 
@@ -737,8 +793,8 @@ mod tests {
     #[test]
     fn select_visible_parts_is_deterministic_and_near_origin() {
         let doc = generate(StressSheet::Parts1k, STRESS_SEED);
-        let a = select_visible_parts(&doc, AGENT_BATCH_MOVE_PARTS);
-        let b = select_visible_parts(&doc, AGENT_BATCH_MOVE_PARTS);
+        let a = select_visible_parts(&doc, AGENT_BATCH_MOVE_PARTS, false);
+        let b = select_visible_parts(&doc, AGENT_BATCH_MOVE_PARTS, false);
         assert_eq!(a, b);
         assert_eq!(a.len(), AGENT_BATCH_MOVE_PARTS);
         for id in &a {
@@ -760,7 +816,11 @@ mod tests {
             StressSheet::TextHeavy,
         ] {
             let doc = generate(sheet, STRESS_SEED);
-            let parts = select_visible_parts(&doc, AGENT_BATCH_MOVE_PARTS);
+            let parts = select_visible_parts(
+                &doc,
+                AGENT_BATCH_MOVE_PARTS,
+                sheet == StressSheet::DenseWiring,
+            );
             assert_eq!(parts.len(), AGENT_BATCH_MOVE_PARTS);
 
             let initial_rev = doc.revision();
@@ -780,7 +840,7 @@ mod tests {
             for batch_index in 0..20u64 {
                 let req = build_batch_request(
                     doc_id,
-                    rev,
+                    service.document(session, doc_id).unwrap(),
                     batch_index,
                     &parts,
                     pending_label,

@@ -770,6 +770,680 @@ fn sim_measure_result(g: &mut Gen) -> Value {
     )
 }
 
+fn check_view_args(_: &mut Gen) -> Value {
+    one_of(vec![
+        obj(vec![("pin", string()), ("net", string())], &["pin", "net"]),
+        obj(vec![("a", string()), ("b", string())], &["a", "b"]),
+    ])
+}
+
+fn context_view_spec(g: &mut Gen) -> Value {
+    one_of(vec![
+        obj(
+            vec![("outline", obj(vec![("limit", u32_())], &[]))],
+            &["outline"],
+        ),
+        obj(vec![("cursor", string())], &["cursor"]),
+        obj(
+            vec![(
+                "focus",
+                obj(
+                    vec![
+                        ("at", string()),
+                        (
+                            "depth",
+                            json!({
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": omnia_circuit::MAX_FOCUS_DEPTH
+                            }),
+                        ),
+                    ],
+                    &["at"],
+                ),
+            )],
+            &["focus"],
+        ),
+        obj(
+            vec![("net", obj(vec![("name", string())], &["name"]))],
+            &["net"],
+        ),
+        obj(
+            vec![("since", obj(vec![("revision", u64_())], &["revision"]))],
+            &["since"],
+        ),
+        obj(
+            vec![(
+                "findings",
+                obj(vec![("tier", uint(3)), ("handle", string())], &[]),
+            )],
+            &["findings"],
+        ),
+        obj(
+            vec![(
+                "path",
+                obj(vec![("from", string()), ("to", string())], &["from", "to"]),
+            )],
+            &["path"],
+        ),
+        obj(
+            vec![("check", g.r("CheckViewArgs", check_view_args))],
+            &["check"],
+        ),
+        obj(
+            vec![(
+                "text",
+                obj(vec![("of", string()), ("cursor", string())], &["of"]),
+            )],
+            &["text"],
+        ),
+    ])
+}
+
+fn context_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            (
+                "views",
+                json!({
+                    "type": "array",
+                    "items": g.r("ContextViewSpec", context_view_spec),
+                    "minItems": 0,
+                    "maxItems": omnia_circuit::MAX_VIEWS_PER_REQUEST,
+                }),
+            ),
+            (
+                "budget",
+                uint(u64::try_from(omnia_circuit::MAX_BUDGET_BYTES).unwrap_or(u64::MAX)),
+            ),
+            ("format", enum_of(["lines", "json"])),
+        ],
+        &["doc_id", "views"],
+    )
+}
+
+fn context_net_kind() -> Value {
+    enum_of(["signal", "power", "ground"])
+}
+
+fn context_text_truncation(_: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("field", string()),
+            ("handle", string()),
+            ("total_bytes", u64_()),
+            ("preview_bytes", u64_()),
+            ("omitted_bytes", u64_()),
+        ],
+        &[
+            "field",
+            "handle",
+            "total_bytes",
+            "preview_bytes",
+            "omitted_bytes",
+        ],
+    )
+}
+
+fn context_pin_net(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("pin", string()),
+            ("index", u32_()),
+            ("net", string()),
+            ("net_key", string()),
+            (
+                "text_handles",
+                array(g.r("ContextTextTruncation", context_text_truncation)),
+            ),
+        ],
+        &["pin", "index", "net", "net_key"],
+    )
+}
+
+fn context_net_member(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("handle", string()),
+            ("part", string()),
+            ("designator", string()),
+            ("pin", string()),
+            ("index", u32_()),
+            (
+                "text_handles",
+                array(g.r("ContextTextTruncation", context_text_truncation)),
+            ),
+        ],
+        &["handle", "part", "designator", "pin", "index"],
+    )
+}
+
+fn push_frag_part_of(props: &mut Vec<(&str, Value)>, key_field: bool) {
+    if key_field {
+        props.push(("key", string()));
+    }
+    props.push(("part", u32_()));
+    props.push(("of", u32_()));
+}
+
+fn push_prefix_part_of<'a>(props: &mut Vec<(&'a str, Value)>, part: &'a str, of: &'a str) {
+    props.push((part, u32_()));
+    props.push((of, u32_()));
+}
+
+fn context_part_row_props(g: &mut Gen) -> Vec<(&'static str, Value)> {
+    vec![
+        ("kind", konst("part")),
+        ("id", string()),
+        ("key", string()),
+        ("part", u32_()),
+        ("of", u32_()),
+        ("designator", string()),
+        ("symbol", string()),
+        ("value", string()),
+        ("pins", array(g.r("ContextPinNet", context_pin_net))),
+        (
+            "text_handles",
+            array(g.r("ContextTextTruncation", context_text_truncation)),
+        ),
+    ]
+}
+
+fn context_part_row(g: &mut Gen) -> Value {
+    obj(
+        context_part_row_props(g),
+        &["kind", "id", "designator", "symbol", "value", "pins"],
+    )
+}
+
+fn context_net_row(g: &mut Gen) -> Value {
+    let mut props = vec![("kind", konst("net")), ("key", string())];
+    push_frag_part_of(&mut props, false);
+    props.extend([
+        ("name", string()),
+        ("net_kind", context_net_kind()),
+        ("pins", u64_()),
+        ("hub", boolean()),
+        ("ground_reference", boolean()),
+        ("aliases", array(string())),
+        (
+            "members",
+            array(g.r("ContextNetMember", context_net_member)),
+        ),
+        (
+            "text_handles",
+            array(g.r("ContextTextTruncation", context_text_truncation)),
+        ),
+    ]);
+    obj(
+        props,
+        &[
+            "kind",
+            "key",
+            "name",
+            "net_kind",
+            "pins",
+            "hub",
+            "ground_reference",
+            "members",
+        ],
+    )
+}
+
+fn context_focus_row(g: &mut Gen) -> Value {
+    let mut part_props = vec![("row_type", konst("part"))];
+    part_props.extend(context_part_row_props(g));
+
+    let mut net_props = vec![
+        ("row_type", konst("net")),
+        ("kind", konst("net")),
+        ("key", string()),
+    ];
+    push_frag_part_of(&mut net_props, false);
+    net_props.extend([
+        ("name", string()),
+        ("net_kind", context_net_kind()),
+        ("pins", u64_()),
+        ("hub", boolean()),
+        ("ground_reference", boolean()),
+        ("summary", string()),
+        (
+            "members",
+            array(g.r("ContextNetMember", context_net_member)),
+        ),
+        ("members_truncated", boolean()),
+        (
+            "text_handles",
+            array(g.r("ContextTextTruncation", context_text_truncation)),
+        ),
+    ]);
+
+    one_of(vec![
+        obj(
+            part_props,
+            &[
+                "row_type",
+                "kind",
+                "id",
+                "designator",
+                "symbol",
+                "value",
+                "pins",
+            ],
+        ),
+        obj(
+            net_props,
+            &[
+                "row_type",
+                "kind",
+                "key",
+                "name",
+                "net_kind",
+                "pins",
+                "hub",
+                "ground_reference",
+                "summary",
+            ],
+        ),
+    ])
+}
+
+fn context_path_step(g: &mut Gen) -> Value {
+    let mut part_props = vec![("path_role", konst("part"))];
+    part_props.extend(context_part_row_props(g));
+
+    let net_props = vec![
+        ("path_role", konst("net")),
+        ("kind", konst("net")),
+        ("key", string()),
+        ("name", string()),
+        ("net_kind", context_net_kind()),
+        ("pins", u64_()),
+        ("hub", boolean()),
+    ];
+
+    one_of(vec![
+        obj(
+            part_props,
+            &[
+                "path_role",
+                "kind",
+                "id",
+                "designator",
+                "symbol",
+                "value",
+                "pins",
+            ],
+        ),
+        obj(
+            net_props,
+            &[
+                "path_role",
+                "kind",
+                "key",
+                "name",
+                "net_kind",
+                "pins",
+                "hub",
+            ],
+        ),
+    ])
+}
+
+fn context_net_endpoint(_: &mut Gen) -> Value {
+    let mut props = vec![("key", string())];
+    push_prefix_part_of(&mut props, "key_part", "key_of");
+    props.push(("name", string()));
+    push_prefix_part_of(&mut props, "name_part", "name_of");
+    obj(props, &["key", "name"])
+}
+
+fn context_since_row(g: &mut Gen) -> Value {
+    let ep = g.r("ContextNetEndpoint", context_net_endpoint);
+    let th_schema = array(g.r("ContextTextTruncation", context_text_truncation));
+    let th = || th_schema.clone();
+    let nullable_str = || one_of(vec![string(), json!({ "type": "null" })]);
+
+    let mut split_props = Vec::new();
+    push_frag_part_of(&mut split_props, true);
+    split_props.push(("from", ep.clone()));
+    push_prefix_part_of(&mut split_props, "from_part", "from_of");
+    split_props.push(("to", array(ep.clone())));
+    push_prefix_part_of(&mut split_props, "endpoint_part", "endpoint_of");
+    split_props.push(("text_handles", th()));
+
+    let mut merge_props = Vec::new();
+    push_frag_part_of(&mut merge_props, true);
+    merge_props.push(("from", array(ep.clone())));
+    push_prefix_part_of(&mut merge_props, "endpoint_part", "endpoint_of");
+    merge_props.push(("to", ep.clone()));
+    push_prefix_part_of(&mut merge_props, "to_part", "to_of");
+    merge_props.push(("text_handles", th()));
+
+    let mut rename_props = Vec::new();
+    push_frag_part_of(&mut rename_props, true);
+    rename_props.push(("from", ep.clone()));
+    rename_props.push(("to", ep.clone()));
+    rename_props.push(("text_handles", th()));
+
+    let mut move_props = Vec::new();
+    push_frag_part_of(&mut move_props, true);
+    move_props.push(("member", string()));
+    push_prefix_part_of(&mut move_props, "member_part", "member_of");
+    move_props.push(("from", ep.clone()));
+    move_props.push(("to", ep.clone()));
+    move_props.push(("text_handles", th()));
+
+    let mut value_props = vec![("key", string())];
+    push_prefix_part_of(&mut value_props, "frag_part", "frag_of");
+    value_props.extend([("part", string()), ("designator", string())]);
+    push_prefix_part_of(&mut value_props, "designator_part", "designator_of");
+    value_props.push(("from", string()));
+    push_prefix_part_of(&mut value_props, "from_part", "from_of");
+    value_props.push(("to", string()));
+    push_prefix_part_of(&mut value_props, "to_part", "to_of");
+    value_props.push(("text_handles", th()));
+
+    let mut param_props = vec![("key", string())];
+    push_prefix_part_of(&mut param_props, "frag_part", "frag_of");
+    param_props.extend([("part", string()), ("designator", string())]);
+    push_prefix_part_of(&mut param_props, "designator_part", "designator_of");
+    param_props.push(("name", string()));
+    push_prefix_part_of(&mut param_props, "name_part", "name_of");
+    param_props.push(("from", nullable_str()));
+    push_prefix_part_of(&mut param_props, "from_part", "from_of");
+    param_props.push(("to", nullable_str()));
+    push_prefix_part_of(&mut param_props, "to_part", "to_of");
+    param_props.push(("text_handles", th()));
+
+    let mut def_props = vec![("key", string())];
+    push_prefix_part_of(&mut def_props, "frag_part", "frag_of");
+    def_props.extend([("part", string()), ("designator", string())]);
+    push_prefix_part_of(&mut def_props, "designator_part", "designator_of");
+    def_props.push(("from_source_id", string()));
+    push_prefix_part_of(&mut def_props, "from_part", "from_of");
+    def_props.push(("to_source_id", string()));
+    push_prefix_part_of(&mut def_props, "to_part", "to_of");
+
+    let mut designator_props = vec![("key", string())];
+    push_prefix_part_of(&mut designator_props, "frag_part", "frag_of");
+    designator_props.push(("part", string()));
+    designator_props.push(("from", string()));
+    push_prefix_part_of(&mut designator_props, "from_part", "from_of");
+    designator_props.push(("to", string()));
+    push_prefix_part_of(&mut designator_props, "to_part", "to_of");
+    designator_props.push(("text_handles", th()));
+
+    let mut label_props = Vec::new();
+    push_frag_part_of(&mut label_props, true);
+    label_props.push(("label", string()));
+    label_props.push(("from", string()));
+    push_prefix_part_of(&mut label_props, "from_part", "from_of");
+    label_props.push(("to", string()));
+    push_prefix_part_of(&mut label_props, "to_part", "to_of");
+    label_props.push(("text_handles", th()));
+
+    let mut add_part_props = vec![("key", string())];
+    push_prefix_part_of(&mut add_part_props, "frag_part", "frag_of");
+    add_part_props.extend([("part", string()), ("designator", string())]);
+    push_prefix_part_of(&mut add_part_props, "designator_part", "designator_of");
+    add_part_props.push(("value", string()));
+    push_prefix_part_of(&mut add_part_props, "value_part", "value_of");
+    add_part_props.push(("text_handles", th()));
+
+    let mut remove_part_props = vec![("key", string())];
+    push_prefix_part_of(&mut remove_part_props, "frag_part", "frag_of");
+    remove_part_props.extend([("part", string()), ("designator", string())]);
+    push_prefix_part_of(&mut remove_part_props, "designator_part", "designator_of");
+    remove_part_props.push(("value", string()));
+    push_prefix_part_of(&mut remove_part_props, "value_part", "value_of");
+
+    let mut add_label_props = Vec::new();
+    push_frag_part_of(&mut add_label_props, true);
+    add_label_props.extend([("label", string()), ("text", string())]);
+    push_prefix_part_of(&mut add_label_props, "text_part", "text_of");
+    add_label_props.push(("net", ep.clone()));
+    add_label_props.push(("text_handles", th()));
+
+    let mut remove_label_props = Vec::new();
+    push_frag_part_of(&mut remove_label_props, true);
+    remove_label_props.extend([("label", string()), ("text", string())]);
+    push_prefix_part_of(&mut remove_label_props, "text_part", "text_of");
+    remove_label_props.push(("net", ep));
+
+    let mut since_finding_props = vec![("added", boolean())];
+    push_frag_part_of(&mut since_finding_props, true);
+    since_finding_props.push(("id", string()));
+    push_prefix_part_of(&mut since_finding_props, "id_part", "id_of");
+    since_finding_props.push(("handles", array(string())));
+    push_prefix_part_of(&mut since_finding_props, "handle_part", "handle_of");
+
+    tagged(
+        "kind",
+        vec![
+            (
+                "truncated",
+                vec![
+                    ("message", string()),
+                    ("requested", u64_()),
+                    ("base", u64_()),
+                    ("current", u64_()),
+                ],
+                &["message", "requested", "base", "current"],
+            ),
+            ("split", split_props, &["from", "to"]),
+            ("merge", merge_props, &["from", "to"]),
+            ("rename", rename_props, &["from", "to"]),
+            ("move", move_props, &["member", "from", "to"]),
+            ("value", value_props, &["part", "designator", "from", "to"]),
+            (
+                "param",
+                param_props,
+                &["part", "designator", "name", "from", "to"],
+            ),
+            (
+                "def",
+                def_props,
+                &["part", "designator", "from_source_id", "to_source_id"],
+            ),
+            ("designator", designator_props, &["part", "from", "to"]),
+            ("label", label_props, &["label", "from", "to"]),
+            ("add_part", add_part_props, &["part", "designator", "value"]),
+            (
+                "remove_part",
+                remove_part_props,
+                &["part", "designator", "value"],
+            ),
+            ("add_label", add_label_props, &["label", "text"]),
+            ("remove_label", remove_label_props, &["label", "text"]),
+            ("finding", since_finding_props, &["added", "id", "handles"]),
+        ],
+    )
+}
+
+fn context_finding_row(_: &mut Gen) -> Value {
+    let mut props = vec![("kind", konst("finding"))];
+    push_frag_part_of(&mut props, true);
+    props.push(("id", string()));
+    push_prefix_part_of(&mut props, "id_part", "id_of");
+    props.extend([
+        ("tier", uint(u8::MAX.into())),
+        ("severity", enum_of(["error", "warning", "info"])),
+        ("evidence", string()),
+        ("handles", array(string())),
+    ]);
+    push_prefix_part_of(&mut props, "handle_part", "handle_of");
+    obj(
+        props,
+        &["kind", "id", "tier", "severity", "evidence", "handles"],
+    )
+}
+
+fn context_check_net_evidence(_: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("role", string()),
+            ("name", string()),
+            ("key", string()),
+            ("net_kind", context_net_kind()),
+            ("pins", u64_()),
+            ("hub", boolean()),
+        ],
+        &["role", "name", "key", "net_kind", "pins", "hub"],
+    )
+}
+
+fn context_check_row(g: &mut Gen) -> Value {
+    let mut props = vec![("kind", konst("check"))];
+    push_frag_part_of(&mut props, true);
+    props.extend([
+        ("mode", enum_of(["pin_on_net", "share_net"])),
+        ("matched", boolean()),
+        ("left", string()),
+        ("right", string()),
+        (
+            "evidence_nets",
+            array(g.r("ContextCheckNetEvidence", context_check_net_evidence)),
+        ),
+    ]);
+    obj(
+        props,
+        &["kind", "mode", "matched", "left", "right", "evidence_nets"],
+    )
+}
+
+fn context_summary_row(_: &mut Gen) -> Value {
+    tagged(
+        "kind",
+        vec![
+            (
+                "rail",
+                vec![
+                    ("name", string()),
+                    ("key", string()),
+                    ("net_kind", context_net_kind()),
+                    ("pins", u64_()),
+                    ("hub", boolean()),
+                    ("ground_reference", boolean()),
+                ],
+                &["name", "key", "net_kind", "pins", "hub", "ground_reference"],
+            ),
+            (
+                "top_net",
+                vec![
+                    ("name", string()),
+                    ("key", string()),
+                    ("net_kind", context_net_kind()),
+                    ("pins", u64_()),
+                    ("hub", boolean()),
+                ],
+                &["name", "key", "net_kind", "pins", "hub"],
+            ),
+            (
+                "finding_summary",
+                vec![
+                    ("tier0", u64_()),
+                    ("tier1", u64_()),
+                    ("tier2", u64_()),
+                    ("tier3", u64_()),
+                    ("total", u64_()),
+                ],
+                &["tier0", "tier1", "tier2", "tier3", "total"],
+            ),
+        ],
+    )
+}
+
+fn context_text_row(_: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("kind", konst("text")),
+            ("handle", string()),
+            ("offset", u64_()),
+            ("total_bytes", u64_()),
+            ("text", string()),
+        ],
+        &["kind", "handle", "offset", "total_bytes", "text"],
+    )
+}
+
+fn context_view_row(g: &mut Gen) -> Value {
+    one_of(vec![
+        g.r("ContextFocusRow", context_focus_row),
+        g.r("ContextPathStep", context_path_step),
+        g.r("ContextPartRow", context_part_row),
+        g.r("ContextNetRow", context_net_row),
+        g.r("ContextSinceRow", context_since_row),
+        g.r("ContextFindingRow", context_finding_row),
+        g.r("ContextCheckRow", context_check_row),
+        g.r("ContextSummaryRow", context_summary_row),
+        g.r("ContextTextRow", context_text_row),
+    ])
+}
+
+fn context_view_counts(_: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("total", u64_()),
+            ("shown", u64_()),
+            ("parts", u64_()),
+            ("pins", u64_()),
+            ("nets", u64_()),
+            ("hubs", u64_()),
+            ("rails", u64_()),
+            ("events", u64_()),
+            ("hops", u64_()),
+            ("found", u64_()),
+            ("matched", u64_()),
+            ("depth", uint(u8::MAX.into())),
+            ("tier0", u64_()),
+            ("tier1", u64_()),
+            ("tier2", u64_()),
+            ("tier3", u64_()),
+            ("truncated", u64_()),
+        ],
+        &[],
+    )
+}
+
+fn context_elided_info(_: &mut Gen) -> Value {
+    obj(
+        vec![("count", u64_()), ("next", string())],
+        &["count", "next"],
+    )
+}
+
+fn context_rendered_view(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            (
+                "view",
+                enum_of([
+                    "summary", "outline", "net", "focus", "since", "findings", "path", "check",
+                    "text",
+                ]),
+            ),
+            ("revision", u64_()),
+            ("counts", g.r("ContextViewCounts", context_view_counts)),
+            ("elided", g.r("ContextElidedInfo", context_elided_info)),
+            ("lines", array(string())),
+            ("rows", array(g.r("ContextViewRow", context_view_row))),
+        ],
+        &["view", "revision", "counts"],
+    )
+}
+
+fn context_result(g: &mut Gen) -> Value {
+    obj(
+        vec![(
+            "views",
+            array(g.r("ContextRenderedView", context_rendered_view)),
+        )],
+        &["views"],
+    )
+}
+
 /// The params definition of `op`. Exhaustive, with no wildcard arm.
 const fn params_def(op: OpName) -> (&'static str, Build) {
     match op {
@@ -793,6 +1467,7 @@ const fn params_def(op: OpName) -> (&'static str, Build) {
         OpName::SimRun => ("SimRunArgs", sim_run_args),
         OpName::SimResults => ("SimResultsArgs", sim_results_args),
         OpName::SimMeasure => ("SimMeasureArgs", sim_measure_args),
+        OpName::Context => ("ContextArgs", context_args),
     }
 }
 
@@ -826,6 +1501,7 @@ fn blocker(g: &mut Gen) -> Value {
                 vec![("part", g.r("PartRef", part_ref)), ("pin", u32_())],
                 &["part", "pin"],
             ),
+            ("body", vec![("part", g.r("PartRef", part_ref))], &["part"]),
             ("wire_end", vec![("wire", w.clone())], &["wire"]),
             ("wire_body", vec![("wire", w.clone())], &["wire"]),
             (
@@ -854,6 +1530,8 @@ fn details(g: &mut Gen, code: ErrorCode) -> Value {
                         "operations",
                         "page_size",
                         "open_documents",
+                        "context_views",
+                        "context_budget",
                     ]),
                 ),
                 ("value", u64_()),
@@ -945,13 +1623,17 @@ fn details(g: &mut Gen, code: ErrorCode) -> Value {
             ],
             &["kind", "parts", "nets"],
         ),
+        ErrorCode::UnknownItem => obj(vec![("suggestions", array(string()))], &[]),
+        ErrorCode::AmbiguousHandle => obj(
+            vec![("candidate_count", u64_()), ("candidates", array(string()))],
+            &["candidate_count", "candidates"],
+        ),
         ErrorCode::InvalidRequest
         | ErrorCode::UnknownOperation
         | ErrorCode::UnsupportedInMode
         | ErrorCode::ProtocolVersionUnsupported
         | ErrorCode::DocumentNotFound
         | ErrorCode::UnknownSymbol
-        | ErrorCode::UnknownItem
         | ErrorCode::OutOfBounds
         | ErrorCode::InvalidWire
         | ErrorCode::PreviewMismatch
@@ -966,6 +1648,8 @@ fn details(g: &mut Gen, code: ErrorCode) -> Value {
         | ErrorCode::UnsupportedFileVersion
         | ErrorCode::Cancelled
         | ErrorCode::JobNotFound
+        | ErrorCode::StaleCursor
+        | ErrorCode::UnknownRevision
         | ErrorCode::Internal => obj(vec![], &[]),
     }
 }
@@ -1498,6 +2182,7 @@ const fn result_def(op: OpName) -> (&'static str, Build) {
         OpName::SimErc => ("SimErcResult", sim_erc_result),
         OpName::SimResults => ("SimResultsResult", sim_results_result),
         OpName::SimMeasure => ("SimMeasureResult", sim_measure_result),
+        OpName::Context => ("ContextResult", context_result),
     }
 }
 
@@ -1596,7 +2281,8 @@ const fn success_def(op: OpName) -> Option<(&'static str, Build)> {
         | OpName::SimErc
         | OpName::SimRun
         | OpName::SimResults
-        | OpName::SimMeasure => None,
+        | OpName::SimMeasure
+        | OpName::Context => None,
     }
 }
 

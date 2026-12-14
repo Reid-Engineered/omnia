@@ -348,6 +348,8 @@ pub fn l_route(a: Pt, b: Pt, flip: bool) -> [Option<Wire>; 2] {
 /// WD4 refusal. Pin indices match `Doc::pins` without narrowing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blocker {
+    /// W5.1: a segment enters the open body of this symbol.
+    Body(PartId),
     Pin {
         part: crate::PartId,
         pin: usize,
@@ -431,8 +433,11 @@ fn check_new_wires_ignoring<S: RouteSheet>(
         let mut points = PointRule::new(w, own_ends);
         let mut overlaps = OverlapRule::new(w);
         doc.visit_segment(area, horizontal, |hit| match hit {
-            SegmentHit::Part { id, pins, .. } => {
+            SegmentHit::Part { id, pins, body, .. } => {
                 points.part(id, pins);
+                if let Some(body) = body.or_else(|| doc.part_body(id)) {
+                    points.body(id, body, pins);
+                }
             }
             SegmentHit::Wire { id, wire } => {
                 if !ignore_wires.contains(&id) {
@@ -462,12 +467,33 @@ fn check_new_wires_ignoring<S: RouteSheet>(
     Ok(())
 }
 
+/// Paste retains the union and split rules, but a pasted wire must not
+/// penetrate an existing symbol body.
+pub(crate) fn wire_body_blocker(doc: &Doc, w: Wire) -> Option<Blocker> {
+    // Rank from the canonical low end so stored a/b order never decides.
+    let (a, b) = if (w.a.x, w.a.y) <= (w.b.x, w.b.y) {
+        (w.a, w.b)
+    } else {
+        (w.b, w.a)
+    };
+    let w = Wire { a, b };
+    let mut points = PointRule::new(w, &[]);
+    doc.visit_segment(points.bounds, w.a.y == w.b.y, |hit| {
+        if let SegmentHit::Part { id, pins, .. } = hit
+            && let Some(body) = doc.part_body(id)
+        {
+            points.body(id, body, pins);
+        }
+    });
+    points.blocker()
+}
+
 /// WD4 rule 1 for one segment: lattice vertices inside the sheet, axis-aligned, not a point.
 fn shape_valid(w: Wire) -> bool {
     on_lattice(w.a) && on_lattice(w.b) && w.a != w.b && (w.a.x == w.b.x || w.a.y == w.b.y)
 }
 
-type PointKey = (i64, (i32, i32), u8, u32, usize);
+type PointKey = (bool, i64, (i32, i32), u8, [i32; 4], u32, usize);
 type OverlapKey = (i64, (i32, i32), (i32, i32), u32);
 
 /// WD4 rule 2 accumulated over one segment's items, in any order.
@@ -490,10 +516,41 @@ impl<'a> PointRule<'a> {
 
     fn consider(&mut self, p: Pt, kind: u8, id: u32, pin: usize, blocker: Blocker) {
         if self.bounds.contains(p) && !self.own_ends.contains(&p) {
-            let key = (self.w.a.manhattan_distance(p), pt_key(p), kind, id, pin);
+            let key = (
+                false,
+                self.w.a.manhattan_distance(p),
+                pt_key(p),
+                kind,
+                [0; 4],
+                id,
+                pin,
+            );
             if self.best.as_ref().is_none_or(|&(old, _)| key < old) {
                 self.best = Some((key, blocker));
             }
+        }
+    }
+
+    fn body(&mut self, id: PartId, body: Rect, pins: &[Pt]) {
+        let w = self.w;
+        if !blocks_body(w, body, pins) {
+            return;
+        }
+        let p = Pt {
+            x: w.a.x.clamp(body.min.x, body.max.x),
+            y: w.a.y.clamp(body.min.y, body.max.y),
+        };
+        let key = (
+            true,
+            w.a.manhattan_distance(p),
+            pt_key(p),
+            4,
+            [body.min.x, body.min.y, body.max.x, body.max.y],
+            id.0,
+            0,
+        );
+        if self.best.as_ref().is_none_or(|&(old, _)| key < old) {
+            self.best = Some((key, Blocker::Body(id)));
         }
     }
 
@@ -1088,10 +1145,13 @@ fn assess<S: RouteSheet>(
                 body: cached_body,
                 pins,
             } => {
-                let need_body = (!through_body && passes_through(w, envelope))
+                let need_body = passes_through(w, envelope)
                     || (index == 0 && !inside[0] && strictly_inside(envelope, own_ends[0]))
                     || (index == last && !inside[1] && strictly_inside(envelope, own_ends[1]));
                 if need_body && let Some(body) = cached_body.or_else(|| doc.part_body(id)) {
+                    if let Some(points) = points.as_mut() {
+                        points.body(id, body, pins);
+                    }
                     through_body |= passes_through(w, body);
                     inside[0] |= index == 0 && strictly_inside(body, own_ends[0]);
                     inside[1] |= index == last && strictly_inside(body, own_ends[1]);
@@ -1424,12 +1484,13 @@ fn assess_local_for_valid<S: RouteSheet>(
                     return FastEval::Invalid;
                 }
             }
-            if !through_body
-                && passes_through(w, envelope)
-                && local
-                    .part_body(part_idx, sheet)
-                    .is_some_and(|body| passes_through(w, body))
+            if passes_through(w, envelope)
+                && let Some(body) = local.part_body(part_idx, sheet)
+                && passes_through(w, body)
             {
+                if blocks_body(w, body, local.part_pins(part_idx, sheet)) {
+                    return FastEval::Invalid;
+                }
                 through_body = true;
             }
         }
@@ -1485,10 +1546,17 @@ fn assess_local<S: RouteSheet>(
             if !envelope.intersects(area) {
                 continue;
             }
-            let need_body = (!through_body && passes_through(w, envelope))
+            let need_body = passes_through(w, envelope)
                 || (index == 0 && !inside[0] && strictly_inside(envelope, own_ends[0]))
                 || (index == last && !inside[1] && strictly_inside(envelope, own_ends[1]));
             if need_body && let Some(body) = local.part_body(part_idx, sheet) {
+                if let Some(points) = points.as_mut() {
+                    points.body(
+                        local.parts[part_idx].id,
+                        body,
+                        local.part_pins(part_idx, sheet),
+                    );
+                }
                 through_body |= passes_through(w, body);
                 inside[0] |= index == 0 && strictly_inside(body, own_ends[0]);
                 inside[1] |= index == last && strictly_inside(body, own_ends[1]);
@@ -1683,6 +1751,43 @@ fn assess_local<S: RouteSheet>(
 /// `p` lies in the open interior of `body`: every segment leaving `p` passes through it.
 fn strictly_inside(body: Rect, p: Pt) -> bool {
     body.min.x < p.x && p.x < body.max.x && body.min.y < p.y && p.y < body.max.y
+}
+
+/// Permit only a direct exit from an inset pin through a face on its outer side
+/// of the body centre (WD4). Padded symbol bounds make the nearest face
+/// unreliable: the XMM, XSC and XBP terminals sit nearer a side than the top
+/// they exit through.
+pub(crate) fn blocks_body(w: Wire, body: Rect, pins: &[Pt]) -> bool {
+    blocks_body_with(w, body, |p| pins.contains(&p))
+}
+
+pub(crate) fn blocks_body_with(w: Wire, body: Rect, is_pin: impl Fn(Pt) -> bool) -> bool {
+    if !passes_through(w, body) {
+        return false;
+    }
+    for (p, q) in [(w.a, w.b), (w.b, w.a)] {
+        if !strictly_inside(body, p) || !is_pin(p) || strictly_inside(body, q) {
+            continue;
+        }
+        // Doubled coordinates keep the centre exact. A pin on a centre line
+        // may leave either way along that axis, as a nearest-face tie did.
+        let (px, py) = (2 * i64::from(p.x), 2 * i64::from(p.y));
+        let cx = i64::from(body.min.x) + i64::from(body.max.x);
+        let cy = i64::from(body.min.y) + i64::from(body.max.y);
+        let outward = if q.x < p.x {
+            px <= cx
+        } else if q.x > p.x {
+            px >= cx
+        } else if q.y < p.y {
+            py <= cy
+        } else {
+            py >= cy
+        };
+        if outward {
+            return false;
+        }
+    }
+    true
 }
 
 /// The open segment meets the open rectangle (running along an edge or
@@ -3732,6 +3837,344 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn w51_draw_body_overlap_and_crossing() {
+        for w in [
+            lw(-2, 0, 2, 0),
+            lw(2, 0, -2, 0),
+            lw(0, 2, 0, -2),
+            lw(0, -2, 0, 2),
+        ] {
+            let mut d = sheet(&[((-2, -2, 2, 2), vec![])], &[]);
+            let rev = d.revision();
+            assert_eq!(
+                d.apply(Command::DrawWires(vec![w])).unwrap_err(),
+                crate::CommandError::Segment(Blocker::Body(PartId(0)))
+            );
+            assert_eq!(rev, d.revision());
+            assert_eq!(d.wires().count(), 0);
+        }
+        let mut d = sheet(&[], &[lw(-3, 0, 3, 0)]);
+        for w in [lw(3, 0, -3, 0), lw(-1, 0, 4, 0)] {
+            assert!(d.apply(Command::DrawWires(vec![w])).is_err());
+        }
+        d.apply(Command::DrawWires(vec![lw(0, -3, 0, 3)])).unwrap();
+        assert_eq!(d.wires().count(), 2);
+        assert_ne!(d.net_at(lp(-3, 0)), d.net_at(lp(0, -3)));
+    }
+
+    #[test]
+    fn w51_terminal_approach_and_external_connection_all_orientations() {
+        for orient in Orient::ALL {
+            let at = |x, y| orient.apply(lp(x, y));
+            let a = at(-2, 0);
+            let b = at(2, 0);
+            let mut doc = Doc::from_items(
+                [(
+                    Part {
+                        symbol: SymbolId(0),
+                        at: Pt::ZERO,
+                        orient,
+                        designator: "R1".into(),
+                        value: "1k".into(),
+                    },
+                    vec![lp(-2, 0), lp(2, 0)],
+                    Rect::from_points(lp(-3, -2), lp(3, 2)).unwrap(),
+                )],
+                [],
+                [],
+            )
+            .unwrap();
+            let revision = doc.revision();
+            let nets = (doc.net_at(a), doc.net_at(b));
+            for (a, b) in [(a, b), (b, a)] {
+                assert!(doc.apply(Command::DrawWires(vec![Wire { a, b }])).is_err());
+                assert_eq!(doc.revision(), revision);
+                assert!(!doc.can_undo());
+                assert_eq!((doc.net_at(at(-2, 0)), doc.net_at(at(2, 0))), nets);
+            }
+            // Both terminal escapes, then a tangent across the upper edge.
+            let points = [a, at(-4, 0), at(-4, -2), at(4, -2), at(4, 0), b];
+            for pair in points.windows(2) {
+                doc.apply(Command::DrawWires(vec![Wire {
+                    a: pair[0],
+                    b: pair[1],
+                }]))
+                .unwrap();
+            }
+            assert_eq!(doc.net_at(a), doc.net_at(b));
+            let before: Vec<_> = doc.wires().map(|(_, w)| *w).collect();
+            doc.undo().unwrap();
+            assert_ne!(doc.net_at(a), doc.net_at(b));
+            doc.redo().unwrap();
+            assert_eq!(before, doc.wires().map(|(_, w)| *w).collect::<Vec<_>>());
+            assert_eq!(doc.net_at(a), doc.net_at(b));
+        }
+    }
+
+    #[test]
+    fn w51_tc_move_05_alt_cannot_detach_into_the_stationary_leg() {
+        // The original horizontal TC-move-05 motion would leave the right
+        // leg inside R1. Detach is legal on the tangent diagonal instead.
+        let mut doc = sheet(
+            &[
+                ((-2, -1, 2, 1), vec![(-2, 0), (2, 0)]),
+                ((-7, -3, -5, -1), vec![(-6, -2)]),
+                ((5, 1, 7, 3), vec![(6, 2)]),
+            ],
+            &[
+                lw(-2, 0, -2, -2),
+                lw(-2, -2, -6, -2),
+                lw(2, 0, 2, 2),
+                lw(2, 2, 6, 2),
+            ],
+        );
+        let before = doc.fork();
+        let step = |y| Command::Move {
+            items: vec![ItemId::Part(PartId(0))],
+            delta: lp(1, y),
+            follow: crate::prefs::FollowPolicy::new(true, 10, true).unwrap(),
+        };
+        assert!(matches!(
+            doc.apply(step(0)),
+            Err(crate::CommandError::Follow(crate::FollowError::NoRoute {
+                blocker: Blocker::WireBody(_),
+                ..
+            }))
+        ));
+        assert!(doc.content_eq(&before));
+        doc.apply(step(-1)).unwrap();
+        doc.undo().unwrap();
+        assert!(doc.content_eq(&before));
+    }
+
+    #[test]
+    fn w51_stationary_wire_blocks_move_and_checked_paste() {
+        let mut doc = sheet(&[((-2, -2, 2, 2), vec![])], &[lw(-5, 6, 5, 6)]);
+        let id = ItemId::Part(PartId(0));
+        let clip = doc.copy(&[id]);
+        let at = lp(0, 6) - clip.parts()[0].part.at;
+        for cmd in [
+            Command::PlacePart {
+                part: Part {
+                    symbol: SymbolId(0),
+                    at: lp(0, 6),
+                    orient: Orient::IDENTITY,
+                    designator: "R2".into(),
+                    value: "1k".into(),
+                },
+                local_pins: vec![],
+                local_bounds: Rect::from_points(lp(-2, -2), lp(2, 2)).unwrap(),
+                def: crate::PlaceDef::Unmodelled,
+                params: Default::default(),
+            }
+            .checked_placement(),
+            Command::PasteChecked {
+                clip: doc.copy(&[ItemId::Wire(WireId(0))]),
+                at: Pt::ZERO,
+            },
+            Command::PasteChecked { clip, at },
+            Command::Move {
+                items: vec![id],
+                delta: lp(0, 6),
+                follow: crate::prefs::FollowPolicy::new(false, 10, false).unwrap(),
+            },
+        ] {
+            assert!(doc.apply(cmd).is_err());
+            assert!(!doc.can_undo());
+            assert_eq!(doc.parts().count(), 1);
+            assert_eq!(doc.part(PartId(0)).unwrap().at, Pt::ZERO);
+        }
+    }
+
+    /// Review of W5.1: the inset XMM, XSC and XBP terminals (`omnia-symbols`
+    /// geometry, in nm) leave upward or outward in every orientation, never
+    /// back across the case.
+    #[test]
+    fn w51_review_inset_instrument_terminals_exit_outward() {
+        let half = 9_525_000;
+        let pins = [
+            Pt {
+                x: 3_810_000,
+                y: -2_540_000,
+            },
+            Pt {
+                x: -3_810_000,
+                y: -2_540_000,
+            },
+        ];
+        let far = 12 * 2_540_000;
+        for orient in Orient::ALL {
+            let doc = Doc::from_items(
+                [(
+                    Part {
+                        symbol: SymbolId(20),
+                        at: Pt::ZERO,
+                        orient,
+                        designator: "XMM1".into(),
+                        value: "".into(),
+                    },
+                    pins.to_vec(),
+                    Rect::from_points(Pt { x: -half, y: -half }, Pt { x: half, y: half }).unwrap(),
+                )],
+                [],
+                [],
+            )
+            .unwrap();
+            for pin in pins {
+                let p = orient.apply(pin);
+                let ray = |dx: i32, dy: i32| {
+                    let local = Pt {
+                        x: pin.x + dx * far,
+                        y: pin.y + dy * far,
+                    };
+                    Wire {
+                        a: p,
+                        b: orient.apply(local),
+                    }
+                };
+                let sign = pin.x.signum();
+                for (w, ok) in [
+                    (ray(0, -1), true),
+                    (ray(sign, 0), true),
+                    (ray(0, 1), false),
+                    (ray(-sign, 0), false),
+                ] {
+                    for w in [w, Wire { a: w.b, b: w.a }] {
+                        let mut d = doc.fork();
+                        let r = d.apply(Command::DrawWires(vec![w]));
+                        assert_eq!(r.is_ok(), ok, "{orient:?} {w:?}: {r:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// WD4: a pin on a centre line may leave either way along that axis.
+    #[test]
+    fn w51_review_centre_line_pin_leaves_both_ways() {
+        let doc = sheet(&[((-2, -2, 2, 2), vec![(0, 0)])], &[]);
+        for w in [
+            lw(0, 0, -4, 0),
+            lw(0, 0, 4, 0),
+            lw(0, 0, 0, -4),
+            lw(0, 0, 0, 4),
+        ] {
+            doc.fork().apply(Command::DrawWires(vec![w])).unwrap();
+        }
+        let doc = sheet(&[((-2, -2, 2, 2), vec![(0, 1)])], &[]);
+        doc.fork()
+            .apply(Command::DrawWires(vec![lw(0, 1, 4, 1)]))
+            .unwrap();
+        assert!(
+            doc.fork()
+                .apply(Command::DrawWires(vec![lw(0, 1, 0, -4)]))
+                .is_err()
+        );
+    }
+
+    /// Review of W5.1: blocker choice is geometric, never insertion or end order.
+    #[test]
+    fn w51_review_body_blockers_ignore_insertion_and_end_order() {
+        let near = ((-2, -2, 2, 2), vec![]);
+        let far = ((8, -2, 12, 2), vec![]);
+        for (parts, near_id) in [
+            (vec![near.clone(), far.clone()], PartId(0)),
+            (vec![far.clone(), near.clone()], PartId(1)),
+        ] {
+            // A moved wire across both bodies reports the one it enters first (WD4).
+            let mut doc = sheet(&parts, &[lw(-5, 4, 15, 4)]);
+            let err = doc
+                .apply(Command::Move {
+                    items: vec![ItemId::Wire(WireId(0))],
+                    delta: lp(0, -4),
+                    follow: crate::prefs::FollowPolicy::new(true, 10, true).unwrap(),
+                })
+                .unwrap_err();
+            assert_eq!(
+                err,
+                crate::CommandError::Capture {
+                    wire: WireId(0),
+                    blocker: Blocker::Body(near_id),
+                }
+            );
+            // A pasted wire ranks from its low end, whichever way it was stored.
+            for stored in [lw(-5, 20, 15, 20), lw(15, 20, -5, 20)] {
+                let mut doc = sheet(&parts, &[stored]);
+                let clip = doc.copy(&[ItemId::Wire(WireId(0))]);
+                assert_eq!(
+                    // The clip is centred on its anchor: land it on y = 0.
+                    doc.apply(Command::PasteChecked { clip, at: lp(5, 0) })
+                        .unwrap_err(),
+                    crate::CommandError::Segment(Blocker::Body(near_id))
+                );
+            }
+            // Pasted parts report the collision under the lowest body.
+            let mut doc = sheet(&parts, &[lw(7, 10, 17, 10), lw(-5, 10, 5, 10)]);
+            let clip = doc.copy(&[ItemId::Part(PartId(0)), ItemId::Part(PartId(1))]);
+            let at = lp(0, 10) - clip.parts()[0].part.at;
+            assert_eq!(
+                doc.apply(Command::PasteChecked { clip, at }).unwrap_err(),
+                crate::CommandError::Segment(Blocker::WireBody(WireId(1)))
+            );
+        }
+    }
+
+    /// Review of W5.1: validation errors outrank the body check, and a diagonal
+    /// leg is an invalid wire rather than a sheet blocker.
+    #[test]
+    fn w51_review_checked_commands_report_validation_errors_first() {
+        let mut doc = sheet(&[], &[lw(-5, 0, 5, 0)]);
+        let place = Command::PlacePart {
+            part: Part {
+                symbol: SymbolId(0),
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "1k".into(),
+            },
+            local_pins: vec![Pt { x: i32::MAX, y: 0 }],
+            local_bounds: Rect::from_points(lp(-2, -2), lp(2, 2)).unwrap(),
+            def: crate::PlaceDef::Unmodelled,
+            params: Default::default(),
+        }
+        .checked_placement();
+        assert_eq!(
+            doc.apply(place).unwrap_err(),
+            crate::CommandError::OutOfBounds
+        );
+        // The body check uses the symbol bounds, not the pin-expanded
+        // envelope: a pin outside the bounds may sit beside a wire.
+        let clear = Command::PlacePart {
+            part: Part {
+                symbol: SymbolId(0),
+                at: lp(0, 10),
+                orient: Orient::IDENTITY,
+                designator: "R2".into(),
+                value: "1k".into(),
+            },
+            local_pins: vec![lp(3, 0)],
+            local_bounds: Rect::from_points(lp(-1, -1), lp(1, 1)).unwrap(),
+            def: crate::PlaceDef::Unmodelled,
+            params: Default::default(),
+        }
+        .checked_placement();
+        let mut beside = sheet(&[], &[lw(2, 6, 2, 14)]);
+        beside.apply(clear).unwrap();
+        let diagonal = vec![
+            Wire {
+                a: lp(0, 3),
+                b: lp(1, 4),
+            },
+            lw(1, 4, 1, 6),
+        ];
+        assert_eq!(
+            doc.apply(Command::DrawWires(diagonal)).unwrap_err(),
+            crate::CommandError::InvalidWire
+        );
+        assert!(!doc.can_undo());
+    }
+
     fn route_of(doc: &Doc, a: Pt, b: Pt, first_leg: Axis) -> Result<Vec<Wire>, Blocker> {
         let mut out = Vec::new();
         route(doc, a, b, first_leg, &mut RouteScratch::new(), &mut out).map(|()| out)
@@ -3867,7 +4310,7 @@ mod tests {
                 &chain(&[(0, 0), (-8, 0), (-8, 4)]),
                 [lp(0, 0), lp(-8, 4)]
             ),
-            Ok(())
+            Err(Blocker::Body(PartId(0)))
         );
     }
 
@@ -4198,6 +4641,7 @@ mod tests {
             Blocker::Label(id) => (3, Some(doc.label(id).unwrap().at)),
             Blocker::Overlap(_) => (4, None),
             Blocker::Sheet => (5, None),
+            Blocker::Body(id) => (6, doc.part_body(id).map(|r| r.min)),
         }
     }
 

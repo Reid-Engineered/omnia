@@ -7,10 +7,10 @@ use smallvec::SmallVec;
 
 use crate::{
     DefError, Doc, DocLineage, EmbeddedPartDef, ExtEntry, ExtOp, ExtTarget, FollowError,
-    FollowPlan, GeomError, InstanceError, Isometry, ItemId, Label, LabelId,
+    FollowPlan, GRID_NM, GeomError, InstanceError, Isometry, ItemId, Label, LabelId,
     MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES, MAX_EXT_TOTAL_BYTES, NetDelta, Orient, ParamKind,
-    ParamValue, Params, Part, PartDefId, PartId, PluginNamespace, Pt, Rect, StoreError, Wire,
-    WireId,
+    ParamValue, Params, Part, PartDefId, PartId, PluginNamespace, Pt, Rect, SHEET_LIMIT_NM,
+    StoreError, Wire, WireId,
     ext::{StoredExtEntry, item_entry_compact_ron_bytes, namespace_compact_ron_bytes},
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
@@ -47,6 +47,15 @@ pub enum Command {
         def: PlaceDef,
         params: Params,
     },
+    PlaceChecked {
+        part: Part,
+        local_pins: Vec<Pt>,
+        local_bounds: Rect,
+        def: PlaceDef,
+        params: Params,
+    },
+    /// W5.1: one interactive straight or elbow, checked before normalisation.
+    DrawWires(Vec<Wire>),
     AddWires(Vec<Wire>),
     AddLabel(Label),
     Move {
@@ -85,6 +94,13 @@ pub enum Command {
         field: TextField,
         text: Arc<str>,
     },
+    /// Moves a part's designator or value label independently of the part (`offset` is in world
+    /// nanometres relative to `part.at`, or `None` to return to automatic placement).
+    SetPartLabelOffset {
+        part: PartId,
+        field: TextField,
+        offset: Option<Pt>,
+    },
     /// PD8/PD6: set or reset (`None`) one parameter override on a live part, syncing
     /// `Part::value` when `name` is the definition's `primary_param`.
     SetParam {
@@ -107,6 +123,10 @@ pub enum Command {
     SetPartDef {
         part: PartId,
         to: Arc<EmbeddedPartDef>,
+    },
+    PasteChecked {
+        clip: crate::Clip,
+        at: Pt,
     },
     Paste {
         clip: crate::Clip,
@@ -574,6 +594,28 @@ pub(crate) fn apply_command(doc: &mut Doc, cmd: Command) -> Result<Change, Comma
     Ok(acc.into_change(doc, doc.revision()))
 }
 
+impl Command {
+    /// W5.1: enable stationary-wire checks for placement from either canvas provider.
+    pub fn checked_placement(self) -> Self {
+        match self {
+            Self::PlacePart {
+                part,
+                local_pins,
+                local_bounds,
+                def,
+                params,
+            } => Self::PlaceChecked {
+                part,
+                local_pins,
+                local_bounds,
+                def,
+                params,
+            },
+            other => other,
+        }
+    }
+}
+
 fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoOp, CommandError> {
     match cmd {
         Command::PlacePart {
@@ -582,7 +624,47 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             local_bounds,
             def,
             params,
-        } => apply_place_part(doc, part, local_pins, local_bounds, def, params, acc),
+        } => apply_place_part(
+            doc,
+            part,
+            (local_pins, local_bounds),
+            def,
+            params,
+            acc,
+            |_, _, _| Ok(()),
+        ),
+        // W5.1: the body check runs after definition, instance and bounds
+        // validation, so a malformed command reports its own error first.
+        Command::PlaceChecked {
+            part,
+            local_pins,
+            local_bounds,
+            def,
+            params,
+        } => apply_place_part(
+            doc,
+            part,
+            (local_pins, local_bounds),
+            def,
+            params,
+            acc,
+            |doc, pins, body| match body_collision(doc, body, |p| pins.contains(&p), |_| false) {
+                Some(id) => Err(CommandError::Segment(Blocker::WireBody(id))),
+                None => Ok(()),
+            },
+        ),
+        Command::DrawWires(wires) => {
+            if wires.iter().any(|w| w.a.x != w.b.x && w.a.y != w.b.y) {
+                return Err(CommandError::InvalidWire);
+            }
+            let (a, b) = match wires.as_slice() {
+                [w] => (w.a, w.b),
+                [u, v] if u.b == v.a && (u.a.x == u.b.x) != (v.a.x == v.b.x) => (u.a, v.b),
+                _ => return Err(CommandError::InvalidWire),
+            };
+            crate::route::check_new_wires(doc, &wires, [a, b]).map_err(CommandError::Segment)?;
+            apply_inner(doc, Command::AddWires(wires), acc)
+        }
         Command::AddWires(wires) => {
             for &wire in &wires {
                 Doc::validate_wire(wire)?;
@@ -777,10 +859,16 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             ]))
         }
         Command::SetText { item, field, text } => apply_set_text(doc, item, field, text, acc),
+        Command::SetPartLabelOffset {
+            part,
+            field,
+            offset,
+        } => apply_set_part_label_offset(doc, part, field, offset, acc),
         Command::SetParam { part, name, value } => apply_set_param(doc, part, name, value, acc),
         Command::UpdatePartDef { from, to } => apply_update_part_def(doc, from, to, acc),
         Command::SetPartDef { part, to } => apply_set_part_def(doc, part, to, acc),
-        Command::Paste { clip, at } => crate::clip::apply_paste(doc, clip, at, acc),
+        Command::Paste { clip, at } => crate::clip::apply_paste(doc, clip, at, acc, false),
+        Command::PasteChecked { clip, at } => crate::clip::apply_paste(doc, clip, at, acc, true),
         Command::PluginPatch {
             namespace,
             label: _,
@@ -812,6 +900,8 @@ pub(crate) fn insert_part_with_def_raw(
         local_bounds,
         def,
         params,
+        designator_offset: None,
+        value_offset: None,
     }));
     doc.index.insert(ItemId::Part(id), area).unwrap();
     let pins_slice = &doc.parts.get(id.0).unwrap().pins;
@@ -855,14 +945,40 @@ fn compute_world_part_geometry(
     Ok((pins, area))
 }
 
+/// W5.1: test the final symbol bounds, excluding wires that move or reroute.
+pub(crate) fn body_collision(
+    doc: &Doc,
+    body: Rect,
+    is_pin: impl Fn(Pt) -> bool,
+    ignore: impl Fn(WireId) -> bool,
+) -> Option<WireId> {
+    let mut hit = None;
+    doc.index.visit_wires_unstamped(body, |id, _| {
+        if ignore(id) {
+            return;
+        }
+        let wire = *doc.wire(id).unwrap();
+        if crate::route::blocks_body_with(wire, body, &is_pin) {
+            let area = Rect::from_points(wire.a, wire.b).unwrap();
+            let key = (area.min.x, area.min.y, area.max.x, area.max.y, id.0);
+            if hit.is_none_or(|(k, _)| key < k) {
+                hit = Some((key, id));
+            }
+        }
+    });
+    hit.map(|(_, id)| id)
+}
+
 fn apply_place_part(
     doc: &mut Doc,
     part: Part,
-    local_pins: Vec<Pt>,
-    local_bounds: Rect,
+    (local_pins, local_bounds): (Vec<Pt>, Rect),
     def: PlaceDef,
     params: Params,
     acc: &mut ChangeAcc,
+    // Receives the world pins and the transformed symbol body (not the
+    // pin-expanded envelope), as `PasteChecked` and follow test it (WD4).
+    check: impl Fn(&Doc, &[Pt], Rect) -> Result<(), CommandError>,
 ) -> Result<UndoOp, CommandError> {
     // Every fallible check (definition validation, instance validation and world-space bounds)
     // precedes interning and insertion so a refused command mutates nothing (`PD8`, `PINV7`).
@@ -883,6 +999,7 @@ fn apply_place_part(
                 ));
             }
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
+            check(doc, &pins, crate::hit::part_bounds(&part, local_bounds)?)?;
             let def_id = doc
                 .part_defs
                 .intern_unmodelled(part.symbol, &local_pins, local_bounds);
@@ -903,6 +1020,7 @@ fn apply_place_part(
             )
             .map_err(CommandError::InvalidInstance)?;
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
+            check(doc, &pins, crate::hit::part_bounds(&part, local_bounds)?)?;
             (pins, area, def_id)
         }
         PlaceDef::Embed(embedded) => {
@@ -917,6 +1035,7 @@ fn apply_place_part(
             )
             .map_err(CommandError::InvalidInstance)?;
             let (pins, area) = compute_world_part_geometry(&part, &local_pins, local_bounds)?;
+            check(doc, &pins, crate::hit::part_bounds(&part, local_bounds)?)?;
             let def_id = doc.part_defs.intern(embedded);
             (pins, area, def_id)
         }
@@ -1019,6 +1138,161 @@ fn apply_set_text(
         item,
         field,
         text: old_text,
+    })
+}
+
+/// `K15`: a manual label offset is valid when each axis magnitude is within
+/// [`crate::MAX_PART_LABEL_OFFSET_NM`]. Per-axis, so every [`Orient`] keeps a valid offset valid.
+#[inline]
+pub(crate) fn part_label_offset_in_range(off: Pt) -> bool {
+    let limit = i64::from(crate::MAX_PART_LABEL_OFFSET_NM);
+    i64::from(off.x).abs() <= limit && i64::from(off.y).abs() <= limit
+}
+
+/// Conservative world rect of a part's designator/value text whose top-left sits at `origin`
+/// (`B10`): the text cache's estimate (`10.5 px` per character, `18 px` line, both at
+/// `GRID_NM / 20` nm per px) with every character counted as two (the cache counts an escaped
+/// newline, carriage return or backslash as two) and a `4 px` pad on every side for
+/// proportional-glyph slack.
+pub(crate) fn part_label_extent(origin: Pt, text: &str) -> Rect {
+    const PX_NM: i64 = GRID_NM as i64 / 20;
+    let width = text.chars().count().max(1) as i64 * 21 * PX_NM + 8 * PX_NM;
+    let height = 18 * PX_NM + 8 * PX_NM;
+    clamped_rect(
+        i64::from(origin.x) - 4 * PX_NM,
+        i64::from(origin.y) - 4 * PX_NM,
+        i64::from(origin.x) - 4 * PX_NM + width,
+        i64::from(origin.y) - 4 * PX_NM + height,
+    )
+}
+
+fn clamped_rect(x0: i64, y0: i64, x1: i64, y1: i64) -> Rect {
+    let limit = i64::from(SHEET_LIMIT_NM);
+    let c = |v: i64| v.clamp(-limit, limit) as i32;
+    Rect {
+        min: Pt { x: c(x0), y: c(y0) },
+        max: Pt { x: c(x1), y: c(y1) },
+    }
+}
+
+/// Records the dirty rect of one part label at manual `offset` from `at`, or, for `None`
+/// (automatic placement, whose position `omnia-doc` does not know), `body` inflated by one label
+/// extent, which covers the label because automatic placement stays adjacent to the body.
+fn record_part_label_side(acc: &mut ChangeAcc, at: Pt, body: Rect, text: &str, offset: Option<Pt>) {
+    if text.is_empty() {
+        return;
+    }
+    match offset {
+        Some(off) => {
+            let origin = Pt {
+                x: at.x.saturating_add(off.x),
+                y: at.y.saturating_add(off.y),
+            };
+            acc.record_dirty(part_label_extent(origin, text));
+        }
+        None => {
+            let ext = part_label_extent(body.min, text);
+            let (w, h) = (ext.width(), ext.height());
+            acc.record_dirty(clamped_rect(
+                i64::from(body.min.x) - w,
+                i64::from(body.min.y) - h,
+                i64::from(body.max.x) + w,
+                i64::from(body.max.y) + h,
+            ));
+        }
+    }
+}
+
+pub(crate) fn record_part_label_dirty(
+    acc: &mut ChangeAcc,
+    at: Pt,
+    body: Rect,
+    text: &str,
+    old: Option<Pt>,
+    new: Option<Pt>,
+) {
+    record_part_label_side(acc, at, body, text, old);
+    record_part_label_side(acc, at, body, text, new);
+}
+
+/// Records dirty rects for a reoriented or transformed part's manual labels: each old position
+/// (relative to the pre-edit anchor) and each new one (`stored` already holds the new anchor and
+/// turned offsets).
+fn record_turned_label_dirty(
+    acc: &mut ChangeAcc,
+    stored: &crate::doc::StoredPart,
+    old_at: Pt,
+    new_body: Rect,
+    old_des: Option<Pt>,
+    old_val: Option<Pt>,
+) {
+    for (text, old, new) in [
+        (&stored.part.designator, old_des, stored.designator_offset),
+        (&stored.part.value, old_val, stored.value_offset),
+    ] {
+        if old.is_some() {
+            record_part_label_side(acc, old_at, new_body, text, old);
+        }
+        if new.is_some() {
+            record_part_label_side(acc, stored.part.at, new_body, text, new);
+        }
+    }
+}
+
+fn apply_set_part_label_offset(
+    doc: &mut Doc,
+    part: PartId,
+    field: TextField,
+    offset: Option<Pt>,
+    acc: &mut ChangeAcc,
+) -> Result<UndoOp, CommandError> {
+    if !matches!(field, TextField::Designator | TextField::Value) {
+        return Err(CommandError::InvalidTextField {
+            item: ItemId::Part(part),
+            field,
+        });
+    }
+    let old_offset = {
+        let stored = doc
+            .parts
+            .get(part.0)
+            .ok_or(CommandError::MissingItem(ItemId::Part(part)))?;
+        match field {
+            TextField::Designator => stored.designator_offset,
+            TextField::Value => stored.value_offset,
+            TextField::Label => unreachable!(),
+        }
+    };
+    // K15: refuse before any edit so a refused command changes nothing.
+    if let Some(off) = offset
+        && !part_label_offset_in_range(off)
+    {
+        return Err(CommandError::OutOfBounds);
+    }
+    if old_offset == offset {
+        return Ok(UndoOp::Batch(Vec::new()));
+    }
+    let stored = doc.parts.get_mut(part.0).expect("checked live above");
+    match field {
+        TextField::Designator => stored.designator_offset = offset,
+        TextField::Value => stored.value_offset = offset,
+        TextField::Label => unreachable!(),
+    }
+    let at = stored.part.at;
+    let text = match field {
+        TextField::Designator => Arc::clone(&stored.part.designator),
+        _ => Arc::clone(&stored.part.value),
+    };
+    let bounds = doc
+        .index
+        .bounds(ItemId::Part(part))
+        .expect("live part must exist in index");
+    record_part_label_dirty(acc, at, bounds, &text, old_offset, offset);
+    acc.record_dirty(bounds);
+    Ok(UndoOp::SetPartLabelOffset {
+        part,
+        field,
+        offset: old_offset,
     })
 }
 
@@ -1454,7 +1728,7 @@ fn validate_moved_wires(
         let low = bounds.min;
         let interior = |p| p != wire.a && p != wire.b && bounds.contains(p);
         doc.query(bounds, &mut scratch);
-        let mut consider = |rule, p, kind, id, pin, blocker| {
+        let mut consider = |rule, p: Pt, kind, geometry: [i32; 4], id, pin, blocker| {
             let key = (
                 rule,
                 order,
@@ -1462,6 +1736,7 @@ fn validate_moved_wires(
                 p.x,
                 p.y,
                 kind,
+                geometry,
                 id,
                 pin,
             );
@@ -1500,7 +1775,7 @@ fn validate_moved_wires(
                     .min_by_key(|id| id.0)
                     .or_else(|| plan.remove.iter().copied().min_by_key(|id| id.0))
                     .expect("replacement wires have an original run");
-                consider(0, p, 1, source.0, 0, Blocker::WireEnd(source));
+                consider(0, p, 1, [0; 4], source.0, 0, Blocker::WireEnd(source));
             }
         }
         for &item in &scratch {
@@ -1509,9 +1784,20 @@ fn validate_moved_wires(
             }
             match item {
                 ItemId::Part(part) => {
+                    let body = doc.part_body(part).unwrap();
+                    if crate::route::blocks_body(wire, body, doc.pins(part).unwrap()) {
+                        // WD4: rank by entry point, then body geometry, then id;
+                        // a body outranks an overlap as in `check_new_wires`.
+                        let entry = Pt {
+                            x: low.x.clamp(body.min.x, body.max.x),
+                            y: low.y.clamp(body.min.y, body.max.y),
+                        };
+                        let geometry = [body.min.x, body.min.y, body.max.x, body.max.y];
+                        consider(1, entry, 0, geometry, part.0, 0, Blocker::Body(part));
+                    }
                     for (pin, &p) in doc.pins(part).unwrap().iter().enumerate() {
                         if interior(p) {
-                            consider(0, p, 0, part.0, pin, Blocker::Pin { part, pin });
+                            consider(0, p, 0, [0; 4], part.0, pin, Blocker::Pin { part, pin });
                         }
                     }
                 }
@@ -1519,7 +1805,7 @@ fn validate_moved_wires(
                     let other = *doc.wire(id).unwrap();
                     for p in [other.a, other.b] {
                         if interior(p) {
-                            consider(0, p, 1, id.0, 0, Blocker::WireEnd(id));
+                            consider(0, p, 1, [0; 4], id.0, 0, Blocker::WireEnd(id));
                         }
                     }
                     let other_bounds = Rect::from_points(other.a, other.b).unwrap();
@@ -1538,7 +1824,7 @@ fn validate_moved_wires(
                             x: low.x.clamp(other_bounds.min.x, other_bounds.max.x),
                             y: low.y.clamp(other_bounds.min.y, other_bounds.max.y),
                         };
-                        consider(1, first, 1, id.0, 0, Blocker::Overlap(id));
+                        consider(2, first, 1, [0; 4], id.0, 0, Blocker::Overlap(id));
                     }
                 }
                 _ => {}
@@ -1733,10 +2019,10 @@ enum CreatedCmdKind {
 impl CreatedCmdKind {
     fn from_cmd(cmd: &Command) -> Self {
         match cmd {
-            Command::PlacePart { .. } => Self::PlacePart,
+            Command::PlacePart { .. } | Command::PlaceChecked { .. } => Self::PlacePart,
             Command::AddLabel(_) => Self::AddLabel,
-            Command::AddWires(_) => Self::AddWires,
-            Command::Paste { .. } => Self::Paste,
+            Command::DrawWires(_) | Command::AddWires(_) => Self::AddWires,
+            Command::PasteChecked { .. } | Command::Paste { .. } => Self::Paste,
             _ => Self::Other,
         }
     }
@@ -2435,6 +2721,11 @@ pub(crate) fn apply_reorient_raw(
         match item {
             ItemId::Part(id) => {
                 let stored = doc.parts.get_mut(id.0).expect("validated part exists");
+                let (old_at, old_des, old_val) = (
+                    stored.part.at,
+                    stored.designator_offset,
+                    stored.value_offset,
+                );
                 stored.part.at = by
                     .checked_apply_around(stored.part.at, pivot)
                     .expect("validated part anchor");
@@ -2442,6 +2733,10 @@ pub(crate) fn apply_reorient_raw(
                 for pin in &mut stored.pins {
                     *pin = by.checked_apply_around(*pin, pivot).expect("validated pin");
                 }
+                // K15 / INV4: manual label offsets turn with the part; `by.inverse()` restores
+                // them exactly because an `Orient` is a signed axis permutation.
+                stored.designator_offset = old_des.map(|o| by.apply(o));
+                stored.value_offset = old_val.map(|o| by.apply(o));
                 let area = Doc::part_envelope_raw(
                     stored.part.at,
                     stored.part.orient,
@@ -2449,6 +2744,7 @@ pub(crate) fn apply_reorient_raw(
                     &stored.pins,
                 )
                 .expect("validated reoriented part bounds");
+                record_turned_label_dirty(acc, stored, old_at, area, old_des, old_val);
                 doc.index.insert(item, area).unwrap();
                 doc.connectivity.add_part(id, &stored.pins);
                 for (pin, &at) in stored.pins.iter().enumerate() {
@@ -2561,6 +2857,11 @@ fn apply_transform_raw(
         match item {
             ItemId::Part(id) => {
                 let stored = doc.parts.get_mut(id.0).expect("validated part exists");
+                let (old_at, old_des, old_val) = (
+                    stored.part.at,
+                    stored.designator_offset,
+                    stored.value_offset,
+                );
                 stored.part.at = transform
                     .apply(stored.part.at)
                     .expect("validated part anchor");
@@ -2568,6 +2869,9 @@ fn apply_transform_raw(
                 for pin in &mut stored.pins {
                     *pin = transform.apply(*pin).expect("validated pin");
                 }
+                // K15 / INV4: offsets turn with the part; undo restores the stored snapshot.
+                stored.designator_offset = old_des.map(|o| by.apply(o));
+                stored.value_offset = old_val.map(|o| by.apply(o));
                 let area = Doc::part_envelope_raw(
                     stored.part.at,
                     stored.part.orient,
@@ -2575,6 +2879,7 @@ fn apply_transform_raw(
                     &stored.pins,
                 )
                 .expect("validated transformed part bounds");
+                record_turned_label_dirty(acc, stored, old_at, area, old_des, old_val);
                 doc.index.insert(item, area).unwrap();
                 doc.connectivity.add_part(id, &stored.pins);
                 for (pin, &at) in stored.pins.iter().enumerate() {

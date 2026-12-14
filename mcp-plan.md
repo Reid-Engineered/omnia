@@ -428,6 +428,8 @@ JSON-lines and the command line, as built at A1.7 (2026-11-23, `crates/omnia-cli
 | `delete` | `items`, `with_wires?` (A2.3) | `Delete` |
 | `set_text` | `item`, `field` (`designator`, `value`, `label`), `text` | `SetText` |
 
+Manual part label placement (`Command::SetPartLabelOffset`, canvas-plan.md K15) is user-only for now: no agent operation or request field exposes it, so agents cannot move or reset a designator or value label. An agent that reorients or pastes a part still turns or carries the stored offsets, because those are part of the part's state. A tool for it is a later schema addition.
+
 Future minor schema additions once `omnia-doc` lands `parts-plan.md` `PD8` (`P2.2`): `set_param`,
 `list_parts` and `update_part_def`. `set_param` and `update_part_def` are edit operations: they
 use the existing preview/apply edit path, and their effects appear in change deltas like any
@@ -545,7 +547,7 @@ SVG render result as built at A2.4 (`src/render.rs`, 2026-11-30):
 | Group | Codes |
 | --- | --- |
 | Protocol and schema | `invalid_request`, `schema_violation {path}`, `unknown_operation`, `limit_exceeded {limit, value}`, `unsupported_in_mode`, `protocol_version_unsupported` |
-| Resolution | `document_not_found`, `unknown_symbol`, `unknown_item` |
+| Resolution | `document_not_found`, `unknown_symbol`, `unknown_item` (`{}` on item lookups; `{suggestions}` on `context` unknown handles, `CK13`) |
 | From `CommandError` | `out_of_bounds`, `invalid_wire`, `missing_item {item}`, `duplicate_item {item}`, `invalid_text_field {item, field}`, `follow_no_route {from, to, blocker}` (`Follow`), `segment_blocked {blocker}` (`Segment`), `wire_capture {wire, blocker}` (`Capture`), `off_lattice {at}` (`OffLattice`) |
 | Concurrency | `stale_revision {expected, actual}`, `preview_mismatch`, `idempotency_conflict`, `user_gesture_in_progress`, `nothing_to_undo`, `nothing_to_redo` |
 | Approval | `approval_required {approval_id, tier, effect, effect_digest}`, `approval_denied` |
@@ -559,9 +561,10 @@ Amended at A1.3 (2026-11-21), so the plan follows the code. The wiring tasks had
 now and AINV10's exhaustive mapping covers them; `Capture` and `OffLattice` gained the new codes
 `wire_capture` and `off_lattice`. The three item codes carry the ids `CommandError` already
 holds. `nothing_to_redo` is added for `omnia_redo`. `limit` is one of `request_bytes`,
-`file_bytes`, `operations`, `page_size`, `open_documents`; `effect` one of `edit`,
+`file_bytes`, `operations`, `page_size`, `open_documents`, plus `context_views` and
+`context_budget` (added at context `C2.1` for `CK10`); `effect` one of `edit`,
 `write_file`, `overwrite_file`, `discard_unsaved`. A `blocker` is
-`{"kind": "pin", "part", "pin"}`, `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
+`{"kind": "pin", "part", "pin"}`, `{"kind": "body", "part"}` (W5.1), `{"kind": "wire_end" | "wire_body" | "overlap", "wire"}`,
 `{"kind": "label", "label"}` or `{"kind": "sheet"}`. Codes without details carry `"details": {}`.
 `retryable` is fixed per code: true for `stale_revision`, `user_gesture_in_progress`, `approval_required` and `io_error`. The
 schema pins it per code and the decoder refuses an error whose flag contradicts its code.
@@ -947,6 +950,12 @@ queue. `AppDocHost` implements `omnia_agent::DocHost` by mapping each monotonic 
   it (`io_error`, retryable); a closed or dropped tab returns `document_not_found`.
 - **Non-destructive detach.** Unlike headless `HeadlessHost`, closing an agent session detaches
   the session's `doc_id` bindings without closing the user's open tabs in `Workspace`.
+
+**AB3 workload after W5.1.** The stress sheets contain synthetic stubs inside symbol
+bounds. At setup, select the nearest four parts that can move out and back with their
+attached wires under WD4. Reject an incomplete group. Record the workload version and
+part ids. The sheets, cadence, displacement, text and label operations and budget stay
+fixed. Prior timing evidence applies only to the original workload.
 
 **UI-thread scheduling and background compute (`D8`, `AB3`).**
 

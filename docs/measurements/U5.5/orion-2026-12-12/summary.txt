@@ -1,0 +1,47 @@
+PASS  U5.5 app headless tests (omnia-app u5_5_*): 2 passed, 0 failed (need >= 2 passed, 0 failed)
+PASS  U5.5 bench tests (omnia-bench instrument_anim): 7 passed, 0 failed (need >= 7 passed, 0 failed)
+== s100
+PASS  instrument-anim Orion reference environment (s100, [1920.0, 1080.0], 60 Hz, Mesa HD 620)
+PASS  U5.5 isolation cadence 60 Hz (stride 1, >= 600 draws/ticks/paints/renders/layer_renders)
+PASS  T7.3/U5.5 isolation frame_ms p99 < 16.0 ms: median 1.603 (range 1.579-1.669)
+PASS  instrument-anim details.refresh_interval_ms ~ 16.67 ms (60 Hz): median 16.664 (range 16.664-16.664)
+PASS  U5.5 isolation dirty-to-present p99 <= 16.664 ms: median 2.387 (range 2.316-2.556)
+PASS  B4 isolation counted intervals > 2.5R == 0: counted 0, compositor-side 0, raw 0, unusable 0 (10/10 reps clean)
+INFO  s100 instrument-anim missed refreshes (> 1.5R): max 0, total 0 across 10 reps
+PASS  B5 isolation worst frame <= 50.0 ms: max 5.337 ms
+PASS  INV11/UB3 isolation sheet_paints == 0 and overlay_paints == 0: max sheet 0, max overlay 0
+PASS  UG19/UINV2 isolation sibling chrome renders == 0: max 0
+PASS  B10/Q5 isolation warm allocs_per_frame.ours == 0: max 0
+PASS  B9 isolation private memory < 300 MB: median 108.291 (range 107.816-108.426)
+PASS  B8/UB4 post-close idle 0 frames / 0 renders / stub dropped: max frames 0, max renders 0
+PASS  pan-10k-inst60 Orion reference environment (s100, [1920.0, 1080.0], 60 Hz, Mesa HD 620)
+PASS  U5.5 10k pan+instrument cadence 60 Hz (>= 600 draws/ticks/paints/renders/layer_renders, >= 300 sheet_paints/readouts)
+PASS  T7.3/U5.5 10k pan+instrument frame_ms p99 < 16.0 ms: median 2.737 (range 2.722-2.863)
+PASS  B4 10k pan+instrument counted intervals > 2.5R == 0: counted 0, compositor-side 0, raw 0, unusable 0 (10/10 reps clean)
+INFO  s100 pan-10k-inst60 missed refreshes (> 1.5R): max 0, total 0 across 10 reps
+PASS  B5 10k pan+instrument worst frame <= 50.0 ms: max 4.041 ms
+PASS  B10/Q5 10k pan+instrument warm allocs_per_frame.ours == 0: max 0
+PASS  B9 10k pan+instrument private memory < 300 MB: median 200.727 (range 200.152-201.094)
+== s125
+PASS  instrument-anim Orion reference environment (s125, [1536.0, 864.0], 60 Hz, Mesa HD 620)
+PASS  U5.5 isolation cadence 60 Hz (stride 1, >= 600 draws/ticks/paints/renders/layer_renders)
+PASS  T7.3/U5.5 isolation frame_ms p99 < 16.0 ms: median 1.381 (range 1.310-1.409)
+PASS  instrument-anim details.refresh_interval_ms ~ 16.67 ms (60 Hz): median 16.664 (range 16.664-16.664)
+PASS  U5.5 isolation dirty-to-present p99 <= 16.664 ms: median 2.131 (range 1.947-2.165)
+PASS  B4 isolation counted intervals > 2.5R == 0: counted 0, compositor-side 0, raw 0, unusable 0 (10/10 reps clean)
+INFO  s125 instrument-anim missed refreshes (> 1.5R): max 0, total 0 across 10 reps
+PASS  B5 isolation worst frame <= 50.0 ms: max 1.928 ms
+PASS  INV11/UB3 isolation sheet_paints == 0 and overlay_paints == 0: max sheet 0, max overlay 0
+PASS  UG19/UINV2 isolation sibling chrome renders == 0: max 0
+PASS  B10/Q5 isolation warm allocs_per_frame.ours == 0: max 0
+PASS  B9 isolation private memory < 300 MB: median 106.613 (range 105.898-106.965)
+PASS  B8/UB4 post-close idle 0 frames / 0 renders / stub dropped: max frames 0, max renders 0
+PASS  pan-10k-inst60 Orion reference environment (s125, [1536.0, 864.0], 60 Hz, Mesa HD 620)
+PASS  U5.5 10k pan+instrument cadence 60 Hz (>= 600 draws/ticks/paints/renders/layer_renders, >= 300 sheet_paints/readouts)
+PASS  T7.3/U5.5 10k pan+instrument frame_ms p99 < 16.0 ms: median 2.290 (range 2.243-2.539)
+PASS  B4 10k pan+instrument counted intervals > 2.5R == 0: counted 0, compositor-side 0, raw 0, unusable 0 (10/10 reps clean)
+INFO  s125 pan-10k-inst60 missed refreshes (> 1.5R): max 0, total 0 across 10 reps
+PASS  B5 10k pan+instrument worst frame <= 50.0 ms: max 8.741 ms
+PASS  B10/Q5 10k pan+instrument warm allocs_per_frame.ours == 0: max 0
+PASS  B9 10k pan+instrument private memory < 300 MB: median 199.352 (range 198.797-199.731)
+U5.5 gate: PASS

@@ -28,6 +28,22 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
+              "const": "body"
+            },
+            "part": {
+              "$ref": "#/$defs/PartRef"
+            }
+          },
+          "required": [
+            "kind",
+            "part"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
               "const": "wire_end"
             },
             "wire": {
@@ -262,7 +278,9 @@
                     "file_bytes",
                     "operations",
                     "page_size",
-                    "open_documents"
+                    "open_documents",
+                    "context_views",
+                    "context_budget"
                   ],
                   "type": "string"
                 },
@@ -350,7 +368,14 @@
             },
             "details": {
               "additionalProperties": false,
-              "properties": {},
+              "properties": {
+                "suggestions": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
               "type": "object"
             },
             "retryable": {
@@ -966,6 +991,67 @@
         {
           "properties": {
             "code": {
+              "const": "stale_cursor"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "unknown_revision"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
+              "const": "ambiguous_handle"
+            },
+            "details": {
+              "additionalProperties": false,
+              "properties": {
+                "candidate_count": {
+                  "maximum": 18446744073709551615,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "candidates": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "candidate_count",
+                "candidates"
+              ],
+              "type": "object"
+            },
+            "retryable": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "code": {
               "const": "internal"
             },
             "details": {
@@ -1043,6 +1129,9 @@
         "sim_not_ready",
         "sim_signal_not_found",
         "sim_failed",
+        "stale_cursor",
+        "unknown_revision",
+        "ambiguous_handle",
         "internal"
       ],
       "type": "string"

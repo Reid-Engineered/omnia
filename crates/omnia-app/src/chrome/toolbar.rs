@@ -127,37 +127,37 @@ pub struct PlaceCategory {
     pub icon: &'static str,
 }
 
-/// The twelve place-strip categories in mockup order (UK3, U4.2).
+/// The twelve place-strip categories in mockup order (UK3, U4.2, Study A `Place parts`).
 pub const PLACE_CATEGORIES: [PlaceCategory; 12] = [
     PlaceCategory {
         id: "sources",
         label: "Sources",
-        icon: "bolt",
+        icon: crate::assets::UI_PLACE_SOURCES,
     },
     PlaceCategory {
         id: "basic",
         label: "Basic",
-        icon: "components",
+        icon: crate::assets::UI_PLACE_BASIC,
     },
     PlaceCategory {
         id: "diodes",
         label: "Diodes",
-        icon: "wave-square",
+        icon: crate::assets::UI_PLACE_DIODES,
     },
     PlaceCategory {
         id: "transistors",
         label: "Transistors",
-        icon: "cpu-2",
+        icon: crate::assets::UI_PLACE_TRANSISTORS,
     },
     PlaceCategory {
         id: "analog",
         label: "Analog",
-        icon: "wave-sine",
+        icon: crate::assets::UI_PLACE_ANALOG,
     },
     PlaceCategory {
         id: "logic",
         label: "Logic",
-        icon: "binary",
+        icon: crate::assets::UI_PLACE_LOGIC,
     },
     PlaceCategory {
         id: "mcu",
@@ -167,27 +167,27 @@ pub const PLACE_CATEGORIES: [PlaceCategory; 12] = [
     PlaceCategory {
         id: "indicators",
         label: "Indicators",
-        icon: "gauge",
+        icon: crate::assets::UI_PLACE_INDICATORS,
     },
     PlaceCategory {
         id: "power",
         label: "Power",
-        icon: "bolt",
+        icon: crate::assets::UI_PLACE_POWER,
     },
     PlaceCategory {
         id: "misc",
         label: "Miscellaneous",
-        icon: "layout-grid",
+        icon: crate::assets::UI_PLACE_MISC,
     },
     PlaceCategory {
         id: "electromech",
         label: "Electromechanical",
-        icon: "settings",
+        icon: crate::assets::UI_PLACE_ELECTROMECH,
     },
     PlaceCategory {
         id: "switches",
         label: "Switches",
-        icon: "arrows-exchange",
+        icon: crate::assets::UI_PLACE_SWITCHES,
     },
 ];
 
