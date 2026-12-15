@@ -74,6 +74,8 @@ Use feedback from the first complete workflow to prioritize broader component/mo
 
 The [plugin plan](docs/plans/plugin-plan.md) and [plugin roadmap](docs/plans/plugin-roadmap.md) define one such candidate post-baseline addition: Level 0 declarative content bundles, Level 1 sandboxed Wasm tools/ERC/exporters and 2D workbenches, and Level 2 out-of-process sidecar workbenches (targeting `Reid-Engineered/Spectare`).
 
+The [MCU plan](docs/plans/mcu-plan.md) and [implementation roadmap](docs/plans/mcu-roadmap.md) propose ATmega328P support. The first end-to-end test runs firmware that reads a wired input and echoes it on another pin. Analog replay and feedback have separate acceptance criteria.
+
 ## Decisions still open
 
 *(All initial product decisions below have now been answered and recorded with dates.)*

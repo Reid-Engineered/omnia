@@ -9,8 +9,8 @@ Read these before you change anything they cover. In order of authority:
 
 | File | What it decides |
 | --- | --- |
-| `docs/plans/*-plan.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`) | Budgets, constants, decisions, invariants, open questions with defaults |
-| `docs/plans/*-roadmap.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`) | Tasks, their status, dependencies, owned files, done-when checks, the log |
+| `docs/plans/*-plan.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`, `mcu`) | Budgets, constants, decisions, invariants, open questions with defaults |
+| `docs/plans/*-roadmap.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`, `mcu`) | Tasks, their status, dependencies, owned files, done-when checks, the log |
 | `ROADMAP.md` | Product stages above the technical roadmaps |
 | `docs/measurements/` | Recorded numbers and gate evidence |
 
@@ -27,8 +27,9 @@ component-definitions and models files (`parts-plan.md`, `parts-roadmap.md`); `C
 ids (`CB`, `CK`, `CD`, `CINV`, `CTC`, `CQ`, checkpoints `HC`, tasks `C0.1`…) live in the
 circuit-context files (`context-plan.md`, `context-roadmap.md`); `E`-prefixed ids (`EB`, `EK`,
 `ED`, `EINV`, `ETC`, `ES`, `EQ`, checkpoints `HE`, tasks `E0.1`…, with milestones written
-`Milestone E0`–`E4`) live in the plugin files (`plugin-plan.md`, `plugin-roadmap.md`). Cite ids
-in commits, pull requests and log entries.
+`Milestone E0`–`E4`) live in the plugin files (`plugin-plan.md`, `plugin-roadmap.md`).
+MCU ids (`FD`, `FK`, `FINV`, `FTC`, `FS`, `FQ`, checkpoints `HF`, tasks `F0.1`…) live in
+`mcu-plan.md` and `mcu-roadmap.md`. Cite ids in commits, pull requests and log entries.
 
 The GitHub wiki is generated from these files by `.github/workflows/wiki.yml` on every push
 to `main`. It is a read-only view: never edit it, and never cite it as a source. Change the
