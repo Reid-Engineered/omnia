@@ -45,6 +45,9 @@ pub mod tab_order {
     pub const PANEL_TOGGLE_BASE: isize = 70_000;
     /// Status bar at the bottom of the workspace (`UINV12` stop 8).
     pub const STATUS_BAR: isize = 80_000;
+    /// ERC indicator inside the status bar, opening the issues popover (`UINV12` stop 8,
+    /// U6.2).
+    pub const STATUS_ERC: isize = 80_100;
 
     /// Sets [`SHEET`] tab order and tab-stop reachability on the sheet's focus handle.
     pub fn configure_sheet_focus(handle: &gpui::FocusHandle) {

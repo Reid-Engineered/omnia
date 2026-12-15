@@ -57,6 +57,7 @@ pub struct Popover {
     min_width: Option<Pixels>,
     max_width: Option<Pixels>,
     max_height: Option<Pixels>,
+    radius: Pixels,
     padding: Pixels,
     role: Role,
     aria_label: Option<SharedString>,
@@ -81,6 +82,7 @@ impl Popover {
             min_width: None,
             max_width: None,
             max_height: None,
+            radius: px(POPOVER_RADIUS),
             padding: px(4.0),
             role: Role::Dialog,
             aria_label: None,
@@ -151,6 +153,12 @@ impl Popover {
         self
     }
 
+    /// Overrides the panel's corner radius (default [`POPOVER_RADIUS`]).
+    pub fn radius(mut self, radius: Pixels) -> Self {
+        self.radius = radius;
+        self
+    }
+
     pub fn padding(mut self, padding: Pixels) -> Self {
         self.padding = padding;
         self
@@ -218,7 +226,7 @@ impl RenderOnce for Popover {
             .when_some(self.min_width, |this, w| this.min_w(w))
             .when_some(self.max_width, |this, w| this.max_w(w))
             .when_some(self.max_height, |this, h| this.max_h(h))
-            .rounded(px(POPOVER_RADIUS))
+            .rounded(self.radius)
             .bg(theme::color(active.bg_card))
             .border_1()
             .border_color(theme::color(active.rule))

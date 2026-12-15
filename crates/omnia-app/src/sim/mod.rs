@@ -17,7 +17,7 @@ pub use controller::{
     InstrumentBindings, InstrumentPort, ScopeStreamChannels, SimController, SimEvent, SimFailure,
     SimPhase, primary_instrument_part,
 };
-pub use erc_bar::{ErcBar, ErcBarEvent, ErcSummary};
+pub use erc_bar::{ErcBar, ErcBarEvent, ErcIssue, ErcSummary, erc_issues};
 pub use results_panel::{
     AcSeries, MeasurementKind, MeasurementRow, OpLevel, PlotKind, PlotModel, RealSeries,
     ResultsPanel, ResultsPanelEvent, ResultsSyncPatch, ResultsTab, compute_measurements,

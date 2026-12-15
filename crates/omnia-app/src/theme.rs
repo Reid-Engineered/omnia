@@ -186,7 +186,7 @@ pub fn color(c: Rgba) -> Hsla {
     .into()
 }
 
-/// Identifies one of the 40 colour tokens in [`omnia_theme::Theme`] (`UINV11`, `UD20`).
+/// Identifies one of the 41 colour tokens in [`omnia_theme::Theme`] (`UINV11`, `UD20`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeToken {
     AccentMint,
@@ -226,6 +226,7 @@ pub enum ThemeToken {
     StageSnap,
     StageTagBg,
     StageTagText,
+    StatusWarning,
     TextMuted,
     TextPrimary,
     TextSecondary,
@@ -272,6 +273,7 @@ impl ThemeToken {
             Self::StageSnap => "stage/snap",
             Self::StageTagBg => "stage/tag-bg",
             Self::StageTagText => "stage/tag-text",
+            Self::StatusWarning => "status/warning",
             Self::TextMuted => "text/muted",
             Self::TextPrimary => "text/primary",
             Self::TextSecondary => "text/secondary",
@@ -318,6 +320,7 @@ impl ThemeToken {
             Self::StageSnap => theme.stage_snap,
             Self::StageTagBg => theme.stage_tag_bg,
             Self::StageTagText => theme.stage_tag_text,
+            Self::StatusWarning => theme.status_warning,
             Self::TextMuted => theme.text_muted,
             Self::TextPrimary => theme.text_primary,
             Self::TextSecondary => theme.text_secondary,
@@ -763,6 +766,103 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         "ERC not-run indicator dot (UQ1)",
         ThemeToken::TextSecondary,
         ThemeToken::BgPanel,
+    ),
+    // ---- sim/erc_bar.rs (U6.2) ----
+    ContrastPair::text(
+        "sim::erc_bar",
+        "indicator label",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::text(
+        "sim::erc_bar",
+        "indicator label, open",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "error dot",
+        ThemeToken::MarkConflict,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "error dot, open",
+        ThemeToken::MarkConflict,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "warning dot",
+        ThemeToken::StatusWarning,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "warning dot, open",
+        ThemeToken::StatusWarning,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "clear, pending or not-run dot and chevron",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::text(
+        "sim::erc_bar",
+        "popover title, row titles and footer label",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "sim::erc_bar",
+        "popover status, group labels and row hints",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "sim::erc_bar",
+        "highlighted or hovered row text",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "error row icon",
+        ThemeToken::MarkConflict,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "error row icon, highlighted",
+        ThemeToken::MarkConflict,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "warning row icon",
+        ThemeToken::StatusWarning,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "warning row icon, highlighted",
+        ThemeToken::StatusWarning,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "clear check icon",
+        ThemeToken::AccentMint,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::icon(
+        "sim::erc_bar",
+        "chevrons and footer icons",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgCard,
     ),
     // ---- readout.rs ----
     ContrastPair::text(
@@ -1762,6 +1862,7 @@ mod tests {
             ThemeToken::StageSnap,
             ThemeToken::StageTagBg,
             ThemeToken::StageTagText,
+            ThemeToken::StatusWarning,
             ThemeToken::TextMuted,
             ThemeToken::TextPrimary,
             ThemeToken::TextSecondary,

@@ -422,10 +422,14 @@ impl Workspace {
                 }
             },
         );
-        let erc_subscription = cx.subscribe(&erc_bar, |this, _bar, event: &ErcBarEvent, cx| {
-            let ErcBarEvent::JumpTo(part) = event;
-            this.jump_to_part(*part, cx);
-        });
+        let erc_subscription =
+            cx.subscribe(
+                &erc_bar,
+                |this, _bar, event: &ErcBarEvent, cx| match event {
+                    ErcBarEvent::JumpTo(part) => this.jump_to_part(*part, cx),
+                    ErcBarEvent::OpenDiagnostics => this.open_diagnostics(cx),
+                },
+            );
         let results_subscription = cx.subscribe(
             &results_panel,
             |this, _panel, event: &ResultsPanelEvent, cx| {
@@ -2292,6 +2296,28 @@ impl Workspace {
             if let Some(controller) = controller {
                 controller.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
             }
+            self.sync_erc_pending(cx);
+        }
+    }
+
+    /// Marks the ERC rows as waiting for the debounced check of the live document (U6.2,
+    /// `docs/omnia-5-review.md` item 3), until [`Self::sync_sim_state`] hands over the fresh check.
+    fn sync_erc_pending(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let erc_bar = sheet.erc_bar.clone();
+        let Some(live) = self.active_ready_doc_entity(cx).map(|doc| {
+            let doc = doc.read(cx);
+            (doc.lineage(), doc.revision())
+        }) else {
+            return;
+        };
+        let erc_pair = sheet.sim_controller.read(cx).erc_pair();
+        // Only a newer edit of the same document is "pending"; a document never checked shows
+        // `NotRun` until its first check lands.
+        if erc_pair.is_some_and(|(lineage, revision)| lineage == live.0 && revision != live.1) {
+            erc_bar.update(cx, |bar, cx| bar.set_pending(true, cx));
         }
     }
 
@@ -2536,12 +2562,22 @@ impl Workspace {
                 if last_erc_version == Some(erc_version) {
                     erc_bar.update(cx, |bar, cx| bar.set_stale(stale, cx));
                 } else {
-                    let diagnostics = controller_ref.erc().to_vec();
-                    erc_bar.update(cx, |bar, cx| bar.set_diagnostics(&diagnostics, stale, cx));
+                    // Rows name parts by designator (U6.2, `docs/omnia-5-review.md` item 3).
+                    let issues = active_doc.as_ref().map_or_else(Vec::new, |doc_entity| {
+                        let doc = doc_entity.read(cx);
+                        crate::sim::erc_issues(controller_ref.erc(), |part| {
+                            doc.part(part).map(|p| p.designator.clone())
+                        })
+                    });
+                    erc_bar.update(cx, |bar, cx| bar.set_issues(issues, stale, cx));
                 }
                 Some(erc_version)
             } else if erc_pair.is_some_and(|(lineage, _)| lineage == live_pair.0) {
-                erc_bar.update(cx, |bar, cx| bar.set_stale(stale, cx));
+                // A newer edit waits for the debounced ERC: the rows are from the last check.
+                erc_bar.update(cx, |bar, cx| {
+                    bar.set_stale(stale, cx);
+                    bar.set_pending(true, cx);
+                });
                 None
             } else {
                 erc_bar.update(cx, |bar, cx| bar.set_not_run(stale, cx));
@@ -2941,12 +2977,29 @@ impl Workspace {
         let Some(doc) = self.active_document().cloned() else {
             return;
         };
+        // Never jump to a part deleted since the diagnostics were computed (`docs/omnia-5-review.md` item 3).
+        if doc.read(cx).doc().read(cx).part(part).is_none() {
+            return;
+        }
         let canvas = doc.read(cx).canvas().clone();
         if let Some(overlay) = canvas.read(cx).overlay() {
             overlay.update(cx, |overlay, cx| {
                 overlay.set_selection([omnia_doc::ItemId::Part(part)], cx);
             });
         }
+    }
+
+    /// Shows Results → Diagnostics, opening the bottom dock's Results panel when it is closed
+    /// (the ERC popover's footer, U6.2).
+    fn open_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let results_panel = sheet.results_panel.clone();
+        if !sheet.docks.is_open(Panel::Results) {
+            self.toggle_panel(Panel::Results, cx);
+        }
+        results_panel.update(cx, |panel, cx| panel.set_tab(ResultsTab::Diagnostics, cx));
     }
 
     /// The active ready (non-Loading) document's `Doc` entity, for the sim controller.
@@ -3402,18 +3455,20 @@ impl Workspace {
                 router.close_instruments();
             });
         }
-        let (menu_bar, toolbar, instruments) = {
+        let (menu_bar, toolbar, erc_bar, instruments) = {
             let Some(sheet) = &ws.read(cx).sheet else {
                 return;
             };
             (
                 sheet.menu_bar.clone(),
                 sheet.toolbar.clone(),
+                sheet.erc_bar.clone(),
                 sheet.instruments.clone(),
             )
         };
         menu_bar.update(cx, |bar, cx| bar.close(cx));
         toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
+        erc_bar.update(cx, |bar, cx| bar.dismiss(cx));
         instruments.update(cx, |layer, _| layer.cancel_drag());
         ws.update(cx, |ws, _| ws.set_splitter_dragging(false));
     }
@@ -5103,8 +5158,8 @@ mod tests {
         }
     }
 
-    /// UK6 status slots (U1.8): message at x = 14, hint at x = 220, ERC ending at the
-    /// readouts at 1440x900; at the 960 minimum the hint shrinks and ERC stays in the bar.
+    /// UK6 status slots (U1.8, U6.2): message at x = 14, hint at x = 220, the ERC pill ending
+    /// at the readouts (x = 840) at 1440x900; at the 960 minimum the hint shrinks and ERC stays in the bar.
     #[gpui::test]
     fn uk6_status_slots_at_1440x900_and_at_minimum_width(cx: &mut TestAppContext) {
         let (_h, cx) = open(cx);
@@ -5113,10 +5168,13 @@ mod tests {
         let erc = rect(bounds(cx, "status-erc"));
         assert_eq!(message.0, 14.0, "message at x = 14 (UK6)");
         assert_eq!(hint.0, 220.0, "hint at x = 220 (UK6)");
-        assert!(
-            (740.0..=800.0).contains(&erc.0) && erc.0 + erc.2 <= 840.0,
+        // U6.2: the ERC pill (UK6) is right-aligned and ends exactly at the readouts.
+        assert_eq!(
+            erc.0 + erc.2,
+            840.0,
             "ERC ends at the readouts, got {erc:?}"
         );
+        assert!(erc.0 > hint.0, "ERC after the hint, got {erc:?}");
 
         cx.simulate_resize(size(px(960.0), px(600.0)));
         cx.run_until_parked();
@@ -10644,6 +10702,271 @@ mod tests {
         assert_eq!(before_run, before, "UB3: picker clicks painted 0 times");
     }
 
+    /// U6.2 (`docs/omnia-5-review.md` item 3): the ERC issues popover. Keyboard activation from its own `UINV12`
+    /// stop, row navigation and target cycling, Esc, pointer motion with 0 sheet paints
+    /// (UINV2), pending rows, never jumping to a deleted part, live refresh and the move to
+    /// clear across a tab switch with the popover kept open, the Open Diagnostics footer, and
+    /// a narrow, short window.
+    #[gpui::test]
+    fn u6_2_erc_issues_popover(cx: &mut TestAppContext) {
+        use crate::key_target::{KeyTarget, KeyTargetRouter};
+        use crate::sim::erc_bar::ERC_POPOVER;
+
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_sheet(cx));
+        cx.run_until_parked();
+        let overlay = cx.update(|_, cx| {
+            ws.read(cx)
+                .canvas()
+                .unwrap()
+                .read(cx)
+                .overlay()
+                .unwrap()
+                .clone()
+        });
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let bar = cx.update(|_, cx| ws.read(cx).erc_bar().unwrap().clone());
+        let key_target = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                KeyTargetRouter::for_window(window, cx)
+                    .unwrap()
+                    .read(cx)
+                    .target()
+            })
+        };
+        let selected = |cx: &mut VisualTestContext, part: omnia_doc::PartId| {
+            cx.update(|_, cx| {
+                overlay
+                    .read(cx)
+                    .selection()
+                    .contains(&omnia_doc::ItemId::Part(part))
+            })
+        };
+        let clear_selection = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| overlay.update(cx, |o, cx| o.set_selection([], cx)));
+        };
+
+        // Two resistors named "R1": an ERC002 error naming both.
+        let doc_entity = cx.update(|_, cx| {
+            ws.read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone()
+        });
+        let (first, dup) = cx.update(|_, cx| {
+            doc_entity.update(cx, |doc, _| {
+                let catalog = omnia_parts::Catalog::builtin();
+                let mut place = |x: i32| {
+                    let cmd = catalog
+                        .place_command_with_value(
+                            "omnia:resistor",
+                            Pt { x, y: 0 },
+                            omnia_doc::Orient::IDENTITY,
+                            "R1".into(),
+                            Some("10k"),
+                        )
+                        .expect("resistor places");
+                    let change = doc.apply(cmd).expect("applies");
+                    let [omnia_doc::ItemId::Part(part)] = change.added.as_slice() else {
+                        panic!("one part");
+                    };
+                    *part
+                };
+                (place(0), place(20_320_000))
+            })
+        });
+        let settle = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let controller = ws.read(cx).sim_controller().unwrap().clone();
+                controller.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
+            });
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            cx.run_until_parked();
+        };
+        settle(cx);
+        let dup_row = cx.update(|_, cx| {
+            let bar = bar.read(cx);
+            let row = bar
+                .issues()
+                .iter()
+                .position(|i| i.code == omnia_sim::ErcCode::Erc002)
+                .expect("ERC002 row");
+            assert_eq!(bar.issues()[row].parts, vec![first, dup]);
+            assert_eq!(
+                bar.issues()[row].title.as_ref(),
+                "Duplicate designator · R1"
+            );
+            // Errors come before warnings.
+            let severities: Vec<_> = bar.issues().iter().map(|i| i.severity).collect();
+            let mut sorted = severities.clone();
+            sorted.sort_by_key(|s| *s != ErcSeverity::Error);
+            assert_eq!(severities, sorted);
+            row
+        });
+
+        // 1. Keyboard: Tab focus on the indicator, Enter opens, Down/Enter jump, Esc closes.
+        //    GPUI focus stays on the indicator throughout (UQ14).
+        let erc_focus = cx.update(|_, cx| bar.read(cx).focus_handle().unwrap().clone());
+        cx.update(|window, cx| window.focus(&erc_focus, cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let paints_open = sheet_paints(cx);
+        assert!(cx.update(|_, cx| bar.read(cx).is_open()), "Enter opens");
+        assert_eq!(key_target(cx), KeyTarget::Popover(ERC_POPOVER));
+        let navigable: Vec<usize> = cx.update(|_, cx| {
+            bar.read(cx)
+                .issues()
+                .iter()
+                .enumerate()
+                .filter(|(_, i)| !i.parts.is_empty())
+                .map(|(row, _)| row)
+                .collect()
+        });
+        let steps = navigable.iter().position(|&r| r == dup_row).unwrap() + 1;
+        for _ in 0..steps {
+            cx.simulate_keystrokes("down");
+        }
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            selected(cx, first),
+            "Enter on the row jumps to its first part"
+        );
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(
+            selected(cx, dup),
+            "a second activation cycles to the next part"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| bar.read(cx).is_open()), "Esc closes");
+        assert_eq!(key_target(cx), KeyTarget::Sheet);
+        assert!(cx.update(|window, _| erc_focus.is_focused(window)));
+        assert_eq!(sheet_paints(cx), paints_open, "UINV2: keyboard popover use");
+
+        // 2. Pointer: open, move over every row and the footer: 0 sheet paints (UINV2).
+        let pill = cx.debug_bounds("status-erc").unwrap().center();
+        cx.simulate_click(pill, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| bar.read(cx).is_open()), "a click opens");
+        let paints_pointer = sheet_paints(cx);
+        let rows = cx.update(|_, cx| bar.read(cx).issues().len());
+        for row in 0..rows {
+            let at = cx
+                .debug_bounds(Box::leak(format!("erc-issue-{row}").into_boxed_str()))
+                .unwrap()
+                .center();
+            cx.simulate_mouse_move(at, None, gpui::Modifiers::none());
+        }
+        let footer = cx.debug_bounds("erc-open-diagnostics").unwrap().center();
+        cx.simulate_mouse_move(footer, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(sheet_paints(cx), paints_pointer, "UINV2: pointer motion");
+
+        // 3. An edit marks the rows pending; a part deleted since the check is never a jump
+        //    target; the fresh check refreshes the rows with the popover still open.
+        clear_selection(cx);
+        cx.update(|_, cx| {
+            doc_entity.update(cx, |doc, _| {
+                doc.apply(omnia_doc::Command::Delete {
+                    items: vec![omnia_doc::ItemId::Part(dup)],
+                    with_wires: false,
+                })
+                .expect("deletes");
+            });
+            ws.update(cx, |ws, cx| ws.sync_erc_pending(cx));
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| bar.read(cx).is_pending()));
+        // The row was activated twice above, so its cycle is back at `first`.
+        assert_eq!(
+            cx.update(|_, cx| bar.read(cx).next_target(dup_row)),
+            Some(first)
+        );
+        let row_at = cx
+            .debug_bounds(Box::leak(format!("erc-issue-{dup_row}").into_boxed_str()))
+            .unwrap()
+            .center();
+        // First activation: `first` (exists). Second: `dup` (deleted): no jump.
+        cx.simulate_click(row_at, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(selected(cx, first));
+        clear_selection(cx);
+        cx.simulate_click(row_at, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            !selected(cx, dup) && !selected(cx, first),
+            "never jump to a deleted part"
+        );
+        settle(cx);
+        cx.update(|_, cx| {
+            let bar = bar.read(cx);
+            assert!(bar.is_open(), "the popover stays open as the rows refresh");
+            assert!(!bar.is_pending());
+            assert!(
+                bar.issues()
+                    .iter()
+                    .all(|i| i.code != omnia_sim::ErcCode::Erc002),
+                "the duplicate is gone"
+            );
+        });
+
+        // 4. A tab switch to a clean sheet: the popover stays open and shows clear.
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.new_document(window, cx).expect("new clean tab");
+            });
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let bar = bar.read(cx);
+            assert!(bar.is_open(), "kept open when the last issue clears");
+            assert!(bar.issues().is_empty());
+            assert_eq!(bar.summary().label().as_ref(), "ERC clear");
+        });
+        assert!(cx.debug_bounds("erc-empty-state").is_some());
+
+        // 5. Open Diagnostics: closes the popover and shows Results → Diagnostics.
+        let footer = cx.debug_bounds("erc-open-diagnostics").unwrap().center();
+        cx.simulate_click(footer, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let ws = ws.read(cx);
+            assert!(!bar.read(cx).is_open());
+            assert!(
+                ws.command_state().unwrap().read(cx).results,
+                "Results dock open"
+            );
+            assert_eq!(
+                ws.results_panel().unwrap().read(cx).active_tab(),
+                ResultsTab::Diagnostics
+            );
+        });
+        assert_eq!(key_target(cx), KeyTarget::Sheet);
+
+        // 6. The UK1 minimum window: the popover stays inside it.
+        cx.simulate_resize(size(px(960.0), px(600.0)));
+        cx.run_until_parked();
+        let pill = cx.debug_bounds("status-erc").unwrap().center();
+        cx.simulate_click(pill, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let panel = cx.debug_bounds("erc-popover").expect("popover drawn");
+        assert!(
+            panel.left() >= px(0.0) && panel.right() <= px(960.0),
+            "{panel:?}"
+        );
+        assert!(
+            panel.top() >= px(0.0) && panel.bottom() <= px(600.0),
+            "{panel:?}"
+        );
+    }
+
     /// S3.1: simulated toolbar clicks drive Run -> Pause -> Resume -> Stop, update
     /// the live sim-time pill, click-to-jump on `ErcBar` selects the offending part,
     /// and none of it repaints the static `SheetView` (`UB3`, `UQ14`, `SD8`, `SQ7`).
@@ -10803,8 +11126,26 @@ mod tests {
             ));
         });
         let paints_before_erc_click = sheet_paints(cx);
+        // U6.2: the indicator opens the issues popover; the duplicate-designator row jumps.
         let erc_center = cx.debug_bounds("status-erc").unwrap().center();
         cx.simulate_click(erc_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let row = cx.update(|_, cx| {
+            let bar = ws.read(cx).erc_bar().unwrap().read(cx);
+            assert!(
+                bar.is_open(),
+                "clicking status-erc opens the issues popover"
+            );
+            bar.issues()
+                .iter()
+                .position(|issue| issue.parts.contains(&bad_part))
+                .expect("a row names the duplicate")
+        });
+        let row_center = cx
+            .debug_bounds(Box::leak(format!("erc-issue-{row}").into_boxed_str()))
+            .expect("issue row drawn")
+            .center();
+        cx.simulate_click(row_center, gpui::Modifiers::none());
         cx.run_until_parked();
         cx.update(|_, cx| {
             assert!(
@@ -10812,7 +11153,7 @@ mod tests {
                     .read(cx)
                     .selection()
                     .contains(&omnia_doc::ItemId::Part(bad_part)),
-                "clicking status-erc must jump to / select the attributed part"
+                "activating the issue row must jump to / select the attributed part"
             );
         });
         assert_eq!(
@@ -10820,6 +11161,11 @@ mod tests {
             paints_before_erc_click,
             "UB3/UQ14: clicking status-erc must not repaint SheetView"
         );
+        // A press outside closes the popover and does nothing else (UQ14).
+        let outside = cx.debug_bounds("status-message").unwrap().center();
+        cx.simulate_click(outside, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(!ws.read(cx).erc_bar().unwrap().read(cx).is_open()));
 
         // 2. Replace with a clean empty doc (no ERC errors), then drive Run -> Pause ->
         //    Resume -> Stop through real toolbar clicks with 0 SheetView paints.

@@ -268,6 +268,16 @@ fn collect_expected_tab_stops(
             "status-bar",
             status.focus_handle().expect("status focus").clone(),
         ));
+        // 8b. ERC indicator inside the status bar (`UINV12`, U6.2).
+        enabled.push((
+            "status-erc",
+            ws.erc_bar()
+                .expect("ERC indicator")
+                .read(cx)
+                .focus_handle()
+                .expect("ERC focus")
+                .clone(),
+        ));
 
         (enabled, disabled)
     })

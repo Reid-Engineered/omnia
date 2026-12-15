@@ -122,7 +122,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35 (Tabler icons; the place-strip glyphs are Omnia's own SVGs at a 1.4 px stroke in a 20 x 20 viewBox, see the Assets note on the Study A toolbar glyphs). 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
 | UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`chrome/dock.rs`, `498x44`, radius 13, dark capsule drawn with the `rail/*` tokens in both themes (`rail/bg` fill, `rail/active` border, hover and hairlines, `rail/icon` icons), centred 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by 1x20 hairlines with 8 px each side — Select, Wire, Junction, Net label, Ground \| Place part, Rotate, Mirror, Text \| Probe, Pan, Snap grid — buttons 35x32 radius 8, 3 apart, icons 18; the active tool is a high-contrast monochrome keycap (`rail/icon-active` fill, `rail/bg` icon). The buttons are the registry's `DOCK_ITEMS` (`UD3`); keys and tooltips come from the live keymap (Select V, Wire W, Rotate R, Mirror X). Junction, Ground, Place part, Text, Pan and Snap grid have no canvas method yet and are drawn disabled (roadmap rule 14); Net label follows `place.net_label`, still disabled. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; only the three sheet instruments, in order Multimeter, Oscilloscope, Bode Plotter (owner correction, 2026-12-11). Probe stays in the drafting dock. Window > Instruments retains the full registry. |
 | UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + stronger neutral border), label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
-| UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator at x = 760. Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 96 is kept for the ERC indicator (`ERC_RESERVE`), so the hint is drawn in a status bar at least 476 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 96). |
+| UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator right-aligned, ending at the readouts (x = 840 at the 1440 mockup width; its text began at x = 760 before U6.2): a pill 28 high, radius 7, `bg/raised` while hovered or open, with a 6 px severity dot (`mark/conflict` errors, `status/warning` warnings, else `text/secondary`), the label and a 14 px `chevron-up`; it opens the ERC issues popover (U6.2, `docs/omnia-5-review.md` item 3). Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 166 is kept for the ERC pill (`ERC_RESERVE`, the width of "ERC 2 err · 1 warn" with its dot and chevron in `design/omnia-5-erc.figcraft`; 96 before U6.2), so the hint is drawn in a status bar at least 546 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 166). |
 | UK7 | Type | Four SIL OFL 1.1 faces (locked 2026-12-07, all loaded by `load_fonts`; family names in `omnia_app::fonts`): **Asimovian** for brand moments (Setup tagline, first-run `Welcome to`; the `omnia` wordmark itself is the official `brand/omnia-wordmark.svg`); **Chakra Petch** (500 Medium / 600 SemiBold) for utilitarian view, panel and drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`, `Toolbox`, `Spreadsheet`, `Transient`); **Inter** 400/500/600 at 11 to 14.5 px for UI chrome; **Source Code Pro** 400/500/600 at 9.5 to 11.5 px for values, shortcuts, paths, readouts and counts. |
 | UK8 | Home & Projects | Option B unified sidebar (owner decision 2026-12-09, `home-ui-direction` notes; supersedes the floating two-piece rail locked 2026-12-07). One full-height sidebar inside the window, 288 wide (`SIDEBAR_WIDTH`) on `bg/panel`: a 36 px top row that clears the native macOS traffic lights at (12, 11) with the collapse toggle (30x30) on its right; the official globe-O `omnia` wordmark (`brand/omnia-wordmark.svg`, 26 high, no version badge); primary nav rows 38 high, radius 10 — Home, Projects (folder count), Omnia basics (built-in symbol count); a hairline, then `Recent` quick-jump rows (at most 8, `SIDEBAR_RECENT_MAX`); a hairline, then the utility dock — Plugins (outline 4-point star) and Settings (`adjustments-horizontal`, shortcut from the live keymap) — above the `v0.1.0 · local library` footer. `New design` and `Open` are not in the sidebar. Collapsed it is a 76 px icon rail (`SIDEBAR_COLLAPSED_WIDTH`, wide enough for the traffic lights) with the expand toggle below the traffic-light row, the bare globe mark and the same rows as icons; the sidebar and the rail are never shown together. The main column holds the bare menu row (`UK2`) above the inset main sheet: `bg/sheet` (`#F4F4F2` Gray / `#161619` Graphite, a `Theme` variable in `design/omnia.figcraft`), 1 px `rule`, radius 14, 8 from the window's right and bottom, padding 32: `+ New design` (primary) and `Open file…` with live shortcuts and the chirp wave (420x64, left out below an 860 wide sheet); `Recent N \| Examples N` segments, `Search…` (240 wide) and `Grid \| List`; a hairline; then 3-column framed cards (`300` high, 20 apart; the preview frame `208` high on `stage/paper` with a `rule` border; title and part count over folder path and time), dropping to 2 and 1 columns at 960 and 680 wide sheets (`UD12`). `Projects` shows one folder card per project folder (132 high). |
 | UK9 | First boot (Setup) | Locked 2026-12-03 (`Setup · verified 0.1`). Frameless except macOS native traffic lights. Hero panel 588 wide at (12, 12), radius 18: the official globe-O `omnia` wordmark (52 high, `HERO_WORDMARK_HEIGHT`, 3 px top inset for the lowered globe), a `rule` hairline, the Asimovian tagline `Schematic capture and simulation.` (17 px, `text/primary`; GPUI draws no outlined text, so it is filled), the hairline woven-rings watermark in `rule`, and the version in Source Code Pro. Setup column at x = 640, 760 wide with 4 sections (Appearance, Schematic symbols, Part libraries, Simulator) using strict monochrome cards, radio rings and toggles; primary `Start designing ↵` button. |
@@ -614,7 +614,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Status bar and readouts give way independently (owner update, 2026-12-04): `StatusBar` takes
   the width remaining beside the fixed `600 px` `Readouts` view (`UK6` places ERC at `x = 760` at
   the 1440 px mockup width; `StatusBar` right-aligns ERC at the end of its flex row as the window
-  narrows) and drops the context hint below `HINT_MIN_BAR_WIDTH` (476 px, window < 1076 px) so
+  narrows) and drops the context hint below `HINT_MIN_BAR_WIDTH` (546 px, window < 1146 px; 476 and 1076 before U6.2) so
   the message takes its room; `Readouts` (keeping its fixed `600 px` width so cursor motion
   never re-renders `StatusBar`, UINV2) drops the counts, then also the simulation time, whenever
   its text does not fit. The cursor, grid and zoom are never dropped.
@@ -721,7 +721,9 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   visual pass adds 12 more from 3.19.0: `pointer`, `point`, `tag`, `circuit-ground`,
   `rotate-clockwise`, `flip-vertical`, `typography`, `hand-stop`, `grid-dots` (drafting dock),
   `adjustments-horizontal` (Settings), `layout-sidebar-left-collapse` and
-  `layout-sidebar-left-expand` (Home sidebar toggle). Tabler has no single outline 4-point star,
+  `layout-sidebar-left-expand` (Home sidebar toggle). The ERC issues popover (U6.2) adds 4 more
+  from 3.19.0: `circle-x` (error rows), `circle-check` (clear), `chevron-up` (indicator) and
+  `arrow-up-right` (Open Diagnostics). Tabler has no single outline 4-point star,
   so the Plugins star is Omnia's own `ui/star-4.svg` on the Tabler grid.
 - The three sheet instruments (`UK4`, `SD4`) use Omnia SVGs from `crates/omnia-app/assets/ui/`:
   `multimeter.svg`, `oscilloscope.svg` and `bode-plotter.svg`. The registry supplies their
@@ -776,6 +778,29 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   offsets of the cursor and of the gap before the counts in its one stack buffer and paints a
   slice of it, so dropping allocates nothing (UB5).
 - Counts need `Doc::part_count` and `Doc::net_count` (section 14).
+- ERC issues popover (U6.2, `docs/omnia-5-review.md` item 3, `design/omnia-5-erc.figcraft`).
+  The ERC indicator is its own `UINV12` stop (`tab_order::STATUS_ERC`, after the status bar).
+  A press, or Enter or Space while it has keyboard focus, opens a popover above it, 348 wide,
+  radius 11, as `KeyTarget::Popover(ERC_POPOVER)`; GPUI focus does not move (UQ14, UG15).
+  A 42 px header ("Electrical rules check" and "N issues", "Clear", "Checking…" or "Not run"),
+  the issue list, then a 42 px "Open Diagnostics" footer, with 1 px `rule` dividers. The list
+  groups errors, then warnings ("Errors · N", "Warnings · N"); info diagnostics stay in Results
+  → Diagnostics. Each row is 52 high: a severity icon (`circle-x` in `mark/conflict`,
+  `alert-triangle` in `status/warning`), a short title per ERC code with the first part's
+  designator ("Duplicate designator · R4"), and the diagnostic's hint (else its message). The
+  list scrolls past 312 px, or the window's height less 200 (at least 104), so the header and
+  footer stay visible. Rows with parts have a chevron; activating one selects its next part,
+  cycling, and a part deleted since the check is skipped (`Workspace::jump_to_part`); the sheet
+  view does not move. Sheet-wide rows have no chevron and the keyboard skips them (UD2).
+  Arrows and Tab move over rows and the footer, Enter activates, Esc or a press outside
+  closes. The rows follow the active sheet's debounced ERC; after an edit they are marked
+  pending ("Checking…") until the next check lands, and the popover stays open when the last
+  issue clears ("No errors or warnings" with a `circle-check` in `accent/mint`). The footer
+  closes the popover and shows Results → Diagnostics, opening the Results dock if closed.
+  Contrast (UINV11): `accent/mint` is under 3:1 on `bg/panel` and under 4.5:1 as text on
+  `bg/card` in Gray, so the clear dot and the "Clear" label stay `text/secondary`; only the
+  check icon is green. Warnings use the `status/warning` token (Graphite `#F4C06A` from the
+  design, Gray `#8A5A00`), added to the `Theme` collection for U6.2.
 
 ### UD19 Simulation placeholders. DECIDED
 
@@ -836,7 +861,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
 | UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
-| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, sheet, instrument frames, strip, tabs, toggles, status bar, and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
+| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, sheet, instrument frames, strip, tabs, toggles, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
 
@@ -1532,8 +1557,8 @@ impl InstrumentStrip {
 
 // ---- status_bar.rs & readout.rs ----
 pub const HINT_MIN_WIDTH: f32 = 160.0;                                   // U4.3, UK6
-pub const ERC_RESERVE: f32 = 96.0;
-pub const HINT_MIN_BAR_WIDTH: f32 = 476.0; // 14 + 192 + 14 + HINT_MIN_WIDTH + ERC_RESERVE
+pub const ERC_RESERVE: f32 = 166.0;                                      // U6.2
+pub const HINT_MIN_BAR_WIDTH: f32 = 546.0; // 14 + 192 + 14 + HINT_MIN_WIDTH + ERC_RESERVE
 pub fn shows_hint(width: f32) -> bool;                                   // U4.3, UD12
 impl StatusBar {
     pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>); // Workspace::apply_theme (UD13)
