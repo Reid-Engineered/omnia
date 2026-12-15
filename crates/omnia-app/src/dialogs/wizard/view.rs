@@ -540,8 +540,9 @@ impl Render for Wizard {
         let t = theme(cx);
         let mut nav = Navigation::default();
         let mut card = dialog_card("component-wizard", "Create component", t)
-            .track_focus(&self.anchor)
-            .tab_stop(false)
+            .when(self.busy, |card| {
+                card.track_focus(&self.anchor).tab_stop(false)
+            })
             .w(px(920.))
             .max_w(px(920.))
             .h(px(f32::from(window.viewport_size().height).min(648.) - 32.))

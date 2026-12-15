@@ -950,3 +950,7 @@ headers are folded before type selection (PD10); the toolbar tooltip omits the m
 (UD5). Four regression tests failed on the reviewed head and pass after these fixes; coverage
 also checks the busy native picker, source changes with pointer input, and remapped pin roles.
 Desktop visual comparison and native Show in folder remain outstanding.
+Neon approved `1c891785` with a non-blocking pointer-focus nit. The follow-up attaches the
+card's focus anchor only while busy, so clicking an idle label or empty space preserves the
+current control's focus. Formatting, app Clippy, 20 wizard tests and 11 focus tests pass
+after this change. The task remains blocked on the same desktop checks.
