@@ -231,10 +231,10 @@ impl Wizard {
         let label = label.into();
         let disabled = self.busy || (cmd == Control::Next && !self.can_continue(cx));
         let t = theme(cx);
+        let hug = style.width.is_none();
         let mut base = div()
             .flex()
             .flex_row()
-            .flex_none()
             .items_center()
             .justify_center()
             .h(style.height)
@@ -242,7 +242,10 @@ impl Wizard {
             .rounded(px(8.))
             .font_family(fonts::UI)
             .text_size(px(13.))
-            .when_some(style.width, |d, w| d.w(w));
+            .when_some(style.width, |d, w| d.flex_none().w(w))
+            // UD5: a hug-width button (a fix-it naming a model terminal, which can be any
+            // length) shrinks to its row and truncates; the full label stays the accessible name.
+            .when(hug, |d| d.flex_shrink_1().min_w_0().max_w_full());
         if disabled {
             base = base
                 .bg(color(t.bg_raised))
@@ -263,7 +266,11 @@ impl Wizard {
                 .text_color(color(t.text_primary))
                 .hover(|s| s.bg(color(t.bg_raised)));
         }
-        base = base.child(label.clone());
+        base = if hug {
+            base.child(div().min_w_0().truncate().child(label.clone()))
+        } else {
+            base.child(label.clone())
+        };
         self.interactive_control(
             nav,
             ControlMeta {
@@ -404,7 +411,9 @@ impl Wizard {
         if !self.busy {
             nav.0.push((field.focus_handle(cx), Control::Next));
         }
+        let selector = format!("wizard-text-{}", field.entity_id());
         div()
+            .debug_selector(move || selector.clone())
             .w_full()
             .min_w_0()
             .h(height)
@@ -1316,14 +1325,16 @@ impl Wizard {
                     if let Some((terminal, pin)) = fix {
                         let label =
                             format!("Use pin {} for {}", self.pins[pin].number, ports[terminal]);
-                        err_col = err_col.child(div().flex().flex_row().child(self.action_button(
-                            nav,
-                            Control::Assign(terminal, pin),
-                            label,
-                            ButtonStyle::secondary(None),
-                            window,
-                            cx,
-                        )));
+                        err_col = err_col.child(div().w_full().min_w_0().flex().flex_row().child(
+                            self.action_button(
+                                nav,
+                                Control::Assign(terminal, pin),
+                                label,
+                                ButtonStyle::secondary(None),
+                                window,
+                                cx,
+                            ),
+                        ));
                     }
                     panel.child(err_col)
                 }
@@ -1579,13 +1590,6 @@ impl Wizard {
             ));
         }
 
-        let dismiss = cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-            // Clicking the trigger itself toggles via the trigger handler; avoid double-toggle.
-            if bounds.size.width > px(0.) && bounds.contains(&event.position) {
-                return;
-            }
-            this.act(Control::Dismiss, cx);
-        });
         let panel = div()
             .id("wizard-dropdown")
             .debug_selector(|| "wizard-dropdown".to_owned())
@@ -1599,7 +1603,6 @@ impl Wizard {
             .p(px(4.))
             .shadow(card_shadow(t))
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-            .on_mouse_down_out(dismiss)
             .child(list);
 
         let anchor = if bounds.size.width > px(0.) {
@@ -1614,8 +1617,31 @@ impl Wizard {
                 .snap_to_window_with_margin(px(8.))
                 .child(panel)
         };
+        // UD5, UINV13: a transparent window-sized backdrop under the menu takes every click
+        // outside it. The click only dismisses the menu (focus returns to the trigger); it never
+        // reaches the control beneath, so a footer button does not fire and a text field does
+        // not take focus that the dismissal then moves back. Clicking the trigger closes it too.
+        let viewport = window.viewport_size();
+        let backdrop = div()
+            .id("wizard-dropdown-backdrop")
+            .debug_selector(|| "wizard-dropdown-backdrop".to_owned())
+            .w(viewport.width)
+            .h(viewport.height)
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.act(Control::Dismiss, cx);
+            }))
+            .on_scroll(|_, _, cx| cx.stop_propagation())
+            .child(anchor);
         (
-            deferred(anchor).with_priority(MODAL_PRIORITY + 1),
+            deferred(
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .position(point(px(0.), px(0.)))
+                    .child(backdrop),
+            )
+            .with_priority(MODAL_PRIORITY + 1),
             selected_index,
         )
     }
@@ -1625,7 +1651,7 @@ impl Wizard {
         nav: &mut Navigation,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Div, Option<usize>) {
+    ) -> (Stateful<Div>, Option<usize>) {
         let t = theme(cx);
         let (models, entry_summaries, selected_entry) = {
             let browser = self
@@ -1768,7 +1794,11 @@ impl Wizard {
                     .child(use_btn),
             );
 
+        // UD5, UINV13: the scrim occludes the wizard beneath it, so a click or scroll outside the
+        // card only dismisses the browser and never reaches the footer or the step's controls.
         let overlay = div()
+            .id("wizard-model-browser-scrim")
+            .debug_selector(|| "wizard-model-browser-scrim".to_owned())
             .absolute()
             .inset_0()
             .rounded(px(16.))
@@ -1776,10 +1806,12 @@ impl Wizard {
             .flex()
             .items_center()
             .justify_center()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.act(Control::Dismiss, cx)),
-            )
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.act(Control::Dismiss, cx);
+            }))
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(card);
         (overlay, Some(selected_entry))
     }
