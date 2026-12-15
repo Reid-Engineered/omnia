@@ -4334,13 +4334,13 @@ fn sync_canvas_wiring_prefs(canvas: &Entity<SheetCanvas>, prefs: WiringPrefs, cx
     }
 }
 
-/// Returns the user's far-zoom sprite rendering override from global [`Prefs`] (`K9`, `UD14`).
 /// Whether the part dropdowns show descriptions (U6.3; on without a `Prefs` global).
 pub(crate) fn part_descriptions_pref(cx: &App) -> bool {
     cx.try_global::<Prefs>()
         .is_none_or(|prefs| prefs.wiring.part_descriptions)
 }
 
+/// Returns the user's far-zoom sprite rendering override from global [`Prefs`] (`K9`, `UD14`).
 fn validated_render_prefs(cx: &App) -> bool {
     cx.try_global::<Prefs>()
         .is_some_and(|prefs| prefs.always_draw_sprites)

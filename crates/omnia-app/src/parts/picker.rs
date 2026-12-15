@@ -544,6 +544,10 @@ impl PartPicker {
         if self.show_descriptions != show {
             self.show_descriptions = show;
             if self.open.is_some() {
+                // Row heights change, so keep the keyboard highlight in view.
+                if let Some(row) = self.highlight {
+                    self.scroll.scroll_to_item(self.row_child_index(row));
+                }
                 cx.notify();
             }
         }
@@ -606,7 +610,7 @@ impl PartPicker {
             return;
         }
         self.open = Some(popover);
-        self.highlight = None;
+        self.reset_list_state();
         if let Some(router) = KeyTargetRouter::for_window(window, cx) {
             let picker = cx.weak_entity();
             router.update(cx, |router, _| {
@@ -633,13 +637,39 @@ impl PartPicker {
     /// Closes the open popover and returns the key target to where it was.
     fn dismiss(&mut self, cx: &mut Context<Self>) {
         self.open = None;
-        self.highlight = None;
+        self.reset_list_state();
         if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
             router.update(cx, |router, _| {
                 router.close(KeyTarget::Popover(PART_PICKER_POPOVER))
             });
         }
         cx.notify();
+    }
+
+    /// Clears the per-opening list state, so every popover opens at the top with no highlight
+    /// and no press carried over from an earlier opening. A fresh handle also drops any
+    /// pending scroll-to-item request.
+    fn reset_list_state(&mut self) {
+        self.highlight = None;
+        self.pressed_row = None;
+        self.scroll = ScrollHandle::new();
+    }
+
+    /// The list child to scroll into view for row `row`. Moving back onto the first row of a
+    /// headed group brings its heading into view too.
+    fn scroll_child_for(&self, row: usize, forward: bool) -> usize {
+        let child = self.row_child_index(row);
+        let Some(PickerPopover::Category(index)) = self.open else {
+            return child;
+        };
+        let entries = &self.categories[index];
+        let starts_headed_group = entries[row].group.is_some()
+            && (row == 0 || entries[row - 1].group != entries[row].group);
+        if !forward && starts_headed_group {
+            child - 1
+        } else {
+            child
+        }
     }
 
     /// A navigation key while a popover is the key target (UD3, UQ14).
@@ -661,7 +691,8 @@ impl PartPicker {
                 if next != self.highlight {
                     self.highlight = next;
                     if let Some(row) = next {
-                        self.scroll.scroll_to_item(self.row_child_index(row));
+                        self.scroll
+                            .scroll_to_item(self.scroll_child_for(row, forward));
                     }
                     cx.notify();
                 }
@@ -741,8 +772,9 @@ impl PartPicker {
             symbol,
         } = spec;
         let t = theme::theme(cx);
-        let highlighted = self.highlight == Some(row);
         let enabled = self.place_enabled;
+        // A disabled row never shows the highlight, even if placing turned off under it.
+        let highlighted = enabled && self.highlight == Some(row);
         let two_lines = self.show_descriptions && !description.is_empty();
         let selector = id.clone();
         let mut text = div()
@@ -1980,6 +2012,20 @@ mod tests {
         assert!(
             row.bottom() <= list.bottom() + px(1.0) && row.top() >= list.top(),
             "the highlighted last row is scrolled into view: {row:?} in {list:?}"
+        );
+
+        // U6.3 review: closing and reopening a scrolled list starts at the top again.
+        press_key(cx, "escape");
+        cx.run_until_parked();
+        press_key(cx, "enter");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| h.picker.read(cx).highlighted()), None);
+        let first = part_menu(&h.library)[0].entries[0].symbol;
+        let row = cx.debug_bounds(row_selector(first)).unwrap();
+        let list = cx.debug_bounds("picker-rows").unwrap();
+        assert!(
+            row.top() >= list.top() && row.bottom() <= list.bottom() + px(1.0),
+            "a reopened list shows its first row: {row:?} in {list:?}"
         );
     }
 
