@@ -1,6 +1,6 @@
 # MCU implementation roadmap
 
-Stage 6 proposal for the [MCU plan](mcu-plan.md). Follow [AGENTS.md](AGENTS.md)
+Stage 6 proposal for the [MCU plan](mcu-plan.md). Follow [AGENTS.md](../../AGENTS.md)
 for each task. Read the plan and its linked contracts before starting. Each task
 owns its status and log entry here and any required corrections to the plan.
 Use one PR per task. Stop at each HF checkpoint until the owner records a decision.
@@ -12,7 +12,7 @@ The arrows show prerequisites. A task starts only when **all** incoming tasks
 are done and merged into main and any intervening checkpoint is signed. The eight
 completed prerequisites from other roadmaps remain in the Depends lines below.
 The MCU prefix changed from F to MC to avoid collisions with the
-[file-format proposal](docs/file-format-proposal.md). Existing task numbers retain their suffixes.
+[file-format proposal](../file-format-proposal.md). Existing task numbers retain their suffixes.
 
 ```mermaid
 flowchart TD

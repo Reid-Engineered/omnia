@@ -7,7 +7,7 @@ for 100 µs. Select the net in Results to see the output edges. Firmware reads P
 and echoes it on PB0. Disconnect the wire and the input diagnostic should explain
 why the echo stopped. This proves the firmware can observe the schematic.
 
-This is a [Stage 6 proposal](ROADMAP.md), outside the analog v1 scope in the
+This is a [Stage 6 proposal](../../ROADMAP.md), outside the analog v1 scope in the
 [simulation plan](sim-plan.md) §1. Only the target is settled. The defaults below
 guide the [implementation roadmap](mcu-roadmap.md) pending review. No runtime,
 device compatibility or performance result is claimed.
@@ -159,7 +159,7 @@ ordered transitions to CSV. Keep digital states distinct from volts.
 
 ## MCD5 · Analog path and later peripherals
 
-The current [SimEngine API](crates/omnia-sim/src/engine.rs) starts a complete
+The current [SimEngine API](../../crates/omnia-sim/src/engine.rs) starts a complete
 analysis. It offers no shared solver stepping contract. Use a separate transient
 replay request after digital preview. Classify a supported load explicitly,
 record unloaded output events, then lower the load and a finite-impedance
