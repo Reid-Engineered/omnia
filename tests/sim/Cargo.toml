@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # Test support only: no product crate depends on this one. The library holds the shared
 # fixture builders and SB7 comparison helpers that `tests/parity.rs` (S2.1) and

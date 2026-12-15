@@ -1,103 +1,170 @@
-# Omnia
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Reid-Engineered/omnia/main/brand/omnia-wordmark-white.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Reid-Engineered/omnia/main/brand/omnia-wordmark-black.svg">
+    <img alt="Omnia" src="https://raw.githubusercontent.com/Reid-Engineered/omnia/main/brand/omnia-wordmark-black.svg" width="240">
+  </picture>
 
-Schematic capture and simulation, in the spirit of Multisim, rebuilt for today. The app is being written in Rust with GPUI.
-This repository holds the Rust workspace (`crates/`: app shell, canvas, document model, symbols, theme and benchmarks) alongside the design work: FigCraft mockups, brand assets and the generators that build them.
+  <p><strong>Fast, native schematic capture and circuit simulation — built in Rust with GPUI.</strong></p>
 
-![Workspace · Graphite](https://github.com/Reid-Engineered/omnia/raw/main/design/mockups/workspace-graphite.png)
+  <p>
+    <a href="https://github.com/Reid-Engineered/omnia/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Reid-Engineered/omnia?include_prereleases&label=release&style=flat-square"></a>
+    <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
+    <img alt="Rust 1.98.1" src="https://img.shields.io/badge/rust-1.98.1-orange?style=flat-square">
+  </p>
 
-## Contents
+  <p>
+    <a href="#download--install">Download</a> ·
+    <a href="#highlights">Highlights</a> ·
+    <a href="#example-circuits">Examples</a> ·
+    <a href="#building-from-source">Build from source</a> ·
+    <a href="https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md">Quick start</a> ·
+    <a href="https://github.com/Reid-Engineered/omnia/blob/main/ROADMAP.md">Roadmap</a>
+  </p>
+</div>
 
-See the [project roadmap](ROADMAP.md) for the overall path from the technical foundation to a usable schematic and simulation application.
+<br>
 
-| Path | What it is |
-| --- | --- |
-| `crates/`, `xtask/` | The Rust workspace and its build tasks (`cargo xtask tokens`, `cargo xtask symbols`) |
-| `AGENTS.md` | Standards and operating rules for contributors and agents (`CLAUDE.md` imports it) |
-| `ROADMAP.md` | Product roadmap |
-| `canvas-plan.md`, `canvas-roadmap.md` | Canvas technical plan and task list |
-| `canvas-plan-prompt.md` | Original planning brief for the infinite-canvas workspace |
-| `docs/` | Measurements, spike results and reference notes; `docs/release-plan.md` is the stage 5 release plan |
-| `examples/` | Example circuits (`examples/circuits/`) and plugin examples (`examples/plugins/`) |
-| [`skills/omnia-component/`](skills/omnia-component/SKILL.md) | Give this folder to an agent to build an `.opart` from a datasheet or exact part number |
-| `scripts/` | The `libngspice` build and audit, release packaging and release smoke tests |
-| `.github/wiki/` | Generator for the GitHub wiki, a read-only status view of the roadmaps rebuilt on each push to `main` |
-| `design/omnia.figcraft` | FigCraft document: Workspace, Home and First boot screens in the Graphite and Gray themes, the Mark component, and the logo and wordmark boards. Also the source of the theme tokens |
-| `design/mockups/` | Screen exports (Workspace, Home, First boot in both themes) |
-| `design/boards/` | Logo and wordmark board exports |
-| `design/build-omnia.mjs` | Generates the screens (the FigCraft command script) |
-| `design/build-logo-*.mjs`, `design/build-wordmark*.mjs`, `design/build-brand-svg.mjs` | Generate the logo boards, the wordmark boards and the brand SVGs |
-| `design/symbols.mjs` | Loads the vendored schematic symbols and icons and places them as vector paths |
-| `brand/` | The Omnia mark, the globe-O wordmark (Asimovian) and app icons as SVG |
-| `vendor/` | Third-party symbols, icons and fonts; see `THIRD_PARTY.md` |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Reid-Engineered/omnia/main/design/mockups/workspace-graphite.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Reid-Engineered/omnia/main/design/mockups/workspace-gray.png">
+  <img alt="Omnia workspace" src="https://raw.githubusercontent.com/Reid-Engineered/omnia/main/design/mockups/workspace-graphite.png" width="100%">
+</picture>
 
-## Installing and running
+> Omnia is a desktop schematic editor and analog circuit simulator in the spirit of Multisim, written in Rust with GPUI. Draw circuits on a GPU-accelerated infinite canvas, run ERC, simulate with bundled `ngspice` or `RIS-C`, and inspect waveforms on virtual bench instruments — or drive the exact same document and simulation engine from the CLI.
 
-Release packages (`0.1.0`) are built by [`.github/workflows/release.yml`](https://github.com/Reid-Engineered/omnia/blob/main/.github/workflows/release.yml)
-for Windows 10/11 x86_64 (`.msi` installer and portable `.zip`), Linux x86_64 Wayland + Vulkan
-(`.tar.gz`), and macOS 13.0+ on both Apple silicon (`arm64`) and Intel (`x86_64`) (`.dmg` with
-`Omnia.app` and portable `.tar.gz`). Release validation status is tracked in the
-[release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md). Read the
-[quick start (`QUICKSTART.md`)](https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md)
-before installing to verify download checksums; each package also carries `QUICKSTART.md`,
-`THIRD_PARTY-RUST.txt`, the bundled ngspice engine and
-instructions for replacing `libngspice` under the LGPL v2.1, section 6.
+---
 
-To build and run from source with the pinned toolchain (`rust-toolchain.toml`):
+## Highlights
 
-```sh
-cargo build --release --locked -p omnia-app -p omnia-cli -p omnia-ngspice-worker
-target/release/omnia-app examples/circuits/rc-lowpass.omnia
-```
+- **GPU-accelerated schematic canvas** — deterministic orthogonal wire routing with terminal-departure awareness, pin/junction snapping, live conflict previews, IEEE & IEC symbols, full undo/redo, and autosave crash recovery.
+- **Dual simulation engines** — ships with an isolated, replaceable `ngspice` worker (default) alongside [`RIS-C`](https://github.com/Reid-Engineered/RIS-C) (Rust SPICE engine, preview), supporting `DC OP`, `Transient`, `AC Sweep`, and `DC Sweep`.
+- **Virtual bench instruments & ERC** — floating **Oscilloscope** (`XSC1`), **Multimeter** (`XMM1`, covering DC/AC voltage, DC/AC current, and resistance), **Bode Plotter** (`XBP1`), a docked **Results** panel, and live electrical rules checking before every run.
+- **Built-in parts library** — passives, power/ground, sources, diodes, BJTs, MOSFETs, op-amps, optocouplers, and instruments, stored with deduplicated embedded definitions in standalone `.omnia` files (plus a portable [`omnia-component`](https://github.com/Reid-Engineered/omnia/blob/main/skills/omnia-component/SKILL.md) skill for authoring custom `.opart` packages).
+- **CLI & agent automation** — `omnia` exposes the same validated document, circuit-context, ERC, and simulation commands over JSON-RPC (`omnia serve`) for scripts and coding agents.
+- **Graphite & Gray themes** — token-driven dark and light themes set in Inter and Source Code Pro.
 
-The `ngspice` engine also needs a `libngspice` built by `scripts/build-ngspice.sh` (Linux, macOS)
-or `scripts/build-ngspice.ps1` (Windows), found beside `omnia-ngspice-worker` or named by
-`OMNIA_NGSPICE_LIB`; the `RIS-C` engine needs nothing else. `scripts/package-release.sh` and
-`scripts/package-release.ps1` build the release packages (`.msi`, `.dmg`, `.zip`, `.tar.gz`) and,
-with `--smoke-test` / `-SmokeTest`, verify them in a clean temporary directory.
+---
+
+## Download & install
+
+Prebuilt packages (`0.1.0`) are published on [GitHub Releases](https://github.com/Reid-Engineered/omnia/releases) via [`.github/workflows/release.yml`](https://github.com/Reid-Engineered/omnia/blob/main/.github/workflows/release.yml):
+
+| Platform | Requirements | Packages |
+| --- | --- | --- |
+| **Windows** (`x86_64`) | Windows 10 / 11 | `.msi` installer · portable `.zip` |
+| **macOS** (Apple silicon `arm64`) | macOS 13.0 Ventura or later | `.dmg` (`Omnia.app`) · portable `.tar.gz` |
+| **macOS** (Intel `x86_64`) | macOS 13.0 Ventura or later | `.dmg` (`Omnia.app`) · portable `.tar.gz` |
+| **Linux** (`x86_64`) | Wayland + Vulkan (`ubuntu-latest` glibc baseline) | portable `.tar.gz` |
+
+Every package includes `omnia-app`, the `omnia` CLI, the bundled `ngspice` engine (with LGPL v2.1 §6 replacement instructions and source), curated example circuits, [`QUICKSTART.md`](https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md), and generated Rust dependency notices (`THIRD_PARTY-RUST.txt`). Release validation status is tracked in the [release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md).
+
+> **Note for `0.1.0`:** Packages are unsigned (SHA-256 checksums are provided in `SHA256SUMS.txt`). Windows SmartScreen and macOS Gatekeeper will prompt on first launch — see [`QUICKSTART.md`](https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md) for checksum verification and first-launch steps.
+
+---
 
 ## Example circuits
 
-[`examples/circuits/`](https://github.com/Reid-Engineered/omnia/blob/main/examples/circuits/README.md) holds the circuits shipped in release
-packages (as `examples/` there): a resistor bridge (`DC OP`), an RC low-pass filter (`AC Sweep`,
-−3 dB at 1 kHz) and a Wien bridge oscillator (`Transient`, about 720 Hz). Each is checked on every
-pull request on both engines.
+Curated circuits in [`examples/circuits/`](https://github.com/Reid-Engineered/omnia/blob/main/examples/circuits/README.md) ship inside every release package (as `examples/` there) and are verified on both `ngspice` and `RIS-C` on every pull request:
 
-## Known limitations
+| Circuit | Analysis | What it verifies |
+| --- | --- | --- |
+| `resistor-bridge.omnia` | `DC OP` | Voltage divider operating point (`vdiv = 6.667 V`, also used by the first-boot self-test) |
+| `rc-lowpass.omnia` | `AC Sweep` | −3 dB cutoff at `1 kHz` (`1 kΩ`, `159.15 nF`) |
+| `wien-bridge-oscillator.omnia` | `Transient` | Steady ~`720 Hz` op-amp oscillation with `XSC1` Oscilloscope attached |
 
-The [release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md#9-known-v1-limitations) lists them. Among them: the
-Multimeter's current and resistance modes are not populated yet, the Linux build opens windows on
-Wayland only, and `0.1.0` packages are unsigned (macOS Gatekeeper and Windows SmartScreen show
-warnings).
+---
 
-Report problems with the [bug report form](https://github.com/Reid-Engineered/omnia/issues/new/choose).
+## Building from source
 
-## Rebuilding the design files
+Omnia pins its Rust toolchain in [`rust-toolchain.toml`](https://github.com/Reid-Engineered/omnia/blob/main/rust-toolchain.toml) (`1.98.1`, edition 2024).
 
 ```sh
-cd design
-npm install
-node build-omnia.mjs          # writes capture4.json
-figcraft-cli run --in <base>.figcraft --out omnia.figcraft capture4.json   # base = a file with the Theme tokens and the Mark component
-node build-brand-svg.mjs      # rewrites ../brand/*.svg
+git clone https://github.com/Reid-Engineered/omnia.git
+cd omnia
+cargo build --release --locked -p omnia-app -p omnia-cli -p omnia-ngspice-worker
+./target/release/omnia-app examples/circuits/rc-lowpass.omnia
 ```
 
-## Design
+- **Simulation engines:** `RIS-C` works out of the box. For `ngspice`, build the shared library once with `scripts/build-ngspice.sh` (Linux/macOS) or `scripts/build-ngspice.ps1` (Windows), placed beside `omnia-ngspice-worker` or pointed to by `OMNIA_NGSPICE_LIB`.
+- **Release packages & smoke tests:** run `scripts/package-release.sh --smoke-test` (Linux/macOS) or `scripts/package-release.ps1 -SmokeTest` (Windows).
+- **Command line:** run `omnia help` or drive the JSON-RPC server with `omnia serve --root examples/circuits`.
 
-- The themes are Graphite (dark) and Gray (light). Every colour comes from a design token.
-- The UI is set in Inter, with values and designators in Source Code Pro. The wordmark is outlined Asimovian with the Lissajous globe as its O.
-- Schematic symbols come from Chris Pikul's electronic-symbols (IEEE and IEC); UI icons come from Tabler Icons.
-- The sidebar appears only on the Home screen. The workspace has a menu bar, toolbars, a full-width sheet and an instruments strip.
-- Simulators: ngspice is bundled; RIS-C (a Rust SPICE engine) is available as a preview.
+---
 
-## Licences
+## Known `0.1.0` limitations
 
-The code in this repository is licensed under the [Apache License, Version 2.0](LICENSE); see
-[NOTICE](NOTICE) for attribution. The "Omnia" name, the wordmark, the mark, the app icons and other
-brand assets are trademarks of Reid-Engineered and are **not** covered by that licence — see
-[BRAND.md](BRAND.md).
+Full details live in the [release plan](https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md#9-known-v1-limitations):
 
-Third-party assets keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md) (schematic
-symbols, icons, fonts, ngspice, `RIS-C`, the adapted GPUI input example and bundled SPICE models);
-compiled Rust crate licence notices are generated from `Cargo.lock` by
-[scripts/generate-rust-notices.py](scripts/generate-rust-notices.py) and shipped in every release
-package as `THIRD_PARTY-RUST.txt`.
+- **Linux display backend:** Wayland + Vulkan only in `0.1.0` (no X11 window backend).
+- **Unsigned packages & no auto-updater:** verify downloads against `SHA256SUMS.txt`.
+- **`RIS-C` engine:** included as a preview alongside the default `ngspice` engine.
+
+Found a bug? Use the [bug report form](https://github.com/Reid-Engineered/omnia/issues/new/choose).
+
+---
+
+## Architecture & repository layout
+
+<details>
+<summary><strong>Rust workspace crates (15 crates) &amp; repository directories</strong></summary>
+
+### Workspace (`crates/`)
+
+| Crate | Role |
+| --- | --- |
+| `omnia-app` | Desktop application shell: Home, first-boot, menus, toolbars, inspectors, instruments, file lifecycle |
+| `omnia-canvas` | GPU-accelerated schematic viewport, pan/zoom, hit-testing, overlays, and orthogonal wiring |
+| `omnia-doc` | GPUI-free schematic document model, commands, undo/redo, connectivity, and `.omnia` persistence |
+| `omnia-circuit` | Derived circuit graph: named nets, pin bindings, ERC-ready findings, and budgeted context views |
+| `omnia-parts` | Built-in component definitions, `.opart`/`.olib` containers, and SPICE model bindings |
+| `omnia-symbols` | IEEE/IEC schematic symbol geometry and pin metadata |
+| `omnia-theme` | Design tokens for Graphite (dark) and Gray (light) themes |
+| `omnia-sim` | Simulation core: ERC, netlist lowering, analysis configuration, and shared result types |
+| `omnia-sim-ngspice` | Client for the out-of-process `ngspice` engine |
+| `omnia-ngspice-worker` | Isolated worker executable that dynamically loads `libngspice` at runtime |
+| `omnia-sim-risc` | Adapter for the `RIS-C` Rust SPICE solver |
+| `omnia-agent` | Validated JSON-RPC agent/scripting operations over the document and simulator |
+| `omnia-cli` | `omnia` command-line tool (`omnia version`, `omnia help`, `omnia serve`) |
+| `omnia-plugin` | Declarative bundles and plugin extension foundation |
+| `omnia-bench` | Frame-timing, allocation, and scene-count benchmark harness |
+
+### Top-level directories
+
+| Path | What it is |
+| --- | --- |
+| `crates/`, `xtask/`, `tests/` | Rust workspace, build tasks (`cargo xtask tokens`, `symbols`, `parts`), golden/wiring/sim suites |
+| `examples/` | Curated example circuits (`examples/circuits/`) and plugin examples (`examples/plugins/`) |
+| `library/` | Built-in component definitions (`parts/`) and SPICE models (`models/`) |
+| [`skills/omnia-component/`](https://github.com/Reid-Engineered/omnia/blob/main/skills/omnia-component/SKILL.md) | Portable agent skill for authoring `.opart` packages from datasheets or part numbers |
+| `scripts/` | `libngspice` build & audit scripts, release packagers, Rust notice generator, smoke tests |
+| `docs/` | Release plan, `QUICKSTART.md`, technical reports, agent protocol docs, and measurements |
+| `brand/`, `design/` | Omnia brand SVGs/icons, FigCraft design sources, and mockup generators |
+| `vendor/` | Vendored schematic symbols, Tabler icons, and fonts (see `THIRD_PARTY.md`) |
+| `ROADMAP.md`, `AGENTS.md` | Product roadmap and contributor/agent engineering standards (`CLAUDE.md` imports `AGENTS.md`) |
+
+</details>
+
+---
+
+## Contributing & governance
+
+See [`CONTRIBUTING.md`](https://github.com/Reid-Engineered/omnia/blob/main/CONTRIBUTING.md) for local setup and PR expectations, [`AGENTS.md`](https://github.com/Reid-Engineered/omnia/blob/main/AGENTS.md) for engineering standards and invariants, and the [GitHub Wiki](https://github.com/Reid-Engineered/omnia/wiki) for live roadmap status.
+
+Every pull request must pass the workspace checks:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings
+cargo test --workspace
+cargo deny check
+```
+
+---
+
+## Licences & trademarks
+
+- **Code:** [Apache License, Version 2.0](LICENSE) (see [NOTICE](NOTICE) for attribution).
+- **Brand:** The "Omnia" name, wordmark, globe-O mark, app icons, and branded design assets are trademarks of Reid-Engineered and are **not** covered by Apache-2.0 — see [BRAND.md](BRAND.md).
+- **Third-party assets & dependencies:** Keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md) (schematic symbols from Chris Pikul's `electronic-symbols`, Tabler Icons, Inter, Source Code Pro, Asimovian, `ngspice`, `RIS-C`, the adapted GPUI input example, and bundled SPICE models). Compiled Rust crate notices are generated from `Cargo.lock` by [`scripts/generate-rust-notices.py`](https://github.com/Reid-Engineered/omnia/blob/main/scripts/generate-rust-notices.py) and shipped in every release package as `THIRD_PARTY-RUST.txt`.

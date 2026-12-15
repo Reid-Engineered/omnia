@@ -260,11 +260,10 @@ step.
 
 ## 9. Known v1 limitations
 
-- **Multimeter current and resistance modes.** `XMM1` populates `DC V` and `AC V`; `DC I`,
-  `AC I` and `R` stay empty until the `SD10` `V = 0` branch-current lowering lands
-  (`docs/measurements/S3.6.md`).
 - **Windows golden baselines** for the live simulation workspace were waived to pre-release
   (`RC3`).
+  *(Note: `XMM1` multimeter DC/AC current and resistance modes landed in `S5.1`, PR #348, on both
+  `ngspice` and `RIS-C` and are no longer a v1 limitation.)*
 - **Unsigned distribution (`RQ3`):** `0.1.0` ships unsigned Windows `.msi` / `.zip`, macOS `.dmg`
   (`Omnia.app`, ad-hoc signed) / `.tar.gz`, and Linux `.tar.gz` packages with SHA-256 checksums,
   and no automatic updates. Windows shows an unknown-publisher prompt, and macOS Gatekeeper
