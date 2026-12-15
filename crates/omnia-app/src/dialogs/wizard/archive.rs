@@ -8,24 +8,80 @@ use std::{
     sync::Arc,
 };
 
+#[derive(Debug)]
+pub(super) struct Refusal {
+    pub preview: String,
+    pub findings: Vec<String>,
+}
+impl Refusal {
+    pub fn new(preview: &str, finding: String) -> Self {
+        Self {
+            preview: preview.chars().take(900).collect(),
+            findings: vec![finding],
+        }
+    }
+}
+
 pub(super) struct Models {
     deck: Deck,
+    pub preview: String,
+    license: Option<Value>,
     pub entries: Vec<(EntryKind, String)>,
 }
 impl Models {
-    pub fn read(path: &Path) -> Result<Self, String> {
-        let file = fs::File::open(path).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        const LIMIT: u64 = omnia_parts::spice::MAX_EXTRACTED_BYTES as u64;
-        file.take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > LIMIT {
-            return Err("Select a model file up to 2 MiB.".into());
+    pub fn read(path: &Path) -> Result<Self, Refusal> {
+        let read = || -> Result<Vec<u8>, String> {
+            let file = fs::File::open(path).map_err(|e| e.to_string())?;
+            let mut bytes = Vec::new();
+            file.take(omnia_parts::spice::MAX_EXTRACTED_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| e.to_string())?;
+            Ok(bytes)
+        };
+        let bytes = read().map_err(|e| Refusal::new("", e))?;
+        let preview = String::from_utf8_lossy(&bytes)
+            .chars()
+            .take(900)
+            .collect::<String>();
+        if bytes.len() > omnia_parts::spice::MAX_EXTRACTED_BYTES {
+            return Err(Refusal::new(
+                &preview,
+                "PK3: Select a model file up to 2 MiB.".into(),
+            ));
         }
-        Self::parse(bytes)
+        Self::parse(bytes.clone()).map_err(|error| {
+            let mut refusal = Refusal::new(&preview, format!("PD10: {error}"));
+            // Use the shared screen for every physical line, preserving its line numbers.
+            // Deck handles CRLF and an initial BOM before screening, so do the same here.
+            let text = String::from_utf8_lossy(&bytes);
+            let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+            let findings: Vec<_> = text
+                .split('\n')
+                .enumerate()
+                .filter_map(|(i, line)| {
+                    omnia_doc::spice_screen::screen_embedded_line(i + 1, line)
+                        .err()
+                        .map(|e| format!("PK10: {e}"))
+                })
+                .collect();
+            if !findings.is_empty() {
+                refusal.findings = findings;
+            }
+            refusal
+        })
     }
     pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
+        let text = String::from_utf8_lossy(&bytes);
+        let license = text.lines().find_map(|line| {
+            let comment = line
+                .trim_start_matches('\u{feff}')
+                .trim_start()
+                .strip_prefix('*')?
+                .trim();
+            let spdx = comment.strip_prefix("SPDX-License-Identifier:")?.trim();
+            (!spdx.is_empty()).then(|| json!({"spdx":spdx,"source":"model.lib"}))
+        });
+        let preview = text.chars().take(900).collect();
         let mut source = MemSource::new();
         source.insert("model.lib", bytes);
         let deck = Deck::load(&source, "model.lib").map_err(|e| e.to_string())?;
@@ -43,7 +99,12 @@ impl Models {
         if entries.is_empty() {
             return Err("No .model or .subckt definitions found.".into());
         }
-        Ok(Self { deck, entries })
+        Ok(Self {
+            deck,
+            entries,
+            preview,
+            license,
+        })
     }
     pub fn select(&self, index: usize, symbol: &str) -> Result<Model, String> {
         let (kind, name) = &self.entries[index];
@@ -100,6 +161,8 @@ impl Models {
             prefix,
             ports,
             text: ex.text.into(),
+            license: self.license.clone(),
+            supply: None,
         })
     }
 }
@@ -109,6 +172,8 @@ pub(super) struct Model {
     pub prefix: Option<&'static str>,
     pub ports: Vec<String>,
     pub text: Arc<str>,
+    pub license: Option<Value>,
+    pub supply: Option<omnia_doc::SupplyDecl>,
 }
 impl Model {
     pub fn binding(&self, order: &[usize], pins: &[Value]) -> Result<Value, String> {
@@ -141,6 +206,24 @@ impl Model {
         if let Some(prefix) = self.prefix {
             sim["kind"] = json!("model");
             sim["spice_prefix"] = json!(prefix);
+        }
+        if let Some(supply) = &self.supply {
+            let pos = usize::from(supply.pos);
+            let neg = usize::from(supply.neg);
+            if ![pos, neg]
+                .iter()
+                .all(|&i| order.contains(&i) && pins[i]["role"] == "power")
+            {
+                return Err(
+                    "The bundled model supply pins must keep the power role and remain mapped."
+                        .into(),
+                );
+            }
+            let mut value = json!({"pins":[pins[pos]["number"],pins[neg]["number"]]});
+            if let Some((pos, neg)) = supply.implicit {
+                value["implicit"] = json!([pos.get().to_string(), neg.get().to_string()]);
+            }
+            sim["supply"] = value;
         }
         Ok(sim)
     }
@@ -179,8 +262,13 @@ pub(super) fn save(mut path: PathBuf, bytes: &[u8]) -> Result<PathBuf, String> {
     let mut file = tempfile::NamedTempFile::new_in(path.parent().ok_or("Choose a folder.")?)
         .map_err(|e| e.to_string())?;
     file.write_all(bytes).map_err(|e| e.to_string())?;
-    file.persist_noclobber(&path)
-        .map_err(|e| e.error.to_string())?;
+    file.persist_noclobber(&path).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            "That name is already taken. Choose a different file name.".to_owned()
+        } else {
+            e.error.to_string()
+        }
+    })?;
     Ok(path)
 }
 
@@ -226,7 +314,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sample");
         let file = save(path.clone(), b"first").unwrap();
-        assert!(save(path, b"second").is_err());
+        assert!(
+            save(path, b"second")
+                .unwrap_err()
+                .contains("name is already taken")
+        );
         assert_eq!(fs::read(file).unwrap(), b"first");
+    }
+    #[test]
+    fn uq20_unstated_license_is_absent() {
+        let model = Models::parse(b".model D1 D\n".to_vec())
+            .unwrap()
+            .select(0, "diode")
+            .unwrap();
+        assert!(model.license.is_none());
+    }
+    #[test]
+    fn pk10_refusal_lists_physical_lines_and_pk3_limits_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("model.lib");
+        fs::write(&file, "* comment\n.control\nshell forbidden\n.endc\n").unwrap();
+        let refusal = Models::read(&file).err().unwrap();
+        assert_eq!(refusal.findings.len(), 3);
+        assert!(refusal.findings[0].contains("line 2"));
+        fs::write(&file, vec![b'*'; 2 * 1024 * 1024 + 1]).unwrap();
+        assert!(Models::read(&file).err().unwrap().findings[0].contains("PK3"));
     }
 }

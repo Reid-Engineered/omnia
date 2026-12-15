@@ -1107,7 +1107,17 @@ impl Shell {
         }
         let ws = self.workspace.clone();
         self.prepare_for_modal(&ws, window, cx);
-        let dialog = cx.new(crate::dialogs::wizard::Wizard::new);
+        let dir = ws
+            .read(cx)
+            .active_document()
+            .and_then(|doc| doc.read(cx).path())
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
+        let dialog = cx.new(|cx| {
+            let mut wizard = crate::dialogs::wizard::Wizard::new(cx);
+            wizard.set_export_dir(dir);
+            wizard
+        });
         let focus = dialog.read(cx).default_focus(cx);
         let ws_sub = ws.clone();
         let sub = cx.subscribe_in(
@@ -1118,6 +1128,7 @@ impl Shell {
                 shell.drain_next_modal(&ws_sub, window, cx);
             },
         );
+        let wizard_cancel = dialog.downgrade();
         let shell_cancel = cx.weak_entity();
         let ws_cancel = ws;
         self.modal_kind = Some(ModalKind::ComponentWizard);
@@ -1127,6 +1138,12 @@ impl Shell {
                 dialog.into(),
                 focus,
                 move |window, cx| {
+                    if wizard_cancel
+                        .upgrade()
+                        .is_some_and(|w| w.read(cx).is_busy())
+                    {
+                        return;
+                    }
                     let _ = shell_cancel.update(cx, |shell, cx| {
                         shell.close_modal(window, cx);
                         shell.drain_next_modal(&ws_cancel, window, cx);

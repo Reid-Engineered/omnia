@@ -49,6 +49,18 @@ fn heading(text: &str) -> Div {
         .child(text.to_string())
 }
 
+fn issue(message: &str, cx: &App) -> Div {
+    row()
+        .items_start()
+        .text_color(color(theme(cx).mark_conflict))
+        .child(
+            Icon::new("circle-x")
+                .size(px(17.))
+                .color(theme(cx).mark_conflict),
+        )
+        .child(div().flex_1().child(message.to_owned()))
+}
+
 #[derive(Default)]
 struct Navigation(Vec<(FocusHandle, Control)>);
 impl Navigation {
@@ -73,16 +85,22 @@ impl Wizard {
         let selected = match cmd {
             Control::Symbol(id) => self.symbol == id,
             Control::Entry(i) => self.selected_entry == Some(i),
-            Control::Unmodelled => self.model.is_none() && self.selected_entry.is_none(),
+            Control::Unmodelled => {
+                self.refused.is_none() && self.model.is_none() && self.selected_entry.is_none()
+            }
             Control::Builtin => self.model.is_some() && self.selected_entry.is_none(),
             Control::ChooseRole(pin, r) => self.pins[pin].role == ROLES[r].0,
             Control::Assign(i, p) => self.order[i] == p,
             _ => false,
         };
+        let disabled = self.busy || (cmd == Control::Next && !self.can_continue(cx));
         let handle = self.focus.entry(cmd).or_insert_with(|| cx.focus_handle());
-        nav.0.push((handle.clone(), cmd));
+        if !disabled {
+            nav.0.push((handle.clone(), cmd));
+        }
         let button = TextButton::new(format!("wizard-{cmd:?}"), label.into())
             .height(px(32.))
+            .disabled(disabled)
             .focus_handle(handle)
             .on_click(cx.listener(move |this, _, _, cx| this.act(cmd, cx)));
         if selected {
@@ -170,9 +188,35 @@ impl Wizard {
                     .child(format!("{} pins", symbol.pins.len())),
             )
     }
+    fn detail_input(&self, nav: &mut Navigation, label: &str, i: usize, cx: &App) -> Div {
+        let error = self.detail_error(i, cx);
+        column()
+            .flex_1()
+            .child(
+                div()
+                    .border_1()
+                    .rounded(px(7.))
+                    .border_color(color(if error.is_some() {
+                        theme(cx).mark_conflict
+                    } else {
+                        theme(cx).rule
+                    }))
+                    .child(nav.input(label, &self.fields[i], cx)),
+            )
+            .when_some(error, |d, e| d.child(issue(e, cx)))
+    }
     fn page(&mut self, nav: &mut Navigation, cx: &mut Context<Self>) -> Div {
         let mut body = column().w_full();
         match self.choice {
+            Some(Control::Category) => {
+                for (i, label) in self.categories.clone().into_iter().enumerate() {
+                    body = body.child(
+                        self.button(nav, Control::ChooseCategory(i), label, cx)
+                            .full_width(),
+                    );
+                }
+                return body;
+            }
             Some(Control::Role(index)) => {
                 body = body.child(format!(
                     "Electrical role for pin {}",
@@ -209,18 +253,22 @@ impl Wizard {
             0 => {
                 body = body
                     .child(
-                        row().child(nav.input("Name", &self.fields[0], cx)).child(
+                        row().child(self.detail_input(nav, "Name", 0, cx)).child(
                             div()
                                 .w(px(110.))
-                                .child(nav.input("Prefix", &self.fields[1], cx)),
+                                .child(self.detail_input(nav, "Prefix", 1, cx)),
                         ),
                     )
                     .child(
-                        row()
-                            .child(nav.input("Part ID", &self.fields[2], cx))
-                            .child(nav.input("Category", &self.fields[3], cx)),
+                        row().child(self.detail_input(nav, "Part ID", 2, cx)).child(
+                            column().flex_1().gap(px(5.)).child("Category").child(
+                                self.button(nav, Control::Category, self.value(3, cx), cx)
+                                    .full_width()
+                                    .icon("chevron-down"),
+                            ),
+                        ),
                     )
-                    .child(nav.input("Description", &self.fields[4], cx));
+                    .child(self.detail_input(nav, "Description", 4, cx));
             }
             1 => {
                 body = body.child(nav.input("Search symbols", &self.fields[5], cx));
@@ -256,7 +304,21 @@ impl Wizard {
             2 => {
                 for index in 0..self.pins.len() {
                     let pin = &self.pins[index];
-                    let name = nav.input(&format!("Pin {}", pin.number), &pin.name, cx);
+                    let invalid = pin.name.read(cx).text().trim().is_empty();
+                    let name = column()
+                        .flex_1()
+                        .child(
+                            div()
+                                .border_1()
+                                .rounded(px(7.))
+                                .border_color(color(if invalid {
+                                    theme(cx).mark_conflict
+                                } else {
+                                    theme(cx).rule
+                                }))
+                                .child(nav.input(&format!("Pin {}", pin.number), &pin.name, cx)),
+                        )
+                        .when(invalid, |d| d.child(issue("Enter a pin name.", cx)));
                     let label = role_name(pin.role);
                     body = body.child(
                         row().child(name).child(
@@ -285,8 +347,54 @@ impl Wizard {
                             .child(div().flex_1().child(self.value(index, cx))),
                     )
                 }
+                let symbol = self.symbols.get(self.symbol);
+                for (label, value) in [
+                    (
+                        "Symbol",
+                        format!("{} ({:?}, built-in)", symbol.name, symbol.id),
+                    ),
+                    (
+                        "Pins",
+                        self.pins
+                            .iter()
+                            .map(|p| format!("{} {}", p.number, p.name.read(cx).text()))
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    ),
+                    (
+                        "Roles",
+                        self.pins
+                            .iter()
+                            .map(|p| format!("{} {}", p.number, role_name(p.role)))
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    ),
+                    (
+                        "Licence",
+                        self.model
+                            .as_ref()
+                            .and_then(|m| m.license.as_ref())
+                            .map_or_else(
+                                || "Not stated".to_owned(),
+                                |l| {
+                                    let spdx = l["spdx"].as_str().unwrap_or_default();
+                                    l["source"].as_str().map_or_else(
+                                        || spdx.to_owned(),
+                                        |source| format!("{spdx} · {source}"),
+                                    )
+                                },
+                            ),
+                    ),
+                ] {
+                    body = body.child(
+                        row()
+                            .items_start()
+                            .child(div().w(px(100.)).flex_none().child(label))
+                            .child(div().flex_1().child(value)),
+                    );
+                }
                 if let Some(m) = &self.model {
-                    body = body.child(format!("Model   ·   {}", m.entry));
+                    body = body.child(format!("Model   ·   {}, saved as model.lib", m.entry));
                     for (port, &i) in m.ports.iter().zip(&self.order) {
                         body = body.child(format!(
                             "{port}   →   {}   {}",
@@ -341,9 +449,27 @@ impl Wizard {
             }
             left = left.child(list);
         }
+        if let Some(refused) = &self.refused {
+            let preview = refused.preview.clone();
+            let mut findings = column()
+                .flex_1()
+                .child(heading("This model file can't be used."));
+            for finding in &refused.findings {
+                findings = findings.child(issue(finding, cx));
+            }
+            findings = findings.child("Model files must be self-contained, at most 2 MiB, contain no disallowed SPICE directives, and match the symbol's connected pin count.")
+                .child(self.button(nav, Control::Browse, "Choose another file", cx));
+            left = left.child(issue("Refused", cx)).child(
+                div()
+                    .font_family("Source Code Pro")
+                    .text_size(px(12.))
+                    .child(preview),
+            );
+            return row().items_start().child(left).child(findings);
+        }
         let Some(model) = &self.model else {
-            return left.child(if self.selected_entry.is_some() {
-                "Choose a different model entry."
+            return left.child(if Catalog::builtin().default_for_symbol(self.symbol).is_some_and(|p| matches!(p.embedded.sim, EmbeddedSimBinding::Primitive { .. })) {
+                "The bundled part uses a primitive simulation model. This wizard exports it without a model unless you choose a SPICE file."
             } else {
                 "This component will be skipped during simulation."
             });
@@ -361,12 +487,16 @@ impl Wizard {
                 .text_size(px(12.))
                 .child(preview),
         );
+        if self.selected_entry.is_some() {
+            left = left.child("Model files do not carry a supply-pin declaration. Check supply connections before simulation.");
+        }
         let mut right = column().flex_1().child(
             row()
                 .justify_between()
                 .child("Model terminal")
                 .child("Symbol pin"),
         );
+        let bad_mapping = self.mapping_issue();
         for (i, port) in model.ports.clone().into_iter().enumerate() {
             let label = self.pins.get(self.order[i]).map_or_else(
                 || "Choose pin".to_string(),
@@ -374,16 +504,34 @@ impl Wizard {
             );
             right = right.child(
                 row().justify_between().child(port).child(
-                    self.button(nav, Control::Map(i), label, cx)
-                        .width(px(180.))
-                        .icon("chevron-down"),
+                    div()
+                        .border_1()
+                        .rounded(px(7.))
+                        .border_color(color(if bad_mapping == Some(i) {
+                            theme(cx).mark_conflict
+                        } else {
+                            theme(cx).rule
+                        }))
+                        .child(
+                            self.button(nav, Control::Map(i), label, cx)
+                                .width(px(180.))
+                                .icon("chevron-down"),
+                        ),
                 ),
             );
         }
-        right = right.child(match self.draft(cx) {
-            Ok(_) => "All terminals mapped".into(),
-            Err(e) => e,
-        });
+        right = match self.draft(cx) {
+            Ok(_) => right.child("All terminals mapped"),
+            Err(e) => right.child(issue(&e, cx)),
+        };
+        if let Some((terminal, pin)) = self.mapping_fix() {
+            let label = format!(
+                "Use pin {} for {}",
+                self.pins[pin].number,
+                self.model.as_ref().unwrap().ports[terminal]
+            );
+            right = right.child(self.button(nav, Control::Assign(terminal, pin), label, cx));
+        }
         row().items_start().gap(px(28.)).child(left).child(right)
     }
 }
@@ -426,7 +574,14 @@ impl Render for Wizard {
                             .color(t.text_primary),
                     )
                     .child(heading("Component exported"))
-                    .child(path.display().to_string()),
+                    .child(path.display().to_string())
+                    .child(if self.model.is_some() {
+                        "The archive contains part.toml and model.lib."
+                    } else {
+                        "The archive contains part.toml."
+                    })
+                    .child("This component has not been added to a parts library.")
+                    .child(self.button(&mut nav, Control::Reveal, "Show in folder", cx)),
             );
         } else {
             let mut steps = row();
@@ -476,11 +631,7 @@ impl Render for Wizard {
                 );
         }
         if let Some(error) = &self.error {
-            card = card.child(
-                row()
-                    .child(Icon::new("alert-triangle").color(t.mark_conflict))
-                    .child(div().flex_1().truncate().child(error.clone())),
-            );
+            card = card.child(issue(error, cx));
         }
         let mut footer = row().border_t_1().border_color(color(t.rule)).pt(px(12.));
         if self.busy {

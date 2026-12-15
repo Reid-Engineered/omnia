@@ -1,7 +1,7 @@
 //! U6.4. A draft is local to the modal. Only Export publishes an archive.
 mod archive;
 mod view;
-use self::archive::{Draft, Model, Models};
+use self::archive::{Draft, Model, Models, Refusal};
 use crate::widgets::text_field::{TextField, TextFieldEvent};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Window,
@@ -33,6 +33,9 @@ enum Control {
     Map(usize),
     Assign(usize, usize),
     Dismiss,
+    Category,
+    ChooseCategory(usize),
+    Reveal,
 }
 struct Pin {
     number: &'static str,
@@ -54,6 +57,9 @@ fn role_name(role: PinRole) -> &'static str {
 pub(crate) struct Wizard {
     symbols: Arc<SymbolLibrary>,
     symbol: SymbolId,
+    categories: Vec<String>,
+    export_dir: Option<PathBuf>,
+    refused: Option<Refusal>,
     fields: [Entity<TextField>; 6],
     pins: Vec<Pin>,
     models: Option<Arc<Models>>,
@@ -100,6 +106,21 @@ impl Wizard {
         let mut wizard = Self {
             symbols,
             symbol,
+            categories: {
+                let mut categories: Vec<_> = Catalog::builtin()
+                    .search(&Default::default())
+                    .into_iter()
+                    .map(|p| p.category.to_string())
+                    .collect();
+                categories.sort();
+                categories.dedup();
+                categories
+            },
+            export_dir: std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from),
+            refused: None,
             fields: [
                 ("Name", "Small-signal NPN"),
                 ("Prefix", "Q"),
@@ -129,6 +150,66 @@ impl Wizard {
         };
         wizard.set_symbol(symbol, cx);
         wizard
+    }
+    pub(crate) fn set_export_dir(&mut self, dir: Option<PathBuf>) {
+        if dir.is_some() {
+            self.export_dir = dir;
+        }
+    }
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy
+    }
+    fn detail_error(&self, i: usize, cx: &App) -> Option<&'static str> {
+        let v = self.value(i, cx);
+        match i {
+            0 if v.is_empty() => Some("Enter a component name."),
+            1 if v.is_empty() || !v.chars().all(|c| c.is_ascii_alphabetic()) => {
+                Some("Use letters only for the designator prefix.")
+            }
+            2 if v.parse::<PartIdSlug>().is_err() => Some(
+                "Use 1–64 lowercase letters, digits, dots, underscores or dashes. Start with a letter or digit.",
+            ),
+            3 if !self.categories.contains(&v) => Some("Choose a category."),
+            4 if v.len() > 2048 => Some("Use at most 2,048 bytes for the description (PK7)."),
+            _ => None,
+        }
+    }
+    fn step_error(&self, cx: &App) -> Option<String> {
+        match self.step {
+            0 => (0..5).find_map(|i| self.detail_error(i, cx).map(str::to_owned)),
+            2 if self
+                .pins
+                .iter()
+                .any(|p| p.name.read(cx).text().trim().is_empty()) =>
+            {
+                Some("Name every pin before continuing.".into())
+            }
+            3 => self
+                .refused
+                .as_ref()
+                .map(|_| "Choose another model file or explicitly choose No model.".into())
+                .or_else(|| self.draft(cx).err()),
+            _ => None,
+        }
+    }
+    fn can_continue(&self, cx: &App) -> bool {
+        !self.busy && self.step_error(cx).is_none()
+    }
+    fn mapping_issue(&self) -> Option<usize> {
+        self.order.iter().enumerate().find_map(|(i, &p)| {
+            (self
+                .pins
+                .get(p)
+                .is_none_or(|p| p.role == PinRole::NoConnect)
+                || self.order[..i].contains(&p))
+            .then_some(i)
+        })
+    }
+    fn mapping_fix(&self) -> Option<(usize, usize)> {
+        let i = self.mapping_issue()?;
+        self.pins.iter().enumerate().find_map(|(p, pin)| {
+            (pin.role != PinRole::NoConnect && !self.order.contains(&p)).then_some((i, p))
+        })
     }
     pub(crate) fn default_focus(&self, cx: &App) -> FocusHandle {
         self.fields[0].focus_handle(cx)
@@ -162,6 +243,7 @@ impl Wizard {
                 }
             })
             .collect();
+        self.refused = None;
         self.models = None;
         self.selected_entry = None;
         self.model = None;
@@ -195,7 +277,17 @@ impl Wizard {
                 .ok_or("Missing model entry")?;
             models.select(index, self.symbols.get(self.symbol).name)
         });
-        if let Ok(model) = result {
+        if let Ok(mut model) = result {
+            model.supply = part.embedded.sim.supply().cloned();
+            model.license = part.license.as_ref().map(|l| {
+                let mut value = json!({"spdx":l.spdx.as_ref()});
+                if let Some(source) = &l.source {
+                    value["source"] = json!(source.as_ref());
+                }
+                value
+            });
+            self.refused = None;
+            self.models = None;
             self.selected_entry = None;
             self.model = Some(model);
             self.order = terminals.iter().map(|&i| usize::from(i)).collect();
@@ -215,7 +307,7 @@ impl Wizard {
             .iter()
             .map(|pin| {
                 json!({
-                    "name": pin.name.read(cx).text().trim(),
+                    "name": pin.name.read(cx).text(),
                     "number": pin.number,
                     "role": role_name(pin.role)
                 })
@@ -225,18 +317,22 @@ impl Wizard {
             Some(model) => model.binding(&self.order, &pins)?,
             None => json!({"kind":"none"}),
         };
+        let mut manifest = json!({
+            "schema": 1,
+            "name": self.value(0, cx),
+            "designator_prefix": self.value(1, cx),
+            "id": self.value(2, cx),
+            "category": self.value(3, cx),
+            "description": self.value(4, cx),
+            "symbol": {"builtin": self.symbols.get(self.symbol).name},
+            "pins": pins,
+            "sim": sim
+        });
+        if let Some(license) = self.model.as_ref().and_then(|m| m.license.as_ref()) {
+            manifest["license"] = license.clone();
+        }
         Ok(Draft {
-            manifest: json!({
-                "schema": 1,
-                "name": self.value(0, cx),
-                "designator_prefix": self.value(1, cx),
-                "id": self.value(2, cx),
-                "category": self.value(3, cx),
-                "description": self.value(4, cx),
-                "symbol": {"builtin": self.symbols.get(self.symbol).name},
-                "pins": pins,
-                "sim": sim
-            }),
+            manifest,
             spice: self.model.as_ref().map(|m| m.text.clone()),
         })
     }
@@ -247,34 +343,14 @@ impl Wizard {
         self.choice = None;
     }
     fn advance(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        if let Some(error) = self.step_error(cx) {
+            return Err(error);
+        }
         match self.step {
-            0 => {
-                if (0..4).any(|i| self.value(i, cx).is_empty()) {
-                    return Err("Enter a name, prefix, part ID and category.".into());
-                }
-                if self.value(2, cx).parse::<PartIdSlug>().is_err() {
-                    return Err("Use 1–64 lowercase letters, digits, dots, underscores or dashes. Start with a letter or digit.".into());
-                }
-                if !self.value(1, cx).chars().all(|c| c.is_ascii_alphabetic()) {
-                    return Err("Use letters only for the designator prefix.".into());
-                }
-                self.move_to(1)
-            }
+            0 => self.move_to(1),
             1 => self.move_to(2),
-            2 => {
-                if self
-                    .pins
-                    .iter()
-                    .any(|p| p.name.read(cx).text().trim().is_empty())
-                {
-                    return Err("Name every pin before continuing.".into());
-                }
-                self.move_to(3);
-            }
+            2 => self.move_to(3),
             3 => {
-                if self.selected_entry.is_some() && self.model.is_none() {
-                    return Err("Select a supported entry or explicitly choose No model.".into());
-                }
                 let draft = self.draft(cx)?;
                 self.busy = true;
                 cx.spawn(async move |this, cx| {
@@ -289,7 +365,12 @@ impl Wizard {
                                 wizard.prepared = bytes.into();
                                 wizard.move_to(4)
                             }
-                            Err(e) => wizard.error = Some(e),
+                            Err(e) => {
+                                wizard.refused = Some(Refusal::new(
+                                    wizard.model.as_ref().map_or("", |m| &m.text),
+                                    format!("PD10: {e}"),
+                                ));
+                            }
                         }
                         cx.notify();
                     });
@@ -317,7 +398,7 @@ impl Wizard {
                     self.set_symbol(id, cx)
                 }
             }
-            Control::Role(_) | Control::Map(_) => {
+            Control::Role(_) | Control::Map(_) | Control::Category => {
                 self.choice = Some(cmd);
                 self.refocus = true
             }
@@ -336,7 +417,18 @@ impl Wizard {
                 self.refocus = true;
             }
             Control::Entry(i) => self.select_entry(i, cx),
+            Control::ChooseCategory(i) => {
+                self.fields[3].update(cx, |f, cx| f.set_text_in(&self.categories[i], None, cx));
+                self.refocus = true;
+            }
+            Control::Reveal => {
+                if let Some(path) = &self.saved {
+                    cx.reveal_path(path);
+                }
+            }
             Control::Unmodelled => {
+                self.models = None;
+                self.refused = None;
                 self.selected_entry = None;
                 self.model = None;
                 self.order.clear()
@@ -361,7 +453,12 @@ impl Wizard {
                 w.selected_entry = Some(index);
                 w.model = None;
                 w.order.clear();
+                w.refused = None;
+                let connected = w.pins.iter().filter(|p| p.role != PinRole::NoConnect).count();
                 match result {
+                    Ok(model) if model.ports.len() != connected => {
+                        w.refused = Some(Refusal::new(&model.text, format!("PD10/PINV3: {} has {} terminals, but the symbol has {} connected pins. Change the symbol or pin roles, then select the entry again.", model.entry, model.ports.len(), connected)));
+                    }
                     Ok(model) => {
                         w.order.extend(
                             w.pins
@@ -372,7 +469,7 @@ impl Wizard {
                         w.order.resize(model.ports.len(), usize::MAX);
                         w.model = Some(model);
                     }
-                    Err(e) => w.error = Some(e),
+                    Err(e) => w.refused = Some(Refusal::new(&w.models.as_ref().unwrap().preview, format!("PD10: {e}"))),
                 }
                 cx.notify();
             });
@@ -395,7 +492,7 @@ impl Wizard {
                         .spawn(async move { Models::read(&paths[0]) })
                         .await,
                 ),
-                Ok(Err(e)) => Some(Err(e.to_string())),
+                Ok(Err(e)) => Some(Err(Refusal::new("", e.to_string()))),
                 _ => None,
             };
             let _ = this.update(cx, |w, cx| {
@@ -406,7 +503,13 @@ impl Wizard {
                         w.page = 0;
                         w.act(Control::Entry(0), cx)
                     }
-                    Some(Err(e)) => w.error = Some(e),
+                    Some(Err(e)) => {
+                        w.models = None;
+                        w.selected_entry = None;
+                        w.model = None;
+                        w.order.clear();
+                        w.refused = Some(e);
+                    }
                     None => {}
                 }
                 cx.notify();
@@ -415,7 +518,13 @@ impl Wizard {
         .detach();
     }
     fn export(&mut self, cx: &mut Context<Self>) {
-        let dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let Some(dir) = self.export_dir.clone() else {
+            self.error = Some(
+                "The home folder is unavailable. Save the document first, then reopen the wizard."
+                    .into(),
+            );
+            return;
+        };
         let rx = cx.prompt_for_new_path(&dir, Some(&format!("{}.opart", self.value(2, cx))));
         let bytes = self.prepared.clone();
         self.busy = true;
@@ -477,9 +586,11 @@ mod tests {
         cx.update(|_, cx| {
             let w = dialog.read(cx);
             assert_eq!(w.step, 3);
-            assert!(w.error.as_ref().unwrap().contains("already assigned"));
+            assert!(!w.can_continue(cx));
+            assert!(w.step_error(cx).unwrap().contains("already assigned"));
         });
-        click_on(cx, "wizard-Map(2)");
+        // UD5: the duplicate mapping offers the deterministic unused pin as a fix.
+        assert!(cx.debug_bounds("wizard-Assign(2, 2)").is_some());
         click_on(cx, "wizard-Assign(2, 2)");
         click_on(cx, "wizard-Next");
         cx.update(|_, cx| assert_eq!(dialog.read(cx).step, 4, "{:?}", dialog.read(cx).error));
@@ -504,6 +615,10 @@ mod tests {
                 ..
             }
         ));
+        cx.update(|_, cx| assert_eq!(dialog.read(cx).saved.as_ref(), Some(&out)));
+        assert!(cx.debug_bounds("wizard-Reveal").is_some());
+        // GPUI's pinned headless platform leaves reveal_path unimplemented.
+        // Verify the action is present; native invocation needs the desktop check.
         click_on(cx, "wizard-Next");
         assert!(h.sheet_focused(cx));
     }
@@ -579,7 +694,7 @@ mod tests {
         cx.update(|window, cx| {
             let w = dialog.read(cx);
             assert_eq!(w.step, 0);
-            assert!(w.error.is_some());
+            assert!(!w.can_continue(cx));
             let id = w.fields[2].clone();
             id.update(cx, |field, cx| field.set_text("my-pnp", window, cx));
         });
@@ -625,5 +740,151 @@ mod tests {
             keys(cx, "escape");
             assert!(h.sheet_focused(cx));
         }
+    }
+    #[gpui::test]
+    fn u6_4_pk10_pk3_pd10_refusals_disable_continue_and_recover(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        for _ in 0..3 {
+            click_on(cx, "wizard-Next");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("model.lib");
+        for text in [
+            ".control\nshell forbidden\n.endc\n.model BAD NPN\n".to_owned(),
+            "*".repeat(2 * 1024 * 1024 + 1),
+            ".subckt TWO a b\nR1 a b 1k\n.ends TWO\n".to_owned(),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            click_on(cx, "wizard-Browse");
+            keys(cx, "escape");
+            cx.update(|_, cx| assert!(h.shell.read(cx).modal_layer().read(cx).is_open()));
+            cx.simulate_path_prompt_response(|_| Some(vec![file.clone()]));
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let w = dialog.read(cx);
+                assert!(w.refused.is_some());
+                assert!(
+                    w.model.is_none(),
+                    "A refusal must discard the previous bundled model"
+                );
+                assert!(!w.can_continue(cx));
+            });
+            // Mouse and keyboard must both leave the invalid model step in place.
+            click_on(cx, "wizard-Next");
+            cx.update(|_, cx| dialog.update(cx, |w, cx| w.act(Control::Next, cx)));
+            cx.update(|_, cx| assert_eq!(dialog.read(cx).step, 3));
+            click_on(cx, "wizard-Unmodelled");
+            cx.update(|_, cx| assert!(dialog.read(cx).can_continue(cx)));
+        }
+        std::fs::write(
+            &file,
+            "* SPDX-License-Identifier: MIT\n.model GOOD NPN(BF=100)\n",
+        )
+        .unwrap();
+        click_on(cx, "wizard-Browse");
+        cx.simulate_path_prompt_response(|_| Some(vec![file]));
+        cx.run_until_parked();
+        click_on(cx, "wizard-Next");
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert_eq!(w.step, 4);
+            let archive = omnia_parts::LibrarySource::from_zip(&*w.prepared).unwrap();
+            let part = archive.part("part.toml").unwrap();
+            let license = part.license.unwrap();
+            assert_eq!(license.spdx, "MIT");
+            assert_eq!(license.source.as_deref(), Some("model.lib"));
+        });
+    }
+
+    #[gpui::test]
+    fn u6_4_pd5_bundled_supply_and_uq20_license_round_trip(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        let expected = cx.update(|_, cx| {
+            dialog.update(cx, |w, cx| {
+                let id = w.symbols.by_name("IC-COM-OpAmp").unwrap();
+                w.set_symbol(id, cx);
+                let part = Catalog::builtin().default_for_symbol(id).unwrap();
+                let draft = w.draft(cx).unwrap();
+                assert_eq!(
+                    draft.manifest["license"]["spdx"],
+                    part.license.as_ref().unwrap().spdx.as_ref()
+                );
+                let bytes = draft.prepare().unwrap();
+                let out = tempfile::tempdir().unwrap();
+                let file = archive::save(out.path().join("opamp.opart"), &bytes).unwrap();
+                let mut catalog = Catalog::builtin();
+                let slug = catalog.mount_opart(&file).unwrap();
+                let mounted = catalog.to_embedded(&format!("custom:{slug}")).unwrap();
+                assert_eq!(mounted.sim.supply(), part.embedded.sim.supply());
+                assert_eq!(mounted.sim.terminals(), part.embedded.sim.terminals());
+                part.embedded.sim.supply().cloned()
+            })
+        });
+        assert!(
+            expected.is_some(),
+            "The fixture must exercise ERC008's supply declaration"
+        );
+    }
+
+    #[gpui::test]
+    fn u6_4_uq18_export_uses_document_folder_and_category_is_chosen(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = tempfile::tempdir().unwrap();
+        cx.update(|_, cx| {
+            let doc = h.workspace.read(cx).active_document().unwrap().clone();
+            doc.update(cx, |d, cx| d.set_path(dir.path().join("circuit.omnia"), cx));
+        });
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        click_on(cx, "wizard-Category");
+        click_on(cx, "wizard-ChooseCategory(0)");
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert_eq!(w.value(3, cx), w.categories[0]);
+        });
+        for _ in 0..4 {
+            click_on(cx, "wizard-Next");
+        }
+        click_on(cx, "wizard-Next");
+        cx.simulate_new_path_selection(|path| {
+            assert_eq!(path, dir.path());
+            None
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(dialog.read(cx).step, 4));
     }
 }
