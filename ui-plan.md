@@ -119,7 +119,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
 | UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo slot 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11) (`UD1`, `title_bar.rs`); the slot holds the bare Omnia globe mark (`brand/omnia-mark.svg`, 20x19.4, `text/primary`, no background tile; locked 2026-12-07 on `Screens · 0.1`, applied in the 0.1 visual pass). The SVG is served unmodified, so its stroke is the asset's own (about 1.1 px at 20 px) rather than the mockup's 1.35. On Home the row is drawn bare (`TitleBar::bare`, `UK8`): no logo slot and no traffic-light inset, on `bg/panel` above the main sheet, the first menu label 16 px into the column (`BARE_MENU_INSET = 6`). Menu labels Inter 13 starting 4 px after the logo slot (`x = 48` on Windows/Linux; `MENU_BAR_X = 38`, `MENU_LABEL_PADDING = 10`), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
-| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35 (Tabler icons; U6.1, #331 concept B: the twelve placement icons alone render at 22 px with a 1.45 px stroke from a 20 × 20 viewBox, see the Assets note on the Study A toolbar glyphs). 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N parts" picker (158 wide, `rule` stroke), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Part dropdowns (U6.3, concept E of `docs/omnia-5-review.md` item 7, `design/omnia-5-sources.figcraft`): the category and "In use" popovers are 266 wide, radius 11, with a 39 px header (title Inter SemiBold 13 `text/primary`, "N parts" Inter 11 `text/secondary`, `rule` divider) over a list that scrolls past 480 px or the window's height less 160. Parts follow `SYMBOL_CATALOG` order: ungrouped parts first, then each group under a quiet heading (Inter 11 `text/secondary`) after a `rule` divider (Sources: Ground; Independent: DC voltage, AC voltage, Pulse voltage, DC current; Dependent: VCCS, VCVS). A row is 45 high with the part's own 18 px library symbol, its name (Inter Medium 13 `text/primary`) and a description (Inter 11.5 `text/secondary`), or 32 high on one line with descriptions off; "In use" rows add "× N". Only the hovered or keyboard-highlighted row is filled (`bg/raised`, the keyboard row also ringed in `focus/ring`). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
+| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35 (Tabler icons; U6.1, #331 concept B: the twelve placement icons alone render at 22 px with a 1.45 px stroke from a 20 × 20 viewBox, see the Assets note on the Study A toolbar glyphs). 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N" picker (116 wide, `rule` stroke), Create component (34 wide group, one 30x30 button, U6.4; 8 apart, so the two take the 158 the picker had), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Part dropdowns (U6.3, concept E of `docs/omnia-5-review.md` item 7, `design/omnia-5-sources.figcraft`): the category and "In use" popovers are 266 wide, radius 11, with a 39 px header (title Inter SemiBold 13 `text/primary`, "N parts" Inter 11 `text/secondary`, `rule` divider) over a list that scrolls past 480 px or the window's height less 160. Parts follow `SYMBOL_CATALOG` order: ungrouped parts first, then each group under a quiet heading (Inter 11 `text/secondary`) after a `rule` divider (Sources: Ground; Independent: DC voltage, AC voltage, Pulse voltage, DC current; Dependent: VCCS, VCVS). A row is 45 high with the part's own 18 px library symbol, its name (Inter Medium 13 `text/primary`) and a description (Inter 11.5 `text/secondary`), or 32 high on one line with descriptions off; "In use" rows add "× N". Only the hovered or keyboard-highlighted row is filled (`bg/raised`, the keyboard row also ringed in `focus/ring`). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). |
 | UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`chrome/dock.rs`, `498x44`, radius 13, dark capsule drawn with the `rail/*` tokens in both themes (`rail/bg` fill, `rail/active` border, hover and hairlines, `rail/icon` icons), centred 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by 1x20 hairlines with 8 px each side — Select, Wire, Junction, Net label, Ground \| Place part, Rotate, Mirror, Text \| Probe, Pan, Snap grid — buttons 35x32 radius 8, 3 apart, icons 18; the active tool is a high-contrast monochrome keycap (`rail/icon-active` fill, `rail/bg` icon). The buttons are the registry's `DOCK_ITEMS` (`UD3`); keys and tooltips come from the live keymap (Select V, Wire W, Rotate R, Mirror X). Junction, Ground, Place part, Text, Pan and Snap grid have no canvas method yet and are drawn disabled (roadmap rule 14); Net label follows `place.net_label`, still disabled. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; only the three sheet instruments, in order Multimeter, Oscilloscope, Bode Plotter (owner correction, 2026-12-11). Probe stays in the drafting dock. Window > Instruments retains the full registry. |
 | UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + stronger neutral border), label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
 | UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator right-aligned, ending at the readouts (x = 840 at the 1440 mockup width; its text began at x = 760 before U6.2): a pill 28 high, radius 7, `bg/raised` while hovered or open, with a 6 px severity dot (`mark/conflict` errors, `status/warning` warnings, else `text/secondary`), the label and a 14 px `chevron-up`; it opens the ERC issues popover (U6.2, `docs/omnia-5-review.md` item 3). Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 166 is kept for the ERC pill (`ERC_RESERVE`, the width of "ERC 2 err · 1 warn" with its dot and chevron in `design/omnia-5-erc.figcraft`; 96 before U6.2), so the hint is drawn in a status bar at least 546 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 166). |
@@ -288,7 +288,7 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   Tab, Home, Preferences, Quit); Edit (Undo, Redo, Cut, Copy, Paste, Delete, Select All, Rotate,
   Mirror Horizontal, Mirror Vertical); View (Zoom In, Zoom Out, Zoom Area, Fit, Full Screen,
   Toolbox, Spreadsheet, Results, Theme ▸); Place (Part ▸ by category, Wire, Net Label); Simulate
-  (analysis items, Run, Pause, Stop: all disabled, UD19); Tools, Reports (empty except a disabled
+  (analysis items, Run, Pause, Stop: all disabled, UD19); Tools (Create component…, U6.4), Reports (empty except a disabled
   "Not available yet" item); Window (Next Tab, Previous Tab, open tabs, open instruments); Help
   (Keyboard Shortcuts, About Omnia).
 
@@ -424,6 +424,45 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
 - Dialogs are `ModalLayer` views: a scrim in `shadow`, a centred card, `Dialog` key context,
   mouse occluded beneath (UINV13). `Window::prompt` is not used (UG3). The only OS windows besides
   the main one are the native file pickers (UG4).
+
+#### Component wizard (U6.4)
+
+Design: `design/omnia-component-wizard.figcraft`, 12 frames per theme (`<n> <screen> · Gray`
+and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · Create component`.
+
+- Entry: the Create component toolbar button (UK3) and Tools > Create component… share the
+  action `tools.create_component`. Both need a workspace document; neither has a default
+  shortcut (the tooltip says "Create component" only). Vocabulary: "component" names the
+  wizard, its title and its result screen; the stored and listed thing stays a "part"
+  (Part ID, parts library, `In use · N`), as in PD2 and PD4 (UQ21).
+- A `ModalLayer` dialog (UD5), 920 × 616, centred, its height reduced to leave 16 px above and
+  below at UK1's minimum. Five steps in a header row (Details, Symbol, Pins, Model, Review);
+  finished steps show a check and can be revisited; Continue is disabled while the step is
+  invalid. The draft is local to the dialog until Export.
+- Details: name, Part ID (PK2), category, designator prefix. Symbol: built-in symbols only
+  (PQ3), searchable; choosing one rebuilds the pin table and model mapping from its `pins.toml`
+  (PD5). Pins: number, name (stored as entered) and PD5 role per pin.
+- Model: no model, a bundled model where the library has one, or a model file chosen with the
+  native picker (UG4). Each model terminal maps to one symbol pin; the order is the PD5
+  terminal order. The chosen definition and what it depends on are saved as `model.lib`
+  (PD2, PD4).
+- Validation errors are shown at the field: the offending control gets a `mark/conflict`
+  border, and the message beneath the mapping starts with a 17 px `circle-x` in
+  `mark/conflict`, its text in `mark/conflict` too (frames `7 Mapping issue`, `10 Collector
+  conflict`). A fix-it button is offered when one exists ("Use pin 3 for Emitter").
+- A model file that fails the PK10 screen, the PK3 single-entry cap (2 MiB) or the PD10/PINV3 terminal count is
+  refused before mapping: the source preview is tagged "Refused", the mapping is replaced by
+  "This model file can't be used." with one line per finding (line number and rule), a
+  sentence stating the rules, and "Choose another file" (frame `11 Model refused`). Continue
+  stays disabled.
+- Review lists Name, Part ID, Category, Symbol (its `SymbolId`, marked built-in), Pins, Roles,
+  Model (entry name, "saved as model.lib") and Licence (UQ20), with the symbol preview. Review
+  packs the PD2 archive and mounts a temporary copy in a scratch catalog to validate it; that
+  mount is dropped when the dialog closes.
+- Export opens the native save picker (UQ18). The Exported screen shows the saved path, says
+  that the archive holds `part.toml` and `model.lib` and is not added to a parts library
+  (UQ19), and offers Show in folder (`App::reveal_path`) and Done. Export never replaces an
+  existing file, places a part or edits the schematic.
 
 ### UD6 Documents: one file, one `Doc`, one tab; modified means "not at the save point". DECIDED
 
@@ -599,7 +638,10 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   (owner update, 2026-12-04). Docks collapse before the sheet area goes below 320x240.
 - Each step is taken when the one before no longer fits with 8 between the left controls and the
   analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
-  "Place" from 936, the "Zoom" button below 936. At the 960 minimum, and at 948 inside a 6 px
+  "Place" from 936, the "Zoom" button below 936. The Create component button (U6.4) sits in the
+  158 the "In use" picker had. It leaves the toolbar with that picker below 1102, when "In use"
+  moves into the "Place" popover. Tools > Create component… stays available, so none of these
+  thresholds moved. At the 960 minimum, and at 948 inside a 6 px
   client-decoration inset, the zoom group still fits.
 - The toolbar, tab strip and status bar choose from their own laid-out width, in the frame that
   lays them out, never from the window's width.
@@ -728,7 +770,8 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   `adjustments-horizontal` (Settings), `layout-sidebar-left-collapse` and
   `layout-sidebar-left-expand` (Home sidebar toggle). The ERC issues popover (U6.2) adds 4 more
   from 3.19.0: `circle-x` (error rows), `circle-check` (clear), `chevron-up` (indicator) and
-  `arrow-up-right` (Open Diagnostics). Tabler has no single outline 4-point star,
+  `arrow-up-right` (Open Diagnostics). The component wizard (U6.4) reuses `circle-x` for its
+  validation errors and adds no Tabler icon. Tabler has no single outline 4-point star,
   so the Plugins star is Omnia's own `ui/star-4.svg` on the Tabler grid.
 - Part dropdown rows (U6.3) draw each part with its own library symbol: the asset source serves
   `symbols/<library name>.svg`, written from the compiled `SymbolArt` at a stroke of 1.35 px at
@@ -755,6 +798,12 @@ when input switches between mouse and keyboard (UG17). The owner accepted that r
   hollow node ring, with the filled end node 4.4 across; it is the design's geometry
   centred in the viewBox with the wire trimmed where the design's background-filled start node
   and filled end node hide it. Re-derive any of them from those nodes, never by hand.
+- The Create component glyph (`UK3`, U6.4) is Omnia's own `ui/chip-wizard.svg`: a chip outline
+  with a small four-point spark at its top right, 20 × 20 viewBox, 1.35 px rounded stroke in
+  `currentColor` with the spark filled, tinted by the icon token at 18 px like the rest of the
+  toolbar. Source: `design/omnia-component-wizard.figcraft`, frame `0 Workspace · Gray`, group
+  `Create component` (node 100000), layers `Chip Wizard · outline` and `Chip Wizard · spark`.
+  Tabler 3.19.0 has no chip-with-spark glyph. Re-derive it from those layers, never by hand.
 - Brand marks (`UK2`, `UK8`, `UK9`): `brand/omnia-mark.svg` and `brand/omnia-wordmark.svg` are
   served unmodified through the same `AssetSource` under `brand/` and tinted by a token
   (`widgets/brand.rs`: `BrandMark`, `Wordmark`). They are trademarks (BRAND.md), not covered by
@@ -1700,6 +1749,10 @@ kept every default and approved section 14 as written.
 | UQ15 | GPUI refreshes the whole window when input switches between mouse and keyboard (UG17), so a click then Esc (UTC-instrument), mouse input then F10 (UTC-menu-keys), or Tab then a pointer move repaints `SheetView` once, whatever the chrome does. Accept one sheet repaint per input-modality switch and say so in UINV2, UB3, UTC-menu-keys and UTC-instrument, or patch the pinned GPUI so a modality change refreshes only views that style on it? | Neither: UINV2, UB3 and the UTC rows stay as written. A task whose acceptance check fails only because of the UG17 refresh is set to `blocked (UQ15)`, records the counts with and without the modality-switch frame, and returns to the owner. | 2026-11-23, owner: accept. A switch between mouse and keyboard input may paint `SheetView` at most once (GPUI's refresh, UG17); shell-caused paints stay 0. UINV2, UB3, UTC-menu-keys and UTC-instrument say so, and every test and bench counts these as `modality_paints`, separately from shell paints, asserting `modality_paints <= modality_switches`. "Shell-caused sheet paints" means sheet paints minus modality paints; every roadmap check that says a sheet paint count is 0 means shell-caused paints, with modality paints bounded as above. GPUI is not patched. |
 | UQ16 | `U1.10` originally created `crates/omnia-bench/src/ui.rs` and `bench idle --shell`, behind Windows goldens `U1.9`/`UH2`, which would block `U2.8` (and downstream `P3.1`). Decouple `ui.rs` creation so `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell` first, and `U1.10` extends `ui.rs` later? | Keep `U1.10` creating `ui.rs`. | 2026-12-01, owner (PR #179 unblocking thread): decouple. `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell [--docs N] [--modified]`; `U1.10` extends `ui.rs` with `menus`, `panels`, `chrome-hover`, `resize`, and `--shell` for `start`/`run`. |
 | UQ17 | Freeze `origin/main` (`38464ef7`, after PRs `#314`, `#316`, `#318`) as the `0.1.0` UI visual baseline before capturing Windows goldens and certifying the remaining Orion UI gates (`U1.10`, `U3.8`, `U4.7`, `U5.5`, `U5.6`), or land the FigCraft Study A Part Inspector refinement (PR `#317`, section `08` of `Screens · 0.1`) first? | Freeze `origin/main` for `0.1.0` and defer Study A to post-`0.1.0`. | 2026-12-11, owner: freeze `origin/main` (`38464ef7`) as the `0.1.0` UI visual baseline and defer Study A Part Inspector polish (`#317`) to post-`0.1.0`. Shipped `0.1.0` visuals (`UK2`, `UK4`, `UK7`–`UK9`, `UD12` `PartInspector`, `UD15` Home Option B, and the 3-instrument right strip) supersede the original `design/mockups/*.png` / `build-omnia.mjs` and the 2026-12-07 floating Home rail. Windows golden baselines (`UB8`, `RC3`) and remaining Orion UI gates target this frozen baseline without further visual churn. **2026-12-12, owner: freeze reopened for the Test Run 1 fixes.** PRs `#325` (source inspector waveform grouping, `UD12`), `#326` (Study A wire-tool and place-strip glyphs, `UK3`, `UK4`), `#327` (softer part selection frame) and `#328` (source label clearance and independent label drag and edit) may change the visual baseline. Once they merge, the Windows golden baselines (`UB8`, `RC3`) are recaptured on the merged `origin/main` and the remaining Orion UI gates target that baseline. The Study A Part Inspector refinement (PR `#317`) stays deferred to post-`0.1.0`. |
+| UQ18 | Where does the component wizard's Export write its `.opart`? | The native save picker (`prompt_for_new_path`, UG4) suggests `<part id>.opart` in the active document's folder, else the home folder. Export never replaces an existing file: if the name is taken it says so and writes nothing. The Exported screen shows the path with Show in folder. | Open (raised by #342 review, 2026-12-15). |
+| UQ19 | May the wizard also install the new part into a PQ4 library folder or the open document? | No. Export only writes the file. Review's validation mount is temporary. Installing is a separate, later feature. | Open (raised by #342 review, 2026-12-15). |
+| UQ20 | Which licence does an authored part carry? | With a bundled model, its `[license]` (`spdx`, `source`) is copied. With a model file, the `SPDX-License-Identifier` comment in it, if any, is recorded with `source = "model.lib"`; otherwise no `[license]` table is written and Review shows "Not stated". No model, no table. PK11 governs bundled files only and is not applied to exported parts. | Open (raised by #342 review, 2026-12-15). |
+| UQ21 | "Part" or "component" in the authoring UI? | "Create component" names the action, the wizard and its result; what is stored, listed and placed stays a "part". | Open (raised by #342 review, 2026-12-15). |
 
 ## 14. Changes to the canvas and wiring plans
 
