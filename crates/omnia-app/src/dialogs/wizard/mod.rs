@@ -712,7 +712,7 @@ impl Wizard {
 mod tests {
     use super::*;
     use crate::shell::test_support::{bounds, click_on, keys, open};
-    use gpui::{TestAppContext, px, size};
+    use gpui::{TestAppContext, VisualTestContext, px, size};
 
     #[gpui::test]
     fn u6_4_toolbar_duplicate_pin_recovery_and_export(cx: &mut TestAppContext) {
@@ -1629,5 +1629,258 @@ mod tests {
         });
         keys(cx, "escape escape");
         assert!(h.sheet_focused(cx));
+    }
+
+    fn active_wizard(
+        h: &crate::shell::test_support::H,
+        cx: &mut VisualTestContext,
+    ) -> Entity<Wizard> {
+        cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("the wizard stays open")
+                .clone()
+                .downcast::<Wizard>()
+                .expect("the open dialog is the wizard")
+        })
+    }
+
+    fn click_at(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// Fails loudly if a target point lies under the open menu or card, so the test can never
+    /// pass by clicking the overlay itself instead of the area outside it.
+    fn outside(cx: &mut VisualTestContext, overlay: &str, target: &str) -> gpui::Point<Pixels> {
+        let at = bounds(cx, target).center();
+        assert!(
+            !bounds(cx, overlay).contains(&at),
+            "{target} lies under {overlay}; pick another target"
+        );
+        at
+    }
+
+    #[gpui::test]
+    fn u6_4_uinv13_dropdown_outside_click_only_dismisses(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = active_wizard(&h, cx);
+        let name = cx.update(|_, cx| dialog.read(cx).fields[0].entity_id());
+        let name_box = format!("wizard-text-{name}");
+
+        // UD5: a click on the footer Cancel while a menu is open only closes the menu.
+        click_on(cx, "wizard-Category");
+        let at = outside(cx, "wizard-dropdown", "wizard-Cancel");
+        click_at(cx, at);
+        let dialog = active_wizard(&h, cx);
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            assert!(w.choice.is_none());
+            assert!(w.focus[&Control::Category].is_focused(window));
+        });
+
+        // UINV13: a click on a text field closes the menu without the field taking focus, so
+        // focus is never pulled back from a field the user just clicked.
+        click_on(cx, "wizard-Category");
+        // Click near the field's left edge, where a mouse-down would move the caret to 0. A
+        // caret that has not moved proves the click never reached the field, even if focus was
+        // then pulled back to the trigger.
+        let field = bounds(cx, &name_box);
+        let at = gpui::point(field.left() + px(12.), field.center().y);
+        assert!(!bounds(cx, "wizard-dropdown").contains(&at));
+        let caret = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| dialog.read(cx).fields[0].read(cx).caret())
+        };
+        let before = caret(cx);
+        assert_ne!(before, 0, "the caret must start away from the click point");
+        click_at(cx, at);
+        assert_eq!(
+            caret(cx),
+            before,
+            "the click reached the name field beneath the menu"
+        );
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            assert!(w.choice.is_none());
+            assert!(!w.fields[0].focus_handle(cx).is_focused(window));
+            assert!(w.focus[&Control::Category].is_focused(window));
+        });
+
+        // Clicking the trigger again closes the open menu.
+        click_on(cx, "wizard-Category");
+        cx.update(|_, cx| assert_eq!(dialog.read(cx).choice, Some(Control::Category)));
+        click_on(cx, "wizard-Category");
+        cx.update(|_, cx| assert!(dialog.read(cx).choice.is_none()));
+
+        // UINV13: Tab and Shift-Tab stay inside an open menu; Esc closes only the menu.
+        click_on(cx, "wizard-Category");
+        let focused_choice = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                dialog.read(cx).focus.iter().find_map(|(cmd, handle)| {
+                    (matches!(cmd, Control::ChooseCategory(_)) && handle.is_focused(window))
+                        .then_some(*cmd)
+                })
+            })
+        };
+        let mut previous = focused_choice(cx).expect("the menu opens focused on an option");
+        for key in ["tab", "tab", "shift-tab", "shift-tab", "shift-tab"] {
+            keys(cx, key);
+            let now = focused_choice(cx).unwrap_or_else(|| panic!("{key} left the open menu"));
+            assert_ne!(now, previous, "{key} did not move focus within the menu");
+            previous = now;
+        }
+        keys(cx, "escape");
+        let dialog = active_wizard(&h, cx);
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            assert!(w.choice.is_none());
+            assert!(w.focus[&Control::Category].is_focused(window));
+        });
+
+        // UD5: Continue and Back under the pin menu neither advance nor go back.
+        for _ in 0..3 {
+            click_on(cx, "wizard-Next");
+        }
+        for target in ["wizard-Next", "wizard-Back"] {
+            click_on(cx, "wizard-Map(2)");
+            let at = outside(cx, "wizard-dropdown", target);
+            click_at(cx, at);
+            cx.update(|window, cx| {
+                let w = dialog.read(cx);
+                assert_eq!(w.step, 3, "{target} fired under the open menu");
+                assert!(w.choice.is_none());
+                assert!(w.focus[&Control::Map(2)].is_focused(window));
+            });
+        }
+        keys(cx, "escape");
+        assert!(h.sheet_focused(cx));
+    }
+
+    #[gpui::test]
+    fn u6_4_uinv13_model_browser_scrim_blocks_the_wizard_beneath(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = active_wizard(&h, cx);
+        for _ in 0..3 {
+            click_on(cx, "wizard-Next");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let deck = dir.path().join("pair.lib");
+        std::fs::write(&deck, ".model M1 NPN(BF=100)\n.model M2 NPN(BF=200)\n").unwrap();
+
+        for target in ["wizard-Back", "wizard-Cancel"] {
+            click_on(cx, "wizard-Browse");
+            cx.simulate_path_prompt_response(|_| Some(vec![deck.clone()]));
+            cx.run_until_parked();
+            cx.update(|_, cx| assert!(dialog.read(cx).model_browser.is_some()));
+            let at = outside(cx, "wizard-model-browser", target);
+            assert!(bounds(cx, "wizard-model-browser-scrim").contains(&at));
+            click_at(cx, at);
+            // The scrim click closes the browser; the footer control beneath never fires.
+            let dialog = active_wizard(&h, cx);
+            cx.update(|_, cx| {
+                let w = dialog.read(cx);
+                assert!(w.model_browser.is_none(), "{target}: browser stayed open");
+                assert_eq!(w.step, 3, "{target} fired under the model browser");
+            });
+        }
+
+        // UINV13: Tab cycles only through the browser's own controls.
+        click_on(cx, "wizard-Browse");
+        cx.simulate_path_prompt_response(|_| Some(vec![deck.clone()]));
+        cx.run_until_parked();
+        let focused_browser_control = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                dialog.read(cx).focus.iter().find_map(|(cmd, handle)| {
+                    (matches!(
+                        cmd,
+                        Control::Entry(_) | Control::Dismiss | Control::UseModel
+                    ) && handle.is_focused(window))
+                    .then_some(*cmd)
+                })
+            })
+        };
+        let mut previous =
+            focused_browser_control(cx).expect("the browser opens focused on an entry");
+        for _ in 0..6 {
+            keys(cx, "tab");
+            let now = focused_browser_control(cx).expect("Tab left the open model browser");
+            assert_ne!(now, previous, "Tab did not move focus within the browser");
+            previous = now;
+        }
+        keys(cx, "escape");
+        cx.update(|_, cx| assert!(dialog.read(cx).model_browser.is_none()));
+        keys(cx, "escape");
+        assert!(h.sheet_focused(cx));
+    }
+
+    #[gpui::test]
+    fn u6_4_ud5_long_terminal_names_wrap_inside_the_card(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        // Terminal names come from the user's model file, so they can be any length. A message
+        // and fix-it naming them must wrap inside the card rather than clip or overflow.
+        let ports = [
+            "COLLECTOR_TERMINAL_WITH_A_VERY_LONG_DESCRIPTIVE_NAME",
+            "BASE_TERMINAL_WITH_A_VERY_LONG_DESCRIPTIVE_NAME_TOO",
+            "EMITTER_TERMINAL_WITH_A_VERY_LONG_DESCRIPTIVE_NAME",
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let deck = dir.path().join("long.lib");
+        std::fs::write(
+            &deck,
+            format!(
+                ".subckt LONGNAMES {0} {1} {2}\nR1 {0} {2} 1k\nR2 {1} {2} 2k\n.ends LONGNAMES\n",
+                ports[0], ports[1], ports[2]
+            ),
+        )
+        .unwrap();
+        for theme in [
+            crate::theme::ThemeChoice::Gray,
+            crate::theme::ThemeChoice::Graphite,
+        ] {
+            cx.update(|_, cx| crate::theme::set_choice(theme, cx));
+            click_on(cx, "toolbar-tools.create_component");
+            let dialog = active_wizard(&h, cx);
+            for _ in 0..3 {
+                click_on(cx, "wizard-Next");
+            }
+            click_on(cx, "wizard-Browse");
+            cx.simulate_path_prompt_response(|_| Some(vec![deck.clone()]));
+            cx.run_until_parked();
+            let first = cx.update(|_, cx| dialog.read(cx).order[0]);
+            click_on(cx, "wizard-Map(1)");
+            click_on(cx, &format!("wizard-Assign(1, {first})"));
+            let message = cx.update(|_, cx| dialog.read(cx).step_error(cx).unwrap());
+            assert!(message.contains(ports[0]), "{message}");
+
+            let card = bounds(cx, "component-wizard");
+            let issue = bounds(cx, "wizard-mapping-issue");
+            assert!(
+                issue.right() <= card.right() - px(16.),
+                "{theme:?}: mapping error {issue:?} overflows card {card:?}"
+            );
+            assert!(
+                issue.size.height >= px(36.),
+                "{theme:?}: a {}-character message must wrap onto more than one line, got {issue:?}",
+                message.len()
+            );
+            let fix = (0..3)
+                .find_map(|pin| {
+                    cx.debug_bounds(Box::leak(
+                        format!("wizard-Assign(1, {pin})").into_boxed_str(),
+                    ))
+                })
+                .expect("the duplicate offers a fix-it button");
+            assert!(
+                fix.right() <= card.right() - px(16.),
+                "{theme:?}: fix-it button {fix:?} overflows card {card:?}"
+            );
+            keys(cx, "escape");
+            assert!(h.sheet_focused(cx));
+        }
     }
 }
