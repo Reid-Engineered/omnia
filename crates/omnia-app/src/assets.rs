@@ -270,6 +270,27 @@ pub fn icon_asset_path(name: &str) -> SharedString {
     }
 }
 
+/// Asset-path prefix of the generated part-symbol thumbnails (U6.3, UD17): the part dropdowns
+/// draw each part with its own library symbol.
+pub const SYMBOL_THUMB_PREFIX: &str = "symbols/";
+/// Stroke of a symbol thumbnail in the symbols' 150-unit `viewBox` (K7): 1.35 px at the
+/// dropdowns' 18 px, UK3's icon stroke.
+pub const SYMBOL_THUMB_STROKE_UNITS: f32 = 1.35 * 150.0 / 18.0;
+
+/// The asset path of library symbol `name`'s thumbnail (`"symbols/<name>.svg"`).
+pub fn symbol_thumb_path(name: &str) -> SharedString {
+    SharedString::from(format!("{SYMBOL_THUMB_PREFIX}{name}.svg"))
+}
+
+/// The thumbnail SVG of library symbol `name`, written from its compiled art.
+fn symbol_thumb_bytes(name: &str) -> Option<Vec<u8>> {
+    let library = omnia_symbols::SymbolLibrary::builtin();
+    let def = library.get(library.by_name(name)?);
+    let mut out = Vec::new();
+    def.art.write_svg(SYMBOL_THUMB_STROKE_UNITS, &mut out);
+    Some(out)
+}
+
 /// Application asset source serving the embedded Tabler outline icons (UD17, UG14).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Assets;
@@ -278,6 +299,12 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         if let Some(entry) = find_named(path) {
             return Ok(Some(Cow::Borrowed(entry.bytes)));
+        }
+        if let Some(name) = path
+            .strip_prefix(SYMBOL_THUMB_PREFIX)
+            .and_then(|rest| rest.strip_suffix(".svg"))
+        {
+            return Ok(symbol_thumb_bytes(name).map(Cow::Owned));
         }
         let Some(name) = path
             .strip_prefix("icons/")
@@ -302,6 +329,11 @@ impl AssetSource for Assets {
                     entry.path.starts_with(prefix) && entry.path[prefix.len()..].starts_with('/')
                 })
                 .map(|entry| SharedString::new_static(entry.path))
+                .collect())
+        } else if prefix == SYMBOL_THUMB_PREFIX.trim_end_matches('/') {
+            Ok(omnia_symbols::SymbolLibrary::builtin()
+                .iter()
+                .map(|def| symbol_thumb_path(def.name))
                 .collect())
         } else {
             Ok(Vec::new())

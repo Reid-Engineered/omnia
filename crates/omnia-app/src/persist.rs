@@ -379,6 +379,15 @@ pub struct WiringPrefsFile {
     pub follow_pin_threshold: u16,
     pub select_mode: SelectModeFile,
     pub delete_wires_with_part: bool,
+    /// Show a description under each part name in the part dropdowns (U6.3,
+    /// `docs/omnia-5-review.md` item 7). Not a document wiring preference: it lives in this
+    /// category of `prefs.ron` (UD14) and defaults to on, also for files written before it.
+    #[serde(default = "default_part_descriptions")]
+    pub part_descriptions: bool,
+}
+
+fn default_part_descriptions() -> bool {
+    true
 }
 
 impl WiringPrefsFile {
@@ -400,6 +409,7 @@ impl From<WiringPrefs> for WiringPrefsFile {
             follow_pin_threshold: prefs.follow_pin_threshold(),
             select_mode: prefs.select_mode.into(),
             delete_wires_with_part: prefs.delete_wires_with_part,
+            part_descriptions: default_part_descriptions(),
         }
     }
 }
@@ -1128,6 +1138,7 @@ mod tests {
                     follow_pin_threshold: 3,
                     select_mode: SelectModeFile::Enclosed,
                     delete_wires_with_part: true,
+                    part_descriptions: false,
                 },
                 simulator: SimulatorPrefsFile {
                     engine: SimEngineFile::RiscPreview,
@@ -1147,6 +1158,7 @@ mod tests {
                     follow_pin_threshold: 1,
                     select_mode: SelectModeFile::Intersecting,
                     delete_wires_with_part: false,
+                    part_descriptions: true,
                 },
                 simulator: SimulatorPrefsFile::default(),
                 always_draw_sprites: false,
@@ -1766,6 +1778,21 @@ mod tests {
 "#;
         let legacy = Prefs::from_ron_str(legacy_ron).expect("legacy prefs.ron loads");
         assert_eq!(legacy.theme, ThemeChoice::Gray);
+        // U6.3: descriptions default to on for files written before the field (UINV10).
+        assert!(legacy.wiring.part_descriptions);
+        let rewritten = legacy.to_ron_string().expect("serialize");
+        assert_eq!(
+            Prefs::from_ron_str(&rewritten).expect("reload"),
+            legacy,
+            "round-trips deterministically"
+        );
+        assert_eq!(
+            Prefs::from_ron_str(&rewritten)
+                .unwrap()
+                .to_ron_string()
+                .unwrap(),
+            rewritten
+        );
         assert_eq!(legacy.symbols, SymbolStyle::Iec);
         assert!(!legacy.autosave);
         assert!(!legacy.always_draw_sprites);

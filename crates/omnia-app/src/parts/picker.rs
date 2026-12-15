@@ -41,11 +41,12 @@ use crate::widgets::button::{
     BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
 };
 use crate::widgets::{
-    ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton,
+    ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason,
 };
 use gpui::{
-    Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, MouseButton,
-    Pixels, Render, Role, Subscription, WeakEntity, Window, canvas, div, point, prelude::*, px,
+    AnyElement, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
+    MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, Subscription, WeakEntity,
+    Window, canvas, div, point, prelude::*, px, svg,
 };
 use omnia_doc::{Doc, SymbolId};
 use omnia_symbols::{SymbolClass, SymbolDef, SymbolLibrary};
@@ -62,59 +63,227 @@ pub const PLACE_STRIP_WIDTH: f32 = PLACE_CATEGORIES.len() as f32 * ICON_BUTTON_S
     + 2.0 * BUTTON_GROUP_PADDING;
 /// Width of the whole picker view: place strip, group gap, "In use" picker (UK3).
 pub const PART_PICKER_WIDTH: f32 = PLACE_STRIP_WIDTH + TOOLBAR_GROUP_GAP + IN_USE_PICKER_WIDTH;
-/// Minimum width of a category or "In use" popover (chosen).
-pub const PICKER_POPOVER_MIN_WIDTH: f32 = 180.0;
+/// Width of a category or "In use" dropdown (concept E, `design/omnia-5-sources.figcraft`).
+pub const PICKER_POPOVER_WIDTH: f32 = 266.0;
+/// Corner radius of a dropdown (concept E).
+pub const PICKER_POPOVER_RADIUS: f32 = 11.0;
+/// Dropdown header height, without its 1 px divider (concept E).
+pub const PICKER_HEADER_HEIGHT: f32 = 39.0;
+/// Two-line row height, with descriptions on (concept E).
+pub const PICKER_ROW_HEIGHT: f32 = 45.0;
+/// One-line row height, with descriptions off (U6.3).
+pub const PICKER_ROW_HEIGHT_COMPACT: f32 = 32.0;
+/// Left padding of a row, so its symbol sits 18 px from the dropdown's edge (concept E).
+const PICKER_ROW_PADDING: f32 = 11.0;
+/// A row's part symbol size (concept E).
+pub const PICKER_SYMBOL_SIZE: f32 = 18.0;
+/// The tallest a dropdown's list grows before it scrolls.
+pub const PICKER_LIST_MAX_HEIGHT: f32 = 480.0;
+/// Room kept above and below a dropdown in a short window (toolbar, title bar, margins).
+const PICKER_LIST_WINDOW_RESERVE: f32 = 160.0;
 /// The picker's key target while one of its popovers is open (UQ14).
 pub const PART_PICKER_POPOVER: PopoverId = PopoverId("part-picker");
 /// Category id that catches library symbols missing from [`SYMBOL_CATALOG`].
 pub const FALLBACK_CATEGORY: &str = "misc";
 
-/// `(library name, category id, display name)` for every built-in symbol (chosen, U4.2).
+/// One built-in symbol as the part dropdowns list it (U4.2; concept E, U6.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CatalogPart {
+    /// The library symbol's name.
+    pub name: &'static str,
+    /// A [`PLACE_CATEGORIES`] id.
+    pub category: &'static str,
+    /// The display name.
+    pub label: &'static str,
+    /// The quiet heading the part is listed under, if any; ungrouped parts come first.
+    pub group: Option<&'static str>,
+    /// The second line of its row (`docs/omnia-5-review.md` item 7).
+    pub description: &'static str,
+}
+
+const fn part(
+    name: &'static str,
+    category: &'static str,
+    label: &'static str,
+    group: Option<&'static str>,
+    description: &'static str,
+) -> CatalogPart {
+    CatalogPart {
+        name,
+        category,
+        label,
+        group,
+        description,
+    }
+}
+
+/// Every built-in symbol, in display order within its category (chosen, U4.2, U6.3).
 ///
-/// Category ids are [`PLACE_CATEGORIES`] ids. Ground sits with the sources, as the place
-/// strip's first category groups the parts a circuit is referenced and driven from.
-pub const SYMBOL_CATALOG: &[(&str, &str, &str)] = &[
-    ("Capacitor-IEEE-NonPolarized", "basic", "Capacitor"),
-    ("Diode-COM-Standard", "diodes", "Diode"),
-    ("Ground-COM-General", "sources", "Ground"),
-    ("IC-COM-OpAmp", "analog", "Op-amp"),
-    ("Inductor-COM-Air", "basic", "Inductor"),
-    ("Power-Omnia-RailNeg", "power", "Supply rail (-)"),
-    ("Power-Omnia-RailPos", "power", "Supply rail (+)"),
-    ("Resistor-IEEE-Potentiometer", "basic", "Potentiometer"),
-    ("Resistor-IEEE-Standard", "basic", "Resistor"),
-    ("Source-COM-AC", "sources", "Voltage source (AC)"),
-    (
+/// Ground sits with the sources, as the place strip's first category groups the parts a
+/// circuit is referenced and driven from. The sources follow concept E
+/// (`design/omnia-5-sources.figcraft`): Ground, then Independent and Dependent groups.
+pub const SYMBOL_CATALOG: &[CatalogPart] = &[
+    part(
+        "Ground-COM-General",
+        "sources",
+        "Ground",
+        None,
+        "Sets the 0 V reference",
+    ),
+    part(
+        "Source-COM-DC",
+        "sources",
+        "DC voltage",
+        Some("Independent"),
+        "Maintains a fixed voltage",
+    ),
+    part(
+        "Source-COM-AC",
+        "sources",
+        "AC voltage",
+        Some("Independent"),
+        "Generates a sine wave",
+    ),
+    part(
+        "Source-COM-Square",
+        "sources",
+        "Pulse voltage",
+        Some("Independent"),
+        "Repeats high and low levels",
+    ),
+    part(
         "Source-COM-Current",
         "sources",
-        "Independent current source",
+        "DC current",
+        Some("Independent"),
+        "Supplies a constant current",
     ),
-    ("Source-COM-DC", "sources", "Voltage source (DC)"),
-    ("Source-COM-Square", "sources", "Pulse voltage source"),
-    ("Source-Omnia-VCCS", "sources", "VCCS dependent source"),
-    ("Source-Omnia-VCVS", "sources", "VCVS dependent source"),
-    ("Transistor-COM-BJT-NPN", "transistors", "BJT (NPN)"),
-    ("Transistor-COM-BJT-PNP", "transistors", "BJT (PNP)"),
-    (
+    part(
+        "Source-Omnia-VCCS",
+        "sources",
+        "VCCS",
+        Some("Dependent"),
+        "Voltage-controlled current",
+    ),
+    part(
+        "Source-Omnia-VCVS",
+        "sources",
+        "VCVS",
+        Some("Dependent"),
+        "Voltage-controlled voltage",
+    ),
+    part(
+        "Resistor-IEEE-Standard",
+        "basic",
+        "Resistor",
+        None,
+        "Opposes current",
+    ),
+    part(
+        "Resistor-IEEE-Potentiometer",
+        "basic",
+        "Potentiometer",
+        None,
+        "Adjustable resistive divider",
+    ),
+    part(
+        "Capacitor-IEEE-NonPolarized",
+        "basic",
+        "Capacitor",
+        None,
+        "Stores charge, blocks DC",
+    ),
+    part(
+        "Inductor-COM-Air",
+        "basic",
+        "Inductor",
+        None,
+        "Stores energy in a magnetic field",
+    ),
+    part(
+        "Diode-COM-Standard",
+        "diodes",
+        "Diode",
+        None,
+        "Conducts in one direction",
+    ),
+    part(
+        "Transistor-COM-BJT-NPN",
+        "transistors",
+        "BJT (NPN)",
+        Some("Bipolar"),
+        "Current-controlled switch or amplifier",
+    ),
+    part(
+        "Transistor-COM-BJT-PNP",
+        "transistors",
+        "BJT (PNP)",
+        Some("Bipolar"),
+        "Current-controlled switch or amplifier",
+    ),
+    part(
         "Transistor-COM-MOSFET-N-Enhancement",
         "transistors",
         "MOSFET (N-channel)",
+        Some("MOSFET"),
+        "Voltage-controlled switch or amplifier",
     ),
-    (
+    part(
         "Transistor-COM-MOSFET-P-Enhancement",
         "transistors",
         "MOSFET (P-channel)",
+        Some("MOSFET"),
+        "Voltage-controlled switch or amplifier",
+    ),
+    part(
+        "IC-COM-OpAmp",
+        "analog",
+        "Op-amp",
+        None,
+        "Amplifies the difference of its inputs",
+    ),
+    part(
+        "Power-Omnia-RailPos",
+        "power",
+        "Supply rail (+)",
+        None,
+        "Labels a positive supply net",
+    ),
+    part(
+        "Power-Omnia-RailNeg",
+        "power",
+        "Supply rail (-)",
+        None,
+        "Labels a negative supply net",
     ),
 ];
 
-/// The category id and display name of `def` ([`SYMBOL_CATALOG`], else the fallback).
-pub fn symbol_category(def: &SymbolDef) -> (&'static str, &'static str) {
+/// The catalog row of `def` ([`SYMBOL_CATALOG`], else a "Miscellaneous" row under its
+/// library name), with its index for ordering.
+fn catalog_part(def: &SymbolDef) -> (usize, CatalogPart) {
     SYMBOL_CATALOG
         .iter()
-        .find(|(name, _, _)| *name == def.name)
-        .map_or((FALLBACK_CATEGORY, def.name), |(_, category, label)| {
-            (*category, *label)
-        })
+        .enumerate()
+        .find(|(_, part)| part.name == def.name)
+        .map_or(
+            (
+                SYMBOL_CATALOG.len(),
+                CatalogPart {
+                    name: def.name,
+                    category: FALLBACK_CATEGORY,
+                    label: def.name,
+                    group: None,
+                    description: "",
+                },
+            ),
+            |(index, part)| (index, *part),
+        )
+}
+
+/// The category id and display name of `def` ([`SYMBOL_CATALOG`], else the fallback).
+pub fn symbol_category(def: &SymbolDef) -> (&'static str, &'static str) {
+    let (_, part) = catalog_part(def);
+    (part.category, part.label)
 }
 
 /// One symbol row in a category popover or the Place > Part menu.
@@ -122,6 +291,10 @@ pub fn symbol_category(def: &SymbolDef) -> (&'static str, &'static str) {
 pub struct PickerEntry {
     pub symbol: SymbolId,
     pub label: &'static str,
+    /// The library symbol's name (its thumbnail, `assets::symbol_thumb_path`).
+    pub name: &'static str,
+    pub group: Option<&'static str>,
+    pub description: &'static str,
 }
 
 /// One row of the "In use" picker: a symbol and how many parts of it the document holds.
@@ -129,6 +302,8 @@ pub struct PickerEntry {
 pub struct InUseEntry {
     pub symbol: SymbolId,
     pub label: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
     pub count: usize,
 }
 
@@ -144,21 +319,41 @@ fn by_label_then_id(a: (&str, SymbolId), b: (&str, SymbolId)) -> std::cmp::Order
     a.0.cmp(b.0).then(a.1.0.cmp(&b.1.0))
 }
 
-/// The built-in symbols of category `category_id`, by display name then id.
+/// The built-in symbols of category `category_id`, in [`SYMBOL_CATALOG`] order (ungrouped
+/// parts first, then each group in the order it first appears), then by lowest id.
 pub fn category_entries(library: &SymbolLibrary, category_id: &str) -> Vec<PickerEntry> {
-    let mut entries: Vec<PickerEntry> = library
+    let mut entries: Vec<(usize, PickerEntry)> = library
         .iter()
         .filter(|def| def.class != SymbolClass::Instrument)
         .filter_map(|def| {
-            let (category, label) = symbol_category(def);
-            (category == category_id).then_some(PickerEntry {
-                symbol: def.id,
-                label,
-            })
+            let (order, part) = catalog_part(def);
+            (part.category == category_id).then_some((
+                order,
+                PickerEntry {
+                    symbol: def.id,
+                    label: part.label,
+                    name: def.name,
+                    group: part.group,
+                    description: part.description,
+                },
+            ))
         })
         .collect();
-    entries.sort_by(|a, b| by_label_then_id((a.label, a.symbol), (b.label, b.symbol)));
-    entries
+    let group_rank = |group: Option<&str>| {
+        group.map_or(0, |group| {
+            1 + SYMBOL_CATALOG
+                .iter()
+                .position(|part| part.group == Some(group))
+                .unwrap_or(SYMBOL_CATALOG.len())
+        })
+    };
+    entries.sort_by(|(ao, a), (bo, b)| {
+        group_rank(a.group)
+            .cmp(&group_rank(b.group))
+            .then(ao.cmp(bo))
+            .then(by_label_then_id((a.label, a.symbol), (b.label, b.symbol)))
+    });
+    entries.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// Every place-strip category with its symbols, in strip order; empty categories included so
@@ -185,14 +380,18 @@ pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
     let mut entries: Vec<InUseEntry> = counts
         .into_iter()
         .map(|(symbol, count)| {
-            let label = if symbol.index() < library.len() {
-                symbol_category(library.get(symbol)).1
+            let (label, name, description) = if symbol.index() < library.len() {
+                let def = library.get(symbol);
+                let (_, part) = catalog_part(def);
+                (part.label, def.name, part.description)
             } else {
-                "Unknown symbol"
+                ("Unknown symbol", "", "")
             };
             InUseEntry {
                 symbol,
                 label,
+                name,
+                description,
                 count,
             }
         })
@@ -242,6 +441,12 @@ pub struct PartPicker {
     /// The picker's own bounds, recorded at prepaint: a click-outside inside them is a press
     /// on a picker button, which handles it, and is not consumed.
     bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Two-line rows with descriptions, else one line (U6.3, `Prefs::wiring.part_descriptions`).
+    show_descriptions: bool,
+    /// The row pressed with the mouse; it is chosen on release over the same row (UG16).
+    pressed_row: Option<usize>,
+    /// The open popover's row list, scrolled to keep the keyboard highlight in view.
+    scroll: ScrollHandle,
     renders: u64,
     _state_subscription: Subscription,
     theme_observer: ThemeObserver,
@@ -294,6 +499,9 @@ impl PartPicker {
                 .tab_stop(true),
             router: None,
             bounds: Rc::new(Cell::new(Bounds::default())),
+            show_descriptions: crate::workspace::part_descriptions_pref(cx),
+            pressed_row: None,
+            scroll: ScrollHandle::new(),
             renders: 0,
             _state_subscription: subscription,
         }
@@ -328,6 +536,22 @@ impl PartPicker {
             }
             cx.notify();
         }
+    }
+
+    /// Shows or hides the description line of every row (U6.3). Grouping, order, keyboard
+    /// navigation and choosing are unchanged; an open popover re-renders in place.
+    pub fn set_show_descriptions(&mut self, show: bool, cx: &mut Context<Self>) {
+        if self.show_descriptions != show {
+            self.show_descriptions = show;
+            if self.open.is_some() {
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whether rows show their description line.
+    pub fn shows_descriptions(&self) -> bool {
+        self.show_descriptions
     }
 
     /// Which popover is open, if any.
@@ -436,6 +660,9 @@ impl PartPicker {
                 let next = step_highlight(self.highlight, rows, forward);
                 if next != self.highlight {
                     self.highlight = next;
+                    if let Some(row) = next {
+                        self.scroll.scroll_to_item(self.row_child_index(row));
+                    }
                     cx.notify();
                 }
             }
@@ -500,51 +727,174 @@ impl PartPicker {
         window.dispatch_action(Box::new(PlacePart { symbol }), cx);
     }
 
-    fn symbol_row(
-        &self,
-        row: usize,
-        id: String,
-        label: String,
-        aria: String,
-        symbol: SymbolId,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let active = theme::theme(cx);
+    /// One part row (concept E, `docs/omnia-5-review.md` item 7): the part's own symbol, its
+    /// name and, with descriptions on, a description line; `trailing` is the "In use" count.
+    fn part_row(&self, spec: RowSpec, cx: &mut Context<Self>) -> AnyElement {
+        let RowSpec {
+            row,
+            id,
+            name,
+            label,
+            description,
+            trailing,
+            aria,
+            symbol,
+        } = spec;
+        let t = theme::theme(cx);
         let highlighted = self.highlight == Some(row);
-        div()
-            .rounded(px(8.0))
+        let enabled = self.place_enabled;
+        let two_lines = self.show_descriptions && !description.is_empty();
+        let selector = id.clone();
+        let mut text = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(
+                div()
+                    .truncate()
+                    .font_family("Inter")
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_size(px(13.0))
+                    .text_color(theme::color(if enabled {
+                        t.text_primary
+                    } else {
+                        t.text_secondary
+                    }))
+                    .child(label),
+            );
+        if two_lines {
+            text = text.child(
+                div()
+                    .truncate()
+                    .font_family("Inter")
+                    .text_size(px(11.5))
+                    .text_color(theme::color(t.text_secondary))
+                    .child(description),
+            );
+        }
+        let row_el = no_pointer_focus(div().id(SharedString::from(id)))
+            .debug_selector(move || selector)
+            .role(Role::MenuItem)
+            .aria_label(aria)
+            .when(!description.is_empty(), |row| {
+                row.aria_description(description)
+            })
+            .when(!enabled, |row| row.aria_description("unavailable"))
+            .flex_none()
+            .mx(px(6.0))
+            .h(px(if two_lines {
+                PICKER_ROW_HEIGHT
+            } else {
+                PICKER_ROW_HEIGHT_COMPACT
+            }))
+            .pl(px(PICKER_ROW_PADDING))
+            .pr(px(10.0))
+            .rounded(px(7.0))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            // The border is always drawn so a keyboard highlight never shifts the row.
             .border_1()
             .border_color(theme::color(if highlighted {
-                active.focus_ring
+                t.focus_ring
             } else {
-                active.bg_card
+                t.bg_card
             }))
+            .when(highlighted, |row| row.bg(theme::color(t.bg_raised)))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(|style| style.bg(theme::color(t.bg_raised)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.pressed_row = Some(row);
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if this.pressed_row.take() == Some(row) {
+                                this.choose(symbol, window, cx);
+                            }
+                        }),
+                    )
+            })
             .child(
-                TextButton::new(id, label)
-                    .full_width()
-                    .role(Role::MenuItem)
-                    .aria_label(aria)
-                    .active(highlighted)
-                    .tab_stop(false)
-                    .disabled(!self.place_enabled)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.choose(symbol, window, cx);
-                    })),
+                div()
+                    .size(px(PICKER_SYMBOL_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(!name.is_empty(), |slot| {
+                        slot.child(
+                            svg()
+                                .path(crate::assets::symbol_thumb_path(name))
+                                .size(px(PICKER_SYMBOL_SIZE))
+                                .text_color(theme::color(if enabled {
+                                    t.text_primary
+                                } else {
+                                    t.text_secondary
+                                })),
+                        )
+                    }),
             )
+            .child(text)
+            .when_some(trailing, |row, trailing| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .font_family("Inter")
+                        .text_size(px(11.5))
+                        .text_color(theme::color(t.text_secondary))
+                        .child(trailing),
+                )
+            });
+        row_el.into_any_element()
     }
 
+    /// A dropdown (concept E): a header with the title and part count, then `rows` in a list
+    /// that scrolls past [`PICKER_LIST_MAX_HEIGHT`] or the window's height.
     fn popover(
         &self,
         popover: PickerPopover,
-        id: String,
-        title: &'static str,
+        rows: Vec<AnyElement>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Popover {
-        let active = theme::theme(cx);
+        let t = theme::theme(cx);
+        let (id, title, count) = match popover {
+            PickerPopover::Category(index) => {
+                let category = PLACE_CATEGORIES[index];
+                (
+                    format!("toolbar-place-{}-popover", category.id),
+                    category.label,
+                    self.categories[index].len(),
+                )
+            }
+            PickerPopover::InUse => (
+                "toolbar-in-use-popover".to_owned(),
+                "In use",
+                self.in_use_total,
+            ),
+        };
+        let count_label = if count == 1 {
+            "1 part".to_owned()
+        } else {
+            format!("{count} parts")
+        };
+        let viewport = f32::from(window.viewport_size().height);
+        let list_max = (viewport - PICKER_LIST_WINDOW_RESERVE)
+            .clamp(PICKER_ROW_HEIGHT * 2.0, PICKER_LIST_MAX_HEIGHT);
         Popover::new(id)
             .aria_label(title)
             .role(Role::Menu)
-            .min_width(px(PICKER_POPOVER_MIN_WIDTH))
+            .width(px(PICKER_POPOVER_WIDTH))
+            .radius(px(PICKER_POPOVER_RADIUS))
+            .padding(px(0.0))
             .offset(point(px(0.0), px(4.0)))
             .on_close(
                 cx.listener(move |this, event: &PopoverCloseEvent, window, cx| {
@@ -553,19 +903,123 @@ impl PartPicker {
             )
             .child(
                 div()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .font_family("Inter")
-                    .text_size(px(11.0))
-                    .text_color(theme::color(active.text_secondary))
-                    .child(title),
+                    .flex_none()
+                    .h(px(PICKER_HEADER_HEIGHT))
+                    .px(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(theme::color(t.rule))
+                    .child(
+                        div()
+                            .font_family("Inter")
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_size(px(13.0))
+                            .text_color(theme::color(t.text_primary))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .font_family("Inter")
+                            .text_size(px(11.0))
+                            .text_color(theme::color(t.text_secondary))
+                            .child(count_label),
+                    ),
             )
+            .child(
+                div()
+                    .id("picker-rows")
+                    .debug_selector(|| "picker-rows".to_owned())
+                    .flex()
+                    .flex_col()
+                    .flex_shrink(1.0)
+                    .min_h_0()
+                    .max_h(px(list_max))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+                    .py(px(6.0))
+                    .children(rows),
+            )
+    }
+
+    /// The rows of a category popover with its quiet group headings and dividers, plus each
+    /// row's child index in the list (for scrolling the highlight into view).
+    fn category_rows(&self, index: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = theme::theme(cx);
+        let mut children: Vec<AnyElement> = Vec::new();
+        let mut previous: Option<Option<&'static str>> = None;
+        for (row, entry) in self.categories[index].clone().into_iter().enumerate() {
+            if previous != Some(entry.group) {
+                if previous.is_some() {
+                    children.push(
+                        div()
+                            .flex_none()
+                            .mx(px(15.0))
+                            .my(px(4.0))
+                            .h(px(1.0))
+                            .bg(theme::color(t.rule))
+                            .into_any_element(),
+                    );
+                }
+                if let Some(group) = entry.group {
+                    children.push(
+                        div()
+                            .flex_none()
+                            .px(px(16.0))
+                            .pt(px(4.0))
+                            .pb(px(4.0))
+                            .font_family("Inter")
+                            .text_size(px(11.0))
+                            .text_color(theme::color(t.text_secondary))
+                            .child(group)
+                            .into_any_element(),
+                    );
+                }
+                previous = Some(entry.group);
+            }
+            children.push(self.part_row(
+                RowSpec {
+                    row,
+                    id: format!("picker-place-{}", entry.symbol.0),
+                    name: entry.name,
+                    label: entry.label,
+                    description: entry.description,
+                    trailing: None,
+                    aria: entry.label.to_owned(),
+                    symbol: entry.symbol,
+                },
+                cx,
+            ));
+        }
+        children
+    }
+
+    /// The list child index of row `row` in the open popover (headings and dividers count).
+    fn row_child_index(&self, row: usize) -> usize {
+        let Some(PickerPopover::Category(index)) = self.open else {
+            return row;
+        };
+        let mut child = 0;
+        let mut previous: Option<Option<&'static str>> = None;
+        for (i, entry) in self.categories[index].iter().enumerate() {
+            if previous != Some(entry.group) {
+                child += usize::from(previous.is_some()) + usize::from(entry.group.is_some());
+                previous = Some(entry.group);
+            }
+            if i == row {
+                return child;
+            }
+            child += 1;
+        }
+        child
     }
 
     fn category_trigger(
         &self,
         index: usize,
         category: PlaceCategory,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let popover = PickerPopover::Category(index);
@@ -603,22 +1057,8 @@ impl PartPicker {
             );
         }
         if open_here {
-            let mut panel = self.popover(
-                popover,
-                format!("toolbar-place-{}-popover", category.id),
-                category.label,
-                cx,
-            );
-            for (row, entry) in self.categories[index].clone().into_iter().enumerate() {
-                panel = panel.child(self.symbol_row(
-                    row,
-                    format!("picker-place-{}", entry.symbol.0),
-                    entry.label.to_owned(),
-                    entry.label.to_owned(),
-                    entry.symbol,
-                    cx,
-                ));
-            }
+            let rows = self.category_rows(index, cx);
+            let panel = self.popover(popover, rows, window, cx);
             wrapper = wrapper.child(panel);
         }
         wrapper
@@ -707,22 +1147,47 @@ impl PartPicker {
         });
         let mut wrapper = div().relative().flex_none().child(trigger);
         if open_here {
-            let mut panel =
-                self.popover(popover, "toolbar-in-use-popover".to_owned(), "In use", cx);
-            for (row, entry) in self.in_use.clone().into_iter().enumerate() {
-                panel = panel.child(self.symbol_row(
-                    row,
-                    format!("picker-in-use-{}", entry.symbol.0),
-                    format!("{} · {}", entry.label, entry.count),
-                    format!("{}, {} in use", entry.label, entry.count),
-                    entry.symbol,
-                    cx,
-                ));
-            }
+            let rows: Vec<AnyElement> = self
+                .in_use
+                .clone()
+                .into_iter()
+                .enumerate()
+                .map(|(row, entry)| {
+                    self.part_row(
+                        RowSpec {
+                            row,
+                            id: format!("picker-in-use-{}", entry.symbol.0),
+                            name: entry.name,
+                            label: entry.label,
+                            description: entry.description,
+                            trailing: Some(format!("× {}", entry.count)),
+                            aria: format!("{}, {} in use", entry.label, entry.count),
+                            symbol: entry.symbol,
+                        },
+                        cx,
+                    )
+                })
+                .collect();
+            let panel = self.popover(popover, rows, window, cx);
             wrapper = wrapper.child(panel);
         }
         wrapper
     }
+}
+
+/// What one dropdown row shows ([`PartPicker::part_row`]).
+struct RowSpec {
+    /// The row's index among the popover's rows (the keyboard highlight).
+    row: usize,
+    id: String,
+    /// The library symbol's name, for its thumbnail; empty for an unknown symbol.
+    name: &'static str,
+    label: &'static str,
+    description: &'static str,
+    /// Right-aligned text: the "In use" count.
+    trailing: Option<String>,
+    aria: String,
+    symbol: SymbolId,
 }
 
 /// Moves a row highlight one step through `rows` rows, wrapping; `None` with no rows.
@@ -745,7 +1210,7 @@ impl Render for PartPicker {
         let bounds = self.bounds.clone();
         let mut strip = ButtonGroup::new("toolbar-place-strip").aria_label("Place parts");
         for (index, category) in PLACE_CATEGORIES.iter().enumerate() {
-            strip = strip.child(self.category_trigger(index, *category, cx));
+            strip = strip.child(self.category_trigger(index, *category, window, cx));
         }
         div()
             .id("part-picker")
@@ -816,21 +1281,60 @@ mod tests {
         for def in library.iter() {
             let rows = SYMBOL_CATALOG
                 .iter()
-                .filter(|(name, _, _)| *name == def.name)
+                .filter(|part| part.name == def.name)
                 .count();
             let expected = usize::from(def.class != SymbolClass::Instrument);
             assert_eq!(rows, expected, "component-strip rows for {}", def.name);
         }
-        for (name, category, _) in SYMBOL_CATALOG {
+        for part in SYMBOL_CATALOG {
+            let name = part.name;
             assert!(
                 library.by_name(name).is_some(),
                 "{name} is not in the library"
             );
             assert!(
-                PLACE_CATEGORIES.iter().any(|c| c.id == *category),
-                "{name}: unknown category {category}"
+                PLACE_CATEGORIES.iter().any(|c| c.id == part.category),
+                "{name}: unknown category {}",
+                part.category
+            );
+            // U6.3: every part has a short description for its second line.
+            assert!(
+                !part.description.is_empty() && part.description.len() <= 40,
+                "{name}: description {:?}",
+                part.description
             );
         }
+        // Concept E (`design/omnia-5-sources.figcraft`): Ground, then the Independent and
+        // Dependent groups, in the board's order.
+        let sources: Vec<_> = part_menu(&library)[0]
+            .entries
+            .iter()
+            .map(|e| (e.group, e.label, e.description))
+            .collect();
+        assert_eq!(
+            sources,
+            [
+                (None, "Ground", "Sets the 0 V reference"),
+                (
+                    Some("Independent"),
+                    "DC voltage",
+                    "Maintains a fixed voltage"
+                ),
+                (Some("Independent"), "AC voltage", "Generates a sine wave"),
+                (
+                    Some("Independent"),
+                    "Pulse voltage",
+                    "Repeats high and low levels"
+                ),
+                (
+                    Some("Independent"),
+                    "DC current",
+                    "Supplies a constant current"
+                ),
+                (Some("Dependent"), "VCCS", "Voltage-controlled current"),
+                (Some("Dependent"), "VCVS", "Voltage-controlled voltage"),
+            ]
+        );
         let menu = part_menu(&library);
         assert_eq!(menu.len(), PLACE_CATEGORIES.len());
         let listed: usize = menu.iter().map(|group| group.entries.len()).sum();
@@ -846,7 +1350,7 @@ mod tests {
         let labels: Vec<_> = basic.entries.iter().map(|e| e.label).collect();
         assert_eq!(
             labels,
-            ["Capacitor", "Inductor", "Potentiometer", "Resistor"]
+            ["Resistor", "Potentiometer", "Capacitor", "Inductor"]
         );
         let empty: Vec<_> = menu
             .iter()
@@ -897,16 +1401,22 @@ mod tests {
                 InUseEntry {
                     symbol: capacitor,
                     label: "Capacitor",
+                    name: library.get(capacitor).name,
+                    description: catalog_part(library.get(capacitor)).1.description,
                     count: 2
                 },
                 InUseEntry {
                     symbol: ground,
                     label: "Ground",
+                    name: library.get(ground).name,
+                    description: catalog_part(library.get(ground)).1.description,
                     count: 1
                 },
                 InUseEntry {
                     symbol: resistor,
                     label: "Resistor",
+                    name: library.get(resistor).name,
+                    description: catalog_part(library.get(resistor)).1.description,
                     count: 3
                 },
             ]
@@ -1357,6 +1867,120 @@ mod tests {
         });
         cx.run_until_parked();
         assert!(h.placed.borrow().is_empty());
+    }
+
+    /// U6.3 (`docs/omnia-5-review.md` item 7, concept E): Sources lists its parts under quiet
+    /// headings with a symbol, a name and a description; turning descriptions off collapses
+    /// every row to one line in the open popover without changing grouping, order, keyboard
+    /// navigation or choosing; Esc returns the key target without moving focus; the dropdown
+    /// stays inside the window, and navigating or toggling never re-renders the sheet sibling
+    /// (UINV2).
+    #[gpui::test]
+    fn u6_3_concept_e_rows_groups_and_description_toggle(cx: &mut TestAppContext) {
+        let (h, cx) = harness(cx, true);
+        let sources = part_menu(&h.library)[0].entries.clone();
+        focus_trigger(cx, &h, PickerPopover::Category(0));
+        press_key(cx, "enter");
+        let (_, _, sibling_before) = renders(cx, &h);
+        assert_eq!(open(cx, &h), Some(PickerPopover::Category(0)));
+        let panel = cx.debug_bounds("toolbar-place-sources-popover").unwrap();
+        assert_eq!(panel.size.width, px(PICKER_POPOVER_WIDTH));
+        assert!(panel.right() <= px(1440.0) && panel.bottom() <= px(900.0));
+        let heights = |cx: &mut VisualTestContext| -> Vec<Pixels> {
+            sources
+                .iter()
+                .map(|e| cx.debug_bounds(row_selector(e.symbol)).unwrap().size.height)
+                .collect()
+        };
+        let tops = |cx: &mut VisualTestContext| -> Vec<Pixels> {
+            sources
+                .iter()
+                .map(|e| cx.debug_bounds(row_selector(e.symbol)).unwrap().top())
+                .collect()
+        };
+        assert!(heights(cx).iter().all(|h| *h == px(PICKER_ROW_HEIGHT)));
+        let two_line = tops(cx);
+        // A heading separates Ground from DC voltage (Independent) and DC current from VCCS
+        // (Dependent): those gaps are wider than between rows of one group.
+        let gap = |tops: &[Pixels], i: usize| tops[i + 1] - tops[i];
+        assert!(gap(&two_line, 0) > gap(&two_line, 1));
+        assert!(gap(&two_line, 4) > gap(&two_line, 5));
+
+        // Keyboard to VCCS (row 5), then descriptions off with the popover open.
+        for _ in 0..6 {
+            press_key(cx, "down");
+        }
+        assert_eq!(cx.update(|_, cx| h.picker.read(cx).highlighted()), Some(5));
+        cx.update(|_, cx| {
+            h.picker
+                .update(cx, |p, cx| p.set_show_descriptions(false, cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(open(cx, &h), Some(PickerPopover::Category(0)), "stays open");
+        assert!(
+            heights(cx)
+                .iter()
+                .all(|h| *h == px(PICKER_ROW_HEIGHT_COMPACT))
+        );
+        let one_line = tops(cx);
+        assert!(one_line.windows(2).all(|w| w[0] < w[1]), "same order");
+        assert!(gap(&one_line, 0) > gap(&one_line, 1), "same grouping");
+        assert_eq!(
+            cx.update(|_, cx| h.picker.read(cx).highlighted()),
+            Some(5),
+            "same highlight"
+        );
+        let (_, _, sibling_after) = renders(cx, &h);
+        assert_eq!(
+            sibling_after, sibling_before,
+            "UINV2: navigating and toggling descriptions never re-render the sheet sibling"
+        );
+        press_key(cx, "enter");
+        assert_eq!(*h.placed.borrow(), [sources[5].symbol], "chooses VCCS");
+        assert!(trigger_focused(cx, &h, PickerPopover::Category(0)));
+
+        // Back on, and by pointer: the same part places in both modes.
+        cx.update(|_, cx| {
+            h.picker
+                .update(cx, |p, cx| p.set_show_descriptions(true, cx))
+        });
+        click(cx, "toolbar-place-sources");
+        click(cx, row_selector(sources[5].symbol));
+        assert_eq!(*h.placed.borrow(), [sources[5].symbol, sources[5].symbol]);
+
+        // Esc returns the key target and leaves focus where it was (UD3, UQ14).
+        focus_trigger(cx, &h, PickerPopover::Category(0));
+        press_key(cx, "enter");
+        press_key(cx, "escape");
+        assert_eq!(open(cx, &h), None);
+        assert!(trigger_focused(cx, &h, PickerPopover::Category(0)));
+        let router = cx.update(|_, cx| h.root.read(cx).router.clone());
+        assert_eq!(
+            cx.update(|_, cx| router.read(cx).target()),
+            KeyTarget::Sheet
+        );
+    }
+
+    /// U6.3: a short window scrolls the list with the header kept, and the keyboard highlight
+    /// scrolls into view.
+    #[gpui::test]
+    fn u6_3_short_window_scrolls_the_list(cx: &mut TestAppContext) {
+        let (h, cx) = harness(cx, true);
+        cx.simulate_resize(size(px(960.0), px(300.0)));
+        cx.run_until_parked();
+        focus_trigger(cx, &h, PickerPopover::Category(0));
+        press_key(cx, "enter");
+        let list = cx.debug_bounds("picker-rows").unwrap();
+        assert!(list.size.height <= px(300.0 - 160.0).max(px(PICKER_ROW_HEIGHT * 2.0)));
+        let last = part_menu(&h.library)[0].entries.last().unwrap().symbol;
+        press_key(cx, "up");
+        cx.run_until_parked();
+        let row = cx.debug_bounds(row_selector(last)).unwrap();
+        let list = cx.debug_bounds("picker-rows").unwrap();
+        assert!(
+            row.bottom() <= list.bottom() + px(1.0) && row.top() >= list.top(),
+            "the highlighted last row is scrolled into view: {row:?} in {list:?}"
+        );
     }
 
     #[gpui::test]
