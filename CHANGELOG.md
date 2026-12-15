@@ -19,7 +19,7 @@ Initial release of Omnia — native schematic capture and circuit simulation wri
 - **CLI & agent automation:** `omnia` command-line tool with a JSON-lines session (`omnia serve`) and an MCP server (`omnia mcp`) over the same validated operations.
 - **Cross-platform packaging:** Windows (`x86_64` `.msi` and `.zip`), macOS (`arm64` and `x86_64` `.dmg` with `Omnia.app` and `.tar.gz`), and Linux (`x86_64` Wayland + Vulkan `.tar.gz`), with SHA-256 checksums and generated `THIRD_PARTY-RUST.txt` notices.
 
-### Added since `0.1.0-pre.3`
+### Added
 - **Create component** wizard (Tools menu and toolbar): choose a built-in symbol, name and assign pin roles, attach a bundled or file SPICE model, map terminals, review and export a validated `.opart` archive (`U6.4`).
 - Portable `omnia-component` skill (`skills/omnia-component/`) for authoring custom `.opart` packages from datasheets or part numbers.
 - Four-pin NPN optocoupler symbol in the Analog picker (`PD5`).
@@ -29,6 +29,6 @@ Initial release of Omnia — native schematic capture and circuit simulation wri
 - Agent circuit-context `context` operation with pin roles, net kinds, and ground detection (`C2.1`, `C3.1`).
 - `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and updated GitHub issue/PR templates.
 
-### Fixed since `0.1.0-pre.3`
+### Fixed
 - Windows builds no longer spawn a console window on launch or during simulation runs.
 - Source labels stay clear of symbol bodies and support independent drag and inline editing.
