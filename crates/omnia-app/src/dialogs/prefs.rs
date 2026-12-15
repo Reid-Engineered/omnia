@@ -60,6 +60,7 @@ enum PrefControl {
     SimVntolField,
     SimItl1Field,
     AlwaysDrawSprites,
+    PartDescriptions,
     Close,
 }
 
@@ -177,6 +178,7 @@ impl PreferencesDialog {
             (PrefControl::SimVntolField, vntol_focus),
             (PrefControl::SimItl1Field, itl1_focus),
             (PrefControl::AlwaysDrawSprites, cx.focus_handle()),
+            (PrefControl::PartDescriptions, cx.focus_handle()),
             (PrefControl::Close, cx.focus_handle()),
         ];
         let close_index = controls.len() - 1;
@@ -308,6 +310,12 @@ impl PreferencesDialog {
         self.emit_change(next, cx);
     }
 
+    fn toggle_part_descriptions(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.prefs.clone();
+        next.wiring.part_descriptions = !next.wiring.part_descriptions;
+        self.emit_change(next, cx);
+    }
+
     fn toggle_autosave(&mut self, cx: &mut Context<Self>) {
         let mut next = self.prefs.clone();
         next.autosave = !next.autosave;
@@ -332,7 +340,11 @@ impl PreferencesDialog {
             Ok(wiring) => {
                 let had_error = self.threshold_error.take().is_some();
                 let mut next = self.prefs.clone();
-                next.wiring = WiringPrefsFile::from(wiring);
+                // The dropdown flag is not a `WiringPrefs` field: keep it (U6.3).
+                next.wiring = WiringPrefsFile {
+                    part_descriptions: next.wiring.part_descriptions,
+                    ..WiringPrefsFile::from(wiring)
+                };
                 if self.prefs != next {
                     self.prefs = next.clone();
                     cx.emit(PreferencesDialogEvent::Changed(next));
@@ -388,6 +400,7 @@ impl PreferencesDialog {
             PrefControl::ThresholdField => self.on_threshold_changed(cx),
             PrefControl::SelectMode(mode) => self.set_select_mode(mode, cx),
             PrefControl::DeleteWiresWithPart => self.toggle_delete_wires_with_part(cx),
+            PrefControl::PartDescriptions => self.toggle_part_descriptions(cx),
             PrefControl::Autosave => self.toggle_autosave(cx),
             PrefControl::SimEngine(engine) => self.set_sim_engine(engine, cx),
             PrefControl::SimReltolField
@@ -692,6 +705,13 @@ impl Render for PreferencesDialog {
             PrefControl::DeleteWiresWithPart,
             cx,
         );
+        let part_descriptions_toggle = self.toggle_button(
+            "dialog-prefs-part-descriptions",
+            "Show part descriptions in dropdowns",
+            self.prefs.wiring.part_descriptions,
+            PrefControl::PartDescriptions,
+            cx,
+        );
         let autosave_toggle = self.toggle_button(
             "dialog-prefs-autosave",
             "Autosave recovery copies",
@@ -888,6 +908,15 @@ impl Render for PreferencesDialog {
                         "Always draw symbol sprites",
                         Some("May slow 500+ part sheets when zoomed out"),
                         always_draw_sprites_toggle,
+                        active,
+                    ))
+                    // Stored with the wiring preferences in `prefs.ron` (U6.3); drawn here
+                    // because the Wiring section must keep Files visible in the UK1 minimum
+                    // window with an inline error shown.
+                    .child(pref_row(
+                        "Show part descriptions in dropdowns",
+                        Some("A short description under each part name"),
+                        part_descriptions_toggle,
                         active,
                     )),
             );
