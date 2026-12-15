@@ -146,6 +146,7 @@ pub const UI_PLACE_DIODES: &str = "ui/place-diodes.svg";
 pub const UI_PLACE_TRANSISTORS: &str = "ui/place-transistors.svg";
 pub const UI_PLACE_ANALOG: &str = "ui/place-analog.svg";
 pub const UI_PLACE_LOGIC: &str = "ui/place-logic.svg";
+pub const UI_PLACE_MCU: &str = "ui/place-mcu.svg";
 pub const UI_PLACE_INDICATORS: &str = "ui/place-indicators.svg";
 pub const UI_PLACE_POWER: &str = "ui/place-power.svg";
 pub const UI_PLACE_MISC: &str = "ui/place-misc.svg";
@@ -213,6 +214,10 @@ const NAMED_SVGS: &[NamedSvg] = &[
     NamedSvg {
         path: UI_PLACE_LOGIC,
         bytes: include_bytes!("../assets/ui/place-logic.svg"),
+    },
+    NamedSvg {
+        path: UI_PLACE_MCU,
+        bytes: include_bytes!("../assets/ui/place-mcu.svg"),
     },
     NamedSvg {
         path: UI_PLACE_INDICATORS,
@@ -485,6 +490,10 @@ mod tests {
                 Some("crates/omnia-app/assets/ui/place-logic.svg"),
             ),
             (
+                UI_PLACE_MCU,
+                Some("crates/omnia-app/assets/ui/place-mcu.svg"),
+            ),
+            (
                 UI_PLACE_INDICATORS,
                 Some("crates/omnia-app/assets/ui/place-indicators.svg"),
             ),
@@ -519,7 +528,7 @@ mod tests {
             let parsed = renderer
                 .parse_svg(&bytes)
                 .unwrap_or_else(|e| panic!("parse {path}: {e}"));
-            for (w, h) in [(20, 20), (24, 24), (120, 34)] {
+            for (w, h) in [(11, 11), (20, 20), (22, 22), (24, 24), (120, 34)] {
                 let target = Size::new(DevicePixels(w * 2), DevicePixels(h * 2));
                 let image = renderer
                     .render_parsed(&parsed, SvgSize::ExactSize(target))
@@ -546,6 +555,7 @@ mod tests {
                 UI_PLACE_TRANSISTORS,
                 UI_PLACE_ANALOG,
                 UI_PLACE_LOGIC,
+                UI_PLACE_MCU,
                 UI_PLACE_INDICATORS,
                 UI_PLACE_POWER,
                 UI_PLACE_MISC,
