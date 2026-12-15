@@ -669,6 +669,23 @@ without being drawn.
   `u6_3_short_window_scrolls_the_list` and `u6_3_part_descriptions_pref_applies_live` pass and
   older `prefs.ron` files load with descriptions on and round-trip.
 
+### U6.4 Component wizard · todo
+- Lane: app · Depends: U6.1, P3.1 · Read: UK3, UD3, UD5, UD12, UD17, the "Component wizard
+  (U6.4)" section under UD5, UINV12, UINV13, UQ18–UQ21, PD2, PD4, PD5, PK2, PK3, PK10 and
+  `design/omnia-component-wizard.figcraft`
+- Owns: the wizard under `crates/omnia-app/src/dialogs/`, `ui/chip-wizard.svg` and
+  `assets.rs`, the action in `actions.rs`, the Create component button and the 116-wide
+  "In use" trigger in `chrome/toolbar.rs` and `parts/picker.rs`, the Tools menu item in
+  `shell.rs`, and `tests/focus.rs`
+- Do: build the wizard of the FigCraft study: both entry points, five steps, field-level
+  validation errors, the refused-model state, Review's rows, Export through the native save
+  picker and the Exported screen, to the UQ18–UQ21 defaults. Give the button its own `UINV12`
+  stop after "In use".
+- Done when: both entry points open the modal and Esc returns focus (UINV13); invalid mappings
+  and every PK10/PK3/PD10 refusal keep Continue disabled with the message shown; an exported
+  `.opart` mounts in a fresh catalog and round-trips the draft; Export never replaces an
+  existing file; the UD12 thresholds are unchanged; both themes are checked against the study.
+
 ---
 
 ## Log

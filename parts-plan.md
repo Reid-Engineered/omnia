@@ -236,6 +236,13 @@ Lane separation (AGENTS.md) stays strict:
   built-in symbol (`PQ3`). The names `symbol.svg` and `pins.toml` are reserved inside archives
   for the custom-symbol follow-up; an archive that contains either is refused with
   `LibraryError::CustomSymbolUnsupported` rather than silently ignored.
+- (amended 2026-12-15, review of #342) Besides `cargo xtask part pack`, the app's component
+  wizard (`ui-plan.md`, "Component wizard (U6.4)") writes single-part `.opart` archives:
+  `part.toml` and, when a model is chosen, `model.lib`. It authors built-in-symbol parts only
+  (`PQ3`). Before the file is written the archive is validated by mounting it in a scratch
+  catalog, through the same `LibrarySource` parser and validator (`PD10`, `PK10`). Where it is
+  written, whether it is installed and which licence it carries follow `UQ18`–`UQ20` in
+  `ui-plan.md`.
 
 ### PD3 Document embedding policy: deduplicated embed-all, lean primitives. DECIDED (owner, 2026-11-20)
 
