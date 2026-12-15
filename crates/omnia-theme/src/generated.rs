@@ -3,7 +3,7 @@
 
 use crate::Rgba;
 
-/// One field per colour token: 23 from `design/omnia.figcraft`, 17 from the overlay.
+/// One field per colour token: 24 from `design/omnia.figcraft`, 17 from the overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// `accent/mint` (design/omnia.figcraft).
@@ -80,6 +80,8 @@ pub struct Theme {
     pub stage_tag_bg: Rgba,
     /// `stage/tag-text` (canvas-tokens.toml).
     pub stage_tag_text: Rgba,
+    /// `status/warning` (design/omnia.figcraft).
+    pub status_warning: Rgba,
     /// `text/muted` (design/omnia.figcraft).
     pub text_muted: Rgba,
     /// `text/primary` (design/omnia.figcraft).
@@ -90,7 +92,7 @@ pub struct Theme {
 
 impl Theme {
     /// The number of colour tokens.
-    pub const TOKEN_COUNT: usize = 40;
+    pub const TOKEN_COUNT: usize = 41;
 
     /// Every token as `(name, colour)`, sorted by name.
     pub fn tokens(&self) -> [(&'static str, Rgba); Self::TOKEN_COUNT] {
@@ -132,6 +134,7 @@ impl Theme {
             ("stage/snap", self.stage_snap),
             ("stage/tag-bg", self.stage_tag_bg),
             ("stage/tag-text", self.stage_tag_text),
+            ("status/warning", self.status_warning),
             ("text/muted", self.text_muted),
             ("text/primary", self.text_primary),
             ("text/secondary", self.text_secondary),
@@ -178,6 +181,7 @@ pub static GRAPHITE: Theme = Theme {
     stage_snap: Rgba::new(0.37254903, 0.83137256, 0.6431373, 1.0),
     stage_tag_bg: Rgba::new(0.06666667, 0.06666667, 0.07058824, 1.0),
     stage_tag_text: Rgba::new(0.9490196, 0.9490196, 0.9490196, 1.0),
+    status_warning: Rgba::new(0.95686275, 0.7529412, 0.41568628, 1.0),
     text_muted: Rgba::new(0.43137255, 0.43137255, 0.4509804, 1.0),
     text_primary: Rgba::new(0.9490196, 0.9490196, 0.9490196, 1.0),
     text_secondary: Rgba::new(0.6313726, 0.6313726, 0.6509804, 1.0),
@@ -222,6 +226,7 @@ pub static GRAY: Theme = Theme {
     stage_snap: Rgba::new(0.18431373, 0.5411765, 0.4, 1.0),
     stage_tag_bg: Rgba::new(0.06666667, 0.06666667, 0.07058824, 1.0),
     stage_tag_text: Rgba::new(0.9490196, 0.9490196, 0.9490196, 1.0),
+    status_warning: Rgba::new(0.5411765, 0.3529412, 0.0, 1.0),
     text_muted: Rgba::new(0.49411765, 0.49411765, 0.5137255, 1.0),
     text_primary: Rgba::new(0.11372549, 0.11372549, 0.12156863, 1.0),
     text_secondary: Rgba::new(0.33333334, 0.33333334, 0.3529412, 1.0),
