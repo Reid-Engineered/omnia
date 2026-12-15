@@ -17,7 +17,6 @@ risc-c = { git = "https://github.com/Reid-Engineered/RIS-C", rev = "1ef3f8dc3f34
 # Optimise third-party crates (proptest, GPUI and the rest) in dev and test
 # builds; workspace crates keep the plain dev profile, so the code under test,
 # debug assertions and overflow checks are unchanged. This makes the tests
-# run faster, at a one-off cost when the dependency cache
-# is cold.
+# run faster, at a one-off cost when the dependency cache is cold.
 [profile.dev.package."*"]
 opt-level = 2
