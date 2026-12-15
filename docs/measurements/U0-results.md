@@ -2,7 +2,7 @@
 
 Date: 2026-11-30.
 
-Summary of all five milestone `U0` spikes ([ui-plan.md](../../ui-plan.md) §9) from
+Summary of all five milestone `U0` spikes ([ui-plan.md](../plans/ui-plan.md) §9) from
 [U0.3.md](U0.3.md), [U0.4.md](U0.4.md) and [U0.5.md](U0.5.md), and the resulting plan decisions.
 
 Reference-machine rule (canvas plan §2.1): only the Orion laptop (Linux, Wayland) certifies a
@@ -21,10 +21,10 @@ budget.
 
 ## Plan updates applied by `U0.6`
 
-1. **`UD1` ([ui-plan.md](../../ui-plan.md) §6):** status changed from `DECIDED (Linux part HYPOTHESIS until US1)` to `DECIDED`, recording `US1`/`UH1` (2026-11-29) confirmation of `Client` decorations with a 6 px resize inset and unshadowed frame on KDE Plasma Wayland.
-2. **`UD2` ([ui-plan.md](../../ui-plan.md) §6):** confirmed that `deferred` popovers with `.occlude()` stay inside `.cached()` `MenuBar` rather than moving to `ModalLayer`.
-3. **`UD18` and architecture/ownership notes ([ui-plan.md](../../ui-plan.md) §5, `UD4`, `UD18`):** confirmed `Readout` glyph caching meets zero-allocation without the shared-cell paint fallback, and specified that `Readouts` is placed as a **sibling** `.cached()` view next to the static `.cached()` `StatusBar` in the bottom row so GPUI's `mark_view_dirty` ancestor walk keeps `status_bar_renders = 0`.
-4. **Spikes table ([ui-plan.md](../../ui-plan.md) §9):** added an `Outcome` column recording settled results for `US1`–`US5`.
+1. **`UD1` ([ui-plan.md](../plans/ui-plan.md) §6):** status changed from `DECIDED (Linux part HYPOTHESIS until US1)` to `DECIDED`, recording `US1`/`UH1` (2026-11-29) confirmation of `Client` decorations with a 6 px resize inset and unshadowed frame on KDE Plasma Wayland.
+2. **`UD2` ([ui-plan.md](../plans/ui-plan.md) §6):** confirmed that `deferred` popovers with `.occlude()` stay inside `.cached()` `MenuBar` rather than moving to `ModalLayer`.
+3. **`UD18` and architecture/ownership notes ([ui-plan.md](../plans/ui-plan.md) §5, `UD4`, `UD18`):** confirmed `Readout` glyph caching meets zero-allocation without the shared-cell paint fallback, and specified that `Readouts` is placed as a **sibling** `.cached()` view next to the static `.cached()` `StatusBar` in the bottom row so GPUI's `mark_view_dirty` ancestor walk keeps `status_bar_renders = 0`.
+4. **Spikes table ([ui-plan.md](../plans/ui-plan.md) §9):** added an `Outcome` column recording settled results for `US1`–`US5`.
 5. **Doc lane (`DocSnapshot`):** no request logged because `US4` passed `UB10` on Orion (`27.314 ms` < `33.3 ms`).
 
 ## Handoffs to downstream tasks

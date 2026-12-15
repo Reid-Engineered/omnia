@@ -41,7 +41,7 @@ kept every CQ default, with CQ9 already answered by XD4 (section 14), and turned
 DECIDED as written, without reopening section 6.1. No entry is PROPOSED.
 
 The Model Context Protocol is named as an open protocol standard (AQ8), and SPICE as the open
-netlist language already named in [ROADMAP.md](ROADMAP.md). Operating systems appear only as
+netlist language already named in [ROADMAP.md](../../ROADMAP.md). Operating systems appear only as
 AGENTS.md names them for machines. No other company is named in the plan text; section 16
 lists the sources behind the research claims as citations only (section 16.1 with links;
 section 16.2 by feature description, without product-identifying destinations). Citations are
