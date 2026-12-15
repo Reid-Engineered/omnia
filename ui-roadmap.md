@@ -1017,3 +1017,32 @@ Finder reveal passed on `e8d0378f`; certifies no Orion budget or Windows golden)
 commands (`-D warnings`), 23 wizard unit tests, 11 focus tests, 8 `UINV1`/`UINV11` theme tests,
 `cargo deny check`, 35 wiki tests, `omnia-app --frames 10` and `git diff --check`; full
 workspace tests run in CI.
+
+2026-12-15 U6.4 done — Follow-up to the independent review of `#345` by Gemini 4 Neon
+(UD5, UINV13). That review found three blockers at `18066175`; `69f58d4e` fixed the model
+browser panic, and this change fixes the other two:
+- **Click-outside.** The category, role and pin dropdowns now sit on a transparent
+  window-sized backdrop (`MODAL_PRIORITY + 1`) that occludes the wizard. An outside click only
+  closes the menu and returns focus to its trigger, so footer buttons (Cancel, Back, Continue)
+  no longer fire and a clicked text field no longer takes focus that is then pulled back. The
+  model browser scrim now occludes mouse and scroll input in the same way.
+- **Long fix-it labels.** Hug-width buttons such as "Use pin N for <terminal>" now shrink and
+  truncate inside the card. Terminal names come from the user's model file, and a long name
+  pushed the button 118 px past the card's right edge.
+- **Tests.** `u6_4_uinv13_dropdown_outside_click_only_dismisses`,
+  `u6_4_uinv13_model_browser_scrim_blocks_the_wizard_beneath` and
+  `u6_4_ud5_long_terminal_names_wrap_inside_the_card` also cover Tab staying inside an open
+  menu or browser, Esc closing only the overlay, and a long mapping message that must wrap.
+  The existing layout test's message fits on one line. All three fail on `cbb8c5cb` (the wizard
+  closed, Back fired, the button overflowed) and pass with the fix.
+- **Evidence.** The 22 study-versus-app comparison sheets for the done-when theme check are now
+  in [docs/measurements/U6.4](docs/measurements/U6.4/README.md), with their provenance and the
+  remaining wording differences (symbol display names, default pin names, the model-browser
+  breadcrumb and the refused-model sentences) recorded as follow-ups. None of them is a layout
+  difference.
+
+Local checks were run on an Apple M1 Max with macOS 27.2.1 and certify nothing. GPUI was built
+with `gpui_platform/runtime_shaders` because the Metal toolchain is not installed. The checks
+were `cargo fmt --all --check`, both standard `cargo clippy` commands, 26 wizard tests, 11 focus
+tests, 26 `UINV1` and 13 `UD12` tests, `cargo deny check`, the 35 wiki tests and
+`git diff --check`. Windows CI runs the standard checks.
