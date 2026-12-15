@@ -1,7 +1,7 @@
 # Omnia Agent Evidence Register (`omnia.agent/1`)
 
 This register maps every invariant (`AINV1`–`AINV13`), scenario (`ATC-*`), milestone prerequisite,
-and gate of [mcp-plan.md](../../mcp-plan.md) to its verification evidence in the repository.
+and gate of [mcp-plan.md](../plans/mcp-plan.md) to its verification evidence in the repository.
 Every file path and test function name below is checked by `crates/omnia-cli/tests/contract.rs`.
 
 ## Invariants (`AINV1`–`AINV13`)

@@ -22,8 +22,7 @@ on:
     branches: [main]
   pull_request:
     paths:
-      - "*-plan.md"
-      - "*-roadmap.md"
+      - "docs/plans/*.md"
       - "ROADMAP.md"
       - "AGENTS.md"
       - "docs/measurements/**"

@@ -240,9 +240,9 @@ class Readiness(unittest.TestCase):
 class Build(unittest.TestCase):
     def write_repo(self, directory: Path, order):
         files = {
-            "canvas-roadmap.md": ROADMAP,
-            "wiring-roadmap.md": OTHER,
-            "canvas-plan.md": "# Plan\n\n## 1. Scope\n\n### D1 Thing\n\n```\n## not a heading\n```\n",
+            "docs/plans/canvas-roadmap.md": ROADMAP,
+            "docs/plans/wiring-roadmap.md": OTHER,
+            "docs/plans/canvas-plan.md": "# Plan\n\n## 1. Scope\n\n### D1 Thing\n\n```\n## not a heading\n```\n",
             "docs/measurements/X1.10.md": "# X1.10 later\n",
             "docs/measurements/X1.2.md": "# X1.2 earlier\n",
             # Equal natural keys: the file name must break the tie, not directory order.
@@ -306,8 +306,9 @@ class Build(unittest.TestCase):
     def test_duplicate_task_ids_are_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "canvas-roadmap.md").write_text(ROADMAP, encoding="utf-8")
-            (root / "wiring-roadmap.md").write_text(ROADMAP, encoding="utf-8")
+            (root / "docs" / "plans").mkdir(parents=True)
+            (root / "docs" / "plans" / "canvas-roadmap.md").write_text(ROADMAP, encoding="utf-8")
+            (root / "docs" / "plans" / "wiring-roadmap.md").write_text(ROADMAP, encoding="utf-8")
             with self.assertRaises(ValueError):
                 wiki.build(root, "owner/name", "0" * 40)
 
@@ -345,6 +346,16 @@ class Build(unittest.TestCase):
         # A link inside a link label: the inner one is the link.
         self.assertEqual(links.absolute("[quoted [plan](p.md)](x.md)"),
                          "[quoted [plan](https://github.com/owner/name/blob/abc/p.md)](x.md)")
+        # Links resolved relative to a subdirectory such as docs/plans.
+        self.assertEqual(
+            links.absolute(
+                "[plan](wiring-plan.md#s1), [m](../measurements/T2.7.md), [r](../../ROADMAP.md)",
+                base_dir="docs/plans",
+            ),
+            "[plan](https://github.com/owner/name/blob/abc/docs/plans/wiring-plan.md#s1), "
+            "[m](https://github.com/owner/name/blob/abc/docs/measurements/T2.7.md), "
+            "[r](https://github.com/owner/name/blob/abc/ROADMAP.md)",
+        )
 
     def test_escaped_pipes_stay_single_escaped_in_tables(self):
         self.assertIn("| HX4 | Either \\| both | — | Has an escaped pipe. |", self.build()["Human-checkpoints.md"])
@@ -374,9 +385,15 @@ class RealRepository(unittest.TestCase):
                 self.assertEqual([c.id for c in parsed.checkpoints], checkpoint_rows)
 
     def test_regressions_from_review(self):
-        sim = wiki.parse_roadmap(4, "sim-roadmap.md", "S", "S", (REPO_ROOT / "sim-roadmap.md").read_text(encoding="utf-8"))
+        sim = wiki.parse_roadmap(
+            4, "docs/plans/sim-roadmap.md", "S", "S",
+            (REPO_ROOT / "docs/plans/sim-roadmap.md").read_text(encoding="utf-8"),
+        )
         self.assertEqual([c.id for c in sim.checkpoints], ["HS1", "HS2", "HS3", "HS4"])
-        mcp = wiki.parse_roadmap(2, "mcp-roadmap.md", "A", "A", (REPO_ROOT / "mcp-roadmap.md").read_text(encoding="utf-8"))
+        mcp = wiki.parse_roadmap(
+            2, "docs/plans/mcp-roadmap.md", "A", "A",
+            (REPO_ROOT / "docs/plans/mcp-roadmap.md").read_text(encoding="utf-8"),
+        )
         self.assertTrue(any("2025-11-25 Tasks claim" in e.text for e in mcp.log))
         self.assertTrue(any(re.match(r"S0\.2\s+Re-review of #104", e.text) for e in sim.log),
                         "the double-spaced S0.2 re-review is its own entry")

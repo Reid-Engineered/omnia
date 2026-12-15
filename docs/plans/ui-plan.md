@@ -165,7 +165,7 @@ replays and occludes correctly (US2); what our render code allocates for a view 
 is a custom element (US3); whether KDE on Wayland grants client decorations and how resize edges
 behave (US1); `Doc::save` and `Doc::load` time at `10k` on Orion (US4); whether `render_to_image`
 captures deferred layers and the title bar (US5). All five spikes are complete; see section 9 and
-[docs/measurements/U0-results.md](docs/measurements/U0-results.md).
+[docs/measurements/U0-results.md](../measurements/U0-results.md).
 
 ## 5. Architecture
 
@@ -966,7 +966,7 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 
 Each is small, runs before the work it de-risks, and writes `docs/measurements/U0.x.md`. Spikes
 on Orion follow section 2.1 when they time something. All five spikes are complete; full summary
-in [docs/measurements/U0-results.md](docs/measurements/U0-results.md).
+in [docs/measurements/U0-results.md](../measurements/U0-results.md).
 
 | ID | Question | Method | Decides | Outcome |
 | --- | --- | --- | --- | --- |
@@ -1759,7 +1759,7 @@ kept every default and approved section 14 as written.
 
 **Applied 2026-11-25 by U0.2** (PR #137; [canvas-plan.md](canvas-plan.md),
 [canvas-roadmap.md](canvas-roadmap.md), [wiring-plan.md](wiring-plan.md),
-[wiring-roadmap.md](wiring-roadmap.md) and [ROADMAP.md](ROADMAP.md) are now the source of
+[wiring-roadmap.md](wiring-roadmap.md) and [ROADMAP.md](../../ROADMAP.md) are now the source of
 truth for these items).
 
 | Where | Change | Status |

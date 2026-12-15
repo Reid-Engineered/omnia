@@ -15,7 +15,7 @@ decide except where section 14 explicitly lists a sequenced update (notably RON 
 `E2.1`, after `P2.3`, `C1.9` and `C1.1`). Every unprefixed id (`B`, `K`, `G`, `D`, `INV`, `Q`, `T`)
 is defined in the canvas plan; `W` in the wiring plan; `A` in the agent plan; `U` in the UI plan;
 `S` in the simulation plan; `P` in the parts plan; `C` in the circuit-context plan; `F` in
-[docs/file-format-proposal.md](docs/file-format-proposal.md). Cross-plan decisions `XD1`–`XD9`
+[docs/file-format-proposal.md](../file-format-proposal.md). Cross-plan decisions `XD1`–`XD9`
 live in `parts-plan.md` section 6. Plugin execution levels are named **Level 0 (Bundle)**,
 **Level 1 (Wasm)** and **Level 2 (Sidecar)** so they stay distinct from `context-plan.md`'s
 finding tiers (`CK5`).
@@ -561,7 +561,7 @@ code is written. Both run in parallel after `HE0` and converge at `HE1` (`E0.5`)
 
 | ID | Question it settles | How |
 | --- | --- | --- |
-| ES1 | Does `wasmtime` (Component Model enabled, Cranelift only, minimal features) pass `cargo deny check` or require a specific SPDX exception in [deny.toml](deny.toml) (such as `Apache-2.0 WITH LLVM-exception`)? What are its compile time, binary size, cold init (`EB1`), per-instance RSS (`EB8`), and epoch interruption latency (`EB9`)? | Build a standalone out-of-workspace spike package at `docs/measurements/E0.3/spike/` (mirroring `P0.3`, so root `Cargo.toml` and root `cargo deny check` stay untouched before `HE1`). Run `cargo deny check` inside the spike crate to enumerate every transitive licence and advisory; time cold init, cached component load, 1,000 host↔guest calls, epoch abort latency, and 1- vs 5-instance RSS. Record results in `docs/measurements/E0.3.md`. |
+| ES1 | Does `wasmtime` (Component Model enabled, Cranelift only, minimal features) pass `cargo deny check` or require a specific SPDX exception in [deny.toml](../../deny.toml) (such as `Apache-2.0 WITH LLVM-exception`)? What are its compile time, binary size, cold init (`EB1`), per-instance RSS (`EB8`), and epoch interruption latency (`EB9`)? | Build a standalone out-of-workspace spike package at `docs/measurements/E0.3/spike/` (mirroring `P0.3`, so root `Cargo.toml` and root `cargo deny check` stay untouched before `HE1`). Run `cargo deny check` inside the spike crate to enumerate every transitive licence and advisory; time cold init, cached component load, 1,000 host↔guest calls, epoch abort latency, and 1- vs 5-instance RSS. Record results in `docs/measurements/E0.3.md`. |
 | ES2 | Because `paint_surface` in pinned GPUI is unavailable on Linux and Windows (`G11`) and a patched GPUI fork requires an explicit owner `Q7` answer, how well does the default **triple-buffered shared-memory BGRA8 ring** uploaded via GPUI's standard image/texture path perform on Linux Wayland (Orion) and Windows? Measure host compositing cost (`EB6`), sustained 60 s image-cache/RSS stability (`EB8`), pointer/key input round-trip latency, idle 0-frame behaviour (`UB4`), and `SheetView` isolation (`UB3`). Also document whether any zero-copy native OS GPU texture-sharing hook is reachable without patching GPUI, or whether it strictly triggers `Q7`. | Build `bench spike plugin-surface` (`crates/omnia-bench/src/spike/plugin_surface.rs`) with a tiny mock sidecar generating 1280x800 60 Hz animated test frames over UDS/named pipe + shared memory. Measure on Windows and on Orion (Wayland). Record results in `docs/measurements/E0.4.md` and settle `ED4`/`EB6` at `HE1` (`E0.5`). |
 
 ## 10. Crates, WIT interfaces and APIs
@@ -734,7 +734,7 @@ pub struct DocExt { /* BTreeMap<PluginNamespace, NamespaceExt> */ }
 
 ## 11. Dependencies and licensing
 
-All new dependencies must pass `cargo deny check` under [deny.toml](deny.toml) and be verified
+All new dependencies must pass `cargo deny check` under [deny.toml](../../deny.toml) and be verified
 before production use.
 
 | Crate / Tool | Use | Licence | Status |

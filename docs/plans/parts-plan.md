@@ -49,7 +49,7 @@ independent review of pull request #85 or to agree with `XD1`–`XD9`. The amend
 changed.
 
 SPICE, `ngspice`, `RIS-C`, IEEE, IEC, TOML, RON, ZIP, SPDX and SHA-256 are named here as open
-standards, formats or engines already referenced in [ROADMAP.md](ROADMAP.md). No other company
+standards, formats or engines already referenced in [ROADMAP.md](../../ROADMAP.md). No other company
 is named, and no commercial part number appears except one brief compatibility nod in `PD11`
 (AGENTS rule 1).
 
@@ -1129,7 +1129,7 @@ impl SymbolLibrary {
 
 ## 11. Dependencies
 
-No new crates beyond what is already in `Cargo.lock` and approved in [deny.toml](deny.toml).
+No new crates beyond what is already in `Cargo.lock` and approved in [deny.toml](../../deny.toml).
 
 | Crate | Use | Licence | Status in repo |
 | --- | --- | --- | --- |

@@ -9,8 +9,8 @@ Read these before you change anything they cover. In order of authority:
 
 | File | What it decides |
 | --- | --- |
-| `canvas-plan.md`, `wiring-plan.md`, `mcp-plan.md`, `ui-plan.md`, `sim-plan.md`, `parts-plan.md`, `context-plan.md`, `plugin-plan.md` | Budgets, constants, decisions, invariants, open questions with defaults |
-| `canvas-roadmap.md`, `wiring-roadmap.md`, `mcp-roadmap.md`, `ui-roadmap.md`, `sim-roadmap.md`, `parts-roadmap.md`, `context-roadmap.md`, `plugin-roadmap.md` | Tasks, their status, dependencies, owned files, done-when checks, the log |
+| `docs/plans/*-plan.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`) | Budgets, constants, decisions, invariants, open questions with defaults |
+| `docs/plans/*-roadmap.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`) | Tasks, their status, dependencies, owned files, done-when checks, the log |
 | `ROADMAP.md` | Product stages above the technical roadmaps |
 | `docs/measurements/` | Recorded numbers and gate evidence |
 

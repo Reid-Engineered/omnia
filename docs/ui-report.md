@@ -8,7 +8,7 @@ runs, and zero warm Omnia allocations per frame. On 2026-12-14 the owner confirm
 approving the Windows `UB8` golden suite (`windows-goldens.ps1`) and signed off `UH4` (Section 6).
 
 **Honest disclosure of frozen attempt `status.txt: FAIL`:** The automated pre-campaign Linux
-`omnia-app --lib` test logs inside [`orion-2026-12-14/`](measurements/U5.6/orion-2026-12-14/)
+`omnia-app --lib` test logs inside [`orion-2026-12-14/`](measurements/U5.6/orion-2026-12-14)
 recorded `395/405` (`10` failures) in `app-lib-tests.txt` and `41/42` (`1` failure) in
 `uinv-app-tests.txt`, causing the frozen script's [`status.txt`](measurements/U5.6/orion-2026-12-14/status.txt)
 to exit `1` (`FAIL`) and flagging `UB7` in raw [`report-table.md`](measurements/U5.6/orion-2026-12-14/report-table.md)
@@ -29,7 +29,7 @@ non-reference.
 
 All timed values below come from one frozen 460-invocation Orion campaign at commit
 `bf22bbb48d8c56df78d3418eea5554a6baafbf92` (`attempt-429TUO7q`, archived verbatim in
-[`docs/measurements/U5.6/orion-2026-12-14/`](measurements/U5.6/orion-2026-12-14/)), ten interleaved
+[`docs/measurements/U5.6/orion-2026-12-14/`](measurements/U5.6/orion-2026-12-14)), ten interleaved
 rotating repetitions per case at `100%` (`1920×1080` logical) and `125%` (`1536×864` logical) on
 native `eDP-1` `1920×1080 @ 60.008 Hz` with `OMNIA_BENCH_TRACE=1` on all five `run --shell` motion
 cases. Values are `100%` / `125%`; brackets in Section 2 give `[min, max]` across the ten

@@ -2,8 +2,8 @@
 
 This proposal accompanies the floating and schematic Multimeter masters on the Components
 page of [omnia.figcraft](../design/omnia.figcraft). It describes follow-up work after the
-[UQ17 visual freeze](../ui-plan.md). It leaves the shipped UI, document format and solver
-unchanged. [SD4 and SD10](../sim-plan.md) govern measurement behavior.
+[UQ17 visual freeze](plans/ui-plan.md). It leaves the shipped UI, document format and solver
+unchanged. [SD4 and SD10](plans/sim-plan.md) govern measurement behavior.
 
 ## What works today
 

@@ -515,7 +515,7 @@ of the `canvas` lane.
   and non-certifying (`b6c7981`, concurrent W2.2 work). 2026-11-24: hover attribution fixed
   and the stalls diagnosed as preemption. 2026-11-24 campaign at `d39778b`: `pass` at both
   scales, 100/100 motion runs with clean attribution, worst frame 8.5 ms.
-  [Evidence](docs/measurements/T4.6.md).
+  [Evidence](../measurements/T4.6.md).
 
 ## Milestone 5: editing
 
@@ -1687,7 +1687,7 @@ from source at 15d136bf. Nothing measured; D4 is a hypothesis until T0.6.
 100% and 125%. All 120 invocations completed and replay matched the reference summary.
 B2, frame-time p99, B5, B9 and B10 passed. Five counted intervals missed B3 (one 1k pan)
 or B4 (four 10k zoom). The tested renderer already implements far-zoom simplification.
-D4's Plan B fallback awaits the owner. Evidence: [T2.7](docs/measurements/T2.7.md).
+D4's Plan B fallback awaits the owner. Evidence: [T2.7](../measurements/T2.7.md).
 2026-11-18 T2.7 needs-human — Owner decision: scope B4 so 10k far zoom is a known limit,
                        and plan option B (T2.9). Investigation of the 2026-11-17 wire-cache
                        campaign: all five counted B4 intervals (49.6 to 54.8 ms) fall in
