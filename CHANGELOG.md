@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Create component** wizard (Tools menu and toolbar): choose a built-in symbol, name and assign pin roles, attach a bundled or file SPICE model, map terminals, review and export a validated `.opart` archive (`U6.4`).
 - Portable `omnia-component` skill (`skills/omnia-component/`) for authoring custom `.opart` packages from datasheets or part numbers.
 - Four-pin NPN optocoupler symbol and part in the Analog picker (`PD5`).
 - Full Multimeter (`XMM1`) DC/AC current (`V = 0` ammeter) and resistance (`100 µA` de-energized ohmmeter) lowering and ERC guards on both `ngspice` and `RIS-C` (`S5.1`).
