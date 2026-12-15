@@ -1517,6 +1517,15 @@ fn spawn_worker(worker_bin: &Path, lib_path: &Path) -> Result<SpawnedWorker, Sim
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
+    // The worker is a console program. Started from the GUI-subsystem `omnia-app`, which has no
+    // console, Windows would open a new console window for it on every simulation run.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
     // On Windows, if the library sits in a bundle directory with exempt runtime DLLs, ensure
     // that directory is searchable when `libloading` loads `libngspice-0.dll`.
     #[cfg(windows)]
