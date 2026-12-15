@@ -39,8 +39,13 @@ jobs:
       # cloned on every run) and the compiled dependencies in target/, keyed
       # on the toolchain, Cargo.lock and the manifests. cache-on-failure
       # (on by default) saves it even when a later check fails.
+      # rust-cache hashes only the member manifests, not the root virtual
+      # manifest, so a change to [profile] or [workspace.dependencies] would
+      # restore a stale exact hit and never save; cache-key adds the root.
       - name: Install the pinned Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-key: root-${{ hashFiles('Cargo.toml') }}
 
       # Building GPUI needs MSVC, the Windows SDK and fxc (the DirectX
       # shader compiler); see the T0.1 log entry in canvas-roadmap.md.
