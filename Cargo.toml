@@ -13,3 +13,10 @@ license = "Apache-2.0"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "15d136bf8e72ae43b284183ec46940c009460f5c" }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "15d136bf8e72ae43b284183ec46940c009460f5c" }
 risc-c = { git = "https://github.com/Reid-Engineered/RIS-C", rev = "1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a" }
+
+# Optimise third-party crates (proptest, GPUI and the rest) in dev and test
+# builds; workspace crates keep the plain dev profile, so the code under test,
+# debug assertions and overflow checks are unchanged. This makes the tests
+# run faster, at a one-off cost when the dependency cache is cold.
+[profile.dev.package."*"]
+opt-level = 2

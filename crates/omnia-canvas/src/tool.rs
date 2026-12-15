@@ -672,6 +672,14 @@ impl ToolMachine {
             }
             ToolState::Wiring(wire) => {
                 let (commit, changed) = wire.click(doc, doc_key, at, radii.snap, &mut self.scratch);
+                // W5.3: continue only from an explicitly connected terminal.
+                // click has already reset the bend and validated the incoming leg.
+                if modifiers.shift
+                    && commit.is_some()
+                    && let Some(omnia_doc::Snap::Pin { at, .. }) = wire.snap
+                {
+                    wire.start = Some(at);
+                }
                 ToolOutcome {
                     handled: true,
                     preview_changed: changed,
@@ -6689,8 +6697,19 @@ mod tests {
         rig.cx.simulate_keystrokes("w");
         // Start on R1's right pin (-4, 0).
         click_world(&overlay, rig.cx, pt(-4, 0));
-        // Leave upward to (-4, -3) -> Vertical first (TC-corner-02).
+        // W5.3 (TC-corner-05): R1's right pin prefers horizontal even on an initial straight
+        // move; TC-corner-02 (vertical first) applies to non-terminal starts.
         move_to(&overlay, rig.cx, pt(-4, -3));
+        assert!(matches!(
+            rig.cx.update(|_, cx| overlay.read(cx).tool_state().clone()),
+            ToolState::Wiring(WireGesture {
+                first_leg: Some(omnia_doc::route::Axis::Horizontal),
+                ..
+            })
+        ));
+        // Explicitly choose vertical for the next bend.
+        rig.cx.simulate_keystrokes("space");
+        assert_eq!(revision(&doc, rig.cx), rev0);
         // Move right to (2, -3) -> Vertical stays locked (TC-corner-04).
         move_to(&overlay, rig.cx, pt(2, -3));
         assert!(matches!(
