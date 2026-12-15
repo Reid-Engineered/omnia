@@ -175,8 +175,11 @@ jobs:
           OMNIA_HEADLESS_CI: "1"
           OMNIA_NGSPICE_REQUIRED: "1"
           OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        # --workspace (not -p) keeps feature unification identical to the
+        # nextest build above, so this reuses its artifacts instead of
+        # recompiling GPUI and the app crates with a different feature set.
         run: >-
-          cargo test -p omnia-canvas -p omnia-app -p omnia-golden
+          cargo test --workspace
           --test sheet_render --test sheet_text_render --test scale_factor
           --test agent_approval_golden --test fonts --test golden_shell
           --test home_firstboot_golden --test home_preview_golden --test icons
