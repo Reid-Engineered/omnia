@@ -26,7 +26,7 @@ packages, boards, bootloaders, source editing, compilation, hardware programming
 debug probes, multiple CPUs and third-party device extensions. No plugin runtime
 is required. The [plugin plan](plugin-plan.md) ED5 does not reserve storage for MCU images.
 
-## FD1 · Package and pin identity
+## MCD1 · Package and pin identity
 
 Use the [device family datasheet, DS40002061B, pinout and I/O ports](https://ww1.microchip.com/downloads/en/DeviceDoc/ATmega48A-PA-88A-PA-168A-PA-328-P-DS-DS40002061B.pdf#page=12)
 and [target documentation](https://www.microchip.com/en-us/product/atmega328p?tab=documents).
@@ -59,7 +59,7 @@ hashes explicitly when definitions change. Resolve stored index → package numb
 (C1.9, CD13, CD18). Never infer a device from a label, designator or source ID.
 Keep runtime direction and function selection out of static pin roles.
 
-## FD2 · Firmware and run lifecycle
+## MCD2 · Firmware and run lifecycle
 
 In the inspector, show package, clock, supported functions, **Load HEX**,
 **Replace**, **Clear** and image digest. Before Run, show the selected instance,
@@ -74,14 +74,14 @@ prompts for a new selection. No automatic build, network fetch, shell or host
 execution. Persisting firmware later needs a separate portability, recovery and
 redistribution decision under RQ5 and PD3. Any future document edits use `Doc::apply`.
 
-Proposed **FK1** limits are 256 KiB of input text and 32 KiB of flash. Accept
+Proposed **MCK1** limits are 256 KiB of input text and 32 KiB of flash. Accept
 Intel HEX data, extended segment/linear addressing and one final EOF. Check
 record lengths, checksums, address arithmetic, overlaps, reset-vector presence
 and bounds before replacing the attachment. Reject other records with line and
 reason. Fill gaps with 0xFF. Hash the normalized flash image with SHA-256.
 Distinguish flash byte addresses from AVR program-counter word addresses in errors.
 
-## FD3 · Execution and evidence
+## MCD3 · Execution and evidence
 
 Build a GPUI-free `omnia-mcu` library and a separate bounded worker process.
 The app's simulation controller owns cancellation, revision checks and presentation.
@@ -91,7 +91,7 @@ receives no project path or document mutation interface. Process separation
 contains crashes. Review OS resource limits and file/network restrictions before
 shipping. Treat firmware and worker replies as untrusted.
 
-**FS1** compares reuse of an emulator with a small Rust implementation of
+**MCS1** compares reuse of an emulator with a small Rust implementation of
 the fixture subset. Evaluate [AVR8js](https://github.com/wokwi/avr8js) as a
 candidate, including the cost of its JavaScript runtime. Consider
 [simavr](https://github.com/buserror/simavr) as an independent development
@@ -113,21 +113,21 @@ an exact coverage matrix including flag behavior, input synchronization and
 write-one-to-toggle. Trap unsupported instructions, register effects, interrupts
 and clock changes at first use. A subset must be labelled as such.
 
-**FK2** proposes an ideal 1 MHz CPU clock, reset at cycle zero, 100 cycles by
+**MCK2** proposes an ideal 1 MHz CPU clock, reset at cycle zero, 100 cycles by
 default, at most 10 million cycles and 100,000 recorded pin changes per run.
 Use integer cycles and convert to seconds only for display or solver input.
 Stop visibly at a trace limit, retaining an incomplete result. Check cancellation
 at least every 1,024 cycles and on blocked IPC. Bound message sizes and queues,
 terminate an unresponsive worker and discard late replies by run ID. Pin down
-wall-time and memory limits from FS1 before distribution.
+wall-time and memory limits from MCS1 before distribution.
 
-**FINV1** requires identical ordered traces across repeated runs, insertion
+**MCINV1** requires identical ordered traces across repeated runs, insertion
 orders and pause/resume for a fixed profile, core version, initial state, image
 and topology. Record those inputs plus lineage, revision, clock, stop reason and
 run ID with results. Edits cancel the run and mark prior results stale (SQ7).
 Never update a newer run with stale events. Restart always resets volatile state.
 
-## FD4 · Digital connectivity
+## MCD4 · Digital connectivity
 
 Validate power using declared ground evidence (CK4, SK10) on both ground pins
 and the same ideal +5 V rail on VCC and AVCC. This is a topology check. There
@@ -139,11 +139,11 @@ and ideal rail ties. Preserve ordinary analog ERC and lowering, including ERC009
 for a connected unmodelled component. Use a separate digital preflight so an
 unrelated unsupported part can never disappear from a run.
 
-**FINV2** resolves all changes at one cycle as a batch. Apply drive changes,
+**MCINV2** resolves all changes at one cycle as a batch. Apply drive changes,
 resolve each net once, then feed pad values through the target's input sampling
 delay before the next eligible read. Order trace rows by cycle, stable net key,
 instance and physical pin. Never feed a late change back into an earlier read.
-Test AVR input latency against the datasheet and record the chosen phase in FS1.
+Test AVR input latency against the datasheet and record the chosen phase in MCS1.
 
 | Active drives | Digital result |
 | --- | --- |
@@ -157,7 +157,7 @@ driver or pull-up, including unused bits. Report unresolved bits as a mask.
 Results show cycle, time, pin, net, drive and sampled value. Export the same
 ordered transitions to CSV. Keep digital states distinct from volts.
 
-## FD5 · Analog path and later peripherals
+## MCD5 · Analog path and later peripherals
 
 The current [SimEngine API](crates/omnia-sim/src/engine.rs) starts a complete
 analysis. It offers no shared solver stepping contract. Use a separate transient
@@ -170,7 +170,7 @@ edge separation and a declared source resistance. Reject Z, contention, feedback
 unsupported loads and oversized waveforms. Label the idealized assumptions.
 Leave ordinary OP, DC, AC and TRAN behavior unchanged.
 
-**FS2** must demonstrate public APIs for advancing to an event, locating a crossing,
+**MCS2** must demonstrate public APIs for advancing to an event, locating a crossing,
 retaining capacitor state, changing drive and resuming on both engines. Specify
 thresholds, hysteresis, simultaneous-event order, error bounds and a limit on
 zero-time iterations before testing. Compare against an analytic RC crossing.
@@ -187,16 +187,16 @@ sampling model. No general board or framework compatibility claim follows from b
 
 | ID | Setup and required result |
 | --- | --- |
-| FTC1 | Place two instances, rotate, wire pin 19, copy, undo and reopen. PB5 stays on the intended net. One embedded definition is shared. Old sheet fingerprints stay fixed. |
-| FTC2 | Missing EOF, checksum error, overlap, out-of-range write and oversized input each fail atomically. Equivalent record order yields the same digest. |
-| FTC3 | Set DDRB5, then loop over SBI PORTB,5 / CBI PORTB,5 / RJMP to SBI. At 1 MHz, successive rising edges are six cycles apart with two cycles high and four low. Compare exact cycles after initialization. |
-| FTC4 | Wire pin 19 to pin 4, echo PD2 on pin 14 after the documented sampling delay. Open the wire with PD2 pull-up off and expect Z on PD2 at read. Force opposite strong drives and expect X at the conflict cycle. |
-| FTC5 | Remove AVCC, replace ground by a GND label alone, or request a second MCU. Each blocks digital Run. Analog ERC009 still blocks an ordinary connected MCU. |
-| FTC6 | Cancel a tight loop, edit during execution, crash the worker, exceed the trace cap and inject an old reply. No hang, file mutation or stale publication. A fresh run reproduces FTC3. |
-| FTC7 | For a 0–5 V step through 1 kΩ total into 1 µF initially at 0 V, the ideal step reaches about 3.161 V after 1 ms. Use the exact finite-ramp solution for the replay fixture and freeze sample times and tolerances before comparing engines. |
+| MCTC1 | Place two instances, rotate, wire pin 19, copy, undo and reopen. PB5 stays on the intended net. One embedded definition is shared. Old sheet fingerprints stay fixed. |
+| MCTC2 | Missing EOF, checksum error, overlap, out-of-range write and oversized input each fail atomically. Equivalent record order yields the same digest. |
+| MCTC3 | Set DDRB5, then loop over SBI PORTB,5 / CBI PORTB,5 / RJMP to SBI. At 1 MHz, successive rising edges are six cycles apart with two cycles high and four low. Compare exact cycles after initialization. |
+| MCTC4 | Wire pin 19 to pin 4, echo PD2 on pin 14 after the documented sampling delay. Open the wire with PD2 pull-up off and expect Z on PD2 at read. Force opposite strong drives and expect X at the conflict cycle. |
+| MCTC5 | Remove AVCC, replace ground by a GND label alone, or request a second MCU. Each blocks digital Run. Analog ERC009 still blocks an ordinary connected MCU. |
+| MCTC6 | Cancel a tight loop, edit during execution, crash the worker, exceed the trace cap and inject an old reply. No hang, file mutation or stale publication. A fresh run reproduces MCTC3. |
+| MCTC7 | For a 0–5 V step through 1 kΩ total into 1 µF initially at 0 V, the ideal step reaches about 3.161 V after 1 ms. Use the exact finite-ramp solution for the replay fixture and freeze sample times and tolerances before comparing engines. |
 
 ## Open defaults
 
-- **FQ1** proposes the 28-pin DIP and one fixed-clock device for the first release.
-- **FQ2** proposes explicit session-only HEX loading. ELF and saved bindings follow a separate format review.
-- **FQ3** proposes a digital preview first. Replay and closed-loop simulation have independent acceptance gates.
+- **MCQ1** proposes the 28-pin DIP and one fixed-clock device for the first release.
+- **MCQ2** proposes explicit session-only HEX loading. ELF and saved bindings follow a separate format review.
+- **MCQ3** proposes a digital preview first. Replay and closed-loop simulation have independent acceptance gates.

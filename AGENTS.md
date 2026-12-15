@@ -28,7 +28,7 @@ ids (`CB`, `CK`, `CD`, `CINV`, `CTC`, `CQ`, checkpoints `HC`, tasks `C0.1`…) l
 circuit-context files (`context-plan.md`, `context-roadmap.md`); `E`-prefixed ids (`EB`, `EK`,
 `ED`, `EINV`, `ETC`, `ES`, `EQ`, checkpoints `HE`, tasks `E0.1`…, with milestones written
 `Milestone E0`–`E4`) live in the plugin files (`plugin-plan.md`, `plugin-roadmap.md`).
-MCU ids (`FD`, `FK`, `FINV`, `FTC`, `FS`, `FQ`, checkpoints `HF`, tasks `F0.1`…) live in
+MCU ids (`MCD`, `MCK`, `MCINV`, `MCTC`, `MCS`, `MCQ`, checkpoints `HF`, tasks `MC0.1`…) live in
 `mcu-plan.md` and `mcu-roadmap.md`. Cite ids in commits, pull requests and log entries.
 
 The GitHub wiki is generated from these files by `.github/workflows/wiki.yml` on every push
