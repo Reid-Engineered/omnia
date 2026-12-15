@@ -1,12 +1,11 @@
 # Omnia Application UI: Final Budget and Invariant Report (U5.6 → UH4)
 
-**Status: `needs-human` (awaiting owner sign-off at `UH4` and Windows golden capture under `RC3`).**
+**Status: `done` (`UH4` signed by owner 2026-12-14).**
 All **460/460 timed Orion reference invocations** across all 23 cases (`UB1`–`UB7`, `UB9`, `UB10`,
 plus shell-hosted `B1`, `B3`, `B4`, `B5`, `B9`, `B10`) **PASS** at both `100%` and `125%` scaling
 with zero warnings, zero unmeasured frames, zero missed refreshes across all 100 traced motion
-runs, and zero warm Omnia allocations per frame. **`UB8`** is **PENDING (`Windows RC3`)** because
-Linux GPUI has no `render_to_image` and Windows golden baselines await desktop capture via
-[`windows-goldens.ps1`](measurements/U5.6/windows-goldens.ps1).
+runs, and zero warm Omnia allocations per frame. On 2026-12-14 the owner confirmed running and
+approving the Windows `UB8` golden suite (`windows-goldens.ps1`) and signed off `UH4` (Section 6).
 
 **Honest disclosure of frozen attempt `status.txt: FAIL`:** The automated pre-campaign Linux
 `omnia-app --lib` test logs inside [`orion-2026-12-14/`](measurements/U5.6/orion-2026-12-14/)
@@ -45,7 +44,7 @@ repetitions.
 | **UB5** | Zero warm Omnia allocs (`pan`/`zoom`/`hover` `1k` & `10k`, readouts updating) + shell-hosted `B3`/`B4`/`B5`/`B10` | `allocs_per_frame.ours.max == 0` in `100/100` reps (`600` readout renders/rep); `1k` p99 `2.03`/`1.55` (`pan`), `1.83`/`1.38` (`zoom`), `1.34`/`1.09 ms` (`hover`, `0` mismatches, `200` `NetHighlight` frames); `10k` p99 `2.45`/`1.95` (`pan`), `2.20`/`1.77 ms` (`zoom`); **`0` missed refreshes** (`0` counted, `0` compositor-side, `10/10` usable traces on every case); worst frame `8.18` (`1k`) / `5.00 ms` (`10k`) | **PASS** |
 | **UB6** | Tab switch (`2×10k`): `< 50 ms` p99, `UINV8` preserved (frame-boundary dispatch; `UH4` note below) | `dirty_to_present_ms` p99 **`5.40` / `5.00 ms`** (`dispatch_ms` p99 `0.82` / `0.79 ms`); `UINV8` `10/10` at both scales | **PASS** |
 | **UB7** | Theme switch: `0` intervals `> 2.0R` (`1k`) / `> 2.5R` (`10k`), exact `1` sheet paint/switch, `UINV1` | `1k`: worst `1.21R` / `1.18R` (`0` over `2.0R`); `10k`: worst `1.23R` / `1.21R` (`0` over `2.5R`); `0` mismatches, exact `1..=1` sheet paints/switch across `40/40` reps; `uinv1_*` `3/3` pass on Orion (see raw `report-table.md` footnote in Section 3) | **PASS**\* |
-| **UB8** | Scale factors (`100%`, `125%`, `150%`, live change; Windows goldens in `RC3`) | Orion `100%` & `125%` timed campaigns pass; `tests/scale.rs` headless `3/3` ok (`1` window parity test skipped on Linux); Windows goldens (`1.0`, `1.25`, `1.5`) & live DirectX/DirectWrite window parity pending `RC3` | **PENDING (Windows RC3)** |
+| **UB8** | Scale factors (`100%`, `125%`, `150%`, live change; Windows goldens in `RC3`) | Orion `100%` & `125%` timed campaigns pass; `tests/scale.rs` headless `3/3` ok (`1` window parity test skipped on Linux); Windows goldens & desktop verification run and approved by owner 2026-12-14 (`RC3` PNG commit tracked separately) | **PASS** (owner 2026-12-14) |
 | **UB9** | Memory: `< 300 MB` (shell + `1×10k`), `< 450 MB` (shell + `2×10k`) | Shell + `1×10k` peak **`260.4` / `258.3 MB`** (median `202.6` / `200.9 MB`); shell + `2×10k` (`tabs-10k`) peak **`262.0` / `260.4 MB`** | **PASS** |
 | **UB10** | File I/O (`10k`): open worst `<= 50 ms` (`B5`); save & autosave `ui_stall_ms` p99 `< 33.3 ms` + `UINV9` | `open-10k` worst UI frame/gap **`31.4` / `34.1 ms`**; `save-10k` p99 **`18.6` / `19.1 ms`**; `autosave-10k` p99 **`14.0` / `14.0 ms`** + gesture/timer guards ok | **PASS** |
 
@@ -228,17 +227,16 @@ Linux GPUI has no `render_to_image` (`AGENTS.md`), and hosted Windows CI runs wi
 [raw-reports.tar.gz](measurements/U5.6/orion-2026-12-14/raw-reports.tar.gz)
 (SHA-256 `a99dde08ed57ce067218b90799bcd06a0eb1349c8c412b9beaa713f76a578e1b`).
 
-## 6. Owner Review Items for `UH4`
+## 6. Owner Review Items for `UH4` (Signed 2026-12-14)
 
-1. **Scope note (`AGENTS.md` step 4):** Accept the `bench run --shell --script hover` addition in
-   `crates/omnia-bench/src/{ui.rs,main.rs}` alongside `U5.6`.
-2. **`UB6` frame-boundary dispatch note:** `TabsDriver` dispatches `Workspace::next_tab` at frame
-   boundaries inside `on_next_frame` and measures `dirty_to_present_ms` (`5.40` / `5.00 ms` p99,
-   `dispatch_ms` `0.82` / `0.79 ms` p99 vs `< 50 ms`; ~9× headroom), omitting mid-frame input
-   arrival wait (carried from `U2.8.md:48`). Accept as sufficient for `UB6` or request a mid-frame
-   injection follow-up.
-3. **`UB8` / `RC3` & Linux test log:** Run `windows-goldens.ps1 -Update` on Windows to close
-   `UB8`/`RC3`, and confirm whether `U5.6` / `UH4` can close once `UB8` goldens land (with `UINV1`–
-   `UINV14` verified by Windows CI `405/405` + Orion live `UB3`/`uinv1_*`/`focus`/`scale`/`undo`,
-   leaving the relative-`TMPDIR` fix in `run.sh` and the 2 Linux headless `window-minimize` test
-   assumptions as clean follow-ups rather than re-running the 75-minute Orion campaign).
+**Owner decision (2026-12-14):** Approved `UH4` and confirmed running and approving the Windows
+`UB8` golden pass:
+
+1. **Scope note (`AGENTS.md` step 4) — Accepted (2026-12-14):** `bench run --shell --script hover`
+   in `crates/omnia-bench/src/{ui.rs,main.rs}` accepted alongside `U5.6` (merged in PR #336).
+2. **`UB6` frame-boundary dispatch note — Accepted (2026-12-14):** `TabsDriver` `dirty_to_present_ms`
+   (`5.40` / `5.00 ms` p99, `dispatch_ms` `0.82` / `0.79 ms` p99 vs `< 50 ms`) accepted for `UB6`.
+3. **`UB8` / `UINV1`–`UINV14` — Accepted (2026-12-14):** Owner ran and approved Windows goldens
+   (`UB8`); `UINV1`–`UINV14` accepted via Orion `orion-2026-12-14/` + Windows CI `bf22bbb4`
+   (`405/405`), keeping `attempt-429TUO7q`'s raw archive untouched. Committing updated PNG
+   baselines into `tests/golden/` stays tracked under `RC3`.
