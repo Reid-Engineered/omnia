@@ -20,9 +20,12 @@ body:
     attributes:
       label: How you installed Omnia
       options:
-        - Release archive (Windows .zip)
-        - Release archive (Linux .tar.gz)
-        - Release archive (macOS .tar.gz)
+        - Windows installer (.msi)
+        - Windows portable archive (.zip)
+        - macOS disk image — Apple silicon (.dmg)
+        - macOS disk image — Intel (.dmg)
+        - macOS portable archive (.tar.gz)
+        - Linux portable archive (.tar.gz)
         - Built from source
     validations:
       required: true

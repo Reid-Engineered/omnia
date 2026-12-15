@@ -5,4 +5,10 @@ design/globe-o.json
 design/wordmark.json
 *.log
 /target/
+/dist/
 __pycache__/
+.DS_Store
+Thumbs.db
+.claude/
+*.bak
+*.orig

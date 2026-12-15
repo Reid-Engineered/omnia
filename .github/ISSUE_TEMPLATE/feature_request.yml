@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest a component, analysis, instrument, or workflow improvement
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Check `ROADMAP.md` and `docs/release-plan.md` first to see what is already planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What workflow or problem does this solve?
+      description: Describe the circuit, task, or friction you ran into.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+      description: How should it work from a user's perspective?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Example `.omnia` files, datasheets, or references if relevant.
