@@ -63,26 +63,41 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, String>
 }
 
 /// A GUI-subsystem process starts with no console, so text written to stdout or stderr is lost
-/// unless the handles were redirected (a pipe or file, as the release smoke test uses). When
-/// they were not, attach to the console of the process that started us, if there is one, so a
-/// terminal user still sees the output. Started from Explorer there is no parent console, the
-/// call fails, and nothing is shown, which is what we want.
+/// unless the handle was redirected (a pipe or file, as the release smoke test uses). If either
+/// stream has no usable handle (null or `INVALID_HANDLE_VALUE`), attach to the console of the
+/// process that started us, if there is one, so a terminal user still sees the output. Handles
+/// that were redirected are put back afterwards, so attaching never steals a pipe or file.
+/// Started from Explorer there is no parent console, the call fails, and nothing is shown.
 #[cfg(windows)]
 fn attach_parent_console() {
     use std::ffi::c_void;
     const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn AttachConsole(process_id: u32) -> i32;
         fn GetStdHandle(std_handle: u32) -> *mut c_void;
+        fn SetStdHandle(std_handle: u32, handle: *mut c_void) -> i32;
     }
-    // SAFETY: both functions take plain integers and have no preconditions; a failed
-    // `AttachConsole` leaves the process unchanged.
+    let usable = |h: *mut c_void| !h.is_null() && h != INVALID_HANDLE_VALUE;
+    // SAFETY: these functions take plain integers or handles the process already owns and have
+    // no other preconditions; a failed `AttachConsole` leaves the process unchanged.
     unsafe {
-        if GetStdHandle(STD_OUTPUT_HANDLE).is_null() && GetStdHandle(STD_ERROR_HANDLE).is_null() {
-            AttachConsole(ATTACH_PARENT_PROCESS);
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        let err = GetStdHandle(STD_ERROR_HANDLE);
+        if usable(out) && usable(err) {
+            return;
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        if usable(out) {
+            SetStdHandle(STD_OUTPUT_HANDLE, out);
+        }
+        if usable(err) {
+            SetStdHandle(STD_ERROR_HANDLE, err);
         }
     }
 }
