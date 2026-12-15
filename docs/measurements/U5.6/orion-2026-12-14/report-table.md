@@ -1,0 +1,12 @@
+| Budget | Target (`ui-plan.md` §2) | Orion `100%` (`1920×1080`) | Orion `125%` (`1536×864`) | Result |
+| --- | --- | --- | --- | :---: |
+| **UB1** | Cold start `< 400 ms`; shell share `<= 80 ms`; Home (20 recent) `< 400 ms` | shell `239.0 ms` (share `43.6 ms`), home `231.1 ms` | shell `253.2 ms` (share `57.9 ms`), home `249.3 ms` | **PASS** |
+| **UB2** | Menus/panels/popovers/dialogs/tabs (`1k`): d2p p99 `<= 1R`, frame p99 `< 16.7 ms` | d2p p99 (ms, limit `16.66`): menus `3.06`, panels `3.42`, popovers `3.39`, dialogs `6.54`, tabs `4.48` | d2p p99 (ms, limit `16.66`): menus `2.79`, panels `2.90`, popovers `2.99`, dialogs `6.03`, tabs `3.98` | **PASS** |
+| **UB3** | Isolation: `0` shell/hover sheet paints (`UQ15`), resize `<= 1`/frame, `200 px` drag | shell/hover sheet paints `0`, resize max `1`/frame | shell/hover sheet paints `0`, resize max `1`/frame | **PASS** |
+| **UB4** | Idle (`2` docs, `1` modified, `10 s`): `0` frames, `0` renders, autosave armed | `0` frames, `0` renders | `0` frames, `0` renders | **PASS** |
+| **UB5** | Zero warm Omnia allocs (`pan`/`zoom`/`hover` `1k` & `10k`) + `B3`/`B4`/`B5` | ours max `0`; p99: pan-1k `2.03 ms`, zoom-1k `1.83 ms`, hover-1k `1.34 ms`, pan-10k `2.45 ms`, zoom-10k `2.20 ms` | ours max `0`; p99: pan-1k `1.55 ms`, zoom-1k `1.38 ms`, hover-1k `1.09 ms`, pan-10k `1.95 ms`, zoom-10k `1.77 ms` | **PASS** |
+| **UB6** | Tab switch (`2×10k`): `< 50 ms` p99 (`d2p`, frame-boundary dispatch), `UINV8` preserved | d2p `5.40 ms` (dispatch `0.82 ms`), UINV8 `10/10` | d2p `5.00 ms` (dispatch `0.79 ms`), UINV8 `10/10` | **PASS** |
+| **UB7** | Theme switch: `0` over `2.0R` (`1k`) / `2.5R` (`10k`), `1` sheet paint, `UINV1` | 1k `1.21R` (`0` over), 10k `1.23R` (`0` over) | 1k `1.18R` (`0` over), 10k `1.21R` (`0` over) | **MISS** |
+| **UB8** | Scale factors (`100%`, `125%`, `150%` & live change; Windows goldens in `RC3`) | Orion `100%` pass; headless `scale.rs` `3` ok; Windows goldens & live window parity pending (`RC3`) | Orion `125%` pass; headless `scale.rs` `3` ok; Windows goldens & live window parity pending (`RC3`) | **PENDING (Windows RC3)** |
+| **UB9** | Memory: `< 300 MB` (shell + `1×10k`), `< 450 MB` (shell + `2×10k`) | 1×10k peak `260.4 MB`; 2×10k peak `262.0 MB` | 1×10k peak `258.3 MB`; 2×10k peak `260.4 MB` | **PASS** |
+| **UB10** | File I/O (`10k`): open worst `<= 50 ms`, save & autosave p99 `< 33.3 ms` + `UINV9` | open worst `31.4 ms`, save p99 `18.6 ms`, autosave p99 `14.0 ms` | open worst `34.1 ms`, save p99 `19.1 ms`, autosave p99 `14.0 ms` | **PASS** |

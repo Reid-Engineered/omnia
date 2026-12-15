@@ -1,0 +1,131 @@
+U5.6 Orion Reference Summary (attempt-429TUO7q)
+Binary SHA-256: 3955a83504a6c26bcfc93f04f08d4e06f2a0defba0167be132ac2eaf820d3269  target/release/omnia-bench
+
+Automated invariant and scenario suites:
+FAIL   Full omnia-app lib tests (UINV1-UINV14 + UTC-*): 395 passed, 10 failed (need >= 400)
+FAIL   UINV1-UINV14 named app lib tests: 41 passed, 1 failed (need >= 42)
+PASS   UINV12/UINV3 focus tests (tests/focus.rs): 11 passed, 0 failed (need >= 11)
+PASS   U2.1 doc history cursor & undo tests: 5 passed, 0 failed (need >= 5)
+PASS   Headless omnia-bench ui:: driver tests: 37 passed, 0 failed (need >= 37)
+PASS   UB8/UTC-scale headless (Linux): 3 ok, 0 failed, 1 skipped (need >= 3 ok, 0 failed)
+INFO   UB8 Windows goldens (1.0, 1.25, 1.5) & live window parity: PENDING (run windows-goldens.ps1 / RC3)
+
+s100 (1920x1080 logical, 100% scale):
+PASS   UB1 start < 400 ms: 195.394 [187.533, 201.006] ms
+PASS   UB1 start --shell < 400 ms: 239.001 [234.486, 258.921] ms
+PASS   UB1 shell share <= 80 ms: 43.607 ms
+PASS   UB1 start --home --recent 20 < 400 ms: 231.135 [222.303, 235.567] ms
+PASS   UB2 menus-1k d2p p99 <= 16.664 ms: 3.063 [2.978, 3.238] ms
+PASS   UB2/B3 menus-1k frame p99 < 16.7 ms: 2.397 [2.310, 2.552] ms
+PASS   UB2 panels-1k d2p p99 <= 16.664 ms: 3.424 [3.168, 3.951] ms
+PASS   UB2/B3 panels-1k frame p99 < 16.7 ms: 2.775 [2.509, 3.183] ms
+PASS   UB2 popovers-1k d2p p99 <= 16.664 ms: 3.385 [3.201, 3.500] ms
+PASS   UB2/B3 popovers-1k frame p99 < 16.7 ms: 2.651 [2.515, 2.816] ms
+PASS   UB2 dialogs-1k d2p p99 <= 16.664 ms: 6.537 [6.418, 6.574] ms
+PASS   UB2/B3 dialogs-1k frame p99 < 16.7 ms: 5.847 [5.726, 5.894] ms
+PASS   UB2 tabs-1k d2p p99 <= 16.664 ms: 4.477 [4.129, 5.374] ms
+PASS   UB2/B3 tabs-1k frame p99 < 16.7 ms: 3.875 [3.529, 4.657] ms
+PASS   UB2/UINV8 tabs-1k state preserved: 10/10
+PASS   UB3 menus-1k shell_sheet_paints == 0: max=0
+PASS   UB3 menus-1k modality_paints <= switches (UQ15): ok
+PASS   UB3 chrome-hover-1k shell_sheet_paints == 0: max=0
+PASS   UB3 chrome-hover-1k modality_paints <= switches (UQ15): ok
+PASS   UB3 instrument-drag-1k shell_sheet_paints == 0: max=0
+PASS   UB3 instrument-drag-1k modality_paints <= switches (UQ15): ok
+PASS   UB3/UTC-instrument drag travel >= 200 px: min=200.0 px
+PASS   UB3 resize-1k sheet paints/frame <= 1: max=1
+PASS   UB3/INV11 hover-1k-shell sheet_paints == 0: max=0
+PASS   UB4 idle-shell 0 frames, 0 renders, autosave armed: max_frames=0, max_renders=0, state=ok
+PASS   UB5/B10 pan-1k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B3 pan-1k-shell frame p99 < 16.7 ms: 2.033 [1.981, 2.107] ms
+PASS   UB5/B5 pan-1k-shell max_frame_ms <= 33.3 ms: worst=8.184 ms
+PASS   UB5/B3 pan-1k-shell 0 counted intervals > 1.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5/B10 zoom-1k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B3 zoom-1k-shell frame p99 < 16.7 ms: 1.834 [1.812, 1.861] ms
+PASS   UB5/B5 zoom-1k-shell max_frame_ms <= 33.3 ms: worst=2.728 ms
+PASS   UB5/B3 zoom-1k-shell 0 counted intervals > 1.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5/B10 hover-1k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B3 hover-1k-shell frame p99 < 16.7 ms: 1.342 [1.300, 1.436] ms
+PASS   UB5/B5 hover-1k-shell max_frame_ms <= 33.3 ms: worst=1.697 ms
+PASS   UB5/B3 hover-1k-shell 0 counted intervals > 1.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5 hover-1k-shell target accuracy & NetHighlight: max_mismatches=0, min_net_frames=200
+PASS   UB5/B10 pan-10k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B4 pan-10k-shell frame p99 < 33.3 ms: 2.445 [2.398, 2.826] ms
+PASS   UB5/B5 pan-10k-shell max_frame_ms <= 50.0 ms: worst=4.776 ms
+PASS   UB5/B4 pan-10k-shell 0 counted intervals > 2.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5/B10 zoom-10k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B4 zoom-10k-shell frame p99 < 33.3 ms: 2.201 [2.169, 2.253] ms
+PASS   UB5/B5 zoom-10k-shell max_frame_ms <= 50.0 ms: worst=5.001 ms
+PASS   UB5/B4 zoom-10k-shell 0 counted intervals > 2.5R: usable=10/10, counted=0, compositor=0
+PASS   UB6 tabs-10k dirty_to_present_ms p99 < 50 ms (frame-boundary dispatch; UH4 note): d2p 5.403 [5.034, 6.558] ms (dispatch p99 0.815 [0.721, 0.858] ms)
+PASS   UB6/UINV8 tabs-10k state preserved: 10/10
+PASS   UB7 theme-1k 0 intervals > 2.0R (20 windows/rep): max_over=0, worst=1.206 [1.163, 1.244] R
+PASS   UB7/UTC-theme theme-1k 0 mismatches, exact 1 sheet paint/switch: max_mismatches=0, paints_ok=True
+PASS   UB7 theme-10k 0 intervals > 2.5R (20 windows/rep): max_over=0, worst=1.232 [1.201, 1.268] R
+PASS   UB7/UTC-theme theme-10k 0 mismatches, exact 1 sheet paint/switch: max_mismatches=0, paints_ok=True
+PASS   UB9/B9 shell + 1x 10k memory < 300 MB: peak=260.379 MB (median 202.584 [188.793, 260.379] MB)
+PASS   UB9 shell + 2x 10k memory < 450 MB: peak=261.984 MB (261.750 [250.894, 261.984] MB)
+PASS   UB10/B5 open-10k worst UI frame/gap <= 50.0 ms: worst=31.429 ms, median=24.068 [22.905, 31.429] ms
+PASS   UB10 save-10k ui_stall_ms p99 < 33.3 ms: 18.555 [18.449, 19.515] ms
+PASS   UB10/UINV9 autosave-10k ui_stall_ms p99 < 33.3 ms + guards: 13.979 [13.781, 19.552] ms, guards=ok
+
+s125 (1536x864 logical, 125% scale):
+PASS   UB1 start < 400 ms: 195.285 [188.039, 199.348] ms
+PASS   UB1 start --shell < 400 ms: 253.152 [248.020, 262.416] ms
+PASS   UB1 shell share <= 80 ms: 57.867 ms
+PASS   UB1 start --home --recent 20 < 400 ms: 249.299 [246.298, 256.548] ms
+PASS   UB2 menus-1k d2p p99 <= 16.664 ms: 2.788 [2.660, 2.955] ms
+PASS   UB2/B3 menus-1k frame p99 < 16.7 ms: 2.152 [2.045, 2.243] ms
+PASS   UB2 panels-1k d2p p99 <= 16.664 ms: 2.899 [2.777, 3.926] ms
+PASS   UB2/B3 panels-1k frame p99 < 16.7 ms: 2.265 [2.220, 3.193] ms
+PASS   UB2 popovers-1k d2p p99 <= 16.664 ms: 2.993 [2.838, 3.176] ms
+PASS   UB2/B3 popovers-1k frame p99 < 16.7 ms: 2.297 [2.249, 2.417] ms
+PASS   UB2 dialogs-1k d2p p99 <= 16.664 ms: 6.029 [5.968, 6.140] ms
+PASS   UB2/B3 dialogs-1k frame p99 < 16.7 ms: 5.409 [5.366, 5.534] ms
+PASS   UB2 tabs-1k d2p p99 <= 16.664 ms: 3.977 [3.842, 4.989] ms
+PASS   UB2/B3 tabs-1k frame p99 < 16.7 ms: 3.409 [3.293, 4.301] ms
+PASS   UB2/UINV8 tabs-1k state preserved: 10/10
+PASS   UB3 menus-1k shell_sheet_paints == 0: max=0
+PASS   UB3 menus-1k modality_paints <= switches (UQ15): ok
+PASS   UB3 chrome-hover-1k shell_sheet_paints == 0: max=0
+PASS   UB3 chrome-hover-1k modality_paints <= switches (UQ15): ok
+PASS   UB3 instrument-drag-1k shell_sheet_paints == 0: max=0
+PASS   UB3 instrument-drag-1k modality_paints <= switches (UQ15): ok
+PASS   UB3/UTC-instrument drag travel >= 200 px: min=200.0 px
+PASS   UB3 resize-1k sheet paints/frame <= 1: max=1
+PASS   UB3/INV11 hover-1k-shell sheet_paints == 0: max=0
+PASS   UB4 idle-shell 0 frames, 0 renders, autosave armed: max_frames=0, max_renders=0, state=ok
+PASS   UB5/B10 pan-1k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B3 pan-1k-shell frame p99 < 16.7 ms: 1.546 [1.516, 1.731] ms
+PASS   UB5/B5 pan-1k-shell max_frame_ms <= 33.3 ms: worst=2.613 ms
+PASS   UB5/B3 pan-1k-shell 0 counted intervals > 1.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5/B10 zoom-1k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B3 zoom-1k-shell frame p99 < 16.7 ms: 1.378 [1.352, 1.406] ms
+PASS   UB5/B5 zoom-1k-shell max_frame_ms <= 33.3 ms: worst=4.002 ms
+PASS   UB5/B3 zoom-1k-shell 0 counted intervals > 1.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5/B10 hover-1k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B3 hover-1k-shell frame p99 < 16.7 ms: 1.093 [1.074, 1.131] ms
+PASS   UB5/B5 hover-1k-shell max_frame_ms <= 33.3 ms: worst=1.531 ms
+PASS   UB5/B3 hover-1k-shell 0 counted intervals > 1.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5 hover-1k-shell target accuracy & NetHighlight: max_mismatches=0, min_net_frames=200
+PASS   UB5/B10 pan-10k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B4 pan-10k-shell frame p99 < 33.3 ms: 1.954 [1.893, 1.978] ms
+PASS   UB5/B5 pan-10k-shell max_frame_ms <= 50.0 ms: worst=3.162 ms
+PASS   UB5/B4 pan-10k-shell 0 counted intervals > 2.5R: usable=10/10, counted=0, compositor=0
+PASS   UB5/B10 zoom-10k-shell allocs_per_frame.ours == 0 (readouts >= 300): max=0, min_readouts=600
+PASS   UB5/B4 zoom-10k-shell frame p99 < 33.3 ms: 1.769 [1.740, 1.790] ms
+PASS   UB5/B5 zoom-10k-shell max_frame_ms <= 50.0 ms: worst=3.019 ms
+PASS   UB5/B4 zoom-10k-shell 0 counted intervals > 2.5R: usable=10/10, counted=0, compositor=0
+PASS   UB6 tabs-10k dirty_to_present_ms p99 < 50 ms (frame-boundary dispatch; UH4 note): d2p 4.997 [4.747, 5.804] ms (dispatch p99 0.793 [0.735, 0.875] ms)
+PASS   UB6/UINV8 tabs-10k state preserved: 10/10
+PASS   UB7 theme-1k 0 intervals > 2.0R (20 windows/rep): max_over=0, worst=1.179 [1.162, 1.200] R
+PASS   UB7/UTC-theme theme-1k 0 mismatches, exact 1 sheet paint/switch: max_mismatches=0, paints_ok=True
+PASS   UB7 theme-10k 0 intervals > 2.5R (20 windows/rep): max_over=0, worst=1.206 [1.182, 1.243] R
+PASS   UB7/UTC-theme theme-10k 0 mismatches, exact 1 sheet paint/switch: max_mismatches=0, paints_ok=True
+PASS   UB9/B9 shell + 1x 10k memory < 300 MB: peak=258.312 MB (median 200.932 [185.570, 258.312] MB)
+PASS   UB9 shell + 2x 10k memory < 450 MB: peak=260.387 MB (259.945 [245.281, 260.387] MB)
+PASS   UB10/B5 open-10k worst UI frame/gap <= 50.0 ms: worst=34.067 ms, median=28.851 [21.594, 34.067] ms
+PASS   UB10 save-10k ui_stall_ms p99 < 33.3 ms: 19.142 [18.318, 21.138] ms
+PASS   UB10/UINV9 autosave-10k ui_stall_ms p99 < 33.3 ms + guards: 13.957 [13.893, 14.840] ms, guards=ok
+
+U5.6 Orion gate (UB8 Windows goldens pending RC3): FAIL
