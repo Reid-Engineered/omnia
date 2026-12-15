@@ -669,7 +669,7 @@ without being drawn.
   `u6_3_short_window_scrolls_the_list` and `u6_3_part_descriptions_pref_applies_live` pass and
   older `prefs.ron` files load with descriptions on and round-trip.
 
-### U6.4 Component wizard · blocked (desktop visual comparison outstanding)
+### U6.4 Component wizard · blocked (desktop visual differences)
 - Lane: app · Depends: U6.1, P3.1 · Read: UK3, UD3, UD5, UD12, UD17, the "Component wizard
   (U6.4)" section under UD5, UINV12, UINV13, UQ18–UQ21, PD2, PD4, PD5, PK2, PK3, PK10 and
   `design/omnia-component-wizard.figcraft`
@@ -954,3 +954,30 @@ Neon approved `1c891785` with a non-blocking pointer-focus nit. The follow-up at
 card's focus anchor only while busy, so clicking an idle label or empty space preserves the
 current control's focus. Formatting, app Clippy, 20 wizard tests and 11 focus tests pass
 after this change. The task remains blocked on the same desktop checks.
+
+2026-12-15 U6.4 blocked (desktop visual differences) — Completed native macOS comparison
+of the 24 FigCraft reference frames (12 per theme) on implementation `e8d0378f` (UD5,
+UINV13, UQ18–UQ21). Exercised both Gray and Graphite through export, mapping conflicts,
+pin selection and model refusal, plus native model browsing; the multi-entry inline
+list was exercised in Gray. The 920 × 616 modal was observed in a 1440 × 900 logical
+window at 2×. Show in folder PASS in both themes: after saving
+`graphite-desktop.opart` (chosen exports folder) and `gray-desktop.opart` (document folder),
+Finder opened the containing folder with the exact exported file selected. Both 635-byte
+ZIPs contain `part.toml` and `model.lib`; the native save panel initially chose the active
+document's folder and suggested `signal-npn.opart`. Isolated preferences/state and a copy
+of the example document were used; test instances were closed.
+Visual comparison did not pass: mapping-error text is clipped at the right edge in both
+themes (Emitter mapped to Base or Collector); Review requires scrolling for the remaining
+terminal mappings, whereas the study fits its summary; pin selection replaces the body
+with a full-width list instead of the anchored dropdown; model selection uses a native
+file picker and inline entry buttons instead of the study's nested selection card.
+Additional differences: filled completed-step buttons and missing header rules, nested
+field borders, internal symbol keys instead of friendly list labels, pin-row layout,
+preview caption/divider, refused-panel hierarchy and Exported button placement. The actual
+built-in NPN artwork is circled, unlike the study; PQ3 still requires built-in artwork.
+FigCraft reported a missing Chakra Petch font, so exact reference glyph metrics were not
+certified; structural differences and native clipping remain observable independently.
+This is an Apple M1 Max/macOS 27.2.1 desktop diagnostic, not an Orion budget certification
+or a Windows golden pass. No product code or checks changed. Latest implementation CI
+Standard checks, Bench regression gate and Wiki passed on `e8d0378f`; documentation-only
+follow-up checks are wiki tests and diff whitespace validation.
