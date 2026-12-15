@@ -7,11 +7,11 @@ reporting. Ids in this file use the `R` prefix (`RQ` open questions, `RC` checkl
 are not used anywhere else in the repository.
 
 Stage 5 is **not complete**. It is complete only when every `RC` item below holds with linked
-evidence. All six owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 and are recorded
-below; the remaining open items (`RC2`–`RC12`) are the UI performance gates (`RC2`), Windows
-golden baselines (`RC3`), CI/Orion release-bundle runs (`RC4`, `RC5`, `RC8`), licence,
-compatibility, documentation and macOS hygiene verification (`RC6`, `RC7`, `RC10`, `RC12`),
-manual clean installs (`RC9`) and final tagging/publication (`RC11`).
+evidence. All six owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 and all required
+performance gates (`RC2`, ending with `U5.6`/`UH4`) closed on 2026-12-14; the remaining open items
+(`RC3`–`RC12`) are committing the Windows golden baselines (`RC3`), CI/Orion release-bundle runs
+(`RC4`, `RC5`, `RC8`), licence, compatibility, documentation and macOS hygiene verification
+(`RC6`, `RC7`, `RC10`, `RC12`), manual clean installs (`RC9`) and final tagging/publication (`RC11`).
 
 Sources this plan relies on: `sim-plan.md` `SD12` and `SINV11` (bundled ngspice licensing and
 build hygiene), `sim-roadmap.md` `S4.2` and `HS2` (bundle packaging, signed 2026-12-08 with
@@ -178,8 +178,8 @@ closes.
 | Id | Item | Owner | Status / Done when |
 | --- | --- | --- | --- |
 | `RC1` | Supported platforms decided | Owner | **Done (2026-12-09):** `RQ1` answered (Windows 10/11 x86_64, Linux x86_64 Wayland+Vulkan, macOS 13.0+ arm64 & x86_64); ROADMAP.md updated |
-| `RC2` | Required gates accepted | Owner (Orion, Windows desktop) | **Open:** `S4.4` / `HS4` **done (2026-12-09, PR #310)**; `U3.8`, `U4.7`, and `U5.5` **done (2026-12-12, Orion PASS)**; `U1.10` **done (2026-12-12, Orion PASS after the UB1 fix in PR #330; the earlier `b6ec171b` run failed only `UB1 shell share`)**. Remaining UI gates: `U5.6` / `UH4` (todo, dependencies now met) |
-| `RC3` | Windows golden baselines captured | Owner (Windows desktop) | **Open:** The `S3.6` desktop baselines waived on 2026-12-08 to pre-release (PR #299, `docs/measurements/S3.6.md`) are captured and committed |
+| `RC2` | Required gates accepted | Owner (Orion, Windows desktop) | **Done (2026-12-14):** `S4.4` / `HS4` **done (2026-12-09, PR #310)**; `U3.8`, `U4.7`, `U5.5`, and `U1.10` **done (2026-12-12, Orion PASS)**; `U5.6` / `UH4` **done (2026-12-14, PR #336, `docs/ui-report.md`, Orion `460/460` PASS + owner `UH4` sign-off)** |
+| `RC3` | Windows golden baselines captured | Owner (Windows desktop) | **In progress (verified locally 2026-12-14):** Owner ran and approved the Windows golden suites on 2026-12-14; committing the updated PNG baselines into `tests/golden/` closes `RC3` |
 | `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | **Open:** `HS2` follow-ups 1 and 2: `build-ngspice.sh --bundle` on Orion (or another Linux host) and `build-ngspice.ps1 -BundleDir` on Windows show `PASS` in `AUDIT.txt`, and so do macOS `arm64` and `x86_64`; the release workflow's bundle steps do this on hosted runners, and the Orion run is recorded separately |
 | `RC5` | Release workflow green | Agent / CI | **Open:** A `workflow_dispatch` run of `release.yml` on the release commit passes the Windows (`.msi` + `.zip`), Linux (`.tar.gz`), macOS arm64 (`.dmg` + `.tar.gz`), and macOS x86_64 (`.dmg` + `.tar.gz`) jobs; logs and artifacts linked |
 | `RC6` | Licences complete | Owner (`RQ2`), agent | **Ready for CI verification:** `THIRD_PARTY-RUST.txt` generated deterministically from `Cargo.lock` by `scripts/generate-rust-notices.py` (630 crates across all 4 release targets) ships in every package and is verified by `--verify` in `ci.yml`; `cargo deny check` green; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and ngspice/MinGW material reviewed against package contents |
@@ -386,3 +386,6 @@ Newest last.
   packaging with WiX Toolset v5 (`scripts/packaging/windows/Omnia.wxs`,
   `scripts/package-release.ps1`, `scripts/smoke-test-release.ps1` via `msiexec /a`), and the
   `macos-15-intel` (`x86_64`) job in `.github/workflows/release.yml`.
+- **2026-12-14 · `U5.6` / `UH4` signed (`RC2` closed):** Owner signed off `UH4` on
+  `docs/ui-report.md` (PR #336, Orion `460/460` PASS) and confirmed running and approving Windows
+  `UB8` goldens; `RC2` marked done and `RC3` updated pending PNG baseline commit to `tests/golden/`.
