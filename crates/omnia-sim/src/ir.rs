@@ -18,8 +18,9 @@ use omnia_symbols::{SymbolClass, SymbolLibrary};
 use smallvec::SmallVec;
 
 use crate::{
-    AcSweep, Analysis, EmitError, MAX_DEVICES, MAX_NODES, MAX_PROBES, ProbeSpec, ProbeTarget,
-    SolverOptions, StaleBindings,
+    AcSweep, Analysis, EmitError, LowerOptions, MAX_DEVICES, MAX_NODES, MAX_PROBES,
+    MultimeterFunction, OHMMETER_BLEED_OHM, OHMMETER_REF_BLEED_OHM, OHMMETER_TEST_CURRENT_A,
+    ProbeSpec, ProbeTarget, SolverOptions, StaleBindings,
     binding::{
         DefDefaultsCache, ExpandedDevice, PartExpansion, SourceSpec, SyntheticSourceRole,
         expand_component_part_cached, fold_ascii_name, required_real,
@@ -843,12 +844,25 @@ pub struct CircuitIr {
 
 impl CircuitIr {
     /// Lowers `doc` and its state-matched `bindings` into a deterministic [`CircuitIr`] and
-    /// complete many-to-many [`SourceMap`] (`SD7`, `CD18`, `SINV2`, `SINV12`).
+    /// complete many-to-many [`SourceMap`] (`SD7`, `CD18`, `SINV2`, `SINV12`), with every
+    /// multimeter defaulting to [`MultimeterFunction::Voltage`].
     pub fn lower(
         doc: &Doc,
         bindings: &Bindings<'_>,
         analysis: &Analysis,
         probes: &[ProbeSpec],
+    ) -> Result<(Self, SourceMap), LowerError> {
+        Self::lower_with_options(doc, bindings, analysis, probes, &LowerOptions::default())
+    }
+
+    /// Lowers `doc` and its state-matched `bindings` using per-run [`LowerOptions`] (`SD7`,
+    /// `SD10`, `CD18`, `SINV2`, `SINV12`).
+    pub fn lower_with_options(
+        doc: &Doc,
+        bindings: &Bindings<'_>,
+        analysis: &Analysis,
+        probes: &[ProbeSpec],
+        options: &LowerOptions,
     ) -> Result<(Self, SourceMap), LowerError> {
         // CD18 / SD7: refuse any lineage or revision mismatch before reading nets.
         if bindings.lineage() != doc.lineage() || bindings.revision() != doc.revision() {
@@ -880,12 +894,18 @@ impl CircuitIr {
         let mut part_info_dense: Vec<Option<(&omnia_doc::Part, &omnia_doc::EmbeddedPartDef)>> =
             Vec::new();
         let mut rail_groups: BTreeMap<String, RailGroup> = BTreeMap::new();
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum PartLoweringMode {
+            Component,
+            Instrument(MultimeterFunction),
+        }
+
         let mut component_parts: Vec<(
             PartId,
             &omnia_doc::Part,
             omnia_doc::PartDefId,
             &omnia_doc::EmbeddedPartDef,
-            bool,
+            PartLoweringMode,
         )> = Vec::new();
         let mut wire_buf: Vec<omnia_doc::WireId> = Vec::new();
 
@@ -921,9 +941,21 @@ impl CircuitIr {
                 part_info_dense[pid] = Some((part, def));
             }
 
-            // SD10 instruments contribute input loads independently of the SPICE binding.
+            // SD10 instruments contribute input loads, zero-volt ammeters, or ohmmeter test
+            // excitations independently of the SPICE binding.
             if sym.class == SymbolClass::Instrument {
-                component_parts.push((part_id, part, def_id, def, true));
+                let mm_fn = if sym.name == "Instrument-Omnia-XMM" && def.pins.len() == 2 {
+                    options.multimeter_function(part_id)
+                } else {
+                    MultimeterFunction::Voltage
+                };
+                component_parts.push((
+                    part_id,
+                    part,
+                    def_id,
+                    def,
+                    PartLoweringMode::Instrument(mm_fn),
+                ));
                 continue;
             }
             if sym.class == SymbolClass::Probe {
@@ -1001,7 +1033,7 @@ impl CircuitIr {
                 EmbeddedSimBinding::Primitive { .. }
                 | EmbeddedSimBinding::Model { .. }
                 | EmbeddedSimBinding::Subckt { .. } => {
-                    component_parts.push((part_id, part, def_id, def, false));
+                    component_parts.push((part_id, part, def_id, def, PartLoweringMode::Component));
                 }
             }
         }
@@ -1348,7 +1380,7 @@ impl CircuitIr {
         let mut terminal_nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
         let mut def_defaults_cache = DefDefaultsCache::default();
 
-        for (part_id, part, def_id, def, is_instrument) in component_parts {
+        for (part_id, part, def_id, def, lowering_mode) in component_parts {
             let node_for_pin = |pin_idx| {
                 let net = bindings
                     .net_of_pin(part_id, pin_idx)
@@ -1372,48 +1404,122 @@ impl CircuitIr {
                     })
             };
 
-            let expansion = if is_instrument {
-                let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
-                if !matches!(
-                    doc.resolved_param(part_id, "ideal_open"),
-                    Some(ParamValue::Bool(true))
-                ) {
-                    let resistance = required_real(doc, part_id, "input_resistance")?;
-                    for pin in 0..def.pins.len() as u32 {
-                        let node = node_for_pin(pin)?;
-                        if node != NodeId::GROUND {
-                            devices.push((
-                                pin,
-                                ExpandedDevice::Resistor {
-                                    pos: node,
-                                    neg: NodeId::GROUND,
-                                    resistance,
-                                    tc1: None,
-                                    name_suffix: None,
-                                },
-                            ));
+            let is_instrument = matches!(lowering_mode, PartLoweringMode::Instrument(_));
+            let expansion = match lowering_mode {
+                PartLoweringMode::Instrument(MultimeterFunction::Voltage) => {
+                    let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+                    if !matches!(
+                        doc.resolved_param(part_id, "ideal_open"),
+                        Some(ParamValue::Bool(true))
+                    ) {
+                        let resistance = required_real(doc, part_id, "input_resistance")?;
+                        for pin in 0..def.pins.len() as u32 {
+                            let node = node_for_pin(pin)?;
+                            if node != NodeId::GROUND {
+                                devices.push((
+                                    pin,
+                                    ExpandedDevice::Resistor {
+                                        pos: node,
+                                        neg: NodeId::GROUND,
+                                        resistance,
+                                        tc1: None,
+                                        name_suffix: None,
+                                    },
+                                ));
+                            }
                         }
                     }
+                    PartExpansion {
+                        devices,
+                        used_implicit_supply: false,
+                    }
                 }
-                PartExpansion {
-                    devices,
-                    used_implicit_supply: false,
+                PartLoweringMode::Instrument(MultimeterFunction::Current) => {
+                    // SD10 zero-volt ammeter: V = 0 from `+` (pin 0) to `-` (pin 1), so
+                    // SPICE branch current `I(V__sense_XMM1)` is positive from `+` into `-`.
+                    let pos = node_for_pin(0)?;
+                    let neg = node_for_pin(1)?;
+                    let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+                    devices.push((
+                        0,
+                        ExpandedDevice::VSource {
+                            pos,
+                            neg,
+                            spec: SourceSpec::pure_dc(FiniteF64::new(0.0).expect("0.0 is finite")),
+                            synthetic_role: Some(SyntheticSourceRole::CurrentSense),
+                        },
+                    ));
+                    PartExpansion {
+                        devices,
+                        used_implicit_supply: false,
+                    }
                 }
-            } else {
-                // Resolve terminal nodes strictly in embedded terminals order (PD5).
-                terminal_nodes.clear();
-                for &pin in def.sim.terminals() {
-                    terminal_nodes.push(node_for_pin(u32::from(pin))?);
+                PartLoweringMode::Instrument(MultimeterFunction::Resistance) => {
+                    // SD10 2-terminal DC ohmmeter on a de-energized circuit: 100 µA DC test
+                    // current exiting `+` (pin 0) into the DUT and returning into `-` (pin 1),
+                    // 1 GΩ parallel bleed across `+`/`-`, and 100 GΩ ground reference from `-`
+                    // when `-` is not reference ground.
+                    let pos = node_for_pin(0)?;
+                    let neg = node_for_pin(1)?;
+                    let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
+                    if pos != neg {
+                        devices.push((
+                            0,
+                            ExpandedDevice::ISource {
+                                pos: neg,
+                                neg: pos,
+                                spec: SourceSpec::pure_dc(
+                                    FiniteF64::new(OHMMETER_TEST_CURRENT_A)
+                                        .expect("ohmmeter test current is finite"),
+                                ),
+                            },
+                        ));
+                        devices.push((
+                            1,
+                            ExpandedDevice::Resistor {
+                                pos,
+                                neg,
+                                resistance: FiniteF64::new(OHMMETER_BLEED_OHM)
+                                    .expect("ohmmeter bleed is finite"),
+                                tc1: None,
+                                name_suffix: Some("ohm_bleed"),
+                            },
+                        ));
+                    }
+                    if neg != NodeId::GROUND {
+                        devices.push((
+                            2,
+                            ExpandedDevice::Resistor {
+                                pos: neg,
+                                neg: NodeId::GROUND,
+                                resistance: FiniteF64::new(OHMMETER_REF_BLEED_OHM)
+                                    .expect("ohmmeter reference bleed is finite"),
+                                tc1: None,
+                                name_suffix: Some("ohm_ref"),
+                            },
+                        ));
+                    }
+                    PartExpansion {
+                        devices,
+                        used_implicit_supply: false,
+                    }
                 }
-                expand_component_part_cached(
-                    doc,
-                    bindings,
-                    part_id,
-                    def_id,
-                    def,
-                    &terminal_nodes,
-                    &mut def_defaults_cache,
-                )?
+                PartLoweringMode::Component => {
+                    // Resolve terminal nodes strictly in embedded terminals order (PD5).
+                    terminal_nodes.clear();
+                    for &pin in def.sim.terminals() {
+                        terminal_nodes.push(node_for_pin(u32::from(pin))?);
+                    }
+                    expand_component_part_cached(
+                        doc,
+                        bindings,
+                        part_id,
+                        def_id,
+                        def,
+                        &terminal_nodes,
+                        &mut def_defaults_cache,
+                    )?
+                }
             };
             if expansion.used_implicit_supply {
                 any_implicit_supply = true;
@@ -1442,6 +1548,7 @@ impl CircuitIr {
                     primary_part: part_id,
                     rail_index: None,
                     used_implicit_supply: expansion.used_implicit_supply,
+                    is_instrument,
                     expanded,
                 }));
             }
@@ -1471,6 +1578,7 @@ impl CircuitIr {
                 primary_part: rep.part_id,
                 rail_index: Some(rail_idx as u32),
                 used_implicit_supply: false,
+                is_instrument: false,
                 expanded: ExpandedDevice::VSource {
                     pos: rail_node,
                     neg: NodeId::GROUND,
@@ -1687,6 +1795,11 @@ impl CircuitIr {
                     spec,
                     synthetic_role,
                 } => {
+                    if !has_cccs_or_ccvs
+                        && matches!(synthetic_role, Some(SyntheticSourceRole::CurrentSense))
+                    {
+                        sense_source_by_part.insert(item.primary_part.0, spice_name.clone());
+                    }
                     if need_primary_source_map && synthetic_role.is_none() {
                         if let Some(rail_idx) = item.rail_index {
                             for member in &validated_rails[rail_idx as usize].members {
@@ -1701,7 +1814,7 @@ impl CircuitIr {
                     DeviceKind::VSource { pos, neg, spec }
                 }
                 ExpandedDevice::ISource { pos, neg, spec } => {
-                    if need_primary_source_map {
+                    if need_primary_source_map && !item.is_instrument {
                         primary_source_device_by_part.insert(item.primary_part.0, (dev_idx, false));
                     }
                     DeviceKind::ISource { pos, neg, spec }
@@ -2634,6 +2747,7 @@ struct PendingDevice<'a> {
     primary_part: PartId,
     rail_index: Option<u32>,
     used_implicit_supply: bool,
+    is_instrument: bool,
     expanded: ExpandedDevice,
 }
 
@@ -3465,6 +3579,7 @@ mod tests {
             primary_part: PartId(1),
             rail_index: None,
             used_implicit_supply: false,
+            is_instrument: false,
             expanded: ExpandedDevice::ModelInstance {
                 spice_prefix: 'M',
                 nodes: Vec::new(),

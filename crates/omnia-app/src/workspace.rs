@@ -29,10 +29,11 @@ use crate::{
     files::{self, ErrorAction, FileError, FileErrorReport},
     home::preview::PreviewSummary,
     instruments::{
-        BodePlotterView, InstrumentLayer, InstrumentLayerEvent, InstrumentStrip, MultimeterReading,
-        MultimeterView, OscilloscopeView, compute_ac_samples_from_result,
-        compute_diff_reading_from_result, compute_reading_from_result,
-        compute_transfer_from_result, strip::STRIP_WIDTH,
+        BodePlotterView, InstrumentLayer, InstrumentLayerEvent, InstrumentStrip, MultimeterEvent,
+        MultimeterInputConfig, MultimeterMode, MultimeterReading, MultimeterView, OscilloscopeView,
+        compute_ac_samples_from_result, compute_current_reading_from_result,
+        compute_diff_reading_from_result, compute_ohmmeter_reading_from_voltage,
+        compute_reading_from_result, compute_transfer_from_result, strip::STRIP_WIDTH,
     },
     key_target::KeyTargetRouter,
     panels::{
@@ -61,8 +62,11 @@ use omnia_canvas::{
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
-use omnia_doc::{Doc, Pt, SymbolId, prefs::WiringPrefs};
-use omnia_sim::{AcSample, ErcSeverity, Sample, SimResult, SolverOptions, Trace, TraceKind};
+use omnia_doc::{Command, Doc, ParamValue, Pt, SymbolId, prefs::WiringPrefs};
+use omnia_sim::{
+    AcSample, ErcCode, ErcSeverity, MultimeterFunction, Sample, SimResult, SolverOptions, Trace,
+    TraceKind,
+};
 use omnia_symbols::SymbolLibrary;
 use std::{
     cell::Cell,
@@ -244,6 +248,9 @@ struct Sheet {
     /// Live floating instrument views mounted inside `instruments` (`S3.3`, `S3.4`, `S3.6`).
     scope_view: Option<Entity<OscilloscopeView>>,
     multimeter_view: Option<Entity<MultimeterView>>,
+    /// Persisted multimeter mode across floating frame close/reopen (`SD4`, `SD10`).
+    multimeter_mode: MultimeterMode,
+    multimeter_subscription: Option<Subscription>,
     bode_view: Option<Entity<BodePlotterView>>,
     /// Run generation whose live `SampleRing` streams were attached to `scope_view`.
     scope_streamed_run_gen: Option<u64>,
@@ -475,6 +482,7 @@ impl Workspace {
                     }
                     InstrumentKind::Multimeter => {
                         sheet.multimeter_view = None;
+                        sheet.multimeter_subscription = None;
                     }
                     InstrumentKind::BodePlotter => {
                         sheet.bode_view = None;
@@ -530,6 +538,8 @@ impl Workspace {
             last_erc_version: None,
             scope_view: None,
             multimeter_view: None,
+            multimeter_mode: MultimeterMode::default(),
+            multimeter_subscription: None,
             bode_view: None,
             scope_streamed_run_gen: None,
             scope_streaming_attached: false,
@@ -2297,6 +2307,7 @@ impl Workspace {
                 controller.update(cx, |c, cx| c.note_live_doc(&doc_entity, cx));
             }
             self.sync_erc_pending(cx);
+            self.sync_instruments_from_controller(false, true, false, cx);
         }
     }
 
@@ -2433,6 +2444,7 @@ impl Workspace {
             }
         }
         self.sync_inspector(cx);
+        self.sync_instruments_from_controller(false, true, false, cx);
     }
 
     /// Hands the active document to the Toolbox inspector. Does nothing while the Toolbox is
@@ -2558,7 +2570,7 @@ impl Workspace {
             let erc_version = controller_ref.erc_version();
             let stale = controller_ref.results_stale(live_pair)
                 || matches!(phase, crate::sim::SimPhase::Stale);
-            if erc_pair == Some(live_pair) {
+            if controller_ref.erc_is_fresh(live_pair) {
                 if last_erc_version == Some(erc_version) {
                     erc_bar.update(cx, |bar, cx| bar.set_stale(stale, cx));
                 } else {
@@ -2864,6 +2876,26 @@ impl Workspace {
             .sheet
             .as_ref()
             .map_or(0, |s| s.last_instrument_result_version);
+        if let Some(mm) = multimeter_view.clone() {
+            let input_config = self.read_multimeter_input_config(cx);
+            let mode = mm.read(cx).mode();
+            let status_hint = {
+                let ctrl = controller.read(cx);
+                multimeter_status_hint(
+                    mode,
+                    input_config,
+                    ctrl.phase(),
+                    ctrl.run_analysis(),
+                    ctrl.last_result().is_some(),
+                    &inst_bindings,
+                    ctrl.erc(),
+                )
+            };
+            mm.update(cx, |view, cx| {
+                view.set_input_config(input_config, cx);
+                view.set_status_hint(status_hint, cx);
+            });
+        }
         if last_inst_ver != result_ver || force_multimeter || force_bode {
             let update_mm =
                 multimeter_view.filter(|_| last_inst_ver != result_ver || force_multimeter);
@@ -2883,40 +2915,9 @@ impl Workspace {
                         .then(|| ctrl.last_result())
                         .flatten()
                     {
-                        let mm = update_mm.is_some().then(|| {
-                            match (
-                                inst_bindings.multimeter_pos.as_ref(),
-                                inst_bindings.multimeter_neg.as_ref(),
-                            ) {
-                                (
-                                    Some(InstrumentPort::Signal(pos)),
-                                    Some(InstrumentPort::Signal(neg)),
-                                ) => compute_diff_reading_from_result(result, pos, neg, None).ok(),
-                                (
-                                    Some(InstrumentPort::Signal(pos)),
-                                    Some(InstrumentPort::Ground) | None,
-                                ) => compute_reading_from_result(result, Some(pos), None).ok(),
-                                (
-                                    Some(InstrumentPort::Ground),
-                                    Some(InstrumentPort::Signal(neg)),
-                                ) => compute_reading_from_result(result, Some(neg), None)
-                                    .ok()
-                                    .map(|mut r| {
-                                        r.dc_v = r.dc_v.map(|v| if v == 0.0 { 0.0 } else { -v });
-                                        r
-                                    }),
-                                (Some(InstrumentPort::Ground), Some(InstrumentPort::Ground)) => {
-                                    Some(MultimeterReading {
-                                        dc_v: Some(0.0),
-                                        ac_v_rms: Some(0.0),
-                                        dc_i: None,
-                                        ac_i_rms: None,
-                                        resistance_ohm: None,
-                                    })
-                                }
-                                _ => None,
-                            }
-                        });
+                        let mm = update_mm
+                            .is_some()
+                            .then(|| extract_multimeter_reading(result, &inst_bindings));
                         let bode = update_bode.is_some().then(|| {
                             match (
                                 inst_bindings.bode_in.as_ref(),
@@ -3207,8 +3208,25 @@ impl Workspace {
                 sync.0 = true;
             }
             InstrumentKind::Multimeter if sheet.multimeter_view.is_none() => {
-                let view = cx.new(|_| MultimeterView::new());
+                let initial_mode = sheet.multimeter_mode;
+                let view = cx.new(|cx| {
+                    let mut mm = MultimeterView::new();
+                    mm.set_mode_silent(initial_mode, cx);
+                    mm
+                });
+                let sub = cx.subscribe(
+                    &view,
+                    |this, _mm, event: &MultimeterEvent, cx| match *event {
+                        MultimeterEvent::ModeChanged(mode) => {
+                            this.on_multimeter_mode_changed(mode, cx);
+                        }
+                        MultimeterEvent::ToggleIdealOpen(ideal_open) => {
+                            this.set_primary_multimeter_ideal_open(ideal_open, cx);
+                        }
+                    },
+                );
                 sheet.multimeter_view = Some(view.clone());
+                sheet.multimeter_subscription = Some(sub);
                 instruments.update(cx, |layer, cx| {
                     layer.set_content(kind, view.into(), cx);
                 });
@@ -3243,6 +3261,80 @@ impl Workspace {
                 .try_get(part.symbol)
                 .is_some_and(|sym| sym.name == symbol_name)
         })
+    }
+
+    fn read_multimeter_input_config(&self, cx: &App) -> MultimeterInputConfig {
+        let Some(sheet) = &self.sheet else {
+            return MultimeterInputConfig::default();
+        };
+        let Some(doc_entity) = self.active_ready_doc_entity(cx) else {
+            return MultimeterInputConfig::default();
+        };
+        let doc = doc_entity.read(cx);
+        let Some(part_id) =
+            crate::sim::primary_instrument_part(doc, &sheet.library, "Instrument-Omnia-XMM")
+        else {
+            return MultimeterInputConfig::default();
+        };
+        let input_resistance_ohm = match doc.resolved_param(part_id, "input_resistance") {
+            Some(ParamValue::Real { value, .. }) => value.get(),
+            _ => 10e6,
+        };
+        let ideal_open = matches!(
+            doc.resolved_param(part_id, "ideal_open"),
+            Some(ParamValue::Bool(true))
+        );
+        MultimeterInputConfig {
+            input_resistance_ohm,
+            ideal_open,
+            sheet_part_present: true,
+        }
+    }
+
+    fn on_multimeter_mode_changed(&mut self, mode: MultimeterMode, cx: &mut Context<Self>) {
+        let (controller, doc_entity) = {
+            let Some(sheet) = &mut self.sheet else {
+                return;
+            };
+            sheet.multimeter_mode = mode;
+            (
+                sheet.sim_controller.clone(),
+                self.active_ready_doc_entity(cx),
+            )
+        };
+        controller.update(cx, |ctrl, cx| {
+            ctrl.set_multimeter_function(mode.function(), doc_entity.as_ref(), cx);
+        });
+        self.sync_instruments_from_controller(false, true, false, cx);
+    }
+
+    fn set_primary_multimeter_ideal_open(&mut self, ideal_open: bool, cx: &mut Context<Self>) {
+        let Some((canvas, part_id)) = (|| {
+            let sheet = self.sheet.as_ref()?;
+            let document = self.active_document()?;
+            let d = document.read(cx);
+            if d.state() == DocState::Loading {
+                return None;
+            }
+            let part_id = crate::sim::primary_instrument_part(
+                d.doc().read(cx),
+                &sheet.library,
+                "Instrument-Omnia-XMM",
+            )?;
+            Some((d.canvas().clone(), part_id))
+        })() else {
+            return;
+        };
+        let _ = canvas.update(cx, |canvas, cx| {
+            canvas.apply_command(
+                Command::SetParam {
+                    part: part_id,
+                    name: "ideal_open".into(),
+                    value: Some(ParamValue::Bool(ideal_open)),
+                },
+                cx,
+            )
+        });
     }
 
     fn toggle_instrument(
@@ -5090,6 +5182,106 @@ fn tran_traces_for_scope<'a>(
         return None;
     }
     Some((ch_a, ch_b, bindings.scope_subtitle()))
+}
+
+fn extract_multimeter_voltage(
+    result: &SimResult,
+    bindings: &InstrumentBindings,
+) -> Option<MultimeterReading> {
+    match (
+        bindings.multimeter_pos.as_ref(),
+        bindings.multimeter_neg.as_ref(),
+    ) {
+        (Some(InstrumentPort::Signal(pos)), Some(InstrumentPort::Signal(neg))) => {
+            compute_diff_reading_from_result(result, pos, neg, None).ok()
+        }
+        (Some(InstrumentPort::Signal(pos)), Some(InstrumentPort::Ground) | None) => {
+            compute_reading_from_result(result, Some(pos), None).ok()
+        }
+        (Some(InstrumentPort::Ground), Some(InstrumentPort::Signal(neg))) => {
+            compute_reading_from_result(result, Some(neg), None)
+                .ok()
+                .map(|mut r| {
+                    r.dc_v = r.dc_v.map(|v| if v == 0.0 { 0.0 } else { -v });
+                    r
+                })
+        }
+        (Some(InstrumentPort::Ground), Some(InstrumentPort::Ground)) => Some(MultimeterReading {
+            dc_v: Some(0.0),
+            ac_v_rms: Some(0.0),
+            dc_i: None,
+            ac_i_rms: None,
+            resistance_ohm: None,
+        }),
+        _ => None,
+    }
+}
+
+fn extract_multimeter_reading(
+    result: &SimResult,
+    bindings: &InstrumentBindings,
+) -> Option<MultimeterReading> {
+    match bindings.multimeter_function {
+        MultimeterFunction::Voltage => extract_multimeter_voltage(result, bindings),
+        MultimeterFunction::Current => bindings
+            .multimeter_current
+            .as_deref()
+            .and_then(|sig| compute_current_reading_from_result(result, sig).ok()),
+        MultimeterFunction::Resistance => {
+            let v_reading = extract_multimeter_voltage(result, bindings)?;
+            Some(compute_ohmmeter_reading_from_voltage(v_reading.dc_v))
+        }
+    }
+}
+
+fn multimeter_status_hint(
+    mode: MultimeterMode,
+    input_config: MultimeterInputConfig,
+    phase: &SimPhase,
+    run_analysis: Option<AnalysisChoice>,
+    has_result: bool,
+    bindings: &InstrumentBindings,
+    erc: &[omnia_sim::ErcDiagnostic],
+) -> Option<SharedString> {
+    let target_fn = mode.function();
+    if target_fn == MultimeterFunction::Resistance
+        && erc.iter().any(|d| {
+            d.severity == ErcSeverity::Error && d.message.contains("cannot measure resistance")
+        })
+    {
+        return Some(SharedString::new_static("De-energize sources"));
+    }
+    if target_fn == MultimeterFunction::Current
+        && erc.iter().any(|d| {
+            d.severity == ErcSeverity::Error
+                && d.code == ErcCode::Erc004
+                && d.message.to_ascii_lowercase().contains("ammeter")
+        })
+    {
+        return Some(SharedString::new_static("Shorted — wire in series"));
+    }
+    if !input_config.sheet_part_present && target_fn != MultimeterFunction::Voltage {
+        return Some(SharedString::new_static("Place XMM1 on sheet"));
+    }
+    if matches!(phase, SimPhase::Stale) {
+        return Some(SharedString::new_static("Stale — re-run"));
+    }
+    if matches!(phase, SimPhase::Completed { .. }) && has_result {
+        if bindings.multimeter_function != target_fn {
+            return Some(SharedString::new_static(match target_fn {
+                MultimeterFunction::Voltage => "Run to measure (V)",
+                MultimeterFunction::Current => "Run to measure (series)",
+                MultimeterFunction::Resistance => "Run to measure (R)",
+            }));
+        }
+        if run_analysis == Some(AnalysisChoice::AcSweep) {
+            return Some(SharedString::new_static("Run DC OP or Transient"));
+        }
+        if matches!(mode, MultimeterMode::AcV | MultimeterMode::AcI) {
+            return Some(SharedString::new_static("Run Transient for AC"));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

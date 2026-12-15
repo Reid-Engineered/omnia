@@ -14,9 +14,10 @@ use gpui::{Context, Entity, EventEmitter, SharedString};
 use omnia_circuit::{Bindings, Circuit};
 use omnia_doc::{Doc, DocLineage, EmbeddedSimBinding, ParamValue, PartId, PrimitiveKind};
 use omnia_sim::{
-    AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, MAX_PROBES, ProbeSpec,
-    SampleRing, SampleRingConsumer, SimEngine, SimError, SimResult, SimRunHandle,
-    SimState as EngineState, SolverOptions, StaleBindings, Trace, TraceKind, blocks_run, run_erc,
+    AcSweep, Analysis, EngineKind, ErcDiagnostic, ErcSeverity, LowerError, LowerOptions,
+    MAX_PROBES, MultimeterFunction, ProbeSpec, SampleRing, SampleRingConsumer, SimEngine, SimError,
+    SimResult, SimRunHandle, SimState as EngineState, SolverOptions, StaleBindings, Trace,
+    TraceKind, blocks_run, run_erc_with_options,
 };
 use omnia_symbols::{SymbolClass, SymbolLibrary};
 use std::{
@@ -219,6 +220,9 @@ pub struct InstrumentBindings {
     pub scope_ch_b: Option<String>,
     pub multimeter_pos: Option<InstrumentPort>,
     pub multimeter_neg: Option<InstrumentPort>,
+    pub multimeter_current: Option<String>,
+    pub multimeter_function: MultimeterFunction,
+    pub multimeter_part_present: bool,
     pub bode_in: Option<InstrumentPort>,
     pub bode_out: Option<InstrumentPort>,
 }
@@ -267,13 +271,31 @@ pub fn primary_instrument_part(
         .map(|(id, _)| id)
 }
 
+/// Builds per-run [`LowerOptions`] binding the primary placed `XMM` multimeter to
+/// `multimeter_function` (`SD10`, `S5.1`).
+fn lower_options_for(
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    multimeter_function: MultimeterFunction,
+) -> LowerOptions {
+    let mut opts = LowerOptions::default();
+    if multimeter_function != MultimeterFunction::Voltage
+        && let Some(xmm) = primary_instrument_part(doc, symbols, "Instrument-Omnia-XMM")
+    {
+        opts.multimeter_functions.insert(xmm, multimeter_function);
+    }
+    opts
+}
+
 /// Collects deterministic voltage probes for connected non-ground nets (`SD4`, `SD7`, `SK12`),
-/// prioritizing nets wired to placed `XSC`/`XMM`/`XBP` instrument pins before labelled and
+/// prioritizing nets wired to placed `XSC`/`XMM`/`XBP` instrument pins (plus the `XMM` ammeter
+/// branch current when [`MultimeterFunction::Current`] is active, `SD10`) before labelled and
 /// unlabelled fallback nets up to [`MAX_PROBES`].
 fn collect_run_probes(
     doc: &Doc,
     bindings: &Bindings<'_>,
     symbols: &SymbolLibrary,
+    multimeter_function: MultimeterFunction,
 ) -> (Vec<ProbeSpec>, InstrumentBindings) {
     let mut net_labels: BTreeMap<omnia_doc::NetId, String> = BTreeMap::new();
     let mut labelled: Vec<(String, omnia_doc::NetId)> = Vec::new();
@@ -325,6 +347,26 @@ fn collect_run_probes(
     let mut used_names: BTreeSet<String> = BTreeSet::new();
     let mut net_to_probe: BTreeMap<omnia_doc::NetId, String> = BTreeMap::new();
     let mut probes: Vec<ProbeSpec> = Vec::new();
+
+    let mut multimeter_current: Option<String> = None;
+    if multimeter_function == MultimeterFunction::Current
+        && let Some(xmm_part) = first_xmm
+        && probes.len() < MAX_PROBES
+    {
+        let base = doc
+            .part(xmm_part)
+            .map(|p| p.designator.trim())
+            .filter(|d| !d.is_empty())
+            .unwrap_or("XMM1");
+        let mut candidate = format!("I({base})");
+        let mut suffix = 2usize;
+        while !used_names.insert(candidate.to_ascii_lowercase()) {
+            candidate = format!("I({base}_{suffix})");
+            suffix += 1;
+        }
+        probes.push(ProbeSpec::branch_current(candidate.clone(), xmm_part));
+        multimeter_current = Some(candidate);
+    }
 
     let mut ensure_probe = |net: omnia_doc::NetId| {
         if net_to_probe.contains_key(&net) || probes.len() >= MAX_PROBES {
@@ -413,6 +455,9 @@ fn collect_run_probes(
         scope_ch_b,
         multimeter_pos,
         multimeter_neg,
+        multimeter_current,
+        multimeter_function,
+        multimeter_part_present: first_xmm.is_some(),
         bode_in,
         bode_out,
     };
@@ -424,9 +469,14 @@ pub struct SimController {
     analysis: AnalysisChoice,
     engine: EngineChoice,
     solver_options: SolverOptions,
+    /// Electrical function used for the primary placed `XMM` multimeter on subsequent runs and
+    /// ERC checks (`SD10`, `S5.1`).
+    multimeter_function: MultimeterFunction,
     phase: SimPhase,
     /// Live `(lineage, revision)` the current ERC diagnostics describe, if any.
     erc_pair: Option<(DocLineage, u64)>,
+    /// Multimeter function the current ERC diagnostics were computed under (`SD10`).
+    erc_multimeter_function: MultimeterFunction,
     /// Monotonic counter bumped whenever `erc` or `erc_pair` changes (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
     erc_version: u64,
@@ -490,8 +540,10 @@ impl SimController {
             analysis: AnalysisChoice::default(),
             engine,
             solver_options,
+            multimeter_function: MultimeterFunction::Voltage,
             phase: SimPhase::Idle,
             erc_pair: None,
+            erc_multimeter_function: MultimeterFunction::Voltage,
             erc_version: 0,
             erc: Vec::new(),
             run_pair: None,
@@ -573,9 +625,34 @@ impl SimController {
         self.erc_pair
     }
 
-    /// Whether the shown ERC diagnostics describe exactly `pair`.
+    /// Whether the shown ERC diagnostics describe exactly `pair` under the current multimeter
+    /// electrical configuration (`SD10`).
     pub fn erc_is_fresh(&self, pair: (DocLineage, u64)) -> bool {
-        self.erc_pair == Some(pair)
+        self.erc_pair == Some(pair) && self.erc_multimeter_function == self.multimeter_function
+    }
+
+    /// Current electrical measurement function for the primary placed `XMM` multimeter (`SD10`).
+    pub fn multimeter_function(&self) -> MultimeterFunction {
+        self.multimeter_function
+    }
+
+    /// Updates the electrical measurement function for subsequent runs and re-schedules ERC on
+    /// `doc` when provided (`SD10`, `S5.1`). Never mutates `Doc` (`SINV3`).
+    pub fn set_multimeter_function(
+        &mut self,
+        function: MultimeterFunction,
+        doc: Option<&Entity<Doc>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.multimeter_function == function {
+            return;
+        }
+        self.multimeter_function = function;
+        if let Some(doc) = doc {
+            self.schedule_erc(doc, cx);
+        }
+        cx.emit(SimEvent::StateChanged);
+        cx.notify();
     }
 
     /// `true` when displayed results no longer match the live document (`XD7`).
@@ -724,6 +801,7 @@ impl SimController {
         let analysis_choice = self.analysis;
         let custom_factory = self.custom_factory.clone();
         let solver_options = self.solver_options;
+        let multimeter_function = self.multimeter_function;
         let kind = self.engine_kind();
         self.cancel_active_handle(cx);
         self.pending_scope_streams = None;
@@ -747,16 +825,25 @@ impl SimController {
             let bindings = circuit
                 .bindings(&snapshot)
                 .map_err(|_| SimFailure::BindingsStale)?;
-            let diagnostics = run_erc(&snapshot, &bindings).map_err(SimFailure::Erc)?;
+            let lower_options = lower_options_for(&snapshot, &symbols, multimeter_function);
+            let diagnostics = run_erc_with_options(&snapshot, &bindings, &lower_options)
+                .map_err(SimFailure::Erc)?;
             if blocks_run(&diagnostics) {
                 return Ok::<_, SimFailure>(RunOutcome::ErcBlocked(diagnostics));
             }
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
-            let (probes, instrument_bindings) = collect_run_probes(&snapshot, &bindings, &symbols);
-            let (ir, _map) = omnia_sim::CircuitIr::lower(&snapshot, &bindings, &analysis, &probes)
-                .map_err(SimFailure::Lower)?;
+            let (probes, instrument_bindings) =
+                collect_run_probes(&snapshot, &bindings, &symbols, multimeter_function);
+            let (ir, _map) = omnia_sim::CircuitIr::lower_with_options(
+                &snapshot,
+                &bindings,
+                &analysis,
+                &probes,
+                &lower_options,
+            )
+            .map_err(SimFailure::Lower)?;
             if cancelled.load(Ordering::SeqCst) {
                 return Ok(RunOutcome::Cancelled);
             }
@@ -835,6 +922,7 @@ impl SimController {
                         this.handle_installed = true;
                         this.erc = erc;
                         this.erc_pair = Some(pair);
+                        this.erc_multimeter_function = multimeter_function;
                         this.erc_version += 1;
                         this.instrument_bindings = *instrument_bindings;
                         this.pending_scope_streams = scope_streams;
@@ -853,6 +941,7 @@ impl SimController {
                     Ok(RunOutcome::ErcBlocked(diagnostics)) => {
                         this.erc = diagnostics;
                         this.erc_pair = Some(pair);
+                        this.erc_multimeter_function = multimeter_function;
                         this.erc_version += 1;
                         this.run_pair = None;
                         this.run_analysis = None;
@@ -1166,6 +1255,7 @@ impl SimController {
         }
         self.erc.clear();
         self.erc_pair = None;
+        self.erc_multimeter_function = self.multimeter_function;
         self.erc_version += 1;
         self.phase = SimPhase::Idle;
         cx.emit(SimEvent::ErcChanged);
@@ -1227,6 +1317,7 @@ impl SimController {
             return;
         }
         let generation = self.erc_gen;
+        let multimeter_function = self.multimeter_function;
         let doc = doc.downgrade();
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(ERC_DEBOUNCE).await;
@@ -1248,7 +1339,8 @@ impl SimController {
                 let symbols = SymbolLibrary::builtin();
                 let circuit = Circuit::build(&snapshot, &symbols);
                 let bindings = circuit.bindings(&snapshot).ok()?;
-                run_erc(&snapshot, &bindings).ok()
+                let lower_options = lower_options_for(&snapshot, &symbols, multimeter_function);
+                run_erc_with_options(&snapshot, &bindings, &lower_options).ok()
             });
             let diagnostics = job.await;
             let _ = this.update(cx, |this, cx| {
@@ -1258,6 +1350,7 @@ impl SimController {
                 if let Some(diagnostics) = diagnostics {
                     this.erc = diagnostics;
                     this.erc_pair = Some(pair);
+                    this.erc_multimeter_function = multimeter_function;
                     this.erc_version += 1;
                     cx.emit(SimEvent::ErcChanged);
                     cx.notify();
@@ -1973,7 +2066,8 @@ mod tests {
 
         let circuit = Circuit::build(&doc, &symbols);
         let bindings = circuit.bindings(&doc).unwrap();
-        let (probes, inst) = collect_run_probes(&doc, &bindings, &symbols);
+        let (probes, inst) =
+            collect_run_probes(&doc, &bindings, &symbols, MultimeterFunction::Voltage);
 
         // XSC1 Ch A ("ZZZ_OUT") and Ch B ("MID") are prioritized ahead of alphabetical "AAA".
         assert_eq!(probes[0].name, "V(ZZZ_OUT)");
@@ -2036,7 +2130,8 @@ mod tests {
 
         let circuit = Circuit::build(&doc, &symbols);
         let bindings = circuit.bindings(&doc).unwrap();
-        let (_probes, inst) = collect_run_probes(&doc, &bindings, &symbols);
+        let (_probes, inst) =
+            collect_run_probes(&doc, &bindings, &symbols, MultimeterFunction::Voltage);
 
         assert_eq!(inst.multimeter_pos, Some(InstrumentPort::Ground));
         assert_eq!(

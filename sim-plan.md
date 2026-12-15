@@ -282,7 +282,10 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - **Oscilloscope (`XSC1`):** 2-channel (`A`, `B`, colours `probe/a`, `probe/b`) + trigger
   floating view inside `U4.1`'s frame (`576x468` per `UK10`). Drains `SampleRing` on a fixed
   cadence (`SK8`), never blocks the solver, never repaints `SheetView` (`SB5`, `UB3`).
-- **Multimeter (`XMM1`):** 2-terminal floating readout for DC V, AC Vrms, DC/AC I, or R.
+- **Multimeter (`XMM1`):** 2-terminal floating readout for DC V, AC Vrms, DC/AC I, or R,
+  surfacing its active input-loading configuration (`SQ5` `input_resistance` / `Ideal (∞)` toggle
+  in voltage mode, `0 Ω` series ammeter indicator in current mode, `100 µA` de-energized test
+  indicator in resistance mode).
 - **Bode Plotter (`XBP1`):** 2-port (`IN`, `OUT`) floating magnitude (dB) + phase (deg)
   log-frequency plot driven by `AcResult` with cursors and `-3 dB` / phase-margin readouts.
 - **Results Panel:** Bottom dock (`U1.7`/`U5.5`) with tabbed Plots, Measurements table,
@@ -438,8 +441,22 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `design/build-omnia.mjs:229-234`); `CircuitIr` treats instrument voltage inputs as high-Z
   probes (`10 MΩ` default or ideal open, configurable per `SQ5` through typed parameters of the
   instrument's definition). S3.2 voltage inputs declare `input_resistance` (default `10M` ohms)
-  and `ideal_open` (default `false`). S3.4 owns the XMM1 zero-volt ammeter (`V = 0` branch
-  current sense) when current measurement is selected.
+  and `ideal_open` (default `false`). `S5.1` completes `XMM1`'s per-run [`MultimeterFunction`]
+  lowering via [`LowerOptions`] (leaving `CircuitIr::lower`, `run_erc`, and `validate_probes`
+  defaulting to `Voltage` and never mutating `Doc`, `SINV3`):
+  - **`Voltage` (default):** retains the `SQ5` `input_resistance` / `ideal_open` model.
+  - **`Current`:** lowers `XMM1` to a zero-volt DC current-sense voltage source (`V = 0` from `+`
+    to `-`, positive branch current flowing from `+` into `-`), observable through
+    `ProbeTarget::BranchCurrent` on both `ngspice` and `RIS-C`, and checked by `ERC004` against
+    same-node shorts and ideal voltage-source loops.
+  - **`Resistance`:** lowers `XMM1` to a 2-terminal DC ohmmeter on de-energized circuits: a
+    `100 µA` (`OHMMETER_TEST_CURRENT_A = 1e-4`) DC test current source exiting `+` and returning
+    into `-`, a `1 GΩ` (`OHMMETER_BLEED_OHM = 1e9`) parallel bleed resistor across `+`/`-`, and
+    a `100 GΩ` (`OHMMETER_REF_BLEED_OHM = 1e11`) DC reference resistor from `-` to node `0` when
+    `-` is not ground (`pos == neg` lowers no test source and reads `0.000 Ω`). Backing out the
+    parallel bleed (`i_dut = I_test - |ΔV| / R_bleed`, `R = |ΔV| / i_dut`) yields exact resistance
+    and reports `OL` (`f64::INFINITY`) when `i_dut <= 0.01 * I_test`. `ERC005` blocks Run when
+    any independent source, supply rail, or implicit op-amp supply in the circuit is energized.
 - Ground is read from `omnia-circuit`'s declared ground evidence (`SK10`, `XD4`).
 
 ### SD11 Live streaming & UI threading. DECIDED (extends canvas-plan.md D8; live-edit policy per SQ7, default kept at HS1 2026-11-23; stale rule per XD7)
@@ -680,6 +697,16 @@ pub struct CircuitIr {
     // Nodes and devices.
 }
 
+pub enum MultimeterFunction {
+    Voltage,
+    Current,
+    Resistance,
+}
+
+pub struct LowerOptions {
+    pub multimeter_functions: BTreeMap<PartId, MultimeterFunction>,
+}
+
 impl CircuitIr {
     // `Circuit::bindings(doc)` checks circuit freshness at acquisition (C1.9).
     // Check both lineage and revision against `doc` before lowering (SD7, CD18).
@@ -688,6 +715,14 @@ impl CircuitIr {
         bindings: &omnia_circuit::Bindings<'_>,
         analysis: &Analysis,
         probes: &[ProbeSpec],
+    ) -> Result<(Self, SourceMap), LowerError>;
+
+    pub fn lower_with_options(
+        doc: &Doc,
+        bindings: &omnia_circuit::Bindings<'_>,
+        analysis: &Analysis,
+        probes: &[ProbeSpec],
+        options: &LowerOptions,
     ) -> Result<(Self, SourceMap), LowerError>;
 }
 
