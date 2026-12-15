@@ -1,11 +1,12 @@
-//! The generated themes: 23 colour tokens from omnia.figcraft (22, plus `bg/sheet` from the
-//! 0.1 Home Option B sheet, UK8) plus the 17 overlay tokens (13 from Q2 and 4 from UQ6).
+//! The generated themes: 24 colour tokens from omnia.figcraft (22, plus `bg/sheet` from the
+//! 0.1 Home Option B sheet, UK8, and `status/warning` from the ERC issues popover, U6.2) plus
+//! the 17 overlay tokens (13 from Q2 and 4 from UQ6).
 
 use omnia_theme::{GRAPHITE, GRAY, Rgba, Theme};
 
 #[test]
 fn both_themes_have_every_token() {
-    assert_eq!(Theme::TOKEN_COUNT, 40);
+    assert_eq!(Theme::TOKEN_COUNT, 41);
     for theme in [&GRAPHITE, &GRAY] {
         let tokens = theme.tokens();
         assert!(tokens.windows(2).all(|pair| pair[0].0 < pair[1].0));

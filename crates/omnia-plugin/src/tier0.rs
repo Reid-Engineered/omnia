@@ -858,6 +858,7 @@ fn set_theme_token(theme: &mut Theme, name: &str, color: Rgba) -> bool {
         "stage/snap" => theme.stage_snap = color,
         "stage/tag-bg" => theme.stage_tag_bg = color,
         "stage/tag-text" => theme.stage_tag_text = color,
+        "status/warning" => theme.status_warning = color,
         "text/muted" => theme.text_muted = color,
         "text/primary" => theme.text_primary = color,
         "text/secondary" => theme.text_secondary = color,
