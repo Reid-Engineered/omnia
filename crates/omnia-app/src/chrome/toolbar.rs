@@ -121,7 +121,7 @@ pub fn format_sim_time(sim_time_ms: Option<u64>) -> String {
 
 /// One place-strip category button (mockup order, `design/build-omnia.mjs`).
 ///
-/// The placement glyphs are concept B (U6.1, #331 item 6), drawn at
+/// The placement glyphs are concept B (U6.1, `docs/omnia-5-review.md` item 6), drawn at
 /// [`PLACE_ICON_SIZE`]. Each button opens its category's popover in [`PartPicker`] (U4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaceCategory {
