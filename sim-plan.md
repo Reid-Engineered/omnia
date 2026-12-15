@@ -282,7 +282,10 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 - **Oscilloscope (`XSC1`):** 2-channel (`A`, `B`, colours `probe/a`, `probe/b`) + trigger
   floating view inside `U4.1`'s frame (`576x468` per `UK10`). Drains `SampleRing` on a fixed
   cadence (`SK8`), never blocks the solver, never repaints `SheetView` (`SB5`, `UB3`).
-- **Multimeter (`XMM1`):** 2-terminal floating readout for DC V, AC Vrms, DC/AC I, or R.
+- **Multimeter (`XMM1`):** 2-terminal floating readout for DC V, AC Vrms, DC/AC I, or R,
+  surfacing its active input-loading configuration (`SQ5` `input_resistance` / `Ideal (∞)` toggle
+  in voltage mode, `0 Ω` series ammeter indicator in current mode, `100 µA` de-energized test
+  indicator in resistance mode).
 - **Bode Plotter (`XBP1`):** 2-port (`IN`, `OUT`) floating magnitude (dB) + phase (deg)
   log-frequency plot driven by `AcResult` with cursors and `-3 dB` / phase-margin readouts.
 - **Results Panel:** Bottom dock (`U1.7`/`U5.5`) with tabbed Plots, Measurements table,
@@ -379,8 +382,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 | `ERC001` | Error | The sheet has at least one part whose symbol class is not `Ground`, and no net carries declared ground evidence (`SK10`, `SQ3`, context `CK4`, read from `C1.9`; the same condition as context `ground.missing`, so an empty sheet raises nothing). A net whose label folds to a ground-like name (`gnd`, `agnd`, `dgnd`, `pgnd`, `vss`, per context `ground.name_only`) without declared evidence adds a hint to label it `0` or place a ground symbol. | `ground.missing`, `ground.name_only` |
 | `ERC002` | Error | Duplicate designator under the context plan's section 9.4 rules: ASCII case folding only (`A`–`Z` to `a`–`z`, no trimming or Unicode normalisation), and a blank designator (empty, or only ASCII spaces and tabs) never joins a duplicate group. Context's `designator.blank` (a blank designator on a part that is not `Ground` or `PowerRail` class) has no ERC code. | `designator.duplicate` |
 | `ERC003` | Error | The shared parse-failure case: a typed parameter the binding needs fails the parts `PD6`/`PD10` predicate (unparseable under `PK4`, non-finite or outside its declared bounds), or a legacy unmodelled part's free text fails `PK4` (the `value.unparsed` predicate). Both `Doc::apply` and the v3 loader refuse invalid typed parameters. Test that predicate at the validation boundary and use an internal fixture for any defensive ERC branch on invalid typed data. | typed parameter validation; `value.unparsed` for legacy unmodelled parts |
-| `ERC004` | Error | Zero-resistance loop of ideal voltage sources or supply rails, or such a source shorted across itself or to ground. | `source_loop`, where the predicates coincide |
-| `ERC005` | Error | Document ERC reports each instrument port on a net without a circuit terminal or ground reference by instrument `PartId` and port. Such ports use `ERC005` alone. Run-request validation also checks its `ProbeSpec`s. A headless probe referencing a missing net is reported by probe name and requested net, with no `PartId`. Both cases block Run. The headless-probe check needs no instrument symbol and lands in S1.3 (`STC-erc-03`); the instrument-port check lands in S3.2 (`STC-erc-02`). | none (simulation only) |
+| `ERC004` | Error | Zero-resistance loop of ideal voltage sources or supply rails, or such a source shorted across itself or to ground. An `XMM` in current mode is a zero-volt ammeter edge in the same loop graph (SD10): an ammeter in a loop with ideal sources, rails or other ammeters raises `ERC004`, and one whose `+` and `-` are on the same node raises it with its own message ("Ammeter … terminals + and - are shorted to the same node"). [S5.1, `STC-erc-04`] | `source_loop`, where the predicates coincide (ammeter edges have no context counterpart) |
+| `ERC005` | Error | Document ERC reports each instrument port on a net without a circuit terminal or ground reference by instrument `PartId` and port. Such ports use `ERC005` alone. Run-request validation also checks its `ProbeSpec`s. A headless probe referencing a missing net is reported by probe name and requested net, with no `PartId`. Both cases block Run. The headless-probe check needs no instrument symbol and lands in S1.3 (`STC-erc-03`); the instrument-port check lands in S3.2 (`STC-erc-02`). It is also the resistance-mode guard (SD10): while any `XMM` is in resistance mode, an energized independent source (a nonzero `dc`, or for `sin` a nonzero `dc`, `offset` or `ampl`, for `pulse` a nonzero `dc`, `v1` or `v2`), supply rail or implicit op-amp supply raises `ERC005` naming the multimeter and the energized sources, and blocks Run. [S5.1, `STC-erc-04`] | none (simulation only) |
 | `ERC006` | Warning | Floating pin or single-pin net; pins whose role is `no_connect` (parts `PD5`) are exempt. | `pin.unconnected`, `net.single_pin` |
 | `ERC007` | retired | Was "bare `M` on a resistor". Retired by `XD2`: `M` is mega in every user-facing value, so the ambiguity no longer exists. | none |
 | `ERC008` | Error, or Warning when the implicit supply is used | Model-required supply check using `SupplyDecl` (`SD3`). Read roles from the embedded definition and net membership from `C1.9`. Emit Error for one connected supply pin, or neither connected without an `implicit` pair. Emit Warning when neither is connected and the `implicit` pair is used. Both connected passes. | none (context `power.undriven` stays off per `CQ2`) |
@@ -438,8 +441,22 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   `design/build-omnia.mjs:229-234`); `CircuitIr` treats instrument voltage inputs as high-Z
   probes (`10 MΩ` default or ideal open, configurable per `SQ5` through typed parameters of the
   instrument's definition). S3.2 voltage inputs declare `input_resistance` (default `10M` ohms)
-  and `ideal_open` (default `false`). S3.4 owns the XMM1 zero-volt ammeter (`V = 0` branch
-  current sense) when current measurement is selected.
+  and `ideal_open` (default `false`). `S5.1` completes `XMM1`'s per-run [`MultimeterFunction`]
+  lowering via [`LowerOptions`] (leaving `CircuitIr::lower`, `run_erc`, and `validate_probes`
+  defaulting to `Voltage` and never mutating `Doc`, `SINV3`):
+  - **`Voltage` (default):** retains the `SQ5` `input_resistance` / `ideal_open` model.
+  - **`Current`:** lowers `XMM1` to a zero-volt DC current-sense voltage source (`V = 0` from `+`
+    to `-`, positive branch current flowing from `+` into `-`), observable through
+    `ProbeTarget::BranchCurrent` on both `ngspice` and `RIS-C`, and checked by `ERC004` against
+    same-node shorts and ideal voltage-source loops.
+  - **`Resistance`:** lowers `XMM1` to a 2-terminal DC ohmmeter on de-energized circuits: a
+    `100 µA` (`OHMMETER_TEST_CURRENT_A = 1e-4`) DC test current source exiting `+` and returning
+    into `-`, a `1 GΩ` (`OHMMETER_BLEED_OHM = 1e9`) parallel bleed resistor across `+`/`-`, and
+    a `100 GΩ` (`OHMMETER_REF_BLEED_OHM = 1e11`) DC reference resistor from `-` to node `0` when
+    `-` is not ground (`pos == neg` lowers no test source and reads `0.000 Ω`). Backing out the
+    parallel bleed (`i_dut = I_test - |ΔV| / R_bleed`, `R = |ΔV| / i_dut`) yields exact resistance
+    and reports `OL` (`f64::INFINITY`) when `i_dut <= 0.01 * I_test`. `ERC005` blocks Run when
+    any independent source, supply rail, or implicit op-amp supply in the circuit is energized.
 - Ground is read from `omnia-circuit`'s declared ground evidence (`SK10`, `XD4`).
 
 ### SD11 Live streaming & UI threading. DECIDED (extends canvas-plan.md D8; live-edit policy per SQ7, default kept at HS1 2026-11-23; stale rule per XD7)
@@ -610,6 +627,7 @@ accepts the instrument-port case in `STC-erc-02`.
 | `STC-erc-01` | Missing ground (including a net labelled `GND`), an empty sheet, duplicate `R1` and two blank-designator grounds, a hand-built v3 file with `resistance = 0`, migrated v2 resistors wired into the circuit with parseable and unparseable values, shorted DC sources, a floating pin, a `10M` resistor (`XD2`), an op-amp with no connected supply pins and no `SupplyDecl::implicit` pair, one with exactly one supply pin connected, the generic op-amp using its implicit supply, and two `+12V` rails with `dc` `12` and `15` | Load validation and ERC | The v3 loader refuses the zero resistance (`PD8`, `PD10`). The valid documents yield the exact `ERC001`–`ERC004`, `ERC006`, `ERC008`, `ERC009` and `ERC010` codes with their `PartId`/`NetId` where applicable. `GND` adds the `ERC001` hint. The empty sheet, blank-designator grounds and `10M` value pass their checks. Both migrated resistors raise `ERC009`, and only the unparseable legacy value raises `ERC003`. `ERC008` is an Error for the first two op-amps and a Warning for the third. `ERC007` is never emitted. Error blocks Run and Warning permits Run. [S1.3] |
 | `STC-erc-02` | An `XSC1` with channel B unwired | Document ERC | `ERC005` identifies the unwired channel by instrument `PartId` and port and blocks Run. [S3.2] |
 | `STC-erc-03` | A headless run request whose named probe targets an absent net | Run-request validation | `ERC005` identifies the probe by name and reports its requested net, with no `PartId`, and blocks Run. [S1.3] |
+| `STC-erc-04` | An `XMM` in current mode in series with a resistor, wired directly across an ideal DC source, and with + and - on one node; an `XMM` in resistance mode on a circuit with an energized DC source, then with that source set to 0 V | Document ERC | The self-short and the source loop raise `ERC004` (the self-short with the ammeter message); the series ammeter raises nothing. Resistance mode with the energized source raises `ERC005` and blocks Run; at 0 V it raises nothing. [S5.1: `s5_1_xmm_current_lowering_erc_and_branch_probe`, `s5_1_xmm_resistance_lowering_erc_and_conversion`] |
 | `STC-lin-01` | Resistive divider + Wheatstone bridge (`10 V`, `1k`/`2k`/`3k`/`4k`) | `OP`, `DC` | Matches closed-form nodal voltages & currents to `SK4` (`1e-7`) on both engines. [S1.5, S1.6, S2.1] |
 | `STC-lin-02` | Dependent-source active network (VCVS `E` + VCCS `G` + resistors) | `OP` | Matches analytical gain and input/output currents to `SK4` on both engines. [S2.1] |
 | `STC-nl-01` | Half-wave `1N4148` diode + `1k` load (`DC` sweep `-2 V..+5 V`) | `OP`, `DC` | Knee voltage (~0.65–0.72 V) and current curve match `ngspice` within `SK5`. [S2.1] |
@@ -680,6 +698,16 @@ pub struct CircuitIr {
     // Nodes and devices.
 }
 
+pub enum MultimeterFunction {
+    Voltage,
+    Current,
+    Resistance,
+}
+
+pub struct LowerOptions {
+    pub multimeter_functions: BTreeMap<PartId, MultimeterFunction>,
+}
+
 impl CircuitIr {
     // `Circuit::bindings(doc)` checks circuit freshness at acquisition (C1.9).
     // Check both lineage and revision against `doc` before lowering (SD7, CD18).
@@ -688,6 +716,14 @@ impl CircuitIr {
         bindings: &omnia_circuit::Bindings<'_>,
         analysis: &Analysis,
         probes: &[ProbeSpec],
+    ) -> Result<(Self, SourceMap), LowerError>;
+
+    pub fn lower_with_options(
+        doc: &Doc,
+        bindings: &omnia_circuit::Bindings<'_>,
+        analysis: &Analysis,
+        probes: &[ProbeSpec],
+        options: &LowerOptions,
     ) -> Result<(Self, SourceMap), LowerError>;
 }
 

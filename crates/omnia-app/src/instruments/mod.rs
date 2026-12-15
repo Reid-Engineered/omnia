@@ -12,8 +12,9 @@ pub use bode::{
 };
 pub use layer::{InstrumentLayer, InstrumentLayerEvent};
 pub use multimeter::{
-    FormattedReading, MultimeterMode, MultimeterReading, MultimeterView,
-    compute_diff_reading_from_result, compute_reading_from_result,
+    FormattedReading, MultimeterEvent, MultimeterInputConfig, MultimeterMode, MultimeterReading,
+    MultimeterView, compute_current_reading_from_result, compute_diff_reading_from_result,
+    compute_ohmmeter_reading_from_voltage, compute_reading_from_result, format_input_resistance,
 };
 pub use scope::OscilloscopeView;
 pub use strip::InstrumentStrip;
