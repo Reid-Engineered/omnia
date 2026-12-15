@@ -1,0 +1,4 @@
+interface:
+  display_name: "Omnia Component Builder"
+  short_description: "Build Omnia components from datasheets or part numbers"
+  default_prompt: "Use $omnia-component to build an Omnia .opart from this datasheet or exact part number and verify the pin mapping."

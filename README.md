@@ -18,6 +18,7 @@ See the [project roadmap](ROADMAP.md) for the overall path from the technical fo
 | `canvas-plan-prompt.md` | Original planning brief for the infinite-canvas workspace |
 | `docs/` | Measurements, spike results and reference notes; `docs/release-plan.md` is the stage 5 release plan |
 | `examples/` | Example circuits (`examples/circuits/`) and plugin examples (`examples/plugins/`) |
+| [`skills/omnia-component/`](skills/omnia-component/SKILL.md) | Give this folder to an agent to build an `.opart` from a datasheet or exact part number |
 | `scripts/` | The `libngspice` build and audit, release packaging and release smoke tests |
 | `.github/wiki/` | Generator for the GitHub wiki, a read-only status view of the roadmaps rebuilt on each push to `main` |
 | `design/omnia.figcraft` | FigCraft document: Workspace, Home and First boot screens in the Graphite and Gray themes, the Mark component, and the logo and wordmark boards. Also the source of the theme tokens |
