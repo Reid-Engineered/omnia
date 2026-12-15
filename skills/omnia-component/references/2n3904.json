@@ -1,0 +1,11 @@
+{
+  "id": "onsemi-2n3904-to92",
+  "name": "2N3904",
+  "description": "General-purpose NPN transistor",
+  "package": "TO-92, case 135AN",
+  "datasheet": "https://www.onsemi.com/pdf/datasheet/2n3904-d.pdf",
+  "pin_evidence": "onsemi 2N3904/D, revision 3, October 2024, page 1, marking diagram. Leads 1, 2 and 3 are E, B and C.",
+  "symbol": "Transistor-COM-BJT-NPN",
+  "package_pins": {"c": "3", "b": "2", "e": "1"},
+  "simulation": "none"
+}

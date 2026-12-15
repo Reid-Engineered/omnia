@@ -1,0 +1,18 @@
+{
+  "Capacitor-IEEE-NonPolarized": {"prefix": "C", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"]}},
+  "Diode-COM-Standard": {"prefix": "D", "category": "Diodes", "pins": {"a": ["1", "passive"], "k": ["2", "passive"]}},
+  "IC-COM-OpAmp": {"prefix": "U", "category": "Op-Amps", "pins": {"in+": ["3", "input"], "in-": ["2", "input"], "v+": ["8", "power"], "v-": ["4", "power"], "out": ["1", "output"]}},
+  "Inductor-COM-Air": {"prefix": "L", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"]}},
+  "Resistor-IEEE-Potentiometer": {"prefix": "R", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"], "wiper": ["3", "passive"]}},
+  "Resistor-IEEE-Standard": {"prefix": "R", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"]}},
+  "Source-COM-AC": {"prefix": "V", "category": "Sources", "pins": {"+": ["1", "power"], "-": ["2", "power"]}},
+  "Source-COM-Current": {"prefix": "I", "category": "Sources", "pins": {"+": ["1", "power"], "-": ["2", "power"]}},
+  "Source-COM-DC": {"prefix": "V", "category": "Sources", "pins": {"+": ["1", "power"], "-": ["2", "power"]}},
+  "Source-COM-Square": {"prefix": "V", "category": "Sources", "pins": {"+": ["1", "power"], "-": ["2", "power"]}},
+  "Source-Omnia-VCCS": {"prefix": "G", "category": "Sources", "pins": {"out+": ["1", "output"], "out-": ["2", "output"], "in+": ["3", "input"], "in-": ["4", "input"]}},
+  "Source-Omnia-VCVS": {"prefix": "E", "category": "Sources", "pins": {"out+": ["1", "output"], "out-": ["2", "output"], "in+": ["3", "input"], "in-": ["4", "input"]}},
+  "Transistor-COM-BJT-NPN": {"prefix": "Q", "category": "Transistors", "pins": {"c": ["1", "passive"], "b": ["2", "input"], "e": ["3", "passive"]}},
+  "Transistor-COM-BJT-PNP": {"prefix": "Q", "category": "Transistors", "pins": {"c": ["1", "passive"], "b": ["2", "input"], "e": ["3", "passive"]}},
+  "Transistor-COM-MOSFET-N-Enhancement": {"prefix": "M", "category": "Transistors", "pins": {"d": ["1", "passive"], "g": ["2", "input"], "s": ["3", "passive"]}},
+  "Transistor-COM-MOSFET-P-Enhancement": {"prefix": "M", "category": "Transistors", "pins": {"d": ["1", "passive"], "g": ["2", "input"], "s": ["3", "passive"]}}
+}
