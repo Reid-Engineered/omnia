@@ -1040,7 +1040,6 @@ browser panic, and this change fixes the other two:
   remaining wording differences (symbol display names, default pin names, the model-browser
   breadcrumb and the refused-model sentences) recorded as follow-ups. None of them is a layout
   difference.
-
 Local checks were run on an Apple M1 Max with macOS 27.2.1 and certify nothing. GPUI was built
 with `gpui_platform/runtime_shaders` because the Metal toolchain is not installed. The checks
 were `cargo fmt --all --check`, both standard `cargo clippy` commands, 26 wizard tests, 11 focus

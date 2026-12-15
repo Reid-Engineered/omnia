@@ -130,6 +130,13 @@ impl TextField {
         }
     }
 
+    /// The caret's byte offset. Tests use it to tell whether a click reached the field: a
+    /// mouse-down moves the caret, and losing focus afterwards does not move it back.
+    #[cfg(test)]
+    pub(crate) fn caret(&self) -> usize {
+        self.caret
+    }
+
     pub fn is_invalid(&self) -> bool {
         self.invalid
     }

@@ -24,6 +24,8 @@ Frame `0 Workspace` has no wizard and is not compared.
 - **Study frames:** exported from `design/omnia-component-wizard.figcraft` on 2026-12-15 at 1×,
   using the FigCraft CLI (headless). They can be re-exported from the file.
 - **Machine:** Apple M1 Max, macOS 27.2.1, built-in Retina display (3456 × 2234), on AC power.
+- **Frame 6 (Exported):** the render shows a staged display path. The real native export and
+  Finder reveal were checked separately (see "Show in folder" below).
 - **Later changes not in the renders:**
   - `69f58d4e` (model browser state and Up/Down navigation). Its only visible change on these
     screens is the incompatible entry's note in frame 9, which now reads "PNP · incompatible
@@ -50,9 +52,11 @@ The differences that remain are in wording and labels, not layout:
 | 1–5 preview, 2 list | "NPN bipolar transistor" | "BJT (NPN)" | Built-in symbol catalog names; follow-up |
 | 1–5 preview | Uncircled NPN artwork | Circled built-in NPN artwork | Accepted: PQ3 requires the built-in artwork |
 | 3, 4, 5, 7, 8, 10 | Pin names "Collector / Base / Emitter" | "c / b / e" | Default pin names from the symbol; follow-up |
-| 4, 7, 8, 10 | No mode chips | "No model / Use built-in" chips under the file row | Deliberate (U6.4 log entry) |
+| 1–5 preview | Pin labels "C / B / E" | "c / b / e" | Same source as the default pin names; follow-up |
+| 5 Licence row | "from Omnia basics bjt-gp.lib" | "from bjt-gp.lib" | Follow-up |
+| 4, 7, 8, 9, 10, 11 | No mode chips | "No model / Use built-in" chips under the file row | Deliberate (U6.4 log entry) |
 | 9 | Breadcrumb "Omnia basics / Transistors / bjt-gp.lib" | File name only | Follow-up |
-| 11 | One plain sentence per refused line, for example "Line 2: .control blocks are not allowed." | Rule-coded validator text, for example "PK10: line 2: forbidden SPICE directive `.control`", with `.endc` as its own line | Follow-up |
+| 11 | One plain sentence per refused line, for example "Line 2: .control blocks are not allowed." | Rule-coded validator text, for example "PK10: line 2: forbidden SPICE directive `.control`", with `.endc` as its own line | Follow-up. `ui-plan.md` (UD5) specifies "one line per finding (line number and rule)", so a change to the study's sentences must update the plan in the same pull request |
 
 FigCraft reported a missing Chakra Petch font when it exported, so the study's glyph metrics are
 approximate. The structural comparison does not depend on them.

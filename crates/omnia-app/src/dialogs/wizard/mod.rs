@@ -1686,8 +1686,23 @@ mod tests {
         // UINV13: a click on a text field closes the menu without the field taking focus, so
         // focus is never pulled back from a field the user just clicked.
         click_on(cx, "wizard-Category");
-        let at = outside(cx, "wizard-dropdown", &name_box);
+        // Click near the field's left edge, where a mouse-down would move the caret to 0. A
+        // caret that has not moved proves the click never reached the field, even if focus was
+        // then pulled back to the trigger.
+        let field = bounds(cx, &name_box);
+        let at = gpui::point(field.left() + px(12.), field.center().y);
+        assert!(!bounds(cx, "wizard-dropdown").contains(&at));
+        let caret = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| dialog.read(cx).fields[0].read(cx).caret())
+        };
+        let before = caret(cx);
+        assert_ne!(before, 0, "the caret must start away from the click point");
         click_at(cx, at);
+        assert_eq!(
+            caret(cx),
+            before,
+            "the click reached the name field beneath the menu"
+        );
         cx.update(|window, cx| {
             let w = dialog.read(cx);
             assert!(w.choice.is_none());
@@ -1703,17 +1718,20 @@ mod tests {
 
         // UINV13: Tab and Shift-Tab stay inside an open menu; Esc closes only the menu.
         click_on(cx, "wizard-Category");
+        let focused_choice = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                dialog.read(cx).focus.iter().find_map(|(cmd, handle)| {
+                    (matches!(cmd, Control::ChooseCategory(_)) && handle.is_focused(window))
+                        .then_some(*cmd)
+                })
+            })
+        };
+        let mut previous = focused_choice(cx).expect("the menu opens focused on an option");
         for key in ["tab", "tab", "shift-tab", "shift-tab", "shift-tab"] {
             keys(cx, key);
-            cx.update(|window, cx| {
-                let w = dialog.read(cx);
-                assert!(
-                    w.focus.iter().any(|(cmd, handle)| {
-                        matches!(cmd, Control::ChooseCategory(_)) && handle.is_focused(window)
-                    }),
-                    "{key} left the open category menu"
-                );
-            });
+            let now = focused_choice(cx).unwrap_or_else(|| panic!("{key} left the open menu"));
+            assert_ne!(now, previous, "{key} did not move focus within the menu");
+            previous = now;
         }
         keys(cx, "escape");
         let dialog = active_wizard(&h, cx);
@@ -1775,20 +1793,24 @@ mod tests {
         click_on(cx, "wizard-Browse");
         cx.simulate_path_prompt_response(|_| Some(vec![deck.clone()]));
         cx.run_until_parked();
+        let focused_browser_control = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                dialog.read(cx).focus.iter().find_map(|(cmd, handle)| {
+                    (matches!(
+                        cmd,
+                        Control::Entry(_) | Control::Dismiss | Control::UseModel
+                    ) && handle.is_focused(window))
+                    .then_some(*cmd)
+                })
+            })
+        };
+        let mut previous =
+            focused_browser_control(cx).expect("the browser opens focused on an entry");
         for _ in 0..6 {
             keys(cx, "tab");
-            cx.update(|window, cx| {
-                let w = dialog.read(cx);
-                assert!(
-                    w.focus.iter().any(|(cmd, handle)| {
-                        matches!(
-                            cmd,
-                            Control::Entry(_) | Control::Dismiss | Control::UseModel
-                        ) && handle.is_focused(window)
-                    }),
-                    "Tab left the open model browser"
-                );
-            });
+            let now = focused_browser_control(cx).expect("Tab left the open model browser");
+            assert_ne!(now, previous, "Tab did not move focus within the browser");
+            previous = now;
         }
         keys(cx, "escape");
         cx.update(|_, cx| assert!(dialog.read(cx).model_browser.is_none()));
