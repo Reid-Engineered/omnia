@@ -7,7 +7,8 @@
 //! - Snapping delegates to [`omnia_doc::snap`] with [`GRID_NM`] (WK1, WD5), marking `Pin`,
 //!   `WireEnd`, `Junction`, `WireBody` and `Grid` targets before any click.
 //! - First-corner selection follows WD6: when the snapped cursor first leaves `start`, the first
-//!   leg is vertical if `|dy| > |dx|`, else horizontal (ties go horizontal, M10). The choice stays
+//!   leg prefers the pin face normal at a terminal (W5.3). Otherwise it is vertical
+//!   if `|dy| > |dx|`, else horizontal (ties go horizontal, M10). The choice stays
 //!   until Space flips it or the segment is committed; each new segment chooses again.
 //! - W5.2 (PR 331 item 2): the WD6 choice is a preference. Preview and click share one validity
 //!   check ([`omnia_doc::route::check_new_wires_in`], the same test `Command::DrawWires` repeats).
@@ -17,7 +18,7 @@
 //! - Committing a click emits one [`Command::DrawWires`] carrying exactly the previewed 1- or
 //!   2-segment L-route from [`omnia_doc::l_route`] (T6.1, INV2, INV5). Clicking a `Grid` target continues the wire from
 //!   its end; clicking a pin or wire target (`Pin`, `WireEnd`, `Junction`, `WireBody`) ends the
-//!   wire while staying in `Tool::Wire`.
+//!   wire while staying in `Tool::Wire`. Shift-click keeps a connected pin as the next anchor.
 
 use crate::{
     camera::Camera,
@@ -136,6 +137,27 @@ pub fn choose_first_leg(start: Pt, to: Pt) -> Option<Axis> {
     }
 }
 
+/// W5.3: use the nearest unambiguous face of the transformed symbol. Ignore
+/// centred axes (including zero-width bounds). WD5 breaks coincident pin ties.
+fn terminal_axis(doc: &Doc, start: Pt, scratch: &mut Vec<ItemId>) -> Option<Axis> {
+    let Snap::Pin { part, .. } = snap(doc, start, GRID_NM, 0, scratch) else {
+        return None;
+    };
+    let body = doc.part_body(part)?;
+    let distance = |p: i32, lo: i32, hi: i32| {
+        let a = p.abs_diff(lo);
+        let b = p.abs_diff(hi);
+        if a == b { u32::MAX } else { a.min(b) }
+    };
+    let x = distance(start.x, body.min.x, body.max.x);
+    let y = distance(start.y, body.min.y, body.max.y);
+    match x.cmp(&y) {
+        std::cmp::Ordering::Less => Some(Axis::Horizontal),
+        std::cmp::Ordering::Greater => Some(Axis::Vertical),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
 /// Doc-aware WD6 first-leg selection: avoids locking onto an axis that doubles back along an
 /// existing wire passing through `start` (e.g. when `WireBody` snapping projects slight off-wire
 /// motion back onto the starting wire, or on a diagonal step leaving a branch point).
@@ -151,20 +173,15 @@ fn choose_first_leg_in_doc(
     };
     let h_overlaps = first_leg_overlaps_existing_wire(doc, start, to, Axis::Horizontal, scratch);
     let v_overlaps = first_leg_overlaps_existing_wire(doc, start, to, Axis::Vertical, scratch);
-    if start.x == to.x {
-        // Still collinear vertically along an existing vertical wire: wait until the cursor
-        // leaves the wire before locking the first leg.
-        return (!v_overlaps).then_some(Axis::Vertical);
-    }
-    if start.y == to.y {
-        // Still collinear horizontally along an existing horizontal wire: wait until the cursor
-        // leaves the wire before locking the first leg.
-        return (!h_overlaps).then_some(Axis::Horizontal);
+    // A straight preview has no visible elbow. Keep the pin preference for
+    // the first off-axis move, unless we are tracking an existing wire.
+    if (start.x == to.x && v_overlaps) || (start.y == to.y && h_overlaps) {
+        return None;
     }
     match (h_overlaps, v_overlaps) {
         (true, false) => Some(Axis::Vertical),
         (false, true) => Some(Axis::Horizontal),
-        _ => Some(default),
+        _ => terminal_axis(doc, start, scratch).or(Some(default)),
     }
 }
 
@@ -989,6 +1006,114 @@ mod tests {
         }
         let used = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
         assert_eq!(used, 0, "B10: warm wire preview update must not allocate");
+    }
+
+    fn terminal_sheet(orient: Orient) -> Doc {
+        Doc::from_items(
+            [pt(0, 0), pt(6, -3), pt(10, -3)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        Part {
+                            symbol: SymbolId(0),
+                            at: p,
+                            orient,
+                            designator: format!("R{i}").into(),
+                            value: "10k".into(),
+                        },
+                        vec![Pt::ZERO, pt(0, 4)],
+                        Rect::new(pt(-1, 0), pt(1, 4)).unwrap(),
+                    )
+                }),
+            [],
+            [],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn w53_rotated_pin_prefers_horizontal_without_warm_allocations() {
+        let doc = terminal_sheet(Orient::ROT_90);
+        let mut scratch = Vec::new();
+        let choose =
+            |buf: &mut Vec<ItemId>| choose_first_leg_in_doc(Some(&doc), Pt::ZERO, pt(1, 5), buf);
+        assert_eq!(choose(&mut scratch), Some(Axis::Horizontal));
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        let axis = choose(&mut scratch);
+        let used = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
+        assert_eq!(axis, Some(Axis::Horizontal));
+        assert_eq!(used, 0, "B10: warm pin departure");
+    }
+
+    #[test]
+    fn w53_pin_axis_survives_lateral_motion_and_space_still_flips() {
+        let doc = terminal_sheet(Orient::IDENTITY);
+        let mut g = WireGesture::default();
+        let mut scratch = Vec::new();
+        g.click(&doc, 1, Pt::ZERO, 0, &mut scratch);
+        g.update_cursor(Some(&doc), pt(2, 0), 0, &mut scratch);
+        g.update_cursor(Some(&doc), pt(4, -1), 0, &mut scratch);
+        assert_eq!(
+            (g.first_leg, g.bend, g.blocker),
+            (Some(Axis::Vertical), Some(Axis::Vertical), None)
+        );
+        assert!(g.flip_corner(Some(&doc), &mut scratch));
+        assert_eq!(g.bend, Some(Axis::Horizontal));
+        assert!(g.flip_corner(Some(&doc), &mut scratch));
+        g.update_cursor(Some(&doc), pt(4, 2), 0, &mut scratch);
+        assert_eq!((g.bend, g.blocker), (Some(Axis::Horizontal), None));
+        g.update_cursor(Some(&doc), pt(4, -1), 0, &mut scratch);
+        assert_eq!(g.bend, Some(Axis::Vertical));
+    }
+
+    /// W5.3 / Omnia_5: the intervening pin needs an explicit connection.
+    #[gpui::test]
+    fn w53_shift_click_chains_only_accepted_pins(cx: &mut gpui::TestAppContext) {
+        use crate::tool::{Tool, ToolState};
+        let (overlay, doc, cx) = open_wire_overlay(cx, terminal_sheet(Orient::IDENTITY));
+        cx.update(|_, cx| overlay.update(cx, |o, cx| o.set_tool(Tool::Wire, cx)));
+        let (source, r1, r2) = (Pt::ZERO, pt(6, -3), pt(10, -3));
+        click_overlay_world(&overlay, cx, source);
+        move_overlay_world(&overlay, cx, r1);
+        let shift_click = |cx: &mut gpui::VisualTestContext, p| {
+            let pos = overlay_screen(&overlay, cx, p);
+            cx.simulate_mouse_down(pos, gpui::MouseButton::Left, gpui::Modifiers::shift());
+            cx.simulate_mouse_up(pos, gpui::MouseButton::Left, gpui::Modifiers::shift());
+            cx.run_until_parked();
+        };
+        let anchor = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let ToolState::Wiring(g) = overlay.read(cx).tool_state() else {
+                    panic!("expected wire tool")
+                };
+                g.start
+            })
+        };
+        shift_click(cx, r2);
+        assert_eq!(anchor(cx), Some(source));
+        assert_eq!(cx.update(|_, cx| doc.read(cx).wires().count()), 0);
+        shift_click(cx, r1);
+        assert_eq!(anchor(cx), Some(r1));
+        move_overlay_world(&overlay, cx, r2);
+        click_overlay_world(&overlay, cx, r2);
+        assert_eq!(anchor(cx), None);
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.wires().count(), 3);
+            let net = d.net_at(source).unwrap();
+            assert_eq!(d.net_at(r1), Some(net));
+            assert_eq!(d.net_at(r2), Some(net));
+        });
+        cx.update(|_, cx| {
+            doc.update(cx, |d, _| {
+                d.undo().unwrap();
+                assert_eq!(d.net_at(source), d.net_at(r1));
+                assert_ne!(d.net_at(source), d.net_at(r2));
+                d.undo().unwrap();
+                assert_eq!(d.wires().count(), 0);
+            })
+        });
     }
 
     fn open_wire_overlay(

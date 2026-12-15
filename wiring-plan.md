@@ -114,7 +114,7 @@ behaviour of any external implementation. The `WD` entries specify what to build
 | M7 | Snapping can query nearby pins and ends, filter eligible targets, project onto a wire body, then fall back to the grid. List-traversal priority would make the choice unstable. | WD5 defines eligibility, explicit class ranking and deterministic ties. |
 | M8 | A world-unit snap radius grows on screen with zoom. | Not adopted: K14 stays in screen units (WK4). |
 | M9 | Rejecting already-wired pins as reconnect targets would prevent multiple wires ending on a pin. | Not adopted: already-wired pins remain valid targets. |
-| M10 | The dominant cursor axis can choose the first leg; a tie can go horizontal. Subsequent cursor motion could either track the dominant axis or keep the initial choice. | WD6 uses the dominant axis once, then keeps the choice until Space flips it or the corner is committed. |
+| M10 | The dominant cursor axis can choose the first leg; a tie can go horizontal. Subsequent cursor motion could either track the dominant axis or keep the initial choice. | WD6 uses the terminal axis when clear and otherwise the dominant axis once, then keeps the choice until Space flips it or the corner is committed. |
 | M11 | A four-direction grid search can use a bucket queue with step, bend and crossing costs. Pruning, direction tables and queue limits need an explicit design if introduced. | Section 9 defines the optional search; WK9 sets step 2, bend 30 and foreign-wire crossing 20. No additional costs are required. |
 | M12 | Repeatedly removing the middle of three collinear points gives a simpler path. | T6.1's merge rule, except that labelled points are retained (WD4, WD9). |
 | M13 | Segment dragging can insert grid-snapped jog vertices. A changed segment passing over a foreign pin must be refused; silently dropping the action would hide the reason. | WD7 requires refusal feedback and outlines the blocker. |
@@ -257,7 +257,10 @@ A candidate is **valid** when all of these hold:
   geometry and part id. Keep body count for
   ranking invalid candidates. Interactive `DrawWires` checks one straight or elbow before
   normalisation, including at commit. A refused click keeps the anchor. A successful
-  click on a pin or wire terminates the path.
+  click on a pin or wire terminates the path except for W5.3 Shift-click on a pin.
+  That click commits the same checked path and immediately anchors the next segment at
+  that pin. Each successful leg of the chain is a separate undo step. Hovering over a pin
+  never authorises a connection. A refused Shift-click cannot advance the anchor.
 
 Use the symbol definition’s transformed local bounds without labels or selection padding.
 Placement and paste from the canvas use `PlaceChecked` and `PasteChecked` to check stationary
@@ -326,6 +329,11 @@ label is never merged away.
 - The preview is an L. Its first leg is chosen once per segment being drawn: when the
   snapped cursor first leaves the start point, the leg is vertical if `|dy| > |dx|`, else
   horizontal. A tie goes horizontal (M10).
+- W5.3 (2026-12-14): at an exact pin, prefer the axis perpendicular to the nearest
+  face of its transformed body. Ignore axes on which the pin is centred. Equal distances
+  fall back to M10 and coincident pins follow WD5. A straight initial move keeps this
+  preference for the first bend. Existing wire overlap rules below take precedence.
+  Shift-click a pin to connect and continue (WD4). A normal click still finishes.
 - When `start` lies on an existing wire, moving along that existing wire does not
   prematurely lock the first leg onto it, and a departure whose first leg along one axis
   would double back along that wire chooses the non-overlapping perpendicular axis instead

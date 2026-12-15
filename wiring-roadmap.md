@@ -418,6 +418,13 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   directions; tests cover both-clear ties, both-blocked, explicit flip, Escape, chained clicks,
   snap changes and a document edit between preview and click; warm pointer moves allocate nothing.
 
+### W5.3 Terminal departure and deliberate continuation · blocked (macOS workspace tests)
+- Lane: canvas · Depends: W5.2 · Read: WD4–6, WINV4, WINV7, INV5, B10, INV11, Omnia_5
+- Owns: `crates/omnia-canvas/src/tool/wire.rs`, wire dispatch and T6.2 integration test in `tool.rs`, WD4 and WD6.
+- Done when: pin starts prefer the outward axis, Space and clear-route fallback work,
+  Shift-click on R1 connects and continues to R2, ordinary clicks finish, hovering never
+  connects, and refused clicks and undo preserve the expected chain.
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1193,3 +1200,12 @@ blocked bends keep the anchor and reuse the WD7 refusal ghost. Space no longer b
 validation. Builds on W5.1 (#334, merged). Tests TC-bend-01 to TC-bend-04 (unit and
 simulated input) and a warm-path allocation test. Local macOS checks only; Windows goldens left
 to CI. No budget certified.
+
+2026-12-14 W5.3 blocked (macOS workspace tests) — WD4, WD5, WD6, WINV4, INV5, B10.
+Omnia_5 terminal starts use transformed pin geometry. Shift-click connects and continues
+without implicit connections on hover. Space, collision fallback and per-click undo remain.
+Pinned Rust 1.98.1 on macOS arm64 passed fmt, both Clippy commands, deny and 276 canvas
+and wiring tests, including the simulated chain and warm allocation check. No budget run.
+Workspace tests failed at the manual toast dismissal in omnia-app shell.rs:2371, also in
+isolation. A supplementary no-fail-fast run showed agent approval golden differences on
+macOS and was stopped early. Leave those UI checks to Windows CI. No baselines changed.
