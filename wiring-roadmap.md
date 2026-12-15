@@ -1217,8 +1217,9 @@ macOS and was stopped early. Leave those UI checks to Windows CI. No baselines c
 
 2026-12-14 W5.3 done — Review fixes after the independent review by Claude Sonnet 5.5 (WD6,
 M10, TC-corner-01..06, TC-chain-01..03). Windows CI ("Standard checks (windows-latest)") passed
-on 45194c2f, so the macOS-only workspace failures are not caused by this change and the task is
-done. TC-corner-01..03 now state a non-terminal start; new rows TC-corner-05/06 and
+on the earlier head 45194c2f, so the macOS-only workspace failures there were not caused by this
+change. Merge waits for green CI on the current head; if it fails, the status goes back to
+`blocked`. TC-corner-01..03 now state a non-terminal start; new rows TC-corner-05/06 and
 TC-chain-01..03 specify the pin face axis, the equidistant fallback and the Shift-click chain,
 and the tests cite them. The first WD6 bullet points to the W5.3 rule, and the M10 reference
 row is restored to its original text. New tests run all 8 orientations of an asymmetric body
@@ -1228,3 +1229,14 @@ edit. Space before the first leg is locked now flips the doc-aware choice, inclu
 terminal preference; `for_preview` documents that it uses the document-free rule. Checks
 (macOS arm64, certifies nothing): `cargo fmt --all --check`, both standard Clippy commands and
 `cargo test -p omnia-canvas` pass. Workspace tests and `cargo deny` left to CI.
+
+2026-12-14 W5.3 done — Re-review fixes after the Claude Sonnet 5.5 re-review (WD6, §8,
+TC-corner-06, TC-chain-03). The §8 introduction now says that the W5.3 rows TC-corner-05/06 and
+TC-chain-01..03 are covered by the named `omnia-canvas` tests, not by `tests/wiring/` fixtures.
+Fixtures for them, and the "all 52 TC scenarios" count in `tests/wiring/src/lib.rs` and
+`docs/measurements/W4.2.md`, are left to the owner of `tests/wiring/`. WD6 and TC-corner-06
+now define the M10 fallback as equal nearest-face distance on both axes or a pin centred on both,
+and `w53_tc_corner_06_equal_face_distance_falls_back_to_m10` adds the centred-on-both case in
+all 8 orientations. The refused Shift-click in `w53_shift_click_chains_only_accepted_pins` now
+names its blockers. Checks (macOS arm64, certifies nothing): `cargo fmt --all --check`, both
+standard Clippy commands and `cargo test -p omnia-canvas` pass; Windows CI on this head pending.

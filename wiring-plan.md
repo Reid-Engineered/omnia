@@ -329,7 +329,8 @@ label is never merged away.
 - The preview is an L. Its first leg is chosen once per segment being drawn: when the
   snapped cursor first leaves the start point, the leg is vertical if `|dy| > |dx|`, else
   horizontal. A tie goes horizontal (M10). A start exactly on a pin follows the W5.3 rule
-  below instead, falling back to this one when the pin's faces are equidistant.
+  below instead, falling back to this one when its nearest faces are equally far on both
+  axes or it is centred on both.
 - W5.3 (2026-12-14): at an exact pin, prefer the axis perpendicular to the nearest
   face of its transformed body. Ignore axes on which the pin is centred. Equal distances
   fall back to M10 and coincident pins follow WD5. A straight initial move keeps this
@@ -452,8 +453,10 @@ Each has a test; the roadmap task that adds it is in brackets.
 
 ## 8. Scenarios
 
-Each is a fixture in `tests/wiring/` with the required result. "MT" marks the scenarios the
-owner also performs manually at HW2. Record the observed result and any deviation for owner
+Each is a fixture in `tests/wiring/` with the required result, except the W5.3 rows
+TC-corner-05, TC-corner-06 and TC-chain-01..03: the `omnia-canvas` tests named in the W5.3
+roadmap entry cover those, and fixtures for them are a follow-up for the owner of
+`tests/wiring/`. "MT" marks the scenarios the owner also performs manually at HW2. Record the observed result and any deviation for owner
 review. Parts sit on the grid; "R" is a two-pin resistor.
 
 | ID | Setup and action | Expected result | MT |
@@ -489,7 +492,7 @@ review. Parts sit on the grid; "R" is a two-pin resistor.
 | TC-corner-01..03 | Start a wire on empty grid (not on a pin) and leave the start to the right; upward; diagonally | Horizontal first; vertical first; horizontal first | yes |
 | TC-corner-04 | After the choice, move so the other axis dominates | The corner does not flip; Space flips it | no |
 | TC-corner-05 | Start on a pin nearer one face of its transformed body, in each of the 8 orientations, and leave so the other axis dominates | The first leg is perpendicular to the nearest face; Space flips it (W5.3) | no |
-| TC-corner-06 | Start on a pin equidistant from its nearest faces | The TC-corner-01..03 rule decides (M10) | no |
+| TC-corner-06 | Start on a pin whose nearest faces are equally far on both axes, or that is centred on both axes | The TC-corner-01..03 rule decides (M10). A pin centred on one axis only follows the other axis (TC-corner-05) | no |
 | TC-chain-01 | Start at a pin, hover across R1 and R2 without clicking, then Shift-click R1 and click R2 | Hovering edits nothing; R1 is connected and anchors the next leg; R2 ends the wire; each leg is one undo step (W5.3) | no |
 | TC-chain-02 | Shift-click a wire end, junction, wire body, then empty grid | The wire targets end the wire as a plain click does; empty grid continues from the clicked point | no |
 | TC-chain-03 | Shift-click a pin whose route is refused | Nothing is committed and the anchor stays | no |

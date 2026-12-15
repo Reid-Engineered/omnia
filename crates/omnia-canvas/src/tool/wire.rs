@@ -1114,11 +1114,20 @@ mod tests {
         }
     }
 
-    /// TC-corner-06 (W5.3): a pin at equal distance from its nearest faces has no terminal
-    /// preference, so the M10 dominant-axis rule decides, in every orientation.
+    /// TC-corner-06 (W5.3): a pin whose nearest faces are equally far on both axes, or that is
+    /// centred on both axes, has no terminal preference, so the M10 dominant-axis rule decides,
+    /// in every orientation.
     #[test]
     fn w53_tc_corner_06_equal_face_distance_falls_back_to_m10() {
-        for orient in Orient::ALL {
+        // (local pin, local body): equal nearest-face distance (1 on each axis); centred on both.
+        let cases = [
+            (pt(1, 1), Rect::new(Pt::ZERO, pt(4, 4)).unwrap()),
+            (pt(0, 2), Rect::new(pt(-1, 0), pt(1, 4)).unwrap()),
+        ];
+        for (orient, (local_pin, body)) in Orient::ALL
+            .into_iter()
+            .flat_map(|o| cases.into_iter().map(move |c| (o, c)))
+        {
             let doc = Doc::from_items(
                 [(
                     Part {
@@ -1128,8 +1137,8 @@ mod tests {
                         designator: "Q1".into(),
                         value: "".into(),
                     },
-                    vec![pt(1, 1)],
-                    Rect::new(Pt::ZERO, pt(4, 4)).unwrap(),
+                    vec![local_pin],
+                    body,
                 )],
                 [],
                 [],
@@ -1302,6 +1311,8 @@ mod tests {
                 g.start
             })
         };
+        // TC-chain-03: both bends to R2 are refused (WD4). Vertical-first runs through R1's pin
+        // at (6, -3); horizontal-first along y = 0 crosses R1's and R2's bodies.
         shift_click(cx, r2);
         assert_eq!(anchor(cx), Some(source));
         assert_eq!(cx.update(|_, cx| doc.read(cx).wires().count()), 0);
