@@ -3,6 +3,7 @@ use crate::{
     assets::UI_CHIP_WIZARD,
     dialogs::{attach_dialog_nav, dialog_card},
     fonts,
+    keymap::{NavDown, NavUp},
     parts::picker::symbol_category,
     shell::MODAL_PRIORITY,
     theme::{color, theme},
@@ -115,6 +116,18 @@ fn issue(selector: Option<&'static str>, message: &str, cx: &App) -> Div {
         r = r.debug_selector(move || sel.to_owned());
     }
     r
+}
+
+fn cycle_focus(handles: &[FocusHandle], forward: bool, window: &mut Window, cx: &mut App) {
+    if handles.is_empty() {
+        return;
+    }
+    let next = match handles.iter().position(|h| h.is_focused(window)) {
+        Some(idx) if forward => (idx + 1) % handles.len(),
+        Some(idx) => (idx + handles.len() - 1) % handles.len(),
+        None => 0,
+    };
+    window.focus(&handles[next], cx);
 }
 
 #[derive(Default)]
@@ -1400,16 +1413,20 @@ impl Wizard {
             .flex()
             .flex_col();
         for (label, value) in rows {
+            let wrappable = matches!(label, "Pins" | "Roles");
             table = table.child(
                 div()
                     .w_full()
-                    .h(px(30.))
+                    .min_h(px(30.))
+                    .when(!wrappable, |d| d.h(px(30.)).items_center())
+                    .when(wrappable, |d| {
+                        d.py(px(4.)).line_height(px(20.)).items_start()
+                    })
                     .flex_none()
                     .border_b_1()
                     .border_color(color(t.rule))
                     .flex()
                     .flex_row()
-                    .items_center()
                     .font_family(fonts::UI)
                     .font_weight(FontWeight::MEDIUM)
                     .text_size(px(14.))
@@ -1424,7 +1441,7 @@ impl Wizard {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .when(!wrappable, |d| d.truncate())
                             .text_color(color(t.text_primary))
                             .child(value),
                     ),
@@ -1460,7 +1477,7 @@ impl Wizard {
         nav: &mut Navigation,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> (impl IntoElement, Option<usize>) {
         let t = theme(cx);
         let bounds = self
             .trigger_bounds
@@ -1515,6 +1532,7 @@ impl Wizard {
             _ => Vec::new(),
         };
 
+        let mut selected_index = None;
         let mut list = div()
             .id("wizard-dropdown-scroll")
             .w_full()
@@ -1523,7 +1541,10 @@ impl Wizard {
             .flex()
             .flex_col()
             .gap(px(1.));
-        for (cmd, label, selected) in options {
+        for (option_idx, (cmd, label, selected)) in options.into_iter().enumerate() {
+            if selected {
+                selected_index = Some(option_idx);
+            }
             let item = div()
                 .w_full()
                 .h(px(34.))
@@ -1593,7 +1614,10 @@ impl Wizard {
                 .snap_to_window_with_margin(px(8.))
                 .child(panel)
         };
-        deferred(anchor).with_priority(MODAL_PRIORITY + 1)
+        (
+            deferred(anchor).with_priority(MODAL_PRIORITY + 1),
+            selected_index,
+        )
     }
 
     fn render_model_browser(
@@ -1601,18 +1625,19 @@ impl Wizard {
         nav: &mut Navigation,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> (Div, Option<usize>) {
         let t = theme(cx);
-        let models = self
-            .models
-            .clone()
-            .expect("model browser requires loaded models");
-        let symbol_name = self.symbols.get(self.symbol).name;
-        let connected = self
-            .pins
-            .iter()
-            .filter(|p| p.role != PinRole::NoConnect)
-            .count();
+        let (models, entry_summaries, selected_entry) = {
+            let browser = self
+                .model_browser
+                .as_ref()
+                .expect("model browser requires open browser state");
+            (
+                browser.models.clone(),
+                browser.entries.clone(),
+                browser.selected,
+            )
+        };
         let mut entries = div()
             .id("wizard-model-browser-list")
             .w_full()
@@ -1621,9 +1646,8 @@ impl Wizard {
             .flex()
             .flex_col()
             .gap(px(6.));
-        for (i, (_, name)) in models.entries.iter().enumerate() {
-            let summary = models.describe_entry(i, symbol_name, connected);
-            let selected = self.pending_entry == Some(i);
+        for (i, ((_, name), summary)) in models.entries.iter().zip(entry_summaries).enumerate() {
+            let selected = selected_entry == i;
             let row_div = div()
                 .w_full()
                 .h(px(54.))
@@ -1744,7 +1768,7 @@ impl Wizard {
                     .child(use_btn),
             );
 
-        div()
+        let overlay = div()
             .absolute()
             .inset_0()
             .rounded(px(16.))
@@ -1756,7 +1780,8 @@ impl Wizard {
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, _, cx| this.act(Control::Dismiss, cx)),
             )
-            .child(card)
+            .child(card);
+        (overlay, Some(selected_entry))
     }
 
     fn exported_body(
@@ -1864,7 +1889,7 @@ impl Render for Wizard {
         let t = theme(cx);
         let mut main_nav = Navigation::default();
         let mut overlay_nav = Navigation::default();
-        let modal_overlay_active = self.choice.is_some() || self.model_browser;
+        let modal_overlay_active = self.choice.is_some() || self.model_browser.is_some();
 
         let mut card = dialog_card("component-wizard", "Create component", t)
             .when(self.busy, |card| {
@@ -2031,11 +2056,18 @@ impl Render for Wizard {
             card = card.child(footer);
         }
 
-        if let Some(trigger) = self.choice {
-            card = card.child(self.render_dropdown(trigger, &mut overlay_nav, window, cx));
-        } else if self.model_browser && self.models.is_some() {
-            card = card.child(self.render_model_browser(&mut overlay_nav, window, cx));
-        }
+        let overlay_initial_focus = if let Some(trigger) = self.choice {
+            let (dropdown, selected_index) =
+                self.render_dropdown(trigger, &mut overlay_nav, window, cx);
+            card = card.child(dropdown);
+            selected_index
+        } else if self.model_browser.is_some() {
+            let (browser, selected_index) = self.render_model_browser(&mut overlay_nav, window, cx);
+            card = card.child(browser);
+            selected_index
+        } else {
+            None
+        };
 
         let active_nav = if modal_overlay_active {
             overlay_nav
@@ -2057,13 +2089,15 @@ impl Render for Wizard {
                 window.focus(&handles[pos], cx);
             } else if self.refocus || !handles.iter().any(|handle| handle.is_focused(window)) {
                 self.refocus = false;
-                let first = commands
-                    .iter()
-                    .position(|c| !matches!(c, Control::Step(_)))
+                let first = overlay_initial_focus
+                    .filter(|&idx| idx < handles.len())
+                    .or_else(|| commands.iter().position(|c| !matches!(c, Control::Step(_))))
                     .unwrap_or(0);
                 window.focus(&handles[first], cx);
             }
         }
+        let up_handles = handles.clone();
+        let down_handles = handles.clone();
         let run = cx.weak_entity();
         let cancel = run.clone();
         attach_dialog_nav(
@@ -2077,5 +2111,11 @@ impl Render for Wizard {
                 let _ = cancel.update(cx, |this, cx| this.cancel(cx));
             },
         )
+        .on_action(move |_: &NavDown, window, cx| {
+            cycle_focus(&down_handles, true, window, cx);
+        })
+        .on_action(move |_: &NavUp, window, cx| {
+            cycle_focus(&up_handles, false, window, cx);
+        })
     }
 }

@@ -65,6 +65,11 @@ fn role_name(role: PinRole) -> &'static str {
 fn role_label(role: PinRole) -> &'static str {
     ROLES.iter().find(|r| r.0 == role).unwrap().2
 }
+struct ModelBrowserState {
+    models: Arc<Models>,
+    entries: Vec<archive::EntrySummary>,
+    selected: usize,
+}
 pub(crate) struct Wizard {
     symbols: Arc<SymbolLibrary>,
     symbol: SymbolId,
@@ -75,8 +80,7 @@ pub(crate) struct Wizard {
     pins: Vec<Pin>,
     models: Option<Arc<Models>>,
     selected_entry: Option<usize>,
-    model_browser: bool,
-    pending_entry: Option<usize>,
+    model_browser: Option<ModelBrowserState>,
     model: Option<Model>,
     order: Vec<usize>,
     step: usize,
@@ -151,8 +155,7 @@ impl Wizard {
             pins: vec![],
             models: None,
             selected_entry: None,
-            model_browser: false,
-            pending_entry: None,
+            model_browser: None,
             model: None,
             order: vec![],
             step: 0,
@@ -266,8 +269,7 @@ impl Wizard {
         self.refused = None;
         self.models = None;
         self.selected_entry = None;
-        self.model_browser = false;
-        self.pending_entry = None;
+        self.model_browser = None;
         self.model = None;
         self.order.clear();
         self.use_builtin();
@@ -329,8 +331,7 @@ impl Wizard {
             self.refused = None;
             self.models = None;
             self.selected_entry = None;
-            self.model_browser = false;
-            self.pending_entry = None;
+            self.model_browser = None;
             self.model = Some(model);
             self.order = terminals.iter().map(|&i| usize::from(i)).collect();
         }
@@ -339,8 +340,7 @@ impl Wizard {
         if let Some(trigger) = self.choice.take() {
             self.refocus_target = Some(trigger);
             cx.notify()
-        } else if self.model_browser {
-            self.model_browser = false;
+        } else if self.model_browser.take().is_some() {
             self.refocus_target = Some(Control::ModelBrowser);
             cx.notify()
         } else if !self.busy {
@@ -387,7 +387,7 @@ impl Wizard {
         self.refocus = true;
         self.refocus_target = None;
         self.choice = None;
-        self.model_browser = false;
+        self.model_browser = None;
     }
     fn advance(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         if let Some(error) = self.step_error(cx) {
@@ -462,32 +462,27 @@ impl Wizard {
             Control::Dismiss => {
                 if let Some(trigger) = previous_choice {
                     self.refocus_target = Some(trigger);
-                } else if self.model_browser {
-                    self.model_browser = false;
+                } else if self.model_browser.take().is_some() {
                     self.refocus_target = Some(Control::ModelBrowser);
                 } else {
                     self.refocus = true;
                 }
             }
             Control::Browse | Control::RetryBrowse => self.browse(cx),
-            Control::ModelBrowser => {
-                if self.models.is_some() {
-                    self.model_browser = true;
-                    self.pending_entry = self.selected_entry.or(self.pending_entry).or(Some(0));
-                    self.refocus = true;
-                }
-            }
+            Control::ModelBrowser => self.open_model_browser(cx),
             Control::Entry(i) => {
-                if self.model_browser {
-                    self.pending_entry = Some(i);
+                if let Some(browser) = &mut self.model_browser {
+                    if i < browser.entries.len() {
+                        browser.selected = i;
+                    }
                 } else {
                     self.select_entry(i, cx);
                 }
             }
             Control::UseModel => {
-                if let Some(index) = self.pending_entry {
-                    self.model_browser = false;
-                    self.select_entry(index, cx);
+                if let Some(browser) = self.model_browser.take() {
+                    self.models = Some(browser.models);
+                    self.select_entry(browser.selected, cx);
                 }
             }
             Control::ChooseCategory(i) => {
@@ -503,14 +498,49 @@ impl Wizard {
                 self.models = None;
                 self.refused = None;
                 self.selected_entry = None;
-                self.model_browser = false;
-                self.pending_entry = None;
+                self.model_browser = None;
                 self.model = None;
                 self.order.clear()
             }
             Control::Builtin => self.use_builtin(),
         }
         cx.notify();
+    }
+    fn open_model_browser(&mut self, cx: &mut Context<Self>) {
+        let Some(models) = self.models.clone() else {
+            return;
+        };
+        let symbol = self.symbols.get(self.symbol).name;
+        let connected = self
+            .pins
+            .iter()
+            .filter(|p| p.role != PinRole::NoConnect)
+            .count();
+        let initial = self
+            .selected_entry
+            .filter(|&i| i < models.entries.len())
+            .unwrap_or(0);
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let entries = cx
+                .background_executor()
+                .spawn({
+                    let models = models.clone();
+                    async move { models.describe_entries(symbol, connected) }
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                w.busy = false;
+                w.model_browser = Some(ModelBrowserState {
+                    models,
+                    entries,
+                    selected: initial,
+                });
+                w.refocus = true;
+                cx.notify();
+            });
+        })
+        .detach();
     }
     fn select_entry(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(models) = self.models.clone() else {
@@ -578,12 +608,26 @@ impl Wizard {
             multiple: false,
             prompt: Some("Choose SPICE model".into()),
         });
+        let symbol = self.symbols.get(self.symbol).name;
+        let connected = self
+            .pins
+            .iter()
+            .filter(|p| p.role != PinRole::NoConnect)
+            .count();
         self.busy = true;
         cx.spawn(async move |this, cx| {
             let result = match rx.await {
                 Ok(Ok(Some(paths))) if !paths.is_empty() => Some(
                     cx.background_executor()
-                        .spawn(async move { Models::read(&paths[0]) })
+                        .spawn(async move {
+                            let models = Models::read(&paths[0])?;
+                            let entries = if models.entries.len() > 1 {
+                                models.describe_entries(symbol, connected)
+                            } else {
+                                Vec::new()
+                            };
+                            Ok((models, entries))
+                        })
                         .await,
                 ),
                 Ok(Err(e)) => Some(Err(Refusal::new("model.lib", "", e.to_string()))),
@@ -592,33 +636,29 @@ impl Wizard {
             let _ = this.update(cx, |w, cx| {
                 w.busy = false;
                 match result {
-                    Some(Ok(models)) => {
-                        let count = models.entries.len();
-                        let symbol = w.symbols.get(w.symbol).name;
-                        let connected = w
-                            .pins
-                            .iter()
-                            .filter(|p| p.role != PinRole::NoConnect)
-                            .count();
-                        let initial = (0..count)
-                            .find(|&i| models.describe_entry(i, symbol, connected).compatible)
-                            .unwrap_or(0);
-                        w.models = Some(Arc::new(models));
-                        if count > 1 {
-                            w.model_browser = true;
-                            w.pending_entry = Some(initial);
+                    Some(Ok((models, entries))) => {
+                        if models.entries.len() > 1 {
+                            let initial = entries
+                                .iter()
+                                .position(|entry| entry.compatible)
+                                .unwrap_or(0);
+                            // Keep the previously active model untouched until Use model confirms.
+                            w.model_browser = Some(ModelBrowserState {
+                                models: Arc::new(models),
+                                entries,
+                                selected: initial,
+                            });
                             w.refocus = true;
                         } else {
-                            w.model_browser = false;
-                            w.pending_entry = None;
+                            w.model_browser = None;
+                            w.models = Some(Arc::new(models));
                             w.select_entry(0, cx);
                         }
                     }
                     Some(Err(e)) => {
                         w.models = None;
                         w.selected_entry = None;
-                        w.model_browser = false;
-                        w.pending_entry = None;
+                        w.model_browser = None;
                         w.model = None;
                         w.order.clear();
                         w.refused = Some(e);
@@ -766,7 +806,7 @@ mod tests {
         cx.simulate_path_prompt_response(|_| Some(vec![deck]));
         cx.run_until_parked();
         // Multi-entry files open the nested model selection card (Frame 9).
-        cx.update(|_, cx| assert!(dialog.read(cx).model_browser));
+        cx.update(|_, cx| assert!(dialog.read(cx).model_browser.is_some()));
         click_on(cx, "wizard-Entry(0)");
         click_on(cx, "wizard-UseModel");
         cx.run_until_parked();
@@ -1383,5 +1423,211 @@ mod tests {
             click_on(cx, "wizard-Next");
             assert!(h.sheet_focused(cx));
         }
+    }
+
+    #[gpui::test]
+    fn u6_4_cancelling_second_multi_entry_file_keeps_prior_model_and_never_panics(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        for _ in 0..3 {
+            click_on(cx, "wizard-Next");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file_a = dir.path().join("three.lib");
+        let file_b = dir.path().join("two.lib");
+        std::fs::write(
+            &file_a,
+            ".model A1 NPN(BF=100)\n.model A2 NPN(BF=150)\n.model A3 NPN(BF=200)\n",
+        )
+        .unwrap();
+        std::fs::write(&file_b, ".model B1 NPN(BF=120)\n.model B2 PNP(BF=120)\n").unwrap();
+
+        // Pick entry 3 (index 2) from 3-entry File A and confirm it.
+        click_on(cx, "wizard-Browse");
+        cx.simulate_path_prompt_response(|_| Some(vec![file_a]));
+        cx.run_until_parked();
+        click_on(cx, "wizard-Entry(2)");
+        click_on(cx, "wizard-UseModel");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert_eq!(w.selected_entry, Some(2));
+            assert_eq!(w.model.as_ref().unwrap().entry, "A3");
+            assert_eq!(w.models.as_ref().unwrap().file_name, "three.lib");
+        });
+
+        // Browse to 2-entry File B and cancel with Escape.
+        click_on(cx, "wizard-Browse");
+        cx.simulate_path_prompt_response(|_| Some(vec![file_b]));
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            let browser = w.model_browser.as_ref().unwrap();
+            assert_eq!(browser.models.file_name, "two.lib");
+            assert_eq!(browser.entries[1].note, "PNP · incompatible symbol");
+        });
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert!(w.model_browser.is_none());
+            // File A's model, entry index, and loaded deck must remain paired and intact.
+            assert_eq!(w.selected_entry, Some(2));
+            assert_eq!(w.model.as_ref().unwrap().entry, "A3");
+            assert_eq!(w.models.as_ref().unwrap().file_name, "three.lib");
+        });
+
+        // Reopen the browser from File A and confirm Use model: must never panic.
+        click_on(cx, "wizard-ModelBrowser");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            let browser = w.model_browser.as_ref().unwrap();
+            assert_eq!(browser.models.file_name, "three.lib");
+            assert_eq!(browser.selected, 2);
+        });
+        click_on(cx, "wizard-UseModel");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert_eq!(w.model.as_ref().unwrap().entry, "A3");
+        });
+    }
+
+    #[gpui::test]
+    fn u6_4_uinv12_up_and_down_navigate_wizard_lists_and_dropdowns(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+
+        // Step 0 Category dropdown: opens focused on the currently selected category; Up/Down move.
+        click_on(cx, "wizard-Category");
+        let selected_cat = cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            let current = w.value(3, cx);
+            let idx = w.categories.iter().position(|c| *c == current).unwrap();
+            assert!(
+                w.focus[&Control::ChooseCategory(idx)].is_focused(window),
+                "Dropdown must open focused on the currently selected option"
+            );
+            idx
+        });
+        keys(cx, "down");
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            let next = (selected_cat + 1) % w.categories.len();
+            assert!(w.focus[&Control::ChooseCategory(next)].is_focused(window));
+        });
+        keys(cx, "up");
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            assert!(w.focus[&Control::ChooseCategory(selected_cat)].is_focused(window));
+        });
+        keys(cx, "escape");
+
+        // Step 1 Symbol list: Down moves from Search symbols into the first symbol row.
+        click_on(cx, "wizard-Next");
+        cx.update(|window, cx| {
+            assert!(
+                dialog.read(cx).fields[5]
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+        });
+        keys(cx, "down");
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            assert!(!w.fields[5].focus_handle(cx).is_focused(window));
+            assert!(
+                w.focus
+                    .iter()
+                    .any(|(cmd, handle)| matches!(cmd, Control::Symbol(_))
+                        && handle.is_focused(window)),
+                "Down from symbol search must focus a symbol row"
+            );
+        });
+        keys(cx, "up");
+        cx.update(|window, cx| {
+            assert!(
+                dialog.read(cx).fields[5]
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+        });
+
+        // Step 2 Role dropdown: opens focused on pin 2's current role (Input) and Up/Down move.
+        click_on(cx, "wizard-Next");
+        click_on(cx, "wizard-Role(1)");
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            let current = ROLES.iter().position(|r| r.0 == w.pins[1].role).unwrap();
+            assert!(w.focus[&Control::ChooseRole(1, current)].is_focused(window));
+        });
+        keys(cx, "down");
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            let next =
+                (ROLES.iter().position(|r| r.0 == w.pins[1].role).unwrap() + 1) % ROLES.len();
+            assert!(w.focus[&Control::ChooseRole(1, next)].is_focused(window));
+        });
+        keys(cx, "escape");
+
+        // Step 3 Pin mapping dropdown and multi-entry Model browser: Up/Down navigate both.
+        click_on(cx, "wizard-Next");
+        click_on(cx, "wizard-Map(2)");
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).focus[&Control::Assign(2, 2)].is_focused(window));
+        });
+        keys(cx, "up");
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).focus[&Control::Assign(2, 1)].is_focused(window));
+        });
+        keys(cx, "down");
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).focus[&Control::Assign(2, 2)].is_focused(window));
+        });
+        keys(cx, "escape");
+
+        let dir = tempfile::tempdir().unwrap();
+        let deck = dir.path().join("pair.lib");
+        std::fs::write(&deck, ".model M1 NPN(BF=100)\n.model M2 NPN(BF=200)\n").unwrap();
+        click_on(cx, "wizard-Browse");
+        cx.simulate_path_prompt_response(|_| Some(vec![deck]));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).focus[&Control::Entry(0)].is_focused(window));
+        });
+        keys(cx, "down");
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).focus[&Control::Entry(1)].is_focused(window));
+        });
+        keys(cx, "up");
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).focus[&Control::Entry(0)].is_focused(window));
+        });
+        keys(cx, "escape escape");
+        assert!(h.sheet_focused(cx));
     }
 }

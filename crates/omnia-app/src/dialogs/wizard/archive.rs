@@ -24,6 +24,7 @@ impl Refusal {
     }
 }
 
+#[derive(Clone, Debug)]
 pub(super) struct EntrySummary {
     pub note: String,
     pub compatible: bool,
@@ -126,6 +127,11 @@ impl Models {
             license,
         })
     }
+    pub fn describe_entries(&self, symbol: &str, connected_pins: usize) -> Vec<EntrySummary> {
+        (0..self.entries.len())
+            .map(|i| self.describe_entry(i, symbol, connected_pins))
+            .collect()
+    }
     pub fn describe_entry(
         &self,
         index: usize,
@@ -154,7 +160,10 @@ impl Models {
             Err(error) => {
                 let note = if error.contains("Choose a ") && error.contains("model for this symbol")
                 {
-                    "incompatible symbol".to_owned()
+                    match self.select(index, "") {
+                        Ok(model) => format!("{} · incompatible symbol", model.kind_label),
+                        Err(_) => "incompatible symbol".to_owned(),
+                    }
                 } else if error.starts_with("Unsupported .model type") {
                     "unsupported model type".to_owned()
                 } else {
@@ -168,7 +177,7 @@ impl Models {
         }
     }
     pub fn select(&self, index: usize, symbol: &str) -> Result<Model, String> {
-        let (kind, name) = &self.entries[index];
+        let (kind, name) = self.entries.get(index).ok_or("Missing model entry.")?;
         let ex = self.deck.extract(name, *kind).map_err(|e| e.to_string())?;
         let (prefix, kind_label, ports) = if let Some(ports) = ex.ports {
             if ports.len() > omnia_doc::part_def::MAX_PINS {

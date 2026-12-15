@@ -982,4 +982,38 @@ or a Windows golden pass. No product code or checks changed. Latest implementati
 Standard checks, Bench regression gate and Wiki passed on `e8d0378f`; documentation-only
 follow-up checks are wiki tests and diff whitespace validation.
 
-2026-12-15 U6.4 done — Fixed all desktop visual differences against `design/omnia-component-wizard.figcraft` across both Gray and Graphite themes (UK3, UD5, UINV1, UINV11, UINV13, PQ3, PD5, UQ18–UQ21). Card shell now matches the 920 × 616 `r=16` `bg/sheet` modal with full-bleed 1 px `rule` dividers under the 62 px header and 74 px stepper and above the 72 px footer; completed steps use transparent resting pills with circular check badges and `rule` connectors rather than filled buttons; typography uses Inter and Source Code Pro throughout. Text inputs use chromeless `TextField`s inside single-bordered `bg/raised` `r=8` frames with labels above; Symbol lists friendly `SYMBOL_CATALOG` display names with scrolling and checkmarks (matching both friendly names and internal keys); Pins uses the Pin / Name / Role column table; Preview uses the 364 × 267 card with full-width divider and friendly caption while keeping PQ3 built-in symbol artwork. Category, Role and Pin-mapping selectors now open anchored floating popovers (`priority = MODAL_PRIORITY + 1`) instead of replacing the dialog body. Model shows the `Model file` + `Browse…` row with compact `No model` / `Use built-in` chips and opens the study's nested `Choose a SPICE model` card for multi-entry files (native picker still used on `Browse…`, UG4). Mapping-error rows wrap with `min_w_0()`, use the study's concise duplicate-pin message and hug-width fix-it button, and no longer clip at the right edge. Refused models place the `Refused` tag inside the SPICE source card header with the study's right-column hierarchy. Review uses the compact 8-row ruled table and fits without scrolling. Exported hides the stepper/footer and centres the 64 px badge, saved path, archive/library note and side-by-side `Show in folder` and `Done` buttons. Added `u6_4_visual_layout_review_fits_and_mapping_error_stays_inside_card` and updated the multi-entry test to exercise the nested model browser. Rendered all 22 wizard frames (11 screens × Gray and Graphite at 1440 × 900) via native macOS Metal `render_to_image` (Apple M1 Max, diagnostic only; certifies no Orion budget or Windows golden) and verified layout, typography, dropdown anchoring, wrapping and non-scrolling Review in both themes. Checks locally on macOS arm64 (pinned Rust 1.98.1): `cargo fmt --all --check`, both standard `cargo clippy` commands (`-D warnings`), 21 wizard unit tests, 11 focus tests, 8 `UINV1`/`UINV11` theme tests, `cargo deny check`, 35 wiki tests, `omnia-app --frames 10` and `git diff --check`; full workspace tests run in CI.
+2026-12-15 U6.4 done — Fixed desktop visual differences against
+`design/omnia-component-wizard.figcraft` across both Gray and Graphite themes (UK3, UD5, UINV1,
+UINV11, UINV12, UINV13, PQ3, PD5, UQ18–UQ21). The card matches the 920 × 616 `r=16` `bg/sheet`
+modal with full-bleed 1 px `rule` dividers under the 62 px header and 74 px stepper and above
+the 72 px footer; completed steps use transparent resting pills with circular check badges and
+`rule` connectors; typography uses Inter and Source Code Pro throughout. Text inputs use
+chromeless `TextField`s inside single-bordered `bg/raised` `r=8` frames with labels above;
+Symbol lists friendly `SYMBOL_CATALOG` display names (matching display names and internal keys)
+with scrolling and checkmarks; Pins uses the Pin / Name / Role column table; Preview uses the
+364 × 267 card with a full-width divider and friendly caption while keeping PQ3 built-in symbol
+artwork (the built-in NPN artwork stays circled per PQ3). Category, Role and Pin-mapping
+controls open anchored floating popovers (`priority = MODAL_PRIORITY + 1`) focused on the
+currently selected option rather than replacing the body. Model shows the `Model file` +
+`Browse…` row with compact `No model` / `Use built-in` chips and opens the nested
+`Choose a SPICE model` card for multi-entry files (native picker stays on `Browse…`, UG4).
+Mapping errors wrap with `min_w_0()`, use the study's concise duplicate-pin text and hug-width
+fix-it button, and no longer clip; Refused places `Refused` inside the SPICE source card header
+with the study's right-column hierarchy; Review uses the compact 8-row ruled table (fits
+without scrolling for 3-pin parts and wraps `Pins`/`Roles` for larger symbols); Exported hides
+the stepper/footer and centres the 64 px badge, saved path, archive/library note and
+side-by-side `Show in folder` / `Done` buttons. Review follow-up after independent review by
+Claude Opus 5.5 (`#345`): uncommitted multi-entry browses now live in `ModelBrowserState` with
+precomputed entry summaries (computed off the UI thread) so cancelling a second file never
+mutates `self.models` or panics on reopen, and `NavUp`/`NavDown` now navigate wizard lists,
+dropdowns and the model browser. Added regression tests
+`u6_4_visual_layout_review_fits_and_mapping_error_stays_inside_card`,
+`u6_4_cancelling_second_multi_entry_file_keeps_prior_model_and_never_panics` and
+`u6_4_uinv12_up_and_down_navigate_wizard_lists_and_dropdowns`. Rendered all 22 wizard frames
+(11 screens × Gray and Graphite at 1440 × 900) via native macOS Metal `render_to_image` (Apple
+M1 Max, diagnostic only; Exported frame used a staged display path while real native export +
+Finder reveal passed on `e8d0378f`; certifies no Orion budget or Windows golden). Local checks
+(macOS arm64, pinned Rust 1.98.1): `cargo fmt --all --check`, both standard `cargo clippy`
+commands (`-D warnings`), 23 wizard unit tests, 11 focus tests, 8 `UINV1`/`UINV11` theme tests,
+`cargo deny check`, 35 wiki tests, `omnia-app --frames 10` and `git diff --check`; full
+workspace tests run in CI.
