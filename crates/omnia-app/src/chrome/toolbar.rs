@@ -72,6 +72,9 @@ pub const PLACE_STRIP_LEADING: f32 = 14.0;
 pub const DIVIDER_WIDTH: f32 = 1.0;
 /// Place-strip divider height (UK3: 1x22).
 pub const DIVIDER_HEIGHT: f32 = 22.0;
+/// Placement-strip icon size (UK3, U6.1 concept B): 22 px inside the
+/// unchanged `ICON_BUTTON_SIZE` buttons; every other toolbar icon stays 18.
+pub const PLACE_ICON_SIZE: f32 = 22.0;
 /// "In use" picker width (UK3).
 pub const IN_USE_PICKER_WIDTH: f32 = 158.0;
 /// Analysis picker width (UK3).
@@ -118,7 +121,7 @@ pub fn format_sim_time(sim_time_ms: Option<u64>) -> String {
 
 /// One place-strip category button (mockup order, `design/build-omnia.mjs`).
 ///
-/// The glyphs are the vendored Tabler icons nearest each category; each
+/// The placement glyphs use UK3 concept B (U6.1). Each
 /// button opens its category's popover in [`PartPicker`] (U4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaceCategory {
@@ -162,7 +165,7 @@ pub const PLACE_CATEGORIES: [PlaceCategory; 12] = [
     PlaceCategory {
         id: "mcu",
         label: "Microcontrollers",
-        icon: "cpu",
+        icon: crate::assets::UI_PLACE_MCU,
     },
     PlaceCategory {
         id: "indicators",
@@ -1740,6 +1743,20 @@ impl Toolbar {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UK3, U6.1: concept B enlarges only the placement glyphs; the buttons,
+    /// group and toolbar keep their sizes and the glyph keeps a 4 px inset.
+    #[test]
+    fn uk3_place_icons_fit_unchanged_buttons() {
+        use crate::widgets::button::{BUTTON_GROUP_HEIGHT, ICON_BUTTON_SIZE};
+        use crate::widgets::icon::DEFAULT_ICON_SIZE;
+        assert_eq!(PLACE_ICON_SIZE, 22.0);
+        assert_eq!(ICON_BUTTON_SIZE, 30.0);
+        assert_eq!(BUTTON_GROUP_HEIGHT, 34.0);
+        assert_eq!(TOOLBAR_HEIGHT, 50.0);
+        assert_eq!(DEFAULT_ICON_SIZE, 18.0);
+        assert_eq!((ICON_BUTTON_SIZE - PLACE_ICON_SIZE) / 2.0, 4.0);
+    }
     use crate::actions::{CanvasEdits, ScreenKind};
     use crate::theme::ActiveTheme;
     use crate::theme::ThemeChoice;
