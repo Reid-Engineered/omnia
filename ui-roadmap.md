@@ -636,6 +636,16 @@ without being drawn.
   measured value, pass or miss.
 - Done when: the report exists. A miss is reported as a miss, with the measurement.
 
+### U6.1 Placement glyphs · done
+- Lane: app · Depends: U4.2 · Read: UK3, UD17 and `docs/omnia-5-review.md` item 6
+- Owns: the placement SVGs in `crates/omnia-app/assets/ui/`, `assets.rs`, `chrome/toolbar.rs`
+  and `parts/picker.rs`
+- Do: draw the twelve placement icons from concept B (`design/omnia-5-toolbar.figcraft`) at
+  22 px with a 1.45 px stroke, with `mcu` as an Omnia SVG; leave buttons, spacing and the other
+  toolbar groups unchanged.
+- Done when: concept B uses 22 px glyphs inside unchanged buttons and the asset suite renders
+  every glyph at 1× and 2×.
+
 ### U6.2 ERC issues popover · done
 - Lane: app · Depends: S3.1, S3.5, U4.5 · Read: UK6, UD3, UD12, UD18, UQ14, UINV2, UINV12 and
   `docs/omnia-5-review.md` item 3
@@ -649,16 +659,6 @@ without being drawn.
   the minimum window, with 0 sheet paints during pointer motion; focus tests include the stop.
 
 ---
-
-### U6.1 Placement glyphs · done
-- Lane: app · Depends: U4.2 · Read: UK3, UD17 and `docs/omnia-5-review.md` item 6
-- Owns: the placement SVGs in `crates/omnia-app/assets/ui/`, `assets.rs`, `chrome/toolbar.rs`
-  and `parts/picker.rs`
-- Do: draw the twelve placement icons from concept B (`design/omnia-5-toolbar.figcraft`) at
-  22 px with a 1.45 px stroke, with `mcu` as an Omnia SVG; leave buttons, spacing and the other
-  toolbar groups unchanged.
-- Done when: concept B uses 22 px glyphs inside unchanged buttons and the asset suite renders
-  every glyph at 1× and 2×.
 
 ## Log
 
