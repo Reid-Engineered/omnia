@@ -1,3 +1,8 @@
+// Build as a Windows GUI-subsystem program so launching Omnia from the Start menu, a shortcut
+// or Explorer does not open a console window next to the app. `attach_parent_console` keeps
+// `--version`, `--help` and error output visible when it is started from a terminal.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use gpui::App;
 use std::{num::NonZeroU64, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -57,7 +62,49 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, String>
     Ok(parsed)
 }
 
+/// A GUI-subsystem process starts with no console, so text written to stdout or stderr is lost
+/// unless the handle was redirected (a pipe or file, as the release smoke test uses). If either
+/// stream has no usable handle (null or `INVALID_HANDLE_VALUE`), attach to the console of the
+/// process that started us, if there is one, so a terminal user still sees the output. Handles
+/// that were redirected are put back afterwards, so attaching never steals a pipe or file.
+/// Started from Explorer there is no parent console, the call fails, and nothing is shown.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::ffi::c_void;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(std_handle: u32) -> *mut c_void;
+        fn SetStdHandle(std_handle: u32, handle: *mut c_void) -> i32;
+    }
+    let usable = |h: *mut c_void| !h.is_null() && h != INVALID_HANDLE_VALUE;
+    // SAFETY: these functions take plain integers or handles the process already owns and have
+    // no other preconditions; a failed `AttachConsole` leaves the process unchanged.
+    unsafe {
+        let out = GetStdHandle(STD_OUTPUT_HANDLE);
+        let err = GetStdHandle(STD_ERROR_HANDLE);
+        if usable(out) && usable(err) {
+            return;
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        if usable(out) {
+            SetStdHandle(STD_OUTPUT_HANDLE, out);
+        }
+        if usable(err) {
+            SetStdHandle(STD_ERROR_HANDLE, err);
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    attach_parent_console();
     let cli = match parse_args(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(error) => {
