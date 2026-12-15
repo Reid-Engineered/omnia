@@ -34,26 +34,13 @@ jobs:
 
       # rust-toolchain.toml pins the channel (1.98.1) and the rustfmt and
       # clippy components; this action installs exactly that toolchain.
+      # It also runs Swatinem/rust-cache, the only Cargo cache in this job:
+      # the registry, git checkouts (so the pinned Zed git dependency is not
+      # cloned on every run) and the compiled dependencies in target/, keyed
+      # on the toolchain, Cargo.lock and the manifests. cache-on-failure
+      # (on by default) saves it even when a later check fails.
       - name: Install the pinned Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
-
-      # Cache the Cargo registry and git checkouts (so the pinned Zed git
-      # dependency is not cloned on every run) plus the build output.
-      # Restore and save are separate steps so the cache is saved even
-      # when a later check fails (see the save step at the end).
-      - name: Restore Cargo data and target directory from cache
-        id: cargo-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/git/checkouts
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-
 
       # Building GPUI needs MSVC, the Windows SDK and fxc (the DirectX
       # shader compiler); see the T0.1 log entry in canvas-roadmap.md.
@@ -153,14 +140,49 @@ jobs:
       # window-free tests run here; any future test that opens a window or
       # uses render_to_image must be gated to the reference machine by its
       # own task. Do not weaken or delete such a test to make this pass.
-      - name: Run tests (headless hosted runner - window tests skip themselves)
+      #
+      # The three test steps together run what `cargo test --workspace`
+      # runs. nextest runs the tests of all binaries in parallel (cargo test
+      # runs the binaries one at a time). It cannot list the
+      # `harness = false` window and golden suites, so .config/nextest.toml
+      # filters them out and the last step runs them; keep its --test list
+      # in step with that filter. nextest does not run doc-tests.
+      # One command per step: a pwsh step only fails on its last command.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Build the ngspice worker the simulation tests launch
+        run: cargo build --locked --bin omnia-ngspice-worker
+
+      - name: Run tests with nextest (headless hosted runner - window tests skip themselves)
         env:
           OMNIA_HEADLESS_CI: "1"
           OMNIA_NGSPICE_REQUIRED: "1"
           OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
-        run: |
-          cargo build --locked --bin omnia-ngspice-worker
-          cargo test --workspace
+        run: cargo nextest run --workspace --profile ci
+
+      - name: Run doc-tests
+        env:
+          OMNIA_HEADLESS_CI: "1"
+          OMNIA_NGSPICE_REQUIRED: "1"
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        run: cargo test --workspace --doc
+
+      - name: Run the harness = false window and golden suites (they skip themselves here)
+        env:
+          OMNIA_HEADLESS_CI: "1"
+          OMNIA_NGSPICE_REQUIRED: "1"
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        run: >-
+          cargo test -p omnia-canvas -p omnia-app -p omnia-golden
+          --test sheet_render --test sheet_text_render --test scale_factor
+          --test agent_approval_golden --test fonts --test golden_shell
+          --test home_firstboot_golden --test home_preview_golden --test icons
+          --test instruments_golden --test scale --test scope_golden
+          --test sim_workspace_golden --test small_sizes_golden --test theme_golden
+          --test sheet --test overlay
 
       # Pinned to the cargo-deny version used for the local audit in the
       # T0.7 log entry; deny.toml holds the section-10 licence allow-list.
@@ -182,18 +204,3 @@ jobs:
 
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
-
-      # Save the Cargo and target cache even when a check above failed,
-      # so a red run still warms the cache for the next one. Skipped on
-      # an exact cache hit, when there is nothing new to save.
-      - name: Save Cargo data and target directory to cache
-        if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/git/checkouts
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}

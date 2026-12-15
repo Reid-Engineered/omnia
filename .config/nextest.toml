@@ -1,0 +1,33 @@
+# cargo-nextest configuration for CI (.github/workflows/ci.yml).
+#
+# nextest runs the tests of every test binary in parallel, one process per
+# test, where `cargo test` runs the binaries one after another. CI runs
+# `cargo nextest run --workspace`, then the targets below and the doc-tests
+# with plain `cargo test`, so together they run everything `cargo test
+# --workspace` runs.
+#
+# The `harness = false` targets (the GPUI window and golden-image suites) do
+# not implement the libtest `--list` protocol nextest needs, so nextest skips
+# them by binary. Keep this list in step with the `harness = false` [[test]]
+# entries in the crate manifests and with the `cargo test` step in ci.yml.
+
+[profile.default]
+default-filter = """
+not (
+    (package(omnia-canvas) & (binary(sheet_render) | binary(sheet_text_render) | binary(scale_factor)))
+  | (package(omnia-app) & (
+        binary(agent_approval_golden) | binary(fonts) | binary(golden_shell)
+      | binary(home_firstboot_golden) | binary(home_preview_golden) | binary(icons)
+      | binary(instruments_golden) | binary(scale) | binary(scope_golden)
+      | binary(sim_workspace_golden) | binary(small_sizes_golden) | binary(theme_golden)
+    ))
+  | (package(omnia-golden) & (binary(sheet) | binary(overlay)))
+)
+"""
+# Report every failure in one run, as `cargo test --no-fail-fast` would.
+fail-fast = false
+
+[profile.ci]
+# A test that runs past 1 minute is reported as slow; past 10 minutes it is
+# killed, so a hang fails the job instead of eating the 60-minute timeout.
+slow-timeout = { period = "60s", terminate-after = 10 }
