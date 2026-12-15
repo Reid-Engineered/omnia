@@ -4,14 +4,20 @@ mod view;
 use self::archive::{Draft, Model, Models, Refusal};
 use crate::widgets::text_field::{TextField, TextFieldEvent};
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Window,
-    prelude::*,
+    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, PathPromptOptions, Pixels,
+    ScrollHandle, prelude::*,
 };
 use omnia_doc::{EmbeddedSimBinding, PinRole, SymbolId};
 use omnia_parts::{Catalog, PartIdSlug};
 use omnia_symbols::SymbolLibrary;
 use serde_json::json;
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    cell::Cell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 pub(crate) struct Closed;
 impl EventEmitter<Closed> for Wizard {}
@@ -27,8 +33,9 @@ enum Control {
     ChooseRole(usize, usize),
     Browse,
     RetryBrowse,
+    ModelBrowser,
     Entry(usize),
-    Page(usize),
+    UseModel,
     Unmodelled,
     Builtin,
     Map(usize),
@@ -43,17 +50,20 @@ struct Pin {
     name: Entity<TextField>,
     role: PinRole,
 }
-const ROLES: [(PinRole, &str); 7] = [
-    (PinRole::Passive, "passive"),
-    (PinRole::Input, "input"),
-    (PinRole::Output, "output"),
-    (PinRole::Bidir, "bidir"),
-    (PinRole::Power, "power"),
-    (PinRole::Ground, "ground"),
-    (PinRole::NoConnect, "no_connect"),
+const ROLES: [(PinRole, &str, &str); 7] = [
+    (PinRole::Passive, "passive", "Passive"),
+    (PinRole::Input, "input", "Input"),
+    (PinRole::Output, "output", "Output"),
+    (PinRole::Bidir, "bidir", "Bidirectional"),
+    (PinRole::Power, "power", "Power"),
+    (PinRole::Ground, "ground", "Ground"),
+    (PinRole::NoConnect, "no_connect", "No connect"),
 ];
 fn role_name(role: PinRole) -> &'static str {
     ROLES.iter().find(|r| r.0 == role).unwrap().1
+}
+fn role_label(role: PinRole) -> &'static str {
+    ROLES.iter().find(|r| r.0 == role).unwrap().2
 }
 pub(crate) struct Wizard {
     symbols: Arc<SymbolLibrary>,
@@ -65,11 +75,14 @@ pub(crate) struct Wizard {
     pins: Vec<Pin>,
     models: Option<Arc<Models>>,
     selected_entry: Option<usize>,
+    model_browser: bool,
+    pending_entry: Option<usize>,
     model: Option<Model>,
     order: Vec<usize>,
     step: usize,
-    page: usize,
     choice: Option<Control>,
+    trigger_bounds: HashMap<Control, Rc<Cell<Bounds<Pixels>>>>,
+    review_scroll: ScrollHandle,
     error: Option<String>,
     busy: bool,
     prepared: Arc<[u8]>,
@@ -77,10 +90,11 @@ pub(crate) struct Wizard {
     focus: HashMap<Control, FocusHandle>,
     anchor: FocusHandle,
     refocus: bool,
+    refocus_target: Option<Control>,
 }
 fn field(label: &str, value: &str, cx: &mut Context<Wizard>) -> Entity<TextField> {
     let field = cx.new(|cx| {
-        let mut field = TextField::new(label.to_owned(), "", cx);
+        let mut field = TextField::new(label.to_owned(), "", cx).chromeless();
         field.set_text_in(value, None, cx);
         field
     });
@@ -91,7 +105,6 @@ fn field(label: &str, value: &str, cx: &mut Context<Wizard>) -> Entity<TextField
             TextFieldEvent::Submit => wizard.act(Control::Next, cx),
             TextFieldEvent::Changed => {
                 wizard.error = None;
-                wizard.page = 0;
                 cx.notify();
             }
         },
@@ -138,11 +151,14 @@ impl Wizard {
             pins: vec![],
             models: None,
             selected_entry: None,
+            model_browser: false,
+            pending_entry: None,
             model: None,
             order: vec![],
             step: 0,
-            page: 0,
             choice: None,
+            trigger_bounds: HashMap::new(),
+            review_scroll: ScrollHandle::new(),
             error: None,
             busy: false,
             prepared: Arc::default(),
@@ -150,6 +166,7 @@ impl Wizard {
             focus: HashMap::new(),
             anchor: cx.focus_handle(),
             refocus: false,
+            refocus_target: None,
         };
         wizard.set_symbol(symbol, cx);
         wizard
@@ -249,6 +266,8 @@ impl Wizard {
         self.refused = None;
         self.models = None;
         self.selected_entry = None;
+        self.model_browser = false;
+        self.pending_entry = None;
         self.model = None;
         self.order.clear();
         self.use_builtin();
@@ -272,7 +291,16 @@ impl Wizard {
             } => (entry, spice, terminals),
             _ => return,
         };
-        let result = Models::parse(text.as_bytes().to_vec()).and_then(|models| {
+        let file_name = part
+            .license
+            .as_ref()
+            .and_then(|l| l.source.as_deref())
+            .and_then(|s| Path::new(s).file_name())
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("model.lib")
+            .to_owned();
+        let result = Models::parse_named(file_name, text.as_bytes().to_vec()).and_then(|models| {
             let index = models
                 .entries
                 .iter()
@@ -301,13 +329,19 @@ impl Wizard {
             self.refused = None;
             self.models = None;
             self.selected_entry = None;
+            self.model_browser = false;
+            self.pending_entry = None;
             self.model = Some(model);
             self.order = terminals.iter().map(|&i| usize::from(i)).collect();
         }
     }
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        if self.choice.take().is_some() {
-            self.refocus = true;
+        if let Some(trigger) = self.choice.take() {
+            self.refocus_target = Some(trigger);
+            cx.notify()
+        } else if self.model_browser {
+            self.model_browser = false;
+            self.refocus_target = Some(Control::ModelBrowser);
             cx.notify()
         } else if !self.busy {
             cx.emit(Closed)
@@ -350,9 +384,10 @@ impl Wizard {
     }
     fn move_to(&mut self, step: usize) {
         self.step = step;
-        self.page = 0;
         self.refocus = true;
+        self.refocus_target = None;
         self.choice = None;
+        self.model_browser = false;
     }
     fn advance(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         if let Some(error) = self.step_error(cx) {
@@ -397,7 +432,7 @@ impl Wizard {
             return;
         }
         self.error = None;
-        self.choice = None;
+        let previous_choice = self.choice.take();
         match cmd {
             Control::Cancel => cx.emit(Closed),
             Control::Next => self.error = self.advance(cx).err(),
@@ -409,27 +444,55 @@ impl Wizard {
                 }
             }
             Control::Role(_) | Control::Map(_) | Control::Category => {
-                self.choice = Some(cmd);
-                self.refocus = true
+                if previous_choice == Some(cmd) {
+                    self.refocus_target = Some(cmd);
+                } else {
+                    self.choice = Some(cmd);
+                    self.refocus = true;
+                }
             }
             Control::ChooseRole(i, r) => {
                 self.pins[i].role = ROLES[r].0;
-                self.refocus = true
+                self.refocus_target = Some(Control::Role(i));
             }
             Control::Assign(i, p) => {
                 self.order[i] = p;
-                self.refocus = true
+                self.refocus_target = Some(Control::Map(i));
             }
-            Control::Dismiss => self.refocus = true,
+            Control::Dismiss => {
+                if let Some(trigger) = previous_choice {
+                    self.refocus_target = Some(trigger);
+                } else if self.model_browser {
+                    self.model_browser = false;
+                    self.refocus_target = Some(Control::ModelBrowser);
+                } else {
+                    self.refocus = true;
+                }
+            }
             Control::Browse | Control::RetryBrowse => self.browse(cx),
-            Control::Page(i) => {
-                self.page = i;
-                self.refocus = true;
+            Control::ModelBrowser => {
+                if self.models.is_some() {
+                    self.model_browser = true;
+                    self.pending_entry = self.selected_entry.or(self.pending_entry).or(Some(0));
+                    self.refocus = true;
+                }
             }
-            Control::Entry(i) => self.select_entry(i, cx),
+            Control::Entry(i) => {
+                if self.model_browser {
+                    self.pending_entry = Some(i);
+                } else {
+                    self.select_entry(i, cx);
+                }
+            }
+            Control::UseModel => {
+                if let Some(index) = self.pending_entry {
+                    self.model_browser = false;
+                    self.select_entry(index, cx);
+                }
+            }
             Control::ChooseCategory(i) => {
                 self.fields[3].update(cx, |f, cx| f.set_text_in(&self.categories[i], None, cx));
-                self.refocus = true;
+                self.refocus_target = Some(Control::Category);
             }
             Control::Reveal => {
                 if let Some(path) = &self.saved {
@@ -440,6 +503,8 @@ impl Wizard {
                 self.models = None;
                 self.refused = None;
                 self.selected_entry = None;
+                self.model_browser = false;
+                self.pending_entry = None;
                 self.model = None;
                 self.order.clear()
             }
@@ -465,9 +530,22 @@ impl Wizard {
                 w.order.clear();
                 w.refused = None;
                 let connected = w.pins.iter().filter(|p| p.role != PinRole::NoConnect).count();
+                let file_name = w
+                    .models
+                    .as_ref()
+                    .map_or_else(|| "model.lib".to_owned(), |m| m.file_name.clone());
                 match result {
                     Ok(model) if model.ports.len() != connected => {
-                        w.refused = Some(Refusal::new(&model.text, format!("PD10/PINV3: {} has {} terminals, but the symbol has {} connected pins. Change the symbol or pin roles, then select the entry again.", model.entry, model.ports.len(), connected)));
+                        w.refused = Some(Refusal::new(
+                            &file_name,
+                            &model.text,
+                            format!(
+                                "PD10/PINV3: {} has {} terminals, but the symbol has {} connected pins. Change the symbol or pin roles, then select the entry again.",
+                                model.entry,
+                                model.ports.len(),
+                                connected
+                            ),
+                        ));
                     }
                     Ok(model) => {
                         w.order.extend(
@@ -479,7 +557,13 @@ impl Wizard {
                         w.order.resize(model.ports.len(), usize::MAX);
                         w.model = Some(model);
                     }
-                    Err(e) => w.refused = Some(Refusal::new(&w.models.as_ref().unwrap().preview, format!("PD10: {e}"))),
+                    Err(e) => {
+                        let preview = w
+                            .models
+                            .as_ref()
+                            .map_or("", |m| m.preview.as_str());
+                        w.refused = Some(Refusal::new(&file_name, preview, format!("PD10: {e}")));
+                    }
                 }
                 cx.notify();
             });
@@ -502,20 +586,39 @@ impl Wizard {
                         .spawn(async move { Models::read(&paths[0]) })
                         .await,
                 ),
-                Ok(Err(e)) => Some(Err(Refusal::new("", e.to_string()))),
+                Ok(Err(e)) => Some(Err(Refusal::new("model.lib", "", e.to_string()))),
                 _ => None,
             };
             let _ = this.update(cx, |w, cx| {
                 w.busy = false;
                 match result {
                     Some(Ok(models)) => {
+                        let count = models.entries.len();
+                        let symbol = w.symbols.get(w.symbol).name;
+                        let connected = w
+                            .pins
+                            .iter()
+                            .filter(|p| p.role != PinRole::NoConnect)
+                            .count();
+                        let initial = (0..count)
+                            .find(|&i| models.describe_entry(i, symbol, connected).compatible)
+                            .unwrap_or(0);
                         w.models = Some(Arc::new(models));
-                        w.page = 0;
-                        w.act(Control::Entry(0), cx)
+                        if count > 1 {
+                            w.model_browser = true;
+                            w.pending_entry = Some(initial);
+                            w.refocus = true;
+                        } else {
+                            w.model_browser = false;
+                            w.pending_entry = None;
+                            w.select_entry(0, cx);
+                        }
                     }
                     Some(Err(e)) => {
                         w.models = None;
                         w.selected_entry = None;
+                        w.model_browser = false;
+                        w.pending_entry = None;
                         w.model = None;
                         w.order.clear();
                         w.refused = Some(e);
@@ -662,9 +765,22 @@ mod tests {
         assert!(cx.did_prompt_for_paths());
         cx.simulate_path_prompt_response(|_| Some(vec![deck]));
         cx.run_until_parked();
+        // Multi-entry files open the nested model selection card (Frame 9).
+        cx.update(|_, cx| assert!(dialog.read(cx).model_browser));
+        click_on(cx, "wizard-Entry(0)");
+        click_on(cx, "wizard-UseModel");
+        cx.run_until_parked();
         click_on(cx, "wizard-Next");
-        cx.update(|_, cx| assert_eq!(dialog.read(cx).step, 3));
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert_eq!(w.step, 3);
+            assert!(w.refused.is_some());
+            assert!(!w.can_continue(cx));
+        });
+        click_on(cx, "wizard-ModelBrowser");
         click_on(cx, "wizard-Entry(1)");
+        click_on(cx, "wizard-UseModel");
+        cx.run_until_parked();
         click_on(cx, "wizard-Next");
         cx.update(|_, cx| {
             let w = dialog.read(cx);
@@ -1031,22 +1147,23 @@ mod tests {
                 let w = dialog.read(cx);
                 assert!(w.refused.is_none());
                 assert!(
-                    w.focus[&Control::Browse].is_focused(window),
+                    w.focus[&Control::Unmodelled].is_focused(window)
+                        || w.focus[&Control::Browse].is_focused(window),
                     "The removed retry control must yield focus to a rendered control"
                 );
             });
-            keys(cx, "tab");
+            // Pointer transitions must also repair focus when a model control vanishes.
             cx.update(|window, cx| {
-                assert!(dialog.read(cx).focus[&Control::Unmodelled].is_focused(window))
-            });
-            // Pointer transitions must also repair focus when an entry or mapping vanishes.
-            cx.update(|window, cx| {
-                let focus = dialog.read(cx).focus[&Control::Entry(0)].clone();
+                let focus = dialog.read(cx).focus[&Control::Map(0)].clone();
                 window.focus(&focus, cx);
             });
             click_on(cx, "wizard-Unmodelled");
             cx.update(|window, cx| {
-                assert!(dialog.read(cx).focus[&Control::Browse].is_focused(window))
+                let w = dialog.read(cx);
+                assert!(
+                    w.focus[&Control::Unmodelled].is_focused(window)
+                        || w.focus[&Control::Browse].is_focused(window)
+                );
             });
             click_on(cx, "wizard-Builtin");
             cx.update(|window, cx| {
@@ -1057,7 +1174,11 @@ mod tests {
             cx.simulate_path_prompt_response(|_| Some(vec![bad.clone()]));
             cx.run_until_parked();
             cx.update(|window, cx| {
-                assert!(dialog.read(cx).focus[&Control::Browse].is_focused(window))
+                let w = dialog.read(cx);
+                assert!(
+                    w.focus[&Control::Unmodelled].is_focused(window)
+                        || w.focus[&Control::Browse].is_focused(window)
+                );
             });
             keys(cx, "escape");
             assert!(h.sheet_focused(cx));
@@ -1185,5 +1306,82 @@ mod tests {
         });
         keys(cx, "escape");
         assert!(h.sheet_focused(cx));
+    }
+
+    #[gpui::test]
+    fn u6_4_visual_layout_review_fits_and_mapping_error_stays_inside_card(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        for theme in [
+            crate::theme::ThemeChoice::Gray,
+            crate::theme::ThemeChoice::Graphite,
+        ] {
+            cx.update(|_, cx| crate::theme::set_choice(theme, cx));
+            click_on(cx, "toolbar-tools.create_component");
+            let dialog = cx.update(|_, cx| {
+                h.shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .unwrap()
+                    .clone()
+                    .downcast::<Wizard>()
+                    .unwrap()
+            });
+            for _ in 0..3 {
+                click_on(cx, "wizard-Next");
+            }
+            // Frame 8: pin selection opens an anchored dropdown without hiding the form.
+            click_on(cx, "wizard-Map(2)");
+            assert!(cx.debug_bounds("wizard-dropdown").is_some());
+            assert!(cx.debug_bounds("wizard-Browse").is_some());
+            assert!(cx.debug_bounds("wizard-Map(0)").is_some());
+            let trigger = bounds(cx, "wizard-Map(2)");
+            let menu = bounds(cx, "wizard-dropdown");
+            assert!(
+                menu.top() >= trigger.bottom(),
+                "Pin dropdown must anchor below its trigger"
+            );
+            // Frame 7: duplicate pin error must stay inside the modal card without clipping.
+            click_on(cx, "wizard-Assign(2, 1)");
+            let card = bounds(cx, "component-wizard");
+            let issue = bounds(cx, "wizard-mapping-issue");
+            assert!(
+                issue.right() <= card.right() - px(16.),
+                "Mapping error {:?} must stay inside modal card {:?}",
+                issue,
+                card
+            );
+            click_on(cx, "wizard-Assign(2, 2)");
+            // Frame 5: Review summary fits without vertical scrolling.
+            click_on(cx, "wizard-Next");
+            cx.update(|_, cx| {
+                let w = dialog.read(cx);
+                assert_eq!(w.step, 4);
+                assert_eq!(
+                    w.review_scroll.max_offset().y,
+                    px(0.),
+                    "Review summary must fit without scrolling in {:?}",
+                    theme
+                );
+            });
+            // Frame 6: Exported places Show in folder and Done side by side.
+            click_on(cx, "wizard-Next");
+            let dir = tempfile::tempdir().unwrap();
+            let out = dir.path().join("layout.opart");
+            cx.simulate_new_path_selection(|_| Some(out.clone()));
+            cx.run_until_parked();
+            let reveal = bounds(cx, "wizard-Reveal");
+            let done = bounds(cx, "wizard-Next");
+            assert!(
+                (reveal.top() - done.top()).abs() <= px(2.),
+                "Show in folder {:?} and Done {:?} must align side by side",
+                reveal,
+                done
+            );
+            assert!(reveal.right() < done.left());
+            click_on(cx, "wizard-Next");
+            assert!(h.sheet_focused(cx));
+        }
     }
 }

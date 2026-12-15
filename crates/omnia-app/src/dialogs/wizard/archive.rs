@@ -10,26 +10,40 @@ use std::{
 
 #[derive(Debug)]
 pub(super) struct Refusal {
+    pub file_name: String,
     pub preview: String,
     pub findings: Vec<String>,
 }
 impl Refusal {
-    pub fn new(preview: &str, finding: String) -> Self {
+    pub fn new(file_name: impl Into<String>, preview: &str, finding: String) -> Self {
         Self {
+            file_name: file_name.into(),
             preview: preview.chars().take(900).collect(),
             findings: vec![finding],
         }
     }
 }
 
+pub(super) struct EntrySummary {
+    pub note: String,
+    pub compatible: bool,
+}
+
 pub(super) struct Models {
     deck: Deck,
+    pub file_name: String,
     pub preview: String,
     license: Option<Value>,
     pub entries: Vec<(EntryKind, String)>,
 }
 impl Models {
     pub fn read(path: &Path) -> Result<Self, Refusal> {
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("model.lib")
+            .to_owned();
         let read = || -> Result<Vec<u8>, String> {
             let file = fs::File::open(path).map_err(|e| e.to_string())?;
             let mut bytes = Vec::new();
@@ -38,19 +52,20 @@ impl Models {
                 .map_err(|e| e.to_string())?;
             Ok(bytes)
         };
-        let bytes = read().map_err(|e| Refusal::new("", e))?;
+        let bytes = read().map_err(|e| Refusal::new(&file_name, "", e))?;
         let preview = String::from_utf8_lossy(&bytes)
             .chars()
             .take(900)
             .collect::<String>();
         if bytes.len() > omnia_parts::spice::MAX_EXTRACTED_BYTES {
             return Err(Refusal::new(
+                &file_name,
                 &preview,
                 "PK3: Select a model file up to 2 MiB.".into(),
             ));
         }
-        Self::parse(bytes.clone()).map_err(|error| {
-            let mut refusal = Refusal::new(&preview, format!("PD10: {error}"));
+        Self::parse_named(file_name.clone(), bytes.clone()).map_err(|error| {
+            let mut refusal = Refusal::new(&file_name, &preview, format!("PD10: {error}"));
             // Use the shared screen for every physical line, preserving its line numbers.
             // Deck handles CRLF and an initial BOM before screening, so do the same here.
             let text = String::from_utf8_lossy(&bytes);
@@ -70,7 +85,11 @@ impl Models {
             refusal
         })
     }
+    #[cfg(test)]
     pub fn parse(bytes: Vec<u8>) -> Result<Self, String> {
+        Self::parse_named("model.lib".to_owned(), bytes)
+    }
+    pub fn parse_named(file_name: String, bytes: Vec<u8>) -> Result<Self, String> {
         let text = String::from_utf8_lossy(&bytes);
         let license = text.lines().find_map(|line| {
             let comment = line
@@ -101,19 +120,61 @@ impl Models {
         }
         Ok(Self {
             deck,
+            file_name,
             entries,
             preview,
             license,
         })
     }
+    pub fn describe_entry(
+        &self,
+        index: usize,
+        symbol: &str,
+        connected_pins: usize,
+    ) -> EntrySummary {
+        match self.select(index, symbol) {
+            Ok(model) => {
+                let count = model.ports.len();
+                let noun = if count == 1 { "terminal" } else { "terminals" };
+                if count == connected_pins {
+                    EntrySummary {
+                        note: format!("{} · {count} {noun}", model.kind_label),
+                        compatible: true,
+                    }
+                } else {
+                    EntrySummary {
+                        note: format!(
+                            "{} · {count} {noun} (needs {connected_pins})",
+                            model.kind_label
+                        ),
+                        compatible: false,
+                    }
+                }
+            }
+            Err(error) => {
+                let note = if error.contains("Choose a ") && error.contains("model for this symbol")
+                {
+                    "incompatible symbol".to_owned()
+                } else if error.starts_with("Unsupported .model type") {
+                    "unsupported model type".to_owned()
+                } else {
+                    error
+                };
+                EntrySummary {
+                    note,
+                    compatible: false,
+                }
+            }
+        }
+    }
     pub fn select(&self, index: usize, symbol: &str) -> Result<Model, String> {
         let (kind, name) = &self.entries[index];
         let ex = self.deck.extract(name, *kind).map_err(|e| e.to_string())?;
-        let (prefix, ports) = if let Some(ports) = ex.ports {
+        let (prefix, kind_label, ports) = if let Some(ports) = ex.ports {
             if ports.len() > omnia_doc::part_def::MAX_PINS {
                 return Err("The selected subcircuit exceeds the 256-pin part limit.".into());
             }
-            (None, ports)
+            (None, "Subcircuit".to_owned(), ports)
         } else {
             // Extraction retains physical lines. Fold header continuations before
             // looking at the name/type, just as the shared deck validator does.
@@ -183,11 +244,18 @@ impl Models {
             };
             (
                 Some(prefix),
+                if device == "D" {
+                    "Diode".to_owned()
+                } else {
+                    device
+                },
                 labels.split_whitespace().map(str::to_owned).collect(),
             )
         };
         Ok(Model {
+            file_name: self.file_name.clone(),
             entry: ex.entry,
+            kind_label,
             prefix,
             ports,
             text: ex.text.into(),
@@ -204,7 +272,9 @@ pub(super) struct Supply {
 }
 
 pub(super) struct Model {
+    pub file_name: String,
     pub entry: String,
+    pub kind_label: String,
     pub prefix: Option<&'static str>,
     pub ports: Vec<String>,
     pub text: Arc<str>,
@@ -230,10 +300,9 @@ impl Model {
             }
             if let Some(other) = order[..i].iter().position(|&n| n == index) {
                 return Err(format!(
-                    "Pin {} is already assigned to {}. Choose another pin for {}.",
+                    "Pin {} is already assigned to {}.",
                     pin["number"].as_str().unwrap_or_default(),
                     self.ports[other],
-                    self.ports[i]
                 ));
             }
             numbers.push(&pin["number"]);
