@@ -805,11 +805,10 @@ impl ErcBar {
             .flex()
             .items_center()
             .gap(px(13.0))
-            .when(lit, |row| {
-                row.bg(theme::color(t.bg_raised))
-                    .border_1()
-                    .border_color(theme::color(t.focus_ring))
-            })
+            // The border is always drawn so a highlight never shifts the row (as the picker).
+            .border_1()
+            .border_color(theme::color(if lit { t.focus_ring } else { t.bg_card }))
+            .when(lit, |row| row.bg(theme::color(t.bg_raised)))
             .child(Icon::new(icon).size(px(17.0)).color(icon_color))
             .child(two_lines(t, issue.title.clone(), issue.hint.clone()).flex_1())
             .when(navigable, |row| {

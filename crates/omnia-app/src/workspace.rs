@@ -2977,7 +2977,8 @@ impl Workspace {
         let Some(doc) = self.active_document().cloned() else {
             return;
         };
-        // Never jump to a part deleted since the diagnostics were computed (`docs/omnia-5-review.md` item 3).
+        // Never jump to a part deleted since the diagnostics were computed
+        // (`docs/omnia-5-review.md` item 3).
         if doc.read(cx).doc().read(cx).part(part).is_none() {
             return;
         }
@@ -5159,7 +5160,8 @@ mod tests {
     }
 
     /// UK6 status slots (U1.8, U6.2): message at x = 14, hint at x = 220, the ERC pill ending
-    /// at the readouts (x = 840) at 1440x900; at the 960 minimum the hint shrinks and ERC stays in the bar.
+    /// at the readouts (x = 840) at 1440x900; at the 960 minimum the hint shrinks and ERC stays
+    /// in the bar.
     #[gpui::test]
     fn uk6_status_slots_at_1440x900_and_at_minimum_width(cx: &mut TestAppContext) {
         let (_h, cx) = open(cx);
@@ -10702,11 +10704,11 @@ mod tests {
         assert_eq!(before_run, before, "UB3: picker clicks painted 0 times");
     }
 
-    /// U6.2 (`docs/omnia-5-review.md` item 3): the ERC issues popover. Keyboard activation from its own `UINV12`
-    /// stop, row navigation and target cycling, Esc, pointer motion with 0 sheet paints
-    /// (UINV2), pending rows, never jumping to a deleted part, live refresh and the move to
-    /// clear across a tab switch with the popover kept open, the Open Diagnostics footer, and
-    /// a narrow, short window.
+    /// U6.2 (`docs/omnia-5-review.md` item 3): the ERC issues popover. Keyboard activation from
+    /// its own `UINV12` stop, row navigation and target cycling, Esc, pointer motion with 0
+    /// sheet paints (UINV2), pending rows, never jumping to a deleted part, live refresh and the
+    /// move to clear across a tab switch with the popover kept open, the Open Diagnostics
+    /// footer, and a narrow, short window.
     #[gpui::test]
     fn u6_2_erc_issues_popover(cx: &mut TestAppContext) {
         use crate::key_target::{KeyTarget, KeyTargetRouter};
