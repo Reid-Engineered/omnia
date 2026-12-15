@@ -9,7 +9,7 @@
 //! never parses `Part::value` into a model or numeric value (`XD2`, `XD3`), and carries zero
 //! runtime dependency on GPUI, `omnia-app`, `omnia-agent`, or `omnia-parts` (`SINV1`, `XD8`).
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use omnia_doc::{DocLineage, NetId, PartId};
 
@@ -27,7 +27,10 @@ pub use binding::{
     SourceAc, SourceSpec, SourceWaveform, SupplyStatus, classify_supply_status, fold_ascii_name,
 };
 pub use engine::{EngineKind, SimEngine, SimRunHandle, SimState};
-pub use erc::{ErcCode, ErcDiagnostic, ErcSeverity, blocks_run, run_erc, validate_probes};
+pub use erc::{
+    ErcCode, ErcDiagnostic, ErcSeverity, blocks_run, run_erc, run_erc_with_options,
+    validate_probes, validate_probes_with_options,
+};
 pub use error::{SimError, SimNodeDiagnostic, SimPhase};
 pub use ir::{
     CircuitIr, DeckSymbolKind, Device, DeviceIdx, DeviceKind, DeviceOrigin, EmbeddedDeck,
@@ -51,6 +54,75 @@ pub const MAX_DEVICES: usize = 65_535;
 
 /// `SK12`: maximum live probe channels per run.
 pub const MAX_PROBES: usize = 64;
+
+/// `SD10`: DC test current (in amperes) injected by `XMM1` in [`MultimeterFunction::Resistance`]
+/// mode (exiting `+` into the DUT and returning to `-`).
+pub const OHMMETER_TEST_CURRENT_A: f64 = 1e-4;
+
+/// `SD10`: Parallel bleed resistance (in ohms) across `XMM1` `+`/`-` in
+/// [`MultimeterFunction::Resistance`] mode so open circuits remain well-conditioned.
+pub const OHMMETER_BLEED_OHM: f64 = 1e9;
+
+/// `SD10`: High-impedance DC reference bleed (in ohms) from `XMM1` `-` to node `0` in
+/// [`MultimeterFunction::Resistance`] mode when `-` is not reference ground, ensuring isolated
+/// passive islands have a finite DC reference without perturbing grounded networks beyond `SK4`.
+pub const OHMMETER_REF_BLEED_OHM: f64 = 1e11;
+
+/// `SD10`: Minimum fraction of [`OHMMETER_TEST_CURRENT_A`] flowing through the DUT before
+/// [`ohmmeter_resistance_from_voltage`] reports open-circuit overload (`f64::INFINITY` → `OL Ω`).
+pub const OHMMETER_OPEN_CURRENT_RATIO: f64 = 1e-2;
+
+/// Electrical measurement function for an on-sheet `XMM` multimeter (`SD4`, `SD10`, `SQ5`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum MultimeterFunction {
+    /// High-impedance voltmeter: `SQ5` `input_resistance` to ground per non-ground terminal, or
+    /// ideal open when `ideal_open = true`.
+    #[default]
+    Voltage,
+    /// Zero-volt DC ammeter (`SD10`): `V = 0` sense source from `+` (pin 0) to `-` (pin 1),
+    /// exposing branch current positive from `+` into `-`.
+    Current,
+    /// Two-terminal DC ohmmeter (`SD10`): [`OHMMETER_TEST_CURRENT_A`] test current on a
+    /// de-energized circuit with [`OHMMETER_BLEED_OHM`] parallel bleed.
+    Resistance,
+}
+
+/// Per-run electrical configuration passed to [`CircuitIr::lower_with_options`],
+/// [`run_erc_with_options`], and [`validate_probes_with_options`] (`SD10`, `SINV3`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LowerOptions {
+    /// Electrical measurement function overrides for placed `Instrument-Omnia-XMM` parts.
+    /// Parts absent from the map default to [`MultimeterFunction::Voltage`].
+    pub multimeter_functions: BTreeMap<PartId, MultimeterFunction>,
+}
+
+impl LowerOptions {
+    /// Returns the configured [`MultimeterFunction`] for `part`, defaulting to
+    /// [`MultimeterFunction::Voltage`].
+    #[inline]
+    pub fn multimeter_function(&self, part: PartId) -> MultimeterFunction {
+        self.multimeter_functions
+            .get(&part)
+            .copied()
+            .unwrap_or(MultimeterFunction::Voltage)
+    }
+}
+
+/// Converts a measured differential terminal voltage `V(+) - V(-)` from an
+/// [`MultimeterFunction::Resistance`] solve into resistance in ohms, backing out the parallel
+/// [`OHMMETER_BLEED_OHM`] bleed and reporting `f64::INFINITY` (`OL Ω`) for open circuits (`SD10`).
+pub fn ohmmeter_resistance_from_voltage(v_diff: f64) -> Option<f64> {
+    if !v_diff.is_finite() {
+        return None;
+    }
+    let v = v_diff.abs();
+    let i_dut = OHMMETER_TEST_CURRENT_A - v / OHMMETER_BLEED_OHM;
+    if i_dut <= OHMMETER_OPEN_CURRENT_RATIO * OHMMETER_TEST_CURRENT_A {
+        Some(f64::INFINITY)
+    } else {
+        Some(v / i_dut)
+    }
+}
 
 /// SPICE solver tolerance and temperature options (`SK2`, `SK3`).
 #[derive(Debug, Clone, Copy, PartialEq)]

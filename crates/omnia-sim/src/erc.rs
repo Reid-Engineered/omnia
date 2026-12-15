@@ -21,7 +21,7 @@ use omnia_doc::{
 use omnia_symbols::{SymbolClass, SymbolLibrary};
 
 use crate::{
-    MAX_PROBES, ProbeSpec, ProbeTarget, StaleBindings,
+    LowerOptions, MAX_PROBES, MultimeterFunction, ProbeSpec, ProbeTarget, StaleBindings,
     binding::{SupplyStatus, classify_supply_status, fold_ascii_name},
     ir::NetIdLookup,
 };
@@ -172,12 +172,23 @@ fn check_bindings_fresh(doc: &Doc, bindings: &Bindings<'_>) -> Result<(), StaleB
 }
 
 /// Runs deterministic document Electrical Rules Checks on `doc` using its state-matched
-/// `bindings` (`SD8`, `SINV2`, `SINV3`, `CD18`).
+/// `bindings` (`SD8`, `SINV2`, `SINV3`, `CD18`), with every multimeter defaulting to
+/// [`MultimeterFunction::Voltage`].
 ///
 /// Covers `ERC001`–`ERC004`, `ERC006`, `ERC008`, `ERC009`, and `ERC010` (never emitting retired
 /// `ERC007`). Headless probe validation (`ERC005`, `STC-erc-03`) lives in [`validate_probes`];
 /// this function reports on-sheet instrument-port `ERC005` (`STC-erc-02`).
 pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>, StaleBindings> {
+    run_erc_with_options(doc, bindings, &LowerOptions::default())
+}
+
+/// Runs deterministic document Electrical Rules Checks using per-run [`LowerOptions`] (`SD8`,
+/// `SD10`, `SINV2`, `SINV3`, `CD18`).
+pub fn run_erc_with_options(
+    doc: &Doc,
+    bindings: &Bindings<'_>,
+    options: &LowerOptions,
+) -> Result<Vec<ErcDiagnostic>, StaleBindings> {
     check_bindings_fresh(doc, bindings)?;
 
     let symbols = SymbolLibrary::builtin();
@@ -205,6 +216,8 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
     let mut non_blank_designators: Vec<(PartId, &str)> = Vec::with_capacity(part_hint);
     let mut rail_groups: BTreeMap<String, Vec<RailEntry>> = BTreeMap::new();
     let mut vsource_parts: Vec<PartId> = Vec::new();
+    let mut ammeter_parts: Vec<PartId> = Vec::new();
+    let mut ohmmeter_parts: Vec<PartId> = Vec::new();
     let mut net_id_to_idx: Option<NetIdLookup> = None;
 
     // Cache default-parameter validation per PartDefId so thousands of parts sharing a built-in
@@ -294,8 +307,24 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
         } else {
             false
         };
+        let mm_fn = if sym_class == SymbolClass::Instrument
+            && sym_name == Some("Instrument-Omnia-XMM")
+            && def.pins.len() == 2
+        {
+            options.multimeter_function(part_id)
+        } else {
+            MultimeterFunction::Voltage
+        };
+        if sym_class == SymbolClass::Instrument {
+            match mm_fn {
+                MultimeterFunction::Voltage => {}
+                MultimeterFunction::Current => ammeter_parts.push(part_id),
+                MultimeterFunction::Resistance => ohmmeter_parts.push(part_id),
+            }
+        }
+
         if !skip_erc003 {
-            check_erc003_for_part(doc, part_id, part, def, sym_name, sym_class, &mut entries);
+            check_erc003_for_part(doc, part_id, part, def, sym, mm_fn, &mut entries);
         }
 
         // ERC009: binding None on a connected Component-class part, or on any PowerRail-class
@@ -567,8 +596,8 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
         }
     }
 
-    // ---- ERC004: Zero-resistance loop of ideal voltage sources or supply rails ----
-    if !vsource_parts.is_empty() || !rail_groups.is_empty() {
+    // ---- ERC004: Zero-resistance loop of ideal voltage sources, supply rails, or ammeters ----
+    if !vsource_parts.is_empty() || !rail_groups.is_empty() || !ammeter_parts.is_empty() {
         let bound_nets = bound_nets_cache.get_or_insert_with(|| bindings.nets().collect());
         let lut = net_id_to_idx.get_or_insert_with(|| NetIdLookup::build(bound_nets));
         check_erc004_voltage_source_loops(
@@ -580,9 +609,15 @@ pub fn run_erc(doc: &Doc, bindings: &Bindings<'_>) -> Result<Vec<ErcDiagnostic>,
                 net_id_to_idx: lut,
                 rail_groups: &rail_groups,
                 vsource_parts: &vsource_parts,
+                ammeter_parts: &ammeter_parts,
             },
             &mut entries,
         );
+    }
+
+    // ---- ERC005 (ohmmeter energized-circuit guard, SD10) ----
+    if !ohmmeter_parts.is_empty() {
+        check_ohmmeter_energized_sources(doc, &symbols, bindings, &ohmmeter_parts, &mut entries);
     }
 
     // ---- ERC005 (on-sheet instrument ports): only scan nets if an instrument is placed ----
@@ -670,8 +705,20 @@ pub fn validate_probes(
     bindings: &Bindings<'_>,
     probes: &[ProbeSpec],
 ) -> Result<Vec<ErcDiagnostic>, StaleBindings> {
+    validate_probes_with_options(doc, bindings, probes, &LowerOptions::default())
+}
+
+/// Validates a run request's headless [`ProbeSpec`] list using per-run [`LowerOptions`] (`SD8`,
+/// `SD10`, `STC-erc-03`, `CD18`).
+pub fn validate_probes_with_options(
+    doc: &Doc,
+    bindings: &Bindings<'_>,
+    probes: &[ProbeSpec],
+    options: &LowerOptions,
+) -> Result<Vec<ErcDiagnostic>, StaleBindings> {
     check_bindings_fresh(doc, bindings)?;
 
+    let symbols = SymbolLibrary::builtin();
     let bound_nets: Vec<BoundNet<'_>> = bindings.nets().collect();
     let lookup = ErcProbeLookup::build(doc, bindings, &bound_nets);
 
@@ -775,7 +822,7 @@ pub fn validate_probes(
                     .part_def_id(*part)
                     .and_then(|id| doc.part_def(id))
                     .is_some_and(|def| {
-                        matches!(
+                        let primitive_observable = matches!(
                             def.sim,
                             EmbeddedSimBinding::Primitive {
                                 kind: PrimitiveKind::VSource
@@ -784,7 +831,18 @@ pub fn validate_probes(
                                     | PrimitiveKind::Ccvs,
                                 ..
                             }
-                        )
+                        );
+                        let ammeter_observable = doc
+                            .part(*part)
+                            .and_then(|p| symbols.try_get(p.symbol))
+                            .is_some_and(|sym| {
+                                sym.class == SymbolClass::Instrument
+                                    && sym.name == "Instrument-Omnia-XMM"
+                                    && def.pins.len() == 2
+                                    && options.multimeter_function(*part)
+                                        == MultimeterFunction::Current
+                            });
+                        primitive_observable || ammeter_observable
                     });
                 if !is_observable {
                     let target_desc = doc
@@ -1276,10 +1334,12 @@ fn check_erc003_for_part(
     part_id: PartId,
     part: &Part,
     def: &EmbeddedPartDef,
-    sym_name: Option<&str>,
-    sym_class: SymbolClass,
+    sym: Option<&omnia_symbols::SymbolDef>,
+    mm_fn: MultimeterFunction,
     entries: &mut Vec<(DiagSortMeta, Option<ErcDiagnostic>)>,
 ) {
+    let sym_name = sym.map(|s| s.name);
+    let sym_class = sym.map_or(SymbolClass::Component, |s| s.class);
     let label = part_display_name(part, sym_name);
 
     // Legacy unmodelled part: check `value.unparsed` predicate using the shared PK4 parser (XD2,
@@ -1326,10 +1386,12 @@ fn check_erc003_for_part(
                     emit_erc003(entries, part_id, part, &label, reason);
                 }
             }
-            if !matches!(
-                doc.resolved_param(part_id, "ideal_open"),
-                Some(ParamValue::Bool(true))
-            ) && !failed_params.contains("input_resistance")
+            if mm_fn == MultimeterFunction::Voltage
+                && !matches!(
+                    doc.resolved_param(part_id, "ideal_open"),
+                    Some(ParamValue::Bool(true))
+                )
+                && !failed_params.contains("input_resistance")
             {
                 match doc.resolved_param(part_id, "input_resistance") {
                     Some(ParamValue::Real { value, .. }) if value.get() > 0.0 => {}
@@ -1967,6 +2029,7 @@ struct Erc004Input<'a> {
     net_id_to_idx: &'a NetIdLookup,
     rail_groups: &'a BTreeMap<String, Vec<RailEntry>>,
     vsource_parts: &'a [PartId],
+    ammeter_parts: &'a [PartId],
 }
 
 fn check_erc004_voltage_source_loops(
@@ -1981,6 +2044,7 @@ fn check_erc004_voltage_source_loops(
         net_id_to_idx,
         rail_groups,
         vsource_parts,
+        ammeter_parts,
     } = input;
     // Node index 0 is the virtual reference ground node; net indices map to `1 + net_idx`.
     const VIRTUAL_GROUND: usize = 0;
@@ -2089,6 +2153,41 @@ fn check_erc004_voltage_source_loops(
         }
     }
 
+    // 3. Zero-volt ammeter branches from `XMM` multimeters in `MultimeterFunction::Current` (SD10).
+    for &part_id in ammeter_parts {
+        let Some(part) = doc.part(part_id) else {
+            continue;
+        };
+        let Some(net_pos) = bindings.net_of_pin(part_id, 0) else {
+            continue;
+        };
+        let Some(net_neg) = bindings.net_of_pin(part_id, 1) else {
+            continue;
+        };
+        let (Some(idx_pos), Some(idx_neg)) = (
+            net_id_to_idx.get(net_pos.net),
+            net_id_to_idx.get(net_neg.net),
+        ) else {
+            continue;
+        };
+        let u = node_uf.find(1 + idx_pos);
+        let v = node_uf.find(1 + idx_neg);
+        let mut nets = vec![net_pos.net];
+        if net_neg.net != net_pos.net {
+            nets.push(net_neg.net);
+        }
+        let pkey = part_content_key(part_id, part);
+        let base_label = part_display_name(part, symbols.try_get(part.symbol).map(|s| s.name));
+        edges.push(VSourceEdge {
+            u,
+            v,
+            parts: vec![(pkey.clone(), part_id)],
+            nets,
+            label: format!("{base_label} (ammeter)"),
+            sort_key: (pkey, 3, String::new()),
+        });
+    }
+
     if edges.len() <= 1 && edges.iter().all(|edge| edge.u != edge.v) {
         return;
     }
@@ -2105,14 +2204,28 @@ fn check_erc004_voltage_source_loops(
             // Self-loop: voltage source shorted across itself, or rail shorted to ground.
             let first = &edge.parts[0];
             let parts: Vec<PartId> = edge.parts.iter().map(|(_, pid)| *pid).collect();
-            let msg = if edge.u == node_uf.find(VIRTUAL_GROUND) && edge.label.starts_with("rail ") {
-                format!("Supply {} is shorted to reference ground", edge.label)
-            } else {
-                format!(
-                    "Ideal voltage source {} is shorted across itself",
-                    edge.label
-                )
-            };
+            let (msg, hint) =
+                if edge.u == node_uf.find(VIRTUAL_GROUND) && edge.label.starts_with("rail ") {
+                    (
+                        format!("Supply {} is shorted to reference ground", edge.label),
+                        "Break the zero-resistance voltage-source short or add series resistance."
+                            .to_owned(),
+                    )
+                } else if let Some(base) = edge.label.strip_suffix(" (ammeter)") {
+                    (
+                        format!("Ammeter {base} terminals + and - are shorted to the same node"),
+                        "Wire the ammeter in series across two distinct circuit nodes.".to_owned(),
+                    )
+                } else {
+                    (
+                        format!(
+                            "Ideal voltage source {} is shorted across itself",
+                            edge.label
+                        ),
+                        "Break the zero-resistance voltage-source short or add series resistance."
+                            .to_owned(),
+                    )
+                };
             push_diag(
                 entries,
                 Some((first.0.y, first.0.x)),
@@ -2126,10 +2239,7 @@ fn check_erc004_voltage_source_loops(
                     probe: None,
                     requested_net: None,
                     message: msg,
-                    hint: Some(
-                        "Break the zero-resistance voltage-source short or add series resistance."
-                            .to_owned(),
-                    ),
+                    hint: Some(hint),
                 },
             );
             continue;
@@ -2195,6 +2305,133 @@ fn check_erc004_voltage_source_loops(
                 },
             );
         }
+    }
+}
+
+fn real_param_nonzero(doc: &Doc, part_id: PartId, name: &str) -> bool {
+    matches!(
+        doc.resolved_param(part_id, name),
+        Some(ParamValue::Real { value, .. }) if value.get() != 0.0
+    )
+}
+
+fn independent_source_is_energized(doc: &Doc, part_id: PartId) -> bool {
+    let waveform = match doc.resolved_param(part_id, "waveform") {
+        Some(ParamValue::Enum(v)) => v.as_ref(),
+        _ => "dc",
+    };
+    match waveform {
+        "sin" => {
+            real_param_nonzero(doc, part_id, "dc")
+                || real_param_nonzero(doc, part_id, "offset")
+                || real_param_nonzero(doc, part_id, "ampl")
+        }
+        "pulse" => {
+            real_param_nonzero(doc, part_id, "dc")
+                || real_param_nonzero(doc, part_id, "v1")
+                || real_param_nonzero(doc, part_id, "v2")
+        }
+        _ => real_param_nonzero(doc, part_id, "dc"),
+    }
+}
+
+/// `SD10`: resistance mode requires a de-energized circuit. Blocks Run with `ERC005` when any
+/// independent source, supply rail, or implicit op-amp supply in `doc` is energized.
+fn check_ohmmeter_energized_sources(
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    bindings: &Bindings<'_>,
+    ohmmeter_parts: &[PartId],
+    entries: &mut Vec<(DiagSortMeta, Option<ErcDiagnostic>)>,
+) {
+    let mut energized: Vec<(PartContentKey, String)> = Vec::new();
+    for (part_id, part) in doc.parts() {
+        let Some(def_id) = doc.part_def_id(part_id) else {
+            continue;
+        };
+        let Some(def) = doc.part_def(def_id) else {
+            continue;
+        };
+        let sym_name = symbols.try_get(part.symbol).map(|s| s.name);
+        let is_energized = match &def.sim {
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::VSource | PrimitiveKind::ISource,
+                ..
+            } => independent_source_is_energized(doc, part_id),
+            EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::Rail,
+                ..
+            } => real_param_nonzero(doc, part_id, "dc"),
+            _ => {
+                if def.sim.supply().is_some() {
+                    matches!(
+                        classify_supply_status(def, part_id, bindings),
+                        Ok(Some(SupplyStatus::ImplicitFallback { pos_v, neg_v, .. }))
+                            if pos_v.get() != 0.0 || neg_v.get() != 0.0
+                    )
+                } else {
+                    false
+                }
+            }
+        };
+        if is_energized {
+            let label = if matches!(
+                def.sim,
+                EmbeddedSimBinding::Primitive {
+                    kind: PrimitiveKind::Rail,
+                    ..
+                }
+            ) && !part.value.trim().is_empty()
+            {
+                format!("rail \"{}\"", part.value)
+            } else {
+                part_display_name(part, sym_name)
+            };
+            energized.push((part_content_key(part_id, part), label));
+        }
+    }
+
+    if energized.is_empty() {
+        return;
+    }
+
+    energized.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut labels: Vec<String> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for (_, label) in energized {
+        if seen.insert(label.clone()) {
+            labels.push(label);
+        }
+    }
+    let sources_list = labels.join(", ");
+
+    for &xmm_id in ohmmeter_parts {
+        let Some(part) = doc.part(xmm_id) else {
+            continue;
+        };
+        let sym_name = symbols.try_get(part.symbol).map(|s| s.name);
+        let xmm_label = part_display_name(part, sym_name);
+        push_diag(
+            entries,
+            Some((part.at.y, part.at.x)),
+            (0, xmm_id.0),
+            ErcDiagnostic {
+                severity: ErcSeverity::Error,
+                code: ErcCode::Erc005,
+                parts: vec![xmm_id],
+                pin: None,
+                nets: Vec::new(),
+                probe: None,
+                requested_net: None,
+                message: format!(
+                    "Multimeter {xmm_label} cannot measure resistance while active source(s) ({sources_list}) are energized"
+                ),
+                hint: Some(
+                    "Remove active sources or set them to 0 V / 0 A before measuring resistance."
+                        .to_owned(),
+                ),
+            },
+        );
     }
 }
 
@@ -4557,13 +4794,16 @@ mod tests {
             max: None,
         };
         let mut entries = Vec::new();
+        let xmm_sym_def = symbols
+            .by_name("Instrument-Omnia-XMM")
+            .map(|id| symbols.get(id));
         check_erc003_for_part(
             &doc_bad_param,
             xmm_b,
             doc_bad_param.part(xmm_b).unwrap(),
             &strict_def,
-            Some("Instrument-Omnia-XMM"),
-            SymbolClass::Instrument,
+            xmm_sym_def,
+            MultimeterFunction::Voltage,
             &mut entries,
         );
         let bad_diags = finalize_sorted_diags(entries);
