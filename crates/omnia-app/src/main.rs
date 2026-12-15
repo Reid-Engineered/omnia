@@ -1,3 +1,8 @@
+// Build as a Windows GUI-subsystem program so launching Omnia from the Start menu, a shortcut
+// or Explorer does not open a console window next to the app. `attach_parent_console` keeps
+// `--version`, `--help` and error output visible when it is started from a terminal.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use gpui::App;
 use std::{num::NonZeroU64, path::PathBuf, process::ExitCode, time::Duration};
 
@@ -57,7 +62,34 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<CliArgs, String>
     Ok(parsed)
 }
 
+/// A GUI-subsystem process starts with no console, so text written to stdout or stderr is lost
+/// unless the handles were redirected (a pipe or file, as the release smoke test uses). When
+/// they were not, attach to the console of the process that started us, if there is one, so a
+/// terminal user still sees the output. Started from Explorer there is no parent console, the
+/// call fails, and nothing is shown, which is what we want.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use std::ffi::c_void;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process_id: u32) -> i32;
+        fn GetStdHandle(std_handle: u32) -> *mut c_void;
+    }
+    // SAFETY: both functions take plain integers and have no preconditions; a failed
+    // `AttachConsole` leaves the process unchanged.
+    unsafe {
+        if GetStdHandle(STD_OUTPUT_HANDLE).is_null() && GetStdHandle(STD_ERROR_HANDLE).is_null() {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    attach_parent_console();
     let cli = match parse_args(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(error) => {
