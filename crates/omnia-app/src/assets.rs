@@ -39,6 +39,7 @@ tabler_icons!(
     "alert-triangle",
     "arrow-back-up",
     "arrow-forward-up",
+    "arrow-up-right",
     "arrows-exchange",
     "arrows-maximize",
     "binary",
@@ -52,6 +53,9 @@ tabler_icons!(
     "chevron-down",
     "chevron-left",
     "chevron-right",
+    "chevron-up",
+    "circle-check",
+    "circle-x",
     "circuit-ground",
     "clipboard",
     "clock",
@@ -380,6 +384,11 @@ mod tests {
         "settings",
         "table",
         "trash",
+        // U6.2 ERC issues popover (`docs/omnia-5-review.md` item 3)
+        "arrow-up-right",
+        "chevron-up",
+        "circle-check",
+        "circle-x",
     ];
 
     #[test]

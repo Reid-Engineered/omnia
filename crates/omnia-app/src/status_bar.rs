@@ -34,8 +34,10 @@ const MESSAGE_WIDTH: f32 = 192.0;
 const HINT_GAP: f32 = 14.0;
 /// The narrowest hint slot worth drawing (chosen).
 pub const HINT_MIN_WIDTH: f32 = 160.0;
-/// Room kept for the ERC indicator: its dot, gap and text (chosen).
-pub const ERC_RESERVE: f32 = 96.0;
+/// Room kept for the ERC indicator pill: its dot, text and chevron (U6.2,
+/// `docs/omnia-5-review.md` item 3: the pill of `design/omnia-5-erc.figcraft` showing
+/// "ERC 2 err · 1 warn").
+pub const ERC_RESERVE: f32 = 166.0;
 /// The narrowest status bar that still draws the context hint (UD12).
 pub const HINT_MIN_BAR_WIDTH: f32 =
     MESSAGE_X + MESSAGE_WIDTH + HINT_GAP + HINT_MIN_WIDTH + ERC_RESERVE;
