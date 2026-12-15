@@ -971,6 +971,66 @@ static INSTRUMENT_OMNIA_XBP_ART: SymbolArt = SymbolArt {
 #[allow(dead_code)]
 pub const INSTRUMENT_OMNIA_XBP: SymbolId = SymbolId(21);
 
+static OPTOCOUPLER_OMNIA_NPN_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 5_080_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 5_080_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -5_080_000,
+        },
+        number: "4",
+    },
+];
+
+static OPTOCOUPLER_OMNIA_NPN_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 19 10 L 131 10 L 131 140 L 19 140 Z M 0 25 L 44 25 L 44 61 M 31 61 L 57 61 L 44 85 Z M 30 85 L 58 85 M 44 85 L 44 125 L 0 125 M 150 25 L 114 25 L 114 48 L 91 65 M 91 49 L 91 101 M 91 85 L 114 102 L 114 125 L 150 125 M 62 67 L 78 57 M 62 85 L 78 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 82 55 L 73 67 L 67 57 Z M 82 73 L 73 85 L 67 75 Z M 115 103 L 97 98 L 105 87 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static OPTOCOUPLER_OMNIA_NPN_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 4.0,
+    paths: OPTOCOUPLER_OMNIA_NPN_PATHS,
+};
+
+/// `Optocoupler-Omnia-NPN` (`SymbolId(22)`).
+#[allow(dead_code)]
+pub const OPTOCOUPLER_OMNIA_NPN: SymbolId = SymbolId(22);
+
 pub static SYMBOLS: &[SymbolDef] = &[
     SymbolDef {
         id: SymbolId(0),
@@ -1342,5 +1402,22 @@ pub static SYMBOLS: &[SymbolDef] = &[
         },
         pins: INSTRUMENT_OMNIA_XBP_PINS,
         art: &INSTRUMENT_OMNIA_XBP_ART,
+    },
+    SymbolDef {
+        id: SymbolId(22),
+        name: "Optocoupler-Omnia-NPN",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: OPTOCOUPLER_OMNIA_NPN_PINS,
+        art: &OPTOCOUPLER_OMNIA_NPN_ART,
     },
 ];
