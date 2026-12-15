@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Quick start & installation guide
+    url: https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md
+    about: Checksum verification, platform notes, CLI usage, and libngspice replacement instructions.
+  - name: Release plan & known limitations
+    url: https://github.com/Reid-Engineered/omnia/blob/main/docs/release-plan.md
+    about: Supported platforms, release checklist, and known v0.1.0 limitations.
+  - name: Project roadmap & wiki
+    url: https://github.com/Reid-Engineered/omnia/wiki
+    about: Generated status view of all technical roadmaps and measurements.
