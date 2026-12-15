@@ -450,11 +450,11 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   border, and the message beneath the mapping starts with a 17 px `circle-x` in
   `mark/conflict`, its text in `mark/conflict` too (frames `7 Mapping issue`, `10 Collector
   conflict`). A fix-it button is offered when one exists ("Use pin 3 for Emitter").
-- A model file that fails the PK10 screen, the PK3 single-entry cap (2 MiB) or the PD10/PINV3 terminal count is
-  refused before mapping: the source preview is tagged "Refused", the mapping is replaced by
-  "This model file can't be used." with one line per finding (line number and rule), a
-  sentence stating the rules, and "Choose another file" (frame `11 Model refused`). Continue
-  stays disabled.
+- A model file that fails the PK10 screen, the PK3 single-entry cap (2 MiB) or the PD10/PINV3
+  terminal count is refused before mapping: the source preview is tagged "Refused", the
+  mapping is replaced by "This model file can't be used." with one line per finding (line
+  number and rule), a sentence stating the rules, and "Choose another file" (frame `11 Model
+  refused`). Continue stays disabled.
 - Review lists Name, Part ID, Category, Symbol (its `SymbolId`, marked built-in), Pins, Roles,
   Model (entry name, "saved as model.lib") and Licence (UQ20), with the symbol preview. Review
   packs the PD2 archive and mounts a temporary copy in a scratch catalog to validate it; that
