@@ -76,7 +76,7 @@ pub const DIVIDER_HEIGHT: f32 = 22.0;
 /// unchanged `ICON_BUTTON_SIZE` buttons; every other toolbar icon stays 18.
 pub const PLACE_ICON_SIZE: f32 = 22.0;
 /// "In use" picker width (UK3).
-pub const IN_USE_PICKER_WIDTH: f32 = 158.0;
+pub const IN_USE_PICKER_WIDTH: f32 = 116.0;
 /// Analysis picker width (UK3).
 pub const ANALYSIS_PICKER_WIDTH: f32 = 118.0;
 /// Run-controls group width (UK3).
@@ -266,6 +266,11 @@ impl ToolbarOverflow {
             Self::PlaceStrip => PLACE_BUTTON_WIDTH + TOOLBAR_GROUP_GAP + IN_USE_PICKER_WIDTH,
             Self::InUsePicker | Self::ZoomGroup => PLACE_BUTTON_WIDTH,
         };
+        let place = if self < Self::InUsePicker {
+            place + TOOLBAR_GROUP_GAP + registry_group_width(ToolbarGroup::Component)
+        } else {
+            place
+        };
         let simulation = ANALYSIS_PICKER_WIDTH
             + TOOLBAR_GROUP_GAP
             + RUN_CONTROLS_WIDTH
@@ -392,6 +397,7 @@ impl ShownState {
             ToolbarGroup::File,
             ToolbarGroup::Edit,
             ToolbarGroup::Zoom,
+            ToolbarGroup::Component,
             ToolbarGroup::Sim,
         ]
         .iter()
@@ -491,6 +497,7 @@ impl Toolbar {
             ToolbarGroup::File,
             ToolbarGroup::Edit,
             ToolbarGroup::Zoom,
+            ToolbarGroup::Component,
             ToolbarGroup::Sim,
         ] {
             let base = group_tab_base(group);
@@ -959,7 +966,8 @@ impl Toolbar {
             .iter()
             .any(|spec| self.action_focus[spec.id].is_focused(window));
         let place_hidden = (category_focused && step >= ToolbarOverflow::PlaceStrip)
-            || (in_use_focused && step >= ToolbarOverflow::InUsePicker);
+            || ((in_use_focused || self.action_focus["tools.create_component"].is_focused(window))
+                && step >= ToolbarOverflow::InUsePicker);
         let replacement = if place_hidden {
             Some(self.place_focus.clone())
         } else if step == ToolbarOverflow::None && self.place_focus.is_focused(window) {
@@ -1007,6 +1015,7 @@ fn group_tab_base(group: ToolbarGroup) -> isize {
         ToolbarGroup::File => tab_order::TOOLBAR_FILE,
         ToolbarGroup::Edit => tab_order::TOOLBAR_EDIT,
         ToolbarGroup::Zoom => tab_order::TOOLBAR_ZOOM,
+        ToolbarGroup::Component => tab_order::TOOLBAR_IN_USE + 1,
         ToolbarGroup::Sim => tab_order::TOOLBAR_SIM,
     }
 }
@@ -1353,7 +1362,7 @@ impl Toolbar {
             Dropdown {
                 popover: ToolbarPicker::InUse,
                 id: "toolbar-in-use",
-                label: in_use_label(total).into(),
+                label: format!("In use · {total}").into(),
                 width: IN_USE_PICKER_WIDTH,
                 focus: &focus,
                 enabled: total > 0,
@@ -1518,8 +1527,17 @@ impl Toolbar {
                             .bg(theme::color(active.rule)),
                     ),
             )
-            // Place strip, gap and "In use · N parts" picker (UK3, UD12).
+            // Place strip, compact In use trigger and component wizard (UK3, UD12).
             .child(place_area)
+            .when(overflow < ToolbarOverflow::InUsePicker, |row| {
+                row.child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
+                    .child(self.registry_group(
+                        "toolbar-component",
+                        "Create component",
+                        ToolbarGroup::Component,
+                        &state,
+                    ))
+            })
             // Right-aligned simulation cluster (UK3).
             .child(div().flex_1().min_w_0())
             .child(

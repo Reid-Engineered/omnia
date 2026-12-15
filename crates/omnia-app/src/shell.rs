@@ -253,6 +253,7 @@ enum ModalKind {
     QuitDirty,
     RecoveryOffer { restored: bool },
     Preferences,
+    ComponentWizard,
     Shortcuts,
     About,
     AgentApproval,
@@ -808,6 +809,7 @@ impl Shell {
             ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
             ModalKind::Error(_)
             | ModalKind::RecoveryOffer { .. }
+            | ModalKind::ComponentWizard
             | ModalKind::Preferences
             | ModalKind::Shortcuts
             | ModalKind::About
@@ -1081,6 +1083,44 @@ impl Shell {
         let shell_cancel = cx.weak_entity();
         let ws_cancel = ws;
         self.modal_kind = Some(ModalKind::Preferences);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// Opens the modal component wizard dialog (`UD3`, `UINV5`, `UINV13`).
+    fn open_component_wizard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.read(cx).is_open() || !self.action_enabled("tools.create_component", cx) {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        let dialog = cx.new(crate::dialogs::wizard::Wizard::new);
+        let focus = dialog.read(cx).default_focus(cx);
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, _: &crate::dialogs::wizard::Closed, window, cx| {
+                shell.close_modal(window, cx);
+                shell.drain_next_modal(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws;
+        self.modal_kind = Some(ModalKind::ComponentWizard);
         self._modal_subscriptions = vec![sub];
         self.modal.update(cx, |modal, cx| {
             modal.open_dialog(
@@ -1377,6 +1417,11 @@ impl Render for Shell {
                             .update(cx, |ws, cx| ws.request_quit(window, cx));
                     }
                 }))
+                .on_action(
+                    cx.listener(|this, _: &crate::actions::CreateComponent, window, cx| {
+                        this.open_component_wizard(window, cx)
+                    }),
+                )
                 .on_action(cx.listener(|this, _: &Preferences, window, cx| {
                     this.open_preferences_dialog(window, cx);
                 }))

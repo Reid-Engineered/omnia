@@ -136,6 +136,9 @@ pub const UI_OSCILLOSCOPE: &str = "ui/oscilloscope.svg";
 /// Bode plotter (UK4).
 pub const UI_BODE_PLOTTER: &str = "ui/bode-plotter.svg";
 
+/// Create component (UK3, U6.4), 20 px grid.
+pub const UI_CHIP_WIZARD: &str = "ui/chip-wizard.svg";
+
 /// Floating drafting-dock wire tool glyph (UK4, Study A `Tool · Wire (W)`), 20 px grid.
 pub const UI_WIRE_TOOL: &str = "ui/wire-tool.svg";
 
@@ -186,6 +189,10 @@ const NAMED_SVGS: &[NamedSvg] = &[
     NamedSvg {
         path: UI_BODE_PLOTTER,
         bytes: include_bytes!("../assets/ui/bode-plotter.svg"),
+    },
+    NamedSvg {
+        path: UI_CHIP_WIZARD,
+        bytes: include_bytes!("../assets/ui/chip-wizard.svg"),
     },
     NamedSvg {
         path: UI_WIRE_TOOL,
@@ -494,6 +501,10 @@ mod tests {
                 Some("crates/omnia-app/assets/ui/bode-plotter.svg"),
             ),
             (
+                UI_CHIP_WIZARD,
+                Some("crates/omnia-app/assets/ui/chip-wizard.svg"),
+            ),
+            (
                 UI_WIRE_TOOL,
                 Some("crates/omnia-app/assets/ui/wire-tool.svg"),
             ),
@@ -580,6 +591,7 @@ mod tests {
                 UI_MULTIMETER,
                 UI_OSCILLOSCOPE,
                 UI_BODE_PLOTTER,
+                UI_CHIP_WIZARD,
                 UI_WIRE_TOOL,
                 UI_PLACE_SOURCES,
                 UI_PLACE_BASIC,

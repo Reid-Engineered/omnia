@@ -45,7 +45,7 @@ gpui::actions!(
         RunSimulation,
         PauseSimulation,
         StopSimulation,
-        ToolsUnavailable,
+        CreateComponent,
         ReportsUnavailable,
         NextTab,
         PreviousTab,
@@ -222,6 +222,7 @@ pub enum ToolbarGroup {
     File,
     Edit,
     Zoom,
+    Component,
     Sim,
 }
 
@@ -1136,20 +1137,20 @@ pub static ACTIONS: &[ActionSpec] = &[
         enabled: |s| s.is_ready_doc() && matches!(s.sim, SimState::Running | SimState::Paused),
         checked: never,
     },
-    // ---- Tools / Reports (UD2 placeholders) ----
+    // ---- Tools / Reports ----
     action_spec! {
-        id: "tools.unavailable",
-        label: "Not available yet",
-        icon: None,
+        id: "tools.create_component",
+        label: "Create component…",
+        icon: Some(crate::assets::UI_CHIP_WIZARD),
         menu: MenuPlace::At {
             menu: TopMenu::Tools,
             group: 0,
             order: 0,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {group: ToolbarGroup::Component, order: 0},
         bindings: &[],
-        action: ToolsUnavailable,
-        enabled: never,
+        action: CreateComponent,
+        enabled: ready_doc,
         checked: never,
     },
     action_spec! {
@@ -2134,10 +2135,8 @@ mod tests {
                 [false, false, false, false, false, false, false, true, false],
             ),
             (
-                "tools.unavailable",
-                [
-                    false, false, false, false, false, false, false, false, false,
-                ],
+                "tools.create_component",
+                [false, false, false, false, true, true, true, true, true],
             ),
             (
                 "reports.unavailable",
@@ -2315,6 +2314,7 @@ mod tests {
             ToolbarGroup::File,
             ToolbarGroup::Edit,
             ToolbarGroup::Zoom,
+            ToolbarGroup::Component,
             ToolbarGroup::Sim,
         ] {
             for spec in toolbar_actions(group) {
