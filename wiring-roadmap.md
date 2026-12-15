@@ -418,12 +418,17 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   directions; tests cover both-clear ties, both-blocked, explicit flip, Escape, chained clicks,
   snap changes and a document edit between preview and click; warm pointer moves allocate nothing.
 
-### W5.3 Terminal departure and deliberate continuation · blocked (macOS workspace tests)
-- Lane: canvas · Depends: W5.2 · Read: WD4–6, WINV4, WINV7, INV5, B10, INV11, Omnia_5
+### W5.3 Terminal departure and deliberate continuation · done
+- Lane: canvas · Depends: W5.2 · Read: WD4–6, WINV4, WINV7, INV5, B10, INV11, the Omnia_5
+  feedback (`docs/omnia-5-review.md`)
 - Owns: `crates/omnia-canvas/src/tool/wire.rs`, wire dispatch and T6.2 integration test in `tool.rs`, WD4 and WD6.
-- Done when: pin starts prefer the outward axis, Space and clear-route fallback work,
-  Shift-click on R1 connects and continues to R2, ordinary clicks finish, hovering never
-  connects, and refused clicks and undo preserve the expected chain.
+- Done when: pin starts prefer the outward axis in all 8 orientations and equidistant pins fall
+  back to M10 (TC-corner-05, TC-corner-06), Space and clear-route fallback work, Shift-click on
+  R1 connects and continues to R2 while hovering never connects (TC-chain-01), Shift-click on
+  wire targets ends and on grid continues (TC-chain-02), and refused clicks and undo preserve
+  the expected chain (TC-chain-03). Tests: `w53_tc_corner_05_terminal_axis_in_all_orientations`,
+  `w53_tc_corner_06_equal_face_distance_falls_back_to_m10`,
+  `w53_shift_click_chains_only_accepted_pins`, `w53_tc_chain_02_shift_click_on_wire_targets_and_grid`.
 
 ## Log
 
@@ -1209,3 +1214,17 @@ and wiring tests, including the simulated chain and warm allocation check. No bu
 Workspace tests failed at the manual toast dismissal in omnia-app shell.rs:2371, also in
 isolation. A supplementary no-fail-fast run showed agent approval golden differences on
 macOS and was stopped early. Leave those UI checks to Windows CI. No baselines changed.
+
+2026-12-14 W5.3 done — Review fixes after the independent review by Claude Sonnet 5.5 (WD6,
+M10, TC-corner-01..06, TC-chain-01..03). Windows CI ("Standard checks (windows-latest)") passed
+on 45194c2f, so the macOS-only workspace failures are not caused by this change and the task is
+done. TC-corner-01..03 now state a non-terminal start; new rows TC-corner-05/06 and
+TC-chain-01..03 specify the pin face axis, the equidistant fallback and the Shift-click chain,
+and the tests cite them. The first WD6 bullet points to the W5.3 rule, and the M10 reference
+row is restored to its original text. New tests run all 8 orientations of an asymmetric body
+with an off-face pin, the equidistant tie, Shift-click on a wire end, junction, wire body and
+grid (it fails if Shift continues from a non-pin target), and hover across both pins with no
+edit. Space before the first leg is locked now flips the doc-aware choice, including the
+terminal preference; `for_preview` documents that it uses the document-free rule. Checks
+(macOS arm64, certifies nothing): `cargo fmt --all --check`, both standard Clippy commands and
+`cargo test -p omnia-canvas` pass. Workspace tests and `cargo deny` left to CI.

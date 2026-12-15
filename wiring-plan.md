@@ -114,7 +114,7 @@ behaviour of any external implementation. The `WD` entries specify what to build
 | M7 | Snapping can query nearby pins and ends, filter eligible targets, project onto a wire body, then fall back to the grid. List-traversal priority would make the choice unstable. | WD5 defines eligibility, explicit class ranking and deterministic ties. |
 | M8 | A world-unit snap radius grows on screen with zoom. | Not adopted: K14 stays in screen units (WK4). |
 | M9 | Rejecting already-wired pins as reconnect targets would prevent multiple wires ending on a pin. | Not adopted: already-wired pins remain valid targets. |
-| M10 | The dominant cursor axis can choose the first leg; a tie can go horizontal. Subsequent cursor motion could either track the dominant axis or keep the initial choice. | WD6 uses the terminal axis when clear and otherwise the dominant axis once, then keeps the choice until Space flips it or the corner is committed. |
+| M10 | The dominant cursor axis can choose the first leg; a tie can go horizontal. Subsequent cursor motion could either track the dominant axis or keep the initial choice. | WD6 uses the dominant axis once, then keeps the choice until Space flips it or the corner is committed. |
 | M11 | A four-direction grid search can use a bucket queue with step, bend and crossing costs. Pruning, direction tables and queue limits need an explicit design if introduced. | Section 9 defines the optional search; WK9 sets step 2, bend 30 and foreign-wire crossing 20. No additional costs are required. |
 | M12 | Repeatedly removing the middle of three collinear points gives a simpler path. | T6.1's merge rule, except that labelled points are retained (WD4, WD9). |
 | M13 | Segment dragging can insert grid-snapped jog vertices. A changed segment passing over a foreign pin must be refused; silently dropping the action would hide the reason. | WD7 requires refusal feedback and outlines the blocker. |
@@ -328,7 +328,8 @@ label is never merged away.
 
 - The preview is an L. Its first leg is chosen once per segment being drawn: when the
   snapped cursor first leaves the start point, the leg is vertical if `|dy| > |dx|`, else
-  horizontal. A tie goes horizontal (M10).
+  horizontal. A tie goes horizontal (M10). A start exactly on a pin follows the W5.3 rule
+  below instead, falling back to this one when the pin's faces are equidistant.
 - W5.3 (2026-12-14): at an exact pin, prefer the axis perpendicular to the nearest
   face of its transformed body. Ignore axes on which the pin is centred. Equal distances
   fall back to M10 and coincident pins follow WD5. A straight initial move keeps this
@@ -485,8 +486,13 @@ review. Parts sit on the grid; "R" is a two-pin resistor.
 | TC-snap-07 | Pin that already has two wires | Accepted | yes |
 | TC-snap-08 | Nothing in the radius | Grid | yes |
 | TC-snap-09 | The same world layout at 25% and 800% zoom | The same class wins at the same screen distance | no |
-| TC-corner-01..03 | Start a wire and leave the start to the right; upward; diagonally | Horizontal first; vertical first; horizontal first | yes |
+| TC-corner-01..03 | Start a wire on empty grid (not on a pin) and leave the start to the right; upward; diagonally | Horizontal first; vertical first; horizontal first | yes |
 | TC-corner-04 | After the choice, move so the other axis dominates | The corner does not flip; Space flips it | no |
+| TC-corner-05 | Start on a pin nearer one face of its transformed body, in each of the 8 orientations, and leave so the other axis dominates | The first leg is perpendicular to the nearest face; Space flips it (W5.3) | no |
+| TC-corner-06 | Start on a pin equidistant from its nearest faces | The TC-corner-01..03 rule decides (M10) | no |
+| TC-chain-01 | Start at a pin, hover across R1 and R2 without clicking, then Shift-click R1 and click R2 | Hovering edits nothing; R1 is connected and anchors the next leg; R2 ends the wire; each leg is one undo step (W5.3) | no |
+| TC-chain-02 | Shift-click a wire end, junction, wire body, then empty grid | The wire targets end the wire as a plain click does; empty grid continues from the clicked point | no |
+| TC-chain-03 | Shift-click a pin whose route is refused | Nothing is committed and the anchor stays | no |
 | TC-seg-01 | Drag the middle segment of a Z-shaped run | Its neighbours stretch; still one run | yes |
 | TC-seg-02 | Drag a segment whose end is on a pin | The pin end stays; a jog appears | yes |
 | TC-seg-03 | Drag a segment across a foreign pin | Refused, with the pin outlined | yes |

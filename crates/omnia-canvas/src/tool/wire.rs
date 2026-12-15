@@ -139,6 +139,7 @@ pub fn choose_first_leg(start: Pt, to: Pt) -> Option<Axis> {
 
 /// W5.3: use the nearest unambiguous face of the transformed symbol. Ignore
 /// centred axes (including zero-width bounds). WD5 breaks coincident pin ties.
+/// Snaps with radius 0, so it only applies when `start` is exactly on a pin.
 fn terminal_axis(doc: &Doc, start: Pt, scratch: &mut Vec<ItemId>) -> Option<Axis> {
     let Snap::Pin { part, .. } = snap(doc, start, GRID_NM, 0, scratch) else {
         return None;
@@ -267,7 +268,8 @@ impl WireGesture {
     /// Constructs a wire-tool preview directly for golden rendering or programmatic inspection.
     ///
     /// When `start` is `Some(s)` and `first_leg` is `None`, derives the WD6 first leg from
-    /// `choose_first_leg(s, snap.at())`.
+    /// `choose_first_leg(s, snap.at())`. That is the document-free M10 rule: it ignores the
+    /// W5.3 terminal preference, so pass `first_leg` explicitly to preview a pin start.
     pub fn for_preview(start: Option<Pt>, snap: Snap, first_leg: Option<Axis>) -> Self {
         let end = snap.at();
         let first_leg = match (start, first_leg) {
@@ -381,7 +383,8 @@ impl WireGesture {
         if let Some(axis) = self.first_leg {
             self.first_leg = Some(flip_axis(axis));
         } else if let Some(end) = self.target_point()
-            && let Some(chosen) = choose_first_leg(start, end)
+            && let Some(chosen) = choose_first_leg_in_doc(doc, start, end, scratch)
+                .or_else(|| choose_first_leg(start, end))
         {
             self.first_leg = Some(flip_axis(chosen));
         } else {
@@ -1067,7 +1070,207 @@ mod tests {
         assert_eq!(g.bend, Some(Axis::Vertical));
     }
 
-    /// W5.3 / Omnia_5: the intervening pin needs an explicit connection.
+    /// TC-corner-05 (W5.3): over all 8 orientations of an asymmetric body whose pin sits off
+    /// both faces, the first leg follows the transformed nearest face even when the cursor's
+    /// dominant axis says otherwise.
+    #[test]
+    fn w53_tc_corner_05_terminal_axis_in_all_orientations() {
+        for orient in Orient::ALL {
+            let doc = Doc::from_items(
+                [(
+                    Part {
+                        symbol: SymbolId(0),
+                        at: pt(3, 2),
+                        orient,
+                        designator: "Q1".into(),
+                        value: "".into(),
+                    },
+                    // Local: 2 from the left face, 3 from the right, 1 from the top: vertical.
+                    vec![pt(0, 1)],
+                    Rect::new(pt(-2, 0), pt(3, 4)).unwrap(),
+                )],
+                [],
+                [],
+            )
+            .unwrap();
+            let pin = doc.pins(PartId(0)).unwrap()[0];
+            let quarter_turned = orient.to_raw() & 1 == 1;
+            let expected = if quarter_turned {
+                Axis::Horizontal
+            } else {
+                Axis::Vertical
+            };
+            let mut scratch = Vec::new();
+            // Leave so that the other axis dominates: the pin face must still win.
+            let away = match expected {
+                Axis::Horizontal => pt(pin.x / GRID_NM + 1, pin.y / GRID_NM + 5),
+                Axis::Vertical => pt(pin.x / GRID_NM + 5, pin.y / GRID_NM + 1),
+            };
+            assert_eq!(
+                choose_first_leg_in_doc(Some(&doc), pin, away, &mut scratch),
+                Some(expected),
+                "orientation {orient:?}"
+            );
+        }
+    }
+
+    /// TC-corner-06 (W5.3): a pin at equal distance from its nearest faces has no terminal
+    /// preference, so the M10 dominant-axis rule decides, in every orientation.
+    #[test]
+    fn w53_tc_corner_06_equal_face_distance_falls_back_to_m10() {
+        for orient in Orient::ALL {
+            let doc = Doc::from_items(
+                [(
+                    Part {
+                        symbol: SymbolId(0),
+                        at: Pt::ZERO,
+                        orient,
+                        designator: "Q1".into(),
+                        value: "".into(),
+                    },
+                    vec![pt(1, 1)],
+                    Rect::new(Pt::ZERO, pt(4, 4)).unwrap(),
+                )],
+                [],
+                [],
+            )
+            .unwrap();
+            let pin = doc.pins(PartId(0)).unwrap()[0];
+            let (gx, gy) = (pin.x / GRID_NM, pin.y / GRID_NM);
+            let mut scratch = Vec::new();
+            assert_eq!(
+                choose_first_leg_in_doc(Some(&doc), pin, pt(gx + 5, gy + 1), &mut scratch),
+                Some(Axis::Horizontal),
+                "orientation {orient:?}"
+            );
+            assert_eq!(
+                choose_first_leg_in_doc(Some(&doc), pin, pt(gx + 1, gy + 5), &mut scratch),
+                Some(Axis::Vertical),
+                "orientation {orient:?}"
+            );
+        }
+    }
+
+    /// W5.3 review: Space before the first leg is locked flips the terminal preference, not the
+    /// plain M10 choice.
+    #[test]
+    fn w53_space_before_first_move_flips_the_terminal_axis() {
+        let doc = terminal_sheet(Orient::IDENTITY);
+        let mut scratch = Vec::new();
+        let mut g = WireGesture {
+            start: Some(Pt::ZERO),
+            cursor: Some(pt(5, 1)),
+            ..WireGesture::default()
+        };
+        // The pin prefers vertical; M10 alone would say horizontal.
+        assert!(g.flip_corner(Some(&doc), &mut scratch));
+        assert_eq!(g.first_leg, Some(Axis::Horizontal));
+    }
+
+    /// TC-chain-02 (W5.3): Shift-click continues only from a pin. On a wire end, junction or
+    /// wire body it still ends the wire; on empty grid it continues exactly like a plain click.
+    #[gpui::test]
+    fn w53_tc_chain_02_shift_click_on_wire_targets_and_grid(cx: &mut gpui::TestAppContext) {
+        use crate::tool::{Tool, ToolState};
+        let doc = Doc::from_items(
+            [],
+            [
+                // WireEnd at (0, -6).
+                Wire {
+                    a: pt(0, -6),
+                    b: pt(0, -10),
+                },
+                // 3-wire Junction at (10, 0).
+                Wire {
+                    a: pt(6, 0),
+                    b: pt(10, 0),
+                },
+                Wire {
+                    a: pt(10, 0),
+                    b: pt(14, 0),
+                },
+                Wire {
+                    a: pt(10, 0),
+                    b: pt(10, 4),
+                },
+                // Horizontal WireBody through (0, 6).
+                Wire {
+                    a: pt(-4, 6),
+                    b: pt(4, 6),
+                },
+            ],
+            [],
+        )
+        .unwrap();
+        let (overlay, doc, cx) = open_wire_overlay(cx, doc);
+        cx.update(|_, cx| overlay.update(cx, |o, cx| o.set_tool(Tool::Wire, cx)));
+        let shift_click = |cx: &mut gpui::VisualTestContext, p| {
+            let pos = overlay_screen(&overlay, cx, p);
+            cx.simulate_mouse_down(pos, gpui::MouseButton::Left, gpui::Modifiers::shift());
+            cx.simulate_mouse_up(pos, gpui::MouseButton::Left, gpui::Modifiers::shift());
+            cx.run_until_parked();
+        };
+        let state = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|_, cx| {
+                let ToolState::Wiring(g) = overlay.read(cx).tool_state() else {
+                    panic!("expected wire tool")
+                };
+                (g.start, g.snap)
+            })
+        };
+        // Revision, not wire count: a collinear leg merges into the wire it meets (WD4).
+        let revision =
+            |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| doc.read(cx).revision());
+
+        for (label, from, target) in [
+            ("WireEnd", pt(0, -2), pt(0, -6)),
+            ("Junction", pt(16, -4), pt(10, 0)),
+            ("WireBody", pt(0, 10), pt(0, 6)),
+        ] {
+            let before = revision(cx);
+            click_overlay_world(&overlay, cx, from);
+            move_overlay_world(&overlay, cx, target);
+            let (_, snap) = state(cx);
+            assert!(
+                matches!(
+                    (label, snap),
+                    ("WireEnd", Some(Snap::WireEnd { .. }))
+                        | ("Junction", Some(Snap::Junction { .. }))
+                        | ("WireBody", Some(Snap::WireBody { .. }))
+                ),
+                "{label}: snapped to {snap:?}"
+            );
+            shift_click(cx, target);
+            assert!(
+                revision(cx) > before,
+                "{label}: Shift-click commits the leg"
+            );
+            assert_eq!(
+                state(cx).0,
+                None,
+                "{label}: Shift-click still ends the wire"
+            );
+        }
+
+        // Grid: Shift-click continues from the clicked point, exactly as a plain click does.
+        let before = revision(cx);
+        click_overlay_world(&overlay, cx, pt(20, 10));
+        move_overlay_world(&overlay, cx, pt(24, 10));
+        shift_click(cx, pt(24, 10));
+        assert!(revision(cx) > before, "Grid: Shift-click commits the leg");
+        assert_eq!(state(cx).0, Some(pt(24, 10)));
+        move_overlay_world(&overlay, cx, pt(28, 10));
+        click_overlay_world(&overlay, cx, pt(28, 10));
+        assert_eq!(
+            state(cx).0,
+            Some(pt(28, 10)),
+            "a plain Grid click continues the same way"
+        );
+    }
+
+    /// TC-chain-01 and TC-chain-03 (W5.3 / Omnia_5): the intervening pin needs an explicit
+    /// connection. Hovering over pins never connects, a refused Shift-click keeps the anchor, and
+    /// each leg of the chain is its own undo step.
     #[gpui::test]
     fn w53_shift_click_chains_only_accepted_pins(cx: &mut gpui::TestAppContext) {
         use crate::tool::{Tool, ToolState};
@@ -1075,7 +1278,16 @@ mod tests {
         cx.update(|_, cx| overlay.update(cx, |o, cx| o.set_tool(Tool::Wire, cx)));
         let (source, r1, r2) = (Pt::ZERO, pt(6, -3), pt(10, -3));
         click_overlay_world(&overlay, cx, source);
+        // Hovering across both pins edits nothing and joins no nets.
+        let rev0 = cx.update(|_, cx| doc.read(cx).revision());
+        move_overlay_world(&overlay, cx, r2);
         move_overlay_world(&overlay, cx, r1);
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.revision(), rev0, "hovering never edits");
+            assert_eq!(d.wires().count(), 0);
+            assert!(d.net_at(r1).is_none() || d.net_at(r1) != d.net_at(source));
+        });
         let shift_click = |cx: &mut gpui::VisualTestContext, p| {
             let pos = overlay_screen(&overlay, cx, p);
             cx.simulate_mouse_down(pos, gpui::MouseButton::Left, gpui::Modifiers::shift());

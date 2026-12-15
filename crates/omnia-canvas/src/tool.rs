@@ -6697,7 +6697,8 @@ mod tests {
         rig.cx.simulate_keystrokes("w");
         // Start on R1's right pin (-4, 0).
         click_world(&overlay, rig.cx, pt(-4, 0));
-        // W5.3: R1's right pin prefers horizontal even on an initial straight move.
+        // W5.3 (TC-corner-05): R1's right pin prefers horizontal even on an initial straight
+        // move; TC-corner-02 (vertical first) applies to non-terminal starts.
         move_to(&overlay, rig.cx, pt(-4, -3));
         assert!(matches!(
             rig.cx.update(|_, cx| overlay.read(cx).tool_state().clone()),
