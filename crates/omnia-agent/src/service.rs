@@ -50,17 +50,18 @@ use crate::{
     Operation, Output, Request, Response,
     approval::{ApprovalStore, GuardedEffect, Policy},
     context::{self, CircuitState},
-    diff,
+    diff, edit_delta,
+    edit_delta::{DeltaBuild, EditDeltaStore},
     error::Limit,
     files::{self, Roots},
     host::{DocHandle, DocHost, HeadlessHost},
     jobs::{CallContext, CancelReason, CancelToken, JobRegistry, NoopProgress},
     ops, plan_tools, preview, read, render,
     schema::{
-        ApplyArgs, ChangeResult, CloseArgs, CloseResult, ContextArgs, DocId, DocInfo, EditArgs,
-        EditResult, JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewResult, Progress,
-        RequestStatus, RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs, SimRunArgs,
-        StoredResponse, ValidateResult,
+        ApplyArgs, ChangeDto, ChangeResult, CloseArgs, CloseResult, ContextArgs, DocId, DocInfo,
+        EditArgs, EditResult, JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewResult,
+        Progress, RequestStatus, RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs,
+        SimRunArgs, StoredResponse, ValidateResult,
     },
     sim::{self, NgspiceStartupTracker, SimRunJob, SimRunRecord},
 };
@@ -116,6 +117,8 @@ struct CacheEntry {
     request: u64,
     op: OpName,
     response: Response,
+    /// Frozen edit-delta result referenced by `response`, protected while replayable (`CD14`).
+    edit_result_id: Option<u64>,
 }
 
 /// The idempotency cache of one session: at most AK5 entries, oldest first.
@@ -130,13 +133,15 @@ impl IdempotencyCache {
     }
 
     /// Stores an entry for a key the cache does not hold, evicting the oldest when full.
-    fn insert(&mut self, entry: CacheEntry) {
+    fn insert(&mut self, entry: CacheEntry) -> Option<CacheEntry> {
         debug_assert!(self.get(&entry.key).is_none());
         let capacity = usize::try_from(IDEMPOTENCY_CACHE_ENTRIES).unwrap_or(usize::MAX);
+        let mut evicted = None;
         while self.entries.len() >= capacity {
-            self.entries.pop_front();
+            evicted = self.entries.pop_front();
         }
         self.entries.push_back(entry);
+        evicted
     }
 
     #[cfg(test)]
@@ -160,6 +165,10 @@ struct Session {
     job_targets: BTreeMap<JobId, DocHandle>,
     /// Completed and in-flight simulation runs owned by this session (`S4.1`, `SD14`).
     sim_runs: BTreeMap<JobId, SimRunRecord>,
+    /// Frozen edit-delta results and their opaque cursors (`CD14`).
+    edit_deltas: EditDeltaStore,
+    /// Result id created or reused by the last dispatch, attached to a keyed response.
+    last_edit_result_id: Option<u64>,
 }
 
 /// An open document resolved for one request.
@@ -347,6 +356,7 @@ impl<H: DocHost> AgentService<H> {
         let doc_id = self.doc_id_for_handle(session, handle)?;
         let s = self.session_mut(session);
         s.docs.remove(&doc_id);
+        s.edit_deltas.remove_doc(doc_id);
         s.jobs.cancel_document(handle);
         s.job_targets.retain(|_, h| *h != handle);
         s.sim_runs.retain(|_, r| r.doc_id != doc_id);
@@ -422,6 +432,9 @@ impl<H: DocHost> AgentService<H> {
                 None,
                 AgentError::with_message(ErrorKind::Internal, "no such session"),
             );
+        }
+        if let Some(s) = self.sessions.get_mut(&session) {
+            s.last_edit_result_id = None;
         }
         if cx.is_cancelled() {
             return failure(None, None, AgentError::new(ErrorKind::Cancelled));
@@ -565,17 +578,28 @@ impl<H: DocHost> AgentService<H> {
             };
         }
         let response = self.dispatch(session, req.op(), cx);
+        let edit_result_id = self
+            .sessions
+            .get_mut(&session)
+            .and_then(|s| s.last_edit_result_id.take());
         let store = match response.outcome() {
             Ok(_) => true,
             Err(error) => !error.retryable(),
         };
         if store {
-            self.session_mut(session).cache.insert(CacheEntry {
+            if let Some(id) = edit_result_id {
+                self.session_mut(session).edit_deltas.protect(id);
+            }
+            let evicted = self.session_mut(session).cache.insert(CacheEntry {
                 key: key.to_owned(),
                 request: hash,
                 op: req.op().name(),
                 response: response.clone(),
+                edit_result_id,
             });
+            if let Some(id) = evicted.and_then(|entry| entry.edit_result_id) {
+                self.session_mut(session).edit_deltas.unprotect(id);
+            }
         }
         response
     }
@@ -679,6 +703,10 @@ impl<H: DocHost> AgentService<H> {
                 self.on_doc(session, a.doc_id, |svc, t| svc.sim_measure(session, t, a))
             }
             Operation::Context(a) => {
+                if edit_delta::is_frozen_context_args(a) && self.target(session, a.doc_id).is_err()
+                {
+                    return failure(Some(a.doc_id), None, edit_delta::stale_cursor_error());
+                }
                 self.on_doc(session, a.doc_id, |svc, t| svc.context(session, t, a))
             }
         }
@@ -764,14 +792,62 @@ impl<H: DocHost> AgentService<H> {
         Self::at_revision(t, a.expected_revision)?;
         let prefs = self.session(session).prefs;
         let cmd = ops::to_command(&a.operations, &self.symbols, &prefs)?;
+        let preview_id = preview::preview_id(t.doc_id, t.revision, &a.operations, &prefs);
+        let plan = edit_delta::plan(
+            &self.session(session).edit_deltas,
+            a.circuit.as_ref(),
+            t.doc_id,
+            preview_id,
+        );
         let doc = self.host.doc(t.handle)?;
         let (after, change) = preview::run(doc, cmd)?;
         let diff = diff::diff(doc, &after, &change, &self.symbols)?;
+        let change_dto: ChangeDto = (&change).into();
+        let circuit = match plan {
+            edit_delta::DeltaPlan::None => None,
+            edit_delta::DeltaPlan::Existing { page, .. } => Some(*page),
+            edit_delta::DeltaPlan::New {
+                format,
+                budget,
+                result_id,
+            } => {
+                let probe = Response::new(
+                    Some(t.doc_id),
+                    Some(t.revision),
+                    Ok(Output::Preview(PreviewResult {
+                        preview_id,
+                        base_revision: t.revision,
+                        change: change_dto.clone(),
+                        diff: diff.clone(),
+                        circuit: None,
+                    })),
+                )
+                .expect("preview response is document-scoped");
+                let available = edit_delta::available_for_envelope(budget, probe.to_json().len())?;
+                let built = edit_delta::build(&DeltaBuild {
+                    doc_before: doc,
+                    doc_after: &after,
+                    change: &change,
+                    symbols: &self.symbols,
+                    doc_id: t.doc_id,
+                    preview_id,
+                    base_revision: t.revision,
+                    format,
+                    budget,
+                    available_view_bytes: available,
+                    result_id,
+                })?;
+                let page = built.pages[0].clone();
+                self.session_mut(session).edit_deltas.insert(built);
+                Some(page)
+            }
+        };
         Ok(Output::Preview(PreviewResult {
-            preview_id: preview::preview_id(t.doc_id, t.revision, &a.operations, &prefs),
+            preview_id,
             base_revision: t.revision,
-            change: (&change).into(),
+            change: change_dto,
             diff,
+            circuit,
         }))
     }
 
@@ -810,17 +886,67 @@ impl<H: DocHost> AgentService<H> {
         self.no_gesture(t)?;
         Self::at_revision(t, a.expected_revision)?;
         let prefs = self.session(session).prefs;
+        let preview_id = preview::preview_id(t.doc_id, t.revision, &a.operations, &prefs);
         if let Some(id) = a.preview_id
-            && id != preview::preview_id(t.doc_id, t.revision, &a.operations, &prefs)
+            && id != preview_id
         {
             return Err(AgentError::new(ErrorKind::PreviewMismatch));
         }
         let cmd = ops::to_command(&a.operations, &self.symbols, &prefs)?;
+        let plan = edit_delta::plan(
+            &self.session(session).edit_deltas,
+            a.circuit.as_ref(),
+            t.doc_id,
+            preview_id,
+        );
         // The preview first (AD3): every refusal and the diff before the live document moves.
         let doc = self.host.doc(t.handle)?;
         let (after, forecast) = preview::run(doc, cmd.clone())?;
         let diff = diff::diff(doc, &after, &forecast, &self.symbols)?;
         let doc_lineage = doc.lineage();
+        let forecast_dto: ChangeDto = (&forecast).into();
+        let mut pending = None;
+        let mut existing_id = None;
+        let circuit = match plan {
+            edit_delta::DeltaPlan::None => None,
+            edit_delta::DeltaPlan::Existing { id, page } => {
+                existing_id = Some(id);
+                Some(*page)
+            }
+            edit_delta::DeltaPlan::New {
+                format,
+                budget,
+                result_id,
+            } => {
+                let probe = Response::new(
+                    Some(t.doc_id),
+                    Some(forecast.revision),
+                    Ok(Output::Applied(EditResult {
+                        change: forecast_dto.clone(),
+                        diff: diff.clone(),
+                        circuit: None,
+                    })),
+                )
+                .expect("apply response is document-scoped");
+                let available = edit_delta::available_for_envelope(budget, probe.to_json().len())?;
+                let built = edit_delta::build(&DeltaBuild {
+                    doc_before: doc,
+                    doc_after: &after,
+                    change: &forecast,
+                    symbols: &self.symbols,
+                    doc_id: t.doc_id,
+                    preview_id,
+                    base_revision: t.revision,
+                    format,
+                    budget,
+                    available_view_bytes: available,
+                    result_id,
+                })?;
+                let page = built.pages[0].clone();
+                pending = Some(built);
+                Some(page)
+            }
+        };
         debug_assert_eq!(forecast.lineage, after.lineage());
         drop(after);
         let change = self.host.apply(t.handle, cmd)??;
@@ -831,9 +957,22 @@ impl<H: DocHost> AgentService<H> {
             "AINV2: the commit has the previewed effect"
         );
         self.update_circuits_for_handle(t.handle, &change);
+        let circuit = if let Some(built) = pending {
+            let id = built.id;
+            let page = built.pages[0].clone();
+            self.session_mut(session).edit_deltas.insert(built);
+            self.session_mut(session).last_edit_result_id = Some(id);
+            Some(page)
+        } else if let Some(id) = existing_id {
+            self.session_mut(session).last_edit_result_id = Some(id);
+            circuit
+        } else {
+            None
+        };
         Ok(Output::Applied(EditResult {
             change: (&change).into(),
             diff,
+            circuit,
         }))
     }
 
@@ -881,10 +1020,14 @@ impl<H: DocHost> AgentService<H> {
     ) -> Result<Output, AgentError> {
         let doc = self.host.doc(t.handle)?;
         let symbols = &self.symbols;
-        let entry = self
+        let session_state = self
             .sessions
             .get_mut(&session)
-            .expect("target checked session")
+            .expect("target checked session");
+        if let Some(result) = edit_delta::resolve_context(&session_state.edit_deltas, t.doc_id, a) {
+            return result.map(Output::Context);
+        }
+        let entry = session_state
             .docs
             .get_mut(&t.doc_id)
             .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))?;
@@ -1012,6 +1155,7 @@ impl<H: DocHost> AgentService<H> {
         let s = self.session_mut(session);
         s.approvals.consume(grant);
         s.docs.remove(&t.doc_id);
+        s.edit_deltas.remove_doc(t.doc_id);
         s.jobs.cancel_document(t.handle);
         s.job_targets.retain(|_, h| *h != t.handle);
         s.sim_runs.retain(|_, r| r.doc_id != t.doc_id);
@@ -1341,6 +1485,7 @@ mod tests {
             doc_id: d,
             expected_revision,
             operations: operations.to_vec(),
+            circuit: None,
         }
     }
 
@@ -1364,6 +1509,7 @@ mod tests {
             expected_revision: rev,
             operations: ops.to_vec(),
             preview_id,
+            circuit: None,
         };
         Request::new(Operation::Apply(args), key.map(str::to_owned)).unwrap()
     }
@@ -3919,6 +4065,7 @@ mod tests {
                     doc_id: bound[0],
                     expected_revision: 0,
                     operations: vec![label_op(0, 0, "VCC")],
+                    circuit: None,
                 }),
                 None,
             )

@@ -4,6 +4,18 @@ Schema version (`AK7`): **`omnia.agent/1`**. Adding an optional field or a new o
 minor change; removing or changing an existing field or operation is a major change and requires
 a new schema version string.
 
+## `omnia.agent/1` — Milestone C2 (agent context surface)
+
+- **2026-12-15 (`C2.2`):** Added the optional `circuit: {format?, budget?}` request field to
+  `preview` and `apply` and the optional `circuit` result field carrying the frozen `since` view
+  for exactly that edit (`CD14`, `AINV2`, `AINV7`, `CINV7`, `CINV11`). `crates/omnia-agent` now
+  renders the delta on a lineage-preserving preview circuit update and freezes it per session
+  with opaque edit-delta page, text-handle and text-page cursors, shared result identity between
+  preview and matching apply, AK5 idempotency-cache protection, and 256-result retention;
+  `crates/omnia-circuit` adds the doc-free structured `since` renderer and preview-fork update
+  helper. Updated the committed `preview`/`apply`/`request`/`response` JSON Schemas and the
+  contract; `validate` and `apply_job` schemas remain unchanged without `circuit`.
+
 ## `omnia.agent/1` — Milestone A2 (planner-backed tools and parity)
 
 - **2026-11-30 (`A2.3`):** Added optional `with_wires: bool` (default `false` per `WQ4`) to the

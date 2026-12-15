@@ -1401,6 +1401,7 @@ mod tests {
                 expected_revision: 0,
                 operations: ops,
                 preview_id: None,
+                circuit: None,
             }),
             None,
         )
@@ -1722,6 +1723,7 @@ mod tests {
                 expected_revision: 0,
                 operations: ops,
                 preview_id: None,
+                circuit: None,
             }),
             None,
         )

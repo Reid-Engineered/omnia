@@ -1473,6 +1473,37 @@ impl Journal {
         self.record_with_outcome(circuit, doc, change, outcome);
     }
 
+    /// Updates `circuit` and records one preview fork transition, keeping the circuit and
+    /// journal lineage of the pre-edit document (`AD3`, `CD14`). Returns `false` when the
+    /// transition is not a valid one-step incremental update; on failure the caller must not use
+    /// the mutated circuit for a delta.
+    pub fn update_preview(
+        &mut self,
+        circuit: &mut Circuit,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        change: &Change,
+    ) -> bool {
+        if self.lineage != circuit.lineage()
+            || self.revision != circuit.revision()
+            || Some(doc.revision()) != self.revision.checked_add(1)
+            || change.revision != doc.revision()
+        {
+            return false;
+        }
+        if !circuit.update_preview(doc, symbols, change) {
+            return false;
+        }
+        if self.lineage != circuit.lineage()
+            || Some(circuit.revision()) != self.revision.checked_add(1)
+            || circuit.revision() != doc.revision()
+        {
+            return false;
+        }
+        self.record_incremental(circuit, doc, change, circuit.revision());
+        true
+    }
+
     /// Records a transition after `circuit` has already been updated for `change`.
     pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change) {
         let doc_lineage = doc.lineage();

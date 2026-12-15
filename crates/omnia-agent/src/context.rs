@@ -322,7 +322,7 @@ fn find_invalid_cursor_path(
 mod tests {
     use omnia_circuit::{
         DEFAULT_BUDGET_BYTES, MAX_BUDGET_BYTES, MAX_VIEWS_PER_REQUEST, MIN_BUDGET_BYTES,
-        ParsedField, ParsedLine, ViewRowJson, parse_lines, view::since::SinceRowJson,
+        ParsedField, ParsedLine, RenderedView, ViewRowJson, parse_lines, view::since::SinceRowJson,
     };
     use omnia_doc::{
         Command, Doc, Label, Orient, Params, Part, PartId, PlaceDef, Pt, Rect, SymbolId,
@@ -339,8 +339,8 @@ mod tests {
         schema::{
             CheckPinOnNetArgs, CheckShareNetArgs, CheckViewArgs, ContextArgs, ContextFormat,
             ContextResult, ContextViewSpec, FindingsViewArgs, FocusViewArgs, JobPhase, NetViewArgs,
-            Operation, OutlineViewArgs, Output, PathViewArgs, Request, Response, SinceViewArgs,
-            TextViewArgs,
+            Operation, OutlineViewArgs, Output, PathViewArgs, Request, RequestStatus, Response,
+            SinceViewArgs, TextViewArgs,
         },
         service::{Form, in_form},
     };
@@ -380,6 +380,98 @@ mod tests {
             .flat_map(|ls| ls.iter().map(String::as_str))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn frozen_text_handle(view: &RenderedView, format: &str) -> String {
+        if format == "lines" {
+            for line in view.lines.as_deref().unwrap_or(&[]) {
+                if let Some(pos) = line.find("(text:") {
+                    let rest = &line[pos + "(text:".len()..];
+                    if let Some(end) = rest.find(')') {
+                        return rest[..end].to_owned();
+                    }
+                }
+            }
+        } else if let Some(rows) = &view.rows {
+            let value = serde_json::to_value(rows).unwrap();
+            fn find_handle(v: &Value) -> Option<String> {
+                match v {
+                    Value::Object(map) => {
+                        if let Some(Value::String(h)) = map.get("handle")
+                            && h.starts_with("t1_")
+                        {
+                            return Some(h.clone());
+                        }
+                        map.values().find_map(find_handle)
+                    }
+                    Value::Array(items) => items.iter().find_map(find_handle),
+                    _ => None,
+                }
+            }
+            if let Some(handle) = find_handle(&value) {
+                return handle;
+            }
+        }
+        panic!("no frozen text handle in {view:?}");
+    }
+
+    fn reassemble_frozen_text_view(
+        svc: &mut AgentService<HeadlessHost>,
+        s: crate::service::SessionId,
+        doc_id: DocId,
+        token: &str,
+        format: &str,
+    ) -> String {
+        let mut out = String::new();
+        let mut cursor: Option<String> = None;
+        for _ in 0..64 {
+            let mut view = json!({"text": {"of": token}});
+            if let Some(c) = &cursor {
+                view["text"]["cursor"] = json!(c);
+            }
+            let resp = call_json(
+                svc,
+                s,
+                json!({
+                    "op": "context",
+                    "params": {
+                        "doc_id": doc_id,
+                        "views": [view],
+                        "budget": MIN_BUDGET_BYTES,
+                        "format": format
+                    }
+                }),
+            );
+            assert!(resp.to_json().len() <= MIN_BUDGET_BYTES);
+            let result = ok_context(&resp);
+            let page = &result.views[0];
+            assert_eq!(page.view, "text");
+            assert_eq!(page.revision, 2);
+            if format == "json" {
+                let rows = page.rows.as_ref().expect("rows");
+                let ViewRowJson::Text(ts) = &rows[0] else {
+                    panic!("expected text row: {rows:?}");
+                };
+                out.push_str(&ts.text);
+            } else {
+                let lines = page.lines.as_ref().expect("lines");
+                let s_line = lines
+                    .iter()
+                    .find(|l| l.starts_with("S text "))
+                    .expect("structure line");
+                let quoted = s_line.splitn(6, ' ').nth(5).expect("quoted slice");
+                let parsed = parse_lines(&format!("A {quoted}")).expect("parse slice");
+                let [ParsedLine::Alias(ParsedField::Text(slice))] = parsed.as_slice() else {
+                    panic!("expected a quoted slice: {parsed:?}");
+                };
+                out.push_str(slice);
+            }
+            cursor = page.elided.as_ref().map(|e| e.next.clone());
+            if cursor.is_none() {
+                return out;
+            }
+        }
+        panic!("frozen text pagination did not terminate");
     }
 
     fn setup_demo_circuit(
@@ -1418,5 +1510,684 @@ mod tests {
         .to_json()
         .len();
         assert!(wide_len <= 4500, "wide DocId envelope {} > 4500", wide_len);
+    }
+
+    #[test]
+    fn c2_2_ctc_apply_01_preview_apply_circuit_delta_noop_and_replay() {
+        let mut svc = AgentService::headless();
+        let s = svc.open_session();
+        let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+        let doc_id = new.doc_id().expect("doc_id");
+        let setup = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "apply",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 0,
+                    "operations": [
+                        {"op": "place_part", "symbol": RESISTOR, "at": [0, 0], "orient": "identity", "designator": "R1", "value": "10k"},
+                        {"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": "VCC"}
+                    ]
+                }
+            }),
+        );
+        assert!(setup.outcome().is_ok(), "{setup:?}");
+        let handle = svc.session_docs(s)[0].handle;
+        let p = svc.host().doc(handle).unwrap().pins(PartId(0)).unwrap()[1];
+        let ops = json!([
+            {"op": "add_wires", "wires": [[[p.x, p.y], [12 * omnia_doc::GRID_NM, 0]]]}
+        ]);
+        let preview_resp = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "preview",
+                "params": {"doc_id": doc_id, "expected_revision": 1, "operations": ops, "circuit": {}}
+            }),
+        );
+        let Output::Preview(preview) = preview_resp.outcome().as_ref().unwrap() else {
+            panic!("expected preview: {:?}", preview_resp.outcome());
+        };
+        let preview_circuit = preview.circuit.clone().expect("circuit delta");
+        let text = preview_circuit.lines.clone().expect("lines").join("\n");
+        assert!(
+            text.contains("E move R1.2 N(R1.2) -> VCC"),
+            "unexpected delta: {text}"
+        );
+        let preview_wire = preview_resp.to_json();
+        assert!(preview_wire.len() <= DEFAULT_BUDGET_BYTES);
+
+        let apply_req = json!({
+            "op": "apply",
+            "params": {
+                "doc_id": doc_id,
+                "expected_revision": 1,
+                "operations": ops,
+                "preview_id": preview.preview_id.to_string(),
+                "circuit": {}
+            },
+            "idempotency_key": "edit-delta-1"
+        });
+        let apply_resp = call_json(&mut svc, s, apply_req.clone());
+        let Output::Applied(applied) = apply_resp.outcome().as_ref().unwrap() else {
+            panic!("expected apply: {:?}", apply_resp.outcome());
+        };
+        assert_eq!(
+            serde_json::to_string(&preview_circuit).unwrap(),
+            serde_json::to_string(applied.circuit.as_ref().unwrap()).unwrap()
+        );
+        let applied_wire = apply_resp.to_json();
+        assert!(applied_wire.len() <= DEFAULT_BUDGET_BYTES);
+
+        // Replay by idempotency key is byte-identical, and request_status carries the same bytes.
+        let replay = call_json(&mut svc, s, apply_req.clone());
+        assert_eq!(replay.to_json(), applied_wire);
+        let status = call_json(
+            &mut svc,
+            s,
+            json!({"op": "request_status", "params": {"idempotency_key": "edit-delta-1"}}),
+        );
+        let Output::RequestStatus(RequestStatus::Applied(stored)) =
+            status.outcome().as_ref().unwrap()
+        else {
+            panic!("expected applied status: {status:?}");
+        };
+        assert_eq!(stored.response().to_json(), applied_wire);
+
+        // A different circuit option under the same key is an idempotency conflict (AINV7).
+        let mut conflicting = apply_req;
+        conflicting["params"]["circuit"] = json!({"format": "json"});
+        let conflict = call_json(&mut svc, s, conflicting);
+        assert_eq!(
+            conflict.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::IdempotencyConflict
+        );
+
+        // Without `circuit`, request and response carry no circuit field.
+        let plain = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "preview",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 2,
+                    "operations": [{"op": "add_wires", "wires": []}]
+                }
+            }),
+        );
+        let plain_wire = plain.to_json();
+        assert!(!plain_wire.contains("\"circuit\""), "{plain_wire}");
+
+        // A validated no-op returns an empty circuit view for either format.
+        for format in ["lines", "json"] {
+            let noop = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "preview",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 2,
+                        "operations": [{"op": "add_wires", "wires": []}],
+                        "circuit": {"format": format}
+                    }
+                }),
+            );
+            let Output::Preview(noop_pv) = noop.outcome().as_ref().unwrap() else {
+                panic!("expected no-op preview: {:?}", noop.outcome());
+            };
+            let view = noop_pv.circuit.as_ref().expect("empty circuit view");
+            assert_eq!(view.revision, 2);
+            assert_eq!(view.counts.events, Some(0));
+            assert_eq!(view.counts.shown, Some(0));
+            assert!(view.elided.is_none());
+        }
+        let noop_apply = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "apply",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 2,
+                    "operations": [{"op": "add_wires", "wires": []}],
+                    "circuit": {"format": "json"}
+                }
+            }),
+        );
+        let Output::Applied(noop_applied) = noop_apply.outcome().as_ref().unwrap() else {
+            panic!("expected no-op apply: {:?}", noop_apply.outcome());
+        };
+        let empty = noop_applied.circuit.as_ref().expect("empty circuit view");
+        assert_eq!(empty.revision, 2);
+        assert_eq!(empty.counts.events, Some(0));
+        assert_eq!(empty.rows.as_ref().map(Vec::len), Some(0));
+        assert_eq!(svc.document(s, doc_id).unwrap().revision(), 2);
+
+        // `validate` and `apply_job` schemas do not accept `circuit`; preview/apply over-budget
+        // circuit budgets are `limit_exceeded {context_budget}` rather than schema violations.
+        for op in ["validate", "apply_job"] {
+            let raw = serde_json::to_vec(&json!({
+                "op": op,
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 2,
+                    "operations": [{"op": "add_wires", "wires": []}],
+                    "circuit": {}
+                }
+            }))
+            .unwrap();
+            let err = Request::from_slice(&raw).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::SchemaViolation);
+        }
+        let raw = serde_json::to_vec(&json!({
+            "op": "preview",
+            "params": {
+                "doc_id": doc_id,
+                "expected_revision": 2,
+                "operations": [{"op": "add_wires", "wires": []}],
+                "circuit": {"budget": MAX_BUDGET_BYTES + 1}
+            }
+        }))
+        .unwrap();
+        let err = Request::from_slice(&raw).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::LimitExceeded);
+    }
+
+    #[test]
+    fn c2_2_ctc_apply_02_pages_frozen_delta_across_apply_replay_and_new_edit() {
+        let ops: Vec<Value> = (0..260)
+            .map(|i| {
+                json!({
+                    "op": "add_label",
+                    "at": [(i % 20) * omnia_doc::GRID_NM, (i / 20) * omnia_doc::GRID_NM],
+                    "text": format!("N{i}\"\\→")
+                })
+            })
+            .collect();
+        for format in ["lines", "json"] {
+            let mut svc = AgentService::headless();
+            let s = svc.open_session();
+            let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+            let doc_id = new.doc_id().expect("doc_id");
+            let preview_resp = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "preview",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 0,
+                        "operations": ops,
+                        "circuit": {"format": format, "budget": MAX_BUDGET_BYTES}
+                    }
+                }),
+            );
+            assert!(
+                preview_resp.to_json().len() <= MAX_BUDGET_BYTES,
+                "preview envelope {} > {}",
+                preview_resp.to_json().len(),
+                MAX_BUDGET_BYTES
+            );
+            let Output::Preview(preview) = preview_resp.outcome().as_ref().unwrap() else {
+                panic!("expected preview: {:?}", preview_resp.outcome());
+            };
+            let first = preview.circuit.clone().expect("circuit delta");
+            let mut cursor = first.elided.as_ref().map(|e| e.next.clone());
+            assert!(cursor.is_some(), "expected a paged delta, got {first:?}");
+            let mut pages = 1usize;
+            while let Some(next) = cursor.take() {
+                let page_resp = call_json(
+                    &mut svc,
+                    s,
+                    json!({
+                        "op": "context",
+                        "params": {
+                            "doc_id": doc_id,
+                            "views": [{"cursor": next}],
+                            "budget": MAX_BUDGET_BYTES,
+                            "format": format
+                        }
+                    }),
+                );
+                assert!(
+                    page_resp.to_json().len() <= MAX_BUDGET_BYTES,
+                    "continuation envelope {} > {}",
+                    page_resp.to_json().len(),
+                    MAX_BUDGET_BYTES
+                );
+                let res = ok_context(&page_resp);
+                assert_eq!(res.views.len(), 1);
+                cursor = res.views[0].elided.as_ref().map(|e| e.next.clone());
+                pages += 1;
+                assert!(pages < 64, "pagination did not terminate");
+            }
+            assert!(pages >= 2);
+
+            let apply_req = json!({
+                "op": "apply",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 0,
+                    "operations": ops,
+                    "preview_id": preview.preview_id.to_string(),
+                    "circuit": {"format": format, "budget": MAX_BUDGET_BYTES}
+                },
+                "idempotency_key": format!("delta-{format}")
+            });
+            let apply_resp = call_json(&mut svc, s, apply_req.clone());
+            assert!(
+                apply_resp.to_json().len() <= MAX_BUDGET_BYTES,
+                "apply envelope {} > {}",
+                apply_resp.to_json().len(),
+                MAX_BUDGET_BYTES
+            );
+            let Output::Applied(applied) = apply_resp.outcome().as_ref().unwrap() else {
+                panic!("expected apply: {:?}", apply_resp.outcome());
+            };
+            assert_eq!(
+                serde_json::to_string(&first).unwrap(),
+                serde_json::to_string(applied.circuit.as_ref().unwrap()).unwrap()
+            );
+            let applied_wire = apply_resp.to_json();
+
+            // Another edit advances the live revision; replay and status still return stored bytes.
+            let later = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "apply",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 1,
+                        "operations": [{"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": "AFTER"}]
+                    }
+                }),
+            );
+            assert!(later.outcome().is_ok(), "{later:?}");
+            let replay = call_json(&mut svc, s, apply_req);
+            assert_eq!(replay.to_json(), applied_wire);
+            let status = call_json(
+                &mut svc,
+                s,
+                json!({"op": "request_status", "params": {"idempotency_key": format!("delta-{format}")}}),
+            );
+            let Output::RequestStatus(RequestStatus::Applied(stored)) =
+                status.outcome().as_ref().unwrap()
+            else {
+                panic!("expected applied status: {status:?}");
+            };
+            assert_eq!(stored.response().to_json(), applied_wire);
+
+            // The frozen cursor still resolves its stored pages after the live revision moved.
+            let first_cursor = first.elided.as_ref().unwrap().next.clone();
+            let after_later = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "context",
+                    "params": {
+                        "doc_id": doc_id,
+                        "views": [{"cursor": first_cursor}],
+                        "budget": MAX_BUDGET_BYTES,
+                        "format": format
+                    }
+                }),
+            );
+            let page2 = ok_context(&after_later);
+            assert_eq!(page2.views[0].revision, 1);
+            assert_ne!(
+                serde_json::to_string(&page2.views[0]).unwrap(),
+                serde_json::to_string(&first).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn c2_2_frozen_text_handles_reconstruct_before_and_after_edits() {
+        let long_text = "\"\\→\n\t".repeat(200);
+        for format in ["lines", "json"] {
+            let mut svc = AgentService::headless();
+            let s = svc.open_session();
+            let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+            let doc_id = new.doc_id().expect("doc_id");
+            let setup = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "apply",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 0,
+                        "operations": [{"op": "add_label", "at": [0, 0], "text": "L"}]
+                    }
+                }),
+            );
+            assert!(setup.outcome().is_ok(), "{setup:?}");
+            let ops = json!([{
+                "op": "set_text",
+                "item": "label:0",
+                "field": "label",
+                "text": long_text
+            }]);
+            let preview_resp = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "preview",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 1,
+                        "operations": ops,
+                        "circuit": {"format": format, "budget": MIN_BUDGET_BYTES}
+                    }
+                }),
+            );
+            assert!(preview_resp.to_json().len() <= MIN_BUDGET_BYTES);
+            let Output::Preview(preview) = preview_resp.outcome().as_ref().unwrap() else {
+                panic!("expected preview: {:?}", preview_resp.outcome());
+            };
+            let view = preview.circuit.as_ref().expect("circuit delta");
+            let token = frozen_text_handle(view, format);
+            assert_eq!(
+                reassemble_frozen_text_view(&mut svc, s, doc_id, &token, format),
+                long_text
+            );
+
+            let apply = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "apply",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 1,
+                        "operations": ops,
+                        "preview_id": preview.preview_id.to_string()
+                    }
+                }),
+            );
+            assert!(apply.outcome().is_ok(), "{apply:?}");
+            let overwrite = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "apply",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 2,
+                        "operations": [{
+                            "op": "set_text",
+                            "item": "label:0",
+                            "field": "label",
+                            "text": "NEW"
+                        }]
+                    }
+                }),
+            );
+            assert!(overwrite.outcome().is_ok(), "{overwrite:?}");
+            assert_eq!(
+                reassemble_frozen_text_view(&mut svc, s, doc_id, &token, format),
+                long_text
+            );
+        }
+    }
+
+    #[test]
+    fn c2_2_frozen_cursors_expire_after_retention_and_document_close() {
+        let mut svc = AgentService::headless();
+        let s = svc.open_session();
+        let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+        let doc_id = new.doc_id().expect("doc_id");
+        let ops: Vec<Value> = (0..260)
+            .map(|i| {
+                json!({
+                    "op": "add_label",
+                    "at": [(i % 20) * omnia_doc::GRID_NM, (i / 20) * omnia_doc::GRID_NM],
+                    "text": format!("N{i}\"\\→")
+                })
+            })
+            .collect();
+        let first = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "preview",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 0,
+                    "operations": ops,
+                    "circuit": {"format": "lines", "budget": MAX_BUDGET_BYTES}
+                }
+            }),
+        );
+        let Output::Preview(preview) = first.outcome().as_ref().unwrap() else {
+            panic!("expected preview: {:?}", first.outcome());
+        };
+        let old_cursor = preview
+            .circuit
+            .as_ref()
+            .unwrap()
+            .elided
+            .as_ref()
+            .unwrap()
+            .next
+            .clone();
+        // 256 newer unprotected results evict the first (CD14, AK5).
+        for i in 0..260 {
+            let r = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "preview",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 0,
+                        "operations": [{
+                            "op": "add_label",
+                            "at": [(i % 20) * omnia_doc::GRID_NM, (i / 20) * omnia_doc::GRID_NM],
+                            "text": format!("P{i}")
+                        }],
+                        "circuit": {}
+                    }
+                }),
+            );
+            assert!(r.outcome().is_ok(), "{r:?}");
+        }
+        let stale = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "context",
+                "params": {"doc_id": doc_id, "views": [{"cursor": old_cursor}]}
+            }),
+        );
+        assert_eq!(
+            stale.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::StaleCursor
+        );
+
+        // Document close invalidates a fresh result's cursor with stale_cursor even though the
+        // replay bytes remain in the idempotency cache.
+        let preview2 = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "preview",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 0,
+                    "operations": [{"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": "X"}],
+                    "circuit": {}
+                }
+            }),
+        );
+        let Output::Preview(pv2) = preview2.outcome().as_ref().unwrap() else {
+            panic!("expected preview");
+        };
+        let apply = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "apply",
+                "params": {
+                    "doc_id": doc_id,
+                    "expected_revision": 0,
+                    "operations": [{"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": "X"}],
+                    "preview_id": pv2.preview_id.to_string(),
+                    "circuit": {}
+                },
+                "idempotency_key": "close-key"
+            }),
+        );
+        assert!(apply.outcome().is_ok(), "{apply:?}");
+        let handle = svc.session_docs(s)[0].handle;
+        assert_eq!(svc.unbind_handle(s, handle), Some(doc_id));
+        let probe = call_json(
+            &mut svc,
+            s,
+            json!({
+                "op": "context",
+                "params": {
+                    "doc_id": doc_id,
+                    "views": [{"text": {"of": "t1_AAAA"}}]
+                }
+            }),
+        );
+        assert_eq!(
+            probe.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::StaleCursor
+        );
+    }
+
+    #[test]
+    fn c2_2_over_budget_circuit_edit_is_a_bounded_limit_before_commit() {
+        let mut svc = AgentService::headless();
+        let s = svc.open_session();
+        let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+        let doc_id = new.doc_id().expect("doc_id");
+        let ops: Vec<Value> = (0..120)
+            .map(|i| {
+                json!({
+                    "op": "add_label",
+                    "at": [(i % 30) * omnia_doc::GRID_NM, (i / 30) * omnia_doc::GRID_NM],
+                    "text": format!("L{i}\"\\→")
+                })
+            })
+            .collect();
+        for op in ["preview", "apply"] {
+            let resp = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": op,
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 0,
+                        "operations": ops,
+                        "circuit": {"budget": MIN_BUDGET_BYTES}
+                    }
+                }),
+            );
+            let err = resp.outcome().as_ref().unwrap_err();
+            assert_eq!(err.code(), ErrorCode::LimitExceeded);
+            let wire = resp.to_json();
+            assert!(
+                wire.len() <= MIN_BUDGET_BYTES,
+                "limit error envelope {} > {}",
+                wire.len(),
+                MIN_BUDGET_BYTES
+            );
+        }
+        assert_eq!(svc.document(s, doc_id).unwrap().revision(), 0);
+        assert_eq!(svc.document(s, doc_id).unwrap().labels().count(), 0);
+    }
+
+    #[test]
+    fn c2_2_min_budget_edit_pages_within_the_fully_encoded_envelope() {
+        let mut svc = AgentService::headless();
+        let s = svc.open_session();
+        let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+        let doc_id = new.doc_id().expect("doc_id");
+        let ops: Vec<Value> = (0..25)
+            .map(|i| {
+                json!({
+                    "op": "add_label",
+                    "at": [(i % 10) * omnia_doc::GRID_NM, (i / 10) * omnia_doc::GRID_NM],
+                    "text": format!("S{i}\"\\→")
+                })
+            })
+            .collect();
+        for format in ["lines", "json"] {
+            let resp = call_json(
+                &mut svc,
+                s,
+                json!({
+                    "op": "preview",
+                    "params": {
+                        "doc_id": doc_id,
+                        "expected_revision": 0,
+                        "operations": ops,
+                        "circuit": {"format": format, "budget": MIN_BUDGET_BYTES}
+                    }
+                }),
+            );
+            assert!(
+                resp.to_json().len() <= MIN_BUDGET_BYTES,
+                "response {} > {}: {:?}",
+                resp.to_json().len(),
+                MIN_BUDGET_BYTES,
+                resp.outcome().as_ref().unwrap_err()
+            );
+            let Output::Preview(preview) = resp.outcome().as_ref().unwrap() else {
+                panic!("expected preview");
+            };
+            assert!(preview.circuit.is_some());
+        }
+    }
+
+    #[test]
+    fn c2_2_preview_circuit_covers_every_edit_kind() {
+        let mut svc = AgentService::headless();
+        let s = svc.open_session();
+        let doc_id = setup_demo_circuit(&mut svc, s);
+        let ops = [
+            json!([{"op": "place_part", "symbol": RESISTOR, "at": [48 * omnia_doc::GRID_NM, 0], "orient": "identity", "designator": "R4", "value": "1k"}]),
+            json!([{"op": "add_label", "at": [0, 6 * omnia_doc::GRID_NM], "text": "NEW"}]),
+            json!([{"op": "set_text", "item": "part:0", "field": "designator", "text": "R9"}]),
+            json!([{"op": "set_text", "item": "label:0", "field": "label", "text": "NEW_MID"}]),
+            json!([{"op": "move", "items": ["part:0"], "delta": [0, 6 * omnia_doc::GRID_NM]}]),
+            json!([{"op": "reorient", "items": ["part:0"], "pivot": [0, 0], "by": "rot_90"}]),
+            json!([{"op": "delete", "items": ["label:0"]}]),
+        ];
+        for operation in ops {
+            for format in ["lines", "json"] {
+                let resp = call_json(
+                    &mut svc,
+                    s,
+                    json!({
+                        "op": "preview",
+                        "params": {
+                            "doc_id": doc_id,
+                            "expected_revision": 2,
+                            "operations": operation,
+                            "circuit": {"format": format}
+                        }
+                    }),
+                );
+                assert!(
+                    resp.outcome().is_ok(),
+                    "preview failed for {operation}: {:?}",
+                    resp.outcome()
+                );
+                let Output::Preview(preview) = resp.outcome().as_ref().unwrap() else {
+                    unreachable!()
+                };
+                assert_eq!(preview.circuit.as_ref().unwrap().revision, 3);
+            }
+        }
     }
 }

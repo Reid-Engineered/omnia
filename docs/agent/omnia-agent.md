@@ -120,6 +120,17 @@ request execute atomically as one `Command::Batch` and one undo step (`AD5`).
 | `delete` | `Delete` | `items`, `with_wires?` (boolean, default `false`; removes runs from selected parts' pins to far anchors, `WD10`) | `implemented and tested` |
 | `set_text` | `SetText` | `item`, `field` (`designator` \| `value` \| `label`), `text` | `implemented and tested` |
 
+`preview` and `apply` also accept an optional `circuit: {format?, budget?}` field (`CD14`): when
+present, the result gains a `circuit` field holding the frozen `since` view for exactly that edit
+(`lines` by default or `json`; budget defaults to 12,288 bytes and is clamped to at least 4,096).
+Without `circuit`, request and response bytes are unchanged. A validated no-op returns an empty
+view. `preview` and its matching `apply` share one frozen result identity, so their `circuit`
+fields are byte-identical including any cursor; paged edit-delta cursors and frozen `text`
+handles are resolved by `context` from the session's retained results, before apply and after
+later revisions move, until eviction, document close or session end makes them `stale_cursor`.
+An edit envelope too small to hold mandatory metadata and one fragment returns bounded
+`limit_exceeded` before committing.
+
 ### Error codes
 
 Every failure returns `{code, message, retryable, details, hint?}` (`AD6`). Every code below is
@@ -201,7 +212,7 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
 | App-hosted `DocHost`, gesture gate, preview ghosts, approval dialog, local IPC bridge | A4.1–A4.4 | `planned` |
-| `omnia://doc/{doc_id}/context`, optional `circuit` delta on edits, MCP dual-channel text formatting | Context C2.2–C2.3 | `planned` |
+| `omnia://doc/{doc_id}/context`, MCP dual-channel text formatting | Context C2.3 | `planned` |
 | `set_param`, `list_parts`, `update_part_def` | Parts P2 adoption (`XD8`) | `planned` |
 | Network transport (Streamable HTTP) | A5 (gated by `HA3`) | `planned` |
 
@@ -216,11 +227,12 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 3. **Headless mode only.** In A1, `omnia` runs against an in-process `HeadlessHost` confined to
    `--root DIR` directories (`AINV12`). App-hosted shared editing and in-app approval arrive in
    A4 (`AD13`).
-4. **Circuit context over `omnia-agent` (`C2.1`).** The `context` operation (`CD9`) is active
-   in `omnia-agent` and exposed in the catalog. MCP dual-channel `lines` formatting (`CD10`),
-   `omnia://doc/{doc_id}/context`, and edit-delta `circuit` fields arrive in C2.2–C2.3. Jobs are
-   wired (`omnia_job_status`, `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2; `apply_job`
-   starts atomic edit jobs since A3.3.
+4. **Circuit context over `omnia-agent` (`C2.1`, `C2.2`).** The `context` operation (`CD9`) and
+   optional edit-delta `circuit` fields on `preview`/`apply` (`CD14`) are active in
+   `omnia-agent` and exposed in the catalog. MCP dual-channel `lines` formatting (`CD10`) and
+   `omnia://doc/{doc_id}/context` arrive in C2.3. Jobs are wired (`omnia_job_status`,
+   `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2; `apply_job` starts atomic edit jobs
+   since A3.3.
 5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
    session, `AQ11`), and pending tier-3 approval challenges live in memory for the lifetime of
    the `omnia serve` / `omnia mcp` process and expire on exit.

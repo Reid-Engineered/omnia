@@ -946,6 +946,7 @@ pub struct Circuit { /* rows, CSR, interner, caches */ }
 impl Circuit {
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Circuit;                 // CB2
     pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome; // CB1
+    pub fn update_preview(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool; // C2.2, CD14 lineage-preserving preview-fork transition
     pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
@@ -956,6 +957,7 @@ impl Circuit {
     pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
     pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
     pub fn render_since_with(&self, journal: &Journal, req: SinceRequest<'_>, scratch: &mut RenderScratch, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CINV6 zero-alloc warm variant
+    pub fn render_since_structured(&self, journal: &Journal, revision: u64, format: Format, cursor: Option<&str>, view_budget: usize, scratch: &mut RenderScratch) -> Result<Option<RenderedView>, ViewError>; // C2.2, CD14 frozen edit-delta pages
     pub fn tier0_findings(&self) -> &[FindingItem];                              // CD11, CINV8, section 9.4
     pub fn tier1_findings(&self) -> &[FindingItem];                              // C3.1, CD11, section 9.4
     pub fn all_findings(&self) -> &[FindingItem];                                // C3.1, CD11, section 9.4
@@ -1055,6 +1057,7 @@ impl Journal {
     pub fn with_limits(circuit: &Circuit, doc: &Doc, max_revisions: usize, max_facts: usize) -> Self;
     pub fn reset(&mut self, circuit: &Circuit, doc: &Doc);
     pub fn update(&mut self, circuit: &mut Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome;
+    pub fn update_preview(&mut self, circuit: &mut Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool; // C2.2, CD14
     pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change);
     pub fn since(&self, revision: u64) -> Since;                                  // CD6
     pub fn since_checked(&self, doc: &Doc, revision: u64) -> Result<Since, Stale>; // CINV5

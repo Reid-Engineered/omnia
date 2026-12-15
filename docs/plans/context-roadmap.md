@@ -267,7 +267,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: AINV5 and AINV11 cover `context`; CINV11 holds; unknown handles list a bounded
   prefix of the closest names; CTC-view-05 and CTC-handle-02 pass.
 
-### C2.2 Circuit delta on `apply` and `preview` · todo
+### C2.2 Circuit delta on `apply` and `preview` · done
 - Lane: agent · Depends: C2.1 · Read: CD14, AD3, AINV2
 - Owns: the optional `circuit` request field in `src/schema/request.rs` (`EditArgs`, `ApplyArgs`)
   and the `circuit` result field in `src/schema/response.rs`, with their schema files and the
@@ -945,3 +945,38 @@ macOS (non-reference development machine) with pinned `rustc 1.98.1` (`cargo fmt
 bias networks and meters across resistors are not reported; the library's VCVS/VCCS `out-`
 terminals still carry role `output` and can raise `output.conflict`, left to the owner. After the
 change: `cargo test -p omnia-circuit` 134/134 (one test added), `alloc_circuit` (release) 6/6, workspace Clippy clean.
+
+2026-12-15 C2.2 done — Implemented the optional `circuit: {format?, budget?}` request field on
+`preview` and `apply` and the optional `circuit` result field (`CD14`, `AINV2`, `AINV7`, `CINV7`,
+`CINV11`). `crates/omnia-agent/src/edit_delta.rs` (new) freezes one `RenderedView` `since` delta
+per edit under a deterministic result identity (preview id, resolved format, effective budget):
+preview computes it on the fork through a lineage-preserving preview update, matching apply
+reuses the same frozen pages, and results are stored per session with AK5-cache protection and
+256-result unprotected retention. Frozen pages and text fragments use opaque edit-delta cursors
+(`e1_`), text handles (`t1_`) and text cursors (`tc1_`) resolved by `context` independently of
+live revisions; eviction, document close/session end return `stale_cursor` while replay bytes stay
+in the idempotency cache. Oversized edit envelopes return bounded `limit_exceeded
+{context_budget}` before commit; requests without `circuit` serialize exactly as before;
+`validate`/`apply_job` schemas remain unchanged and reject `circuit`. Committed `preview`, `apply`,
+`request`, `response` and `request_status` schemas were regenerated (80 files), MCP transcript
+fixtures re-blessed, and `docs/agent/omnia-agent.md`, `CHANGES.md`, `mcp-plan.md` §9.3 and
+`context-plan.md` §12 synced. Necessary extensions outside the original Owns list:
+`crates/omnia-circuit/src/{update.rs,journal.rs}` add lineage-preserving preview-fork updates
+(`Circuit::update_preview`, `Journal::update_preview`) and `render.rs`/`view/mod.rs` add the
+doc-free structured `since` renderer (`Circuit::render_since_structured`); no budget threshold
+changed. Added `c2_2_*` tests in `context.rs` and `edit_delta.rs` (CTC-apply-01/02 scenarios,
+no-op preview/apply, idempotency replay/conflict, both formats, escaped paging, frozen text
+handles across later edits, 256-result expiry, document close, bounded over-budget limit before
+commit, min/max envelopes, every edit kind, schema refusals, token tamper checks, retention
+protection), plus diagnostic `docs/measurements/C2.2.md` (development machine Apple M1 Max:
+260-label delta lines 3 pages/18,718 B/15,102 µs, json 5 pages/33,743 B/28,991 µs; certifies
+no budget). Mechanical `circuit: None` initializer updates in `crates/omnia-app/src/{agent_host.rs,
+approval.rs}` tests and `crates/omnia-bench/{benches/agent.rs,src/agent_load.rs}` followed the
+first CI run. Verified with pinned `rustc 1.98.1` on macOS: `cargo fmt --all --check`,
+`cargo clippy -p omnia-agent -p omnia-circuit -p omnia-cli --all-targets -- -D warnings`,
+`cargo test -p omnia-agent --lib` (189/189), `cargo test -p omnia-agent -p omnia-circuit -p
+omnia-cli` (including CLI contract/transcripts), `python3 -m unittest discover -s .github/wiki`
+(35/35), and `git diff --check`. Full workspace tests and `omnia-bench` Clippy could not run
+locally because `gpui_apple` needs the macOS Metal Toolchain (`xcrun: cannot execute tool
+'metal'`; same limitation as C1.7) and `cargo deny check` was blocked by the sandboxed
+advisory-db lock; all are left to CI. No dependency added.

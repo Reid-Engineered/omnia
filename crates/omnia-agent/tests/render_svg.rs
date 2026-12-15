@@ -365,6 +365,7 @@ fn build_golden_circuit(
             expected_revision: 0,
             operations: ops,
             preview_id: None,
+            circuit: None,
         }),
         None,
     )

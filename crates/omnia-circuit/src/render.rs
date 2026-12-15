@@ -1515,6 +1515,47 @@ pub(crate) fn render_since_with_inner(
     Ok(rendered)
 }
 
+/// Renders one structured `since` page directly at `view_budget` without the request-level
+/// minimum clamp or a `Doc`, for frozen edit-delta pages (`CD14`, `CINV7`).
+pub(crate) fn render_since_structured_with_inner(
+    circuit: &Circuit,
+    journal: &Journal,
+    revision: u64,
+    format: Format,
+    cursor: Option<&str>,
+    view_budget: usize,
+    scratch: &mut RenderScratch,
+) -> Result<Option<RenderedView>, ViewError> {
+    let (from_rev, event_pos, sub_pos) = if let Some(tok) = cursor {
+        let decoded =
+            CursorPayload::decode_checked_with_buf(circuit, tok, &mut scratch.cursor_raw)?;
+        match decoded.target {
+            CursorTarget::Since {
+                from_rev,
+                event_pos,
+                sub_pos,
+            } => (from_rev, event_pos as usize, sub_pos as usize),
+            _ => {
+                return Err(ViewError::InvalidCursor {
+                    reason: "expected since cursor",
+                });
+            }
+        }
+    } else {
+        (revision, 0, 0)
+    };
+    scratch.pool.recycle_doc(&mut scratch.doc);
+    render_since_inner(
+        circuit,
+        journal,
+        None,
+        (from_rev, event_pos, sub_pos),
+        (format, view_budget),
+        scratch,
+        None,
+    )
+}
+
 fn view_channel_cost(view: &RenderedView, format: Format) -> usize {
     let mut counter = ByteCounter(0);
     serde_json::to_writer(&mut counter, view).expect("JSON serialization cannot fail");

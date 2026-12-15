@@ -24,8 +24,9 @@ use crate::{
     graph::{Circuit, NetRow},
     journal::Journal,
     render::{
-        RenderedDocument, render_since_standalone_inner, render_since_with_inner,
-        render_views_inner, render_views_structured_inner,
+        RenderedDocument, RenderedView, render_since_standalone_inner,
+        render_since_structured_with_inner, render_since_with_inner, render_views_inner,
+        render_views_structured_inner,
     },
 };
 
@@ -533,6 +534,30 @@ impl Circuit {
         req: &ViewRequest,
     ) -> Result<RenderedDocument, ViewError> {
         render_views_structured_inner(ctx, req)
+    }
+
+    /// Renders one `since` page as a structured [`RenderedView`] directly from
+    /// `(&Circuit, &Journal)` at an explicit serialized-view budget (`CD14`, `CINV7`). Used by
+    /// frozen edit-delta paging, where the view shares an edit response envelope instead of the
+    /// context operation's own minimum request budget.
+    pub fn render_since_structured(
+        &self,
+        journal: &Journal,
+        revision: u64,
+        format: Format,
+        cursor: Option<&str>,
+        view_budget: usize,
+        scratch: &mut RenderScratch,
+    ) -> Result<Option<RenderedView>, ViewError> {
+        render_since_structured_with_inner(
+            self,
+            journal,
+            revision,
+            format,
+            cursor,
+            view_budget,
+            scratch,
+        )
     }
 
     /// Renders the `since` view directly over `(&Circuit, &Journal)` without requiring `&Doc`,
