@@ -243,6 +243,13 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Amplifies the difference of its inputs",
     ),
     part(
+        "Optocoupler-Omnia-NPN",
+        "analog",
+        "Optocoupler (NPN)",
+        None,
+        "Uses light to isolate input and output",
+    ),
+    part(
         "Power-Omnia-RailPos",
         "power",
         "Supply rail (+)",
@@ -1649,7 +1656,7 @@ mod tests {
 
     /// Debug selector of a symbol row in a category popover.
     fn row_selector(symbol: SymbolId) -> &'static str {
-        const ROWS: [&str; 22] = [
+        const ROWS: [&str; 23] = [
             "picker-place-0",
             "picker-place-1",
             "picker-place-2",
@@ -1672,6 +1679,7 @@ mod tests {
             "picker-place-19",
             "picker-place-20",
             "picker-place-21",
+            "picker-place-22",
         ];
         ROWS[symbol.index()]
     }
