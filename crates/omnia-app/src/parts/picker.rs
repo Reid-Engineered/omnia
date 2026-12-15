@@ -32,7 +32,8 @@
 use crate::actions::{CommandState, PlacePart, place_part_enabled};
 use crate::chrome::tab_order;
 use crate::chrome::toolbar::{
-    IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PlaceCategory, TOOLBAR_GROUP_GAP,
+    IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PLACE_ICON_SIZE, PlaceCategory,
+    TOOLBAR_GROUP_GAP,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::theme::{self, ThemeObserver};
@@ -577,6 +578,7 @@ impl PartPicker {
             category.label.to_owned()
         };
         let trigger = IconButton::new(format!("toolbar-place-{}", category.id), category.icon)
+            .icon_size(px(PLACE_ICON_SIZE))
             .aria_label(category.label)
             .aria_expanded(open_here)
             .tooltip(tooltip)
