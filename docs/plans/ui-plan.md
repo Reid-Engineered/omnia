@@ -692,7 +692,7 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   tracks). Contains Appearance (`Graphite`, `Gray`, `Match system` following macOS); Schematic
   symbols (`IEEE · ANSI`, `IEC 60617`; stored for new sheets, UQ12); Wiring (the four WK10
   preferences: follow attached wires on move, follow pin threshold, rubber-band mode, delete wires
-  with part); Files (`Autosave recovery copies`); Simulator (`ngspice` / `RIS-C preview` default engine and tolerances); and Rendering (`Always draw symbol sprites`, default off, keeping full symbol sprites at far zoom even on 500+ part sheets per K9 owner decision 2026-12-08). Changes apply at once and are written to `prefs.ron`.
+  with part); Files (`Autosave recovery copies`); Simulator (`ngspice` / `RIS-C preview` default engine and tolerances); and Rendering (`Always draw symbol sprites`, default off, keeping full symbol sprites at far zoom even on 500+ part sheets per K9 owner decision 2026-12-08; and `Wire hops at crossings`, default off, visual-only bridge per wiring-plan.md WD13, WK11). Changes apply at once and are written to `prefs.ron`.
 - WD12's wiring preferences are added here, with persistence. `omnia-doc`'s `WiringPrefs` is
   unchanged: the shell keeps a plain mirror struct for the file and builds `WiringPrefs` through
   its checked constructor, so an invalid threshold in the file is rejected and reported, never
@@ -704,6 +704,10 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   round-trip deterministically (UINV10). The dialog draws it in Rendering: one more row in
   Wiring would push Files below the body in the UK1 minimum window with the threshold error
   shown. It applies at once to an open dropdown.
+- "Wire hops at crossings" (WK11, default off): stored as top-level `wire_hops` in
+  `prefs.ron`, defaulting to off when absent so older files load and round-trip
+  deterministically (UINV10). The Rendering toggle applies at once and repaints the active
+  sheet once.
 - Not added: keymap editing, per-document preferences, font size.
 
 ### UD15 Home, Projects, Plugins and First boot. DECIDED

@@ -151,6 +151,8 @@ pub struct CachedSheet {
     reserved_follow_labels: usize,
     /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
     always_draw_sprites: bool,
+    /// WK11 user preference: draw visual hops at wire crossings.
+    wire_hops: bool,
     paints: Rc<Cell<u64>>,
     renders: u64,
 }
@@ -165,6 +167,7 @@ impl CachedSheet {
             hidden_part_label: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
+            wire_hops: false,
             paints: Rc::new(Cell::new(0)),
             renders: 0,
         }
@@ -212,6 +215,7 @@ impl Render for CachedSheet {
                     .with_hidden_part_label(self.hidden_part_label)
                     .with_reserved_follow_labels(self.reserved_follow_labels)
                     .with_always_draw_sprites(self.always_draw_sprites)
+                    .with_wire_hops(self.wire_hops)
             }
             None => SheetView::new(self.camera.clone(), self.theme),
         };
@@ -471,6 +475,8 @@ pub struct OverlayView {
     external_sheet: bool,
     /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
     always_draw_sprites: bool,
+    /// WK11 user preference: draw visual hops at wire crossings.
+    wire_hops: bool,
     /// A `Tool::Select` double-press on a regular (non-instrument) part, waiting for its
     /// release: [`OverlayEvent::PartActivated`] is emitted only when that press ends as a click,
     /// never when it lifts into a drag or is cancelled (`t7_2_quick_select_then_drag...`).
@@ -529,6 +535,7 @@ impl OverlayView {
             navigation: None,
             external_sheet: false,
             always_draw_sprites: false,
+            wire_hops: false,
             pending_activation: None,
             hovered_part_label: None,
             part_label_drag: None,
@@ -810,6 +817,25 @@ impl OverlayView {
         self.always_draw_sprites = always;
         self.sheet.update(cx, |sheet, cx| {
             sheet.always_draw_sprites = always;
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Whether visual wire hops at crossings are enabled (`WK11`).
+    pub fn wire_hops(&self) -> bool {
+        self.wire_hops
+    }
+
+    /// Updates visual wire hops, notifying the cached sheet and overlay only when changed
+    /// (`INV11`, `UB3`).
+    pub fn set_wire_hops(&mut self, hops: bool, cx: &mut Context<Self>) {
+        if self.wire_hops == hops {
+            return;
+        }
+        self.wire_hops = hops;
+        self.sheet.update(cx, |sheet, cx| {
+            sheet.wire_hops = hops;
             cx.notify();
         });
         cx.notify();

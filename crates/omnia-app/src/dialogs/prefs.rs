@@ -60,6 +60,7 @@ enum PrefControl {
     SimVntolField,
     SimItl1Field,
     AlwaysDrawSprites,
+    WireHops,
     PartDescriptions,
     Close,
 }
@@ -178,6 +179,7 @@ impl PreferencesDialog {
             (PrefControl::SimVntolField, vntol_focus),
             (PrefControl::SimItl1Field, itl1_focus),
             (PrefControl::AlwaysDrawSprites, cx.focus_handle()),
+            (PrefControl::WireHops, cx.focus_handle()),
             (PrefControl::PartDescriptions, cx.focus_handle()),
             (PrefControl::Close, cx.focus_handle()),
         ];
@@ -334,6 +336,12 @@ impl PreferencesDialog {
         self.emit_change(next, cx);
     }
 
+    fn toggle_wire_hops(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.prefs.clone();
+        next.wire_hops = !next.wire_hops;
+        self.emit_change(next, cx);
+    }
+
     fn on_threshold_changed(&mut self, cx: &mut Context<Self>) {
         let raw = self.threshold_field.read(cx).text().trim().to_owned();
         match parse_and_validate_threshold(&raw, &self.prefs.wiring) {
@@ -408,6 +416,7 @@ impl PreferencesDialog {
             | PrefControl::SimVntolField
             | PrefControl::SimItl1Field => self.on_sim_tolerances_changed(cx),
             PrefControl::AlwaysDrawSprites => self.toggle_always_draw_sprites(cx),
+            PrefControl::WireHops => self.toggle_wire_hops(cx),
             PrefControl::Close => self.close(cx),
         }
     }
@@ -726,6 +735,13 @@ impl Render for PreferencesDialog {
             PrefControl::AlwaysDrawSprites,
             cx,
         );
+        let wire_hops_toggle = self.toggle_button(
+            "dialog-prefs-wire-hops",
+            "Draw hops where wires cross",
+            self.prefs.wire_hops,
+            PrefControl::WireHops,
+            cx,
+        );
 
         let threshold_input = div()
             .id("dialog-prefs-threshold-wrap")
@@ -908,6 +924,12 @@ impl Render for PreferencesDialog {
                         "Always draw symbol sprites",
                         Some("May slow 500+ part sheets when zoomed out"),
                         always_draw_sprites_toggle,
+                        active,
+                    ))
+                    .child(pref_row(
+                        "Wire hops at crossings",
+                        Some("Bridge vertical wires over horizontal ones"),
+                        wire_hops_toggle,
                         active,
                     ))
                     // Stored with the wiring preferences in `prefs.ron` (U6.3); drawn here

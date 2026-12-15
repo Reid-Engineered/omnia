@@ -506,6 +506,9 @@ pub struct Prefs {
     /// filled LOD quad replacement).
     #[serde(default)]
     pub always_draw_sprites: bool,
+    /// WK11: draw visual wire hops at crossings (off by default, also for legacy files).
+    #[serde(default)]
+    pub wire_hops: bool,
 }
 
 impl Global for Prefs {}
@@ -519,6 +522,7 @@ impl Default for Prefs {
             wiring: WiringPrefsFile::default(),
             simulator: SimulatorPrefsFile::default(),
             always_draw_sprites: false,
+            wire_hops: false,
         }
     }
 }
@@ -1148,6 +1152,7 @@ mod tests {
                     itl1: 200,
                 },
                 always_draw_sprites: true,
+                wire_hops: true,
             },
             Prefs {
                 theme: ThemeChoice::System,
@@ -1162,6 +1167,7 @@ mod tests {
                 },
                 simulator: SimulatorPrefsFile::default(),
                 always_draw_sprites: false,
+                wire_hops: false,
             },
         ];
 
@@ -1796,6 +1802,7 @@ mod tests {
         assert_eq!(legacy.symbols, SymbolStyle::Iec);
         assert!(!legacy.autosave);
         assert!(!legacy.always_draw_sprites);
+        assert!(!legacy.wire_hops);
         assert_eq!(legacy.simulator, SimulatorPrefsFile::default());
         assert_eq!(legacy.simulator.engine, SimEngineFile::Ngspice);
         assert_eq!(

@@ -4158,4 +4158,114 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    fn wk11_wire_hops_pref_defaults_off_persists_and_repaints_sheet(cx: &mut TestAppContext) {
+        use crate::{dialogs::PreferencesDialog, persist::Prefs, workspace::PrefsPath};
+
+        let dir = TempDir::new("wk11_wire_hops_pref");
+        let prefs_path = dir.file("prefs.ron");
+
+        let (h, cx) = open(cx);
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(Prefs::default());
+        });
+        cx.run_until_parked();
+
+        let overlay =
+            cx.update(|_, cx| h.canvas.read(cx).overlay().expect("sheet overlay").clone());
+        let sheet_paints =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        cx.update(|_, cx| {
+            assert!(!h.canvas.read(cx).wire_hops());
+            assert!(!overlay.read(cx).wire_hops());
+        });
+
+        keys(cx, "ctrl-,");
+        assert!(cx.debug_bounds("dialog-prefs").is_some());
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+        cx.update(|_, cx| {
+            dialog.update(cx, |d, cx| {
+                let max_y = d.scroll_handle().max_offset().y;
+                d.scroll_handle()
+                    .set_offset(gpui::point(gpui::px(0.0), -max_y));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        let body_bounds = bounds(cx, "dialog-prefs-body");
+        let toggle_bounds = bounds(cx, "dialog-prefs-wire-hops");
+        assert!(
+            toggle_bounds.left() >= body_bounds.left()
+                && toggle_bounds.right() <= body_bounds.right()
+                && toggle_bounds.top() >= body_bounds.top()
+                && toggle_bounds.bottom() <= body_bounds.bottom(),
+            "toggle ({toggle_bounds:?}) must lie inside dialog-prefs-body ({body_bounds:?})"
+        );
+        let paints_before = sheet_paints(cx);
+        click_on(cx, "dialog-prefs-wire-hops");
+        cx.update(|_, cx| {
+            assert!(dialog.read(cx).prefs().wire_hops);
+            assert!(cx.global::<Prefs>().wire_hops);
+            assert!(h.canvas.read(cx).wire_hops());
+            assert!(overlay.read(cx).wire_hops());
+        });
+        cx.run_until_parked();
+        assert!(
+            sheet_paints(cx) > paints_before,
+            "WK11: enabling wire hops must repaint SheetView"
+        );
+        assert!(Prefs::load(&prefs_path).unwrap().wire_hops);
+
+        // Changing an unrelated preference preserves UB3 (0 SheetView paints).
+        let paints_before = sheet_paints(cx);
+        cx.update(|_, cx| {
+            let mut next = cx.global::<Prefs>().clone();
+            next.simulator.itl1 = 150;
+            cx.set_global(next);
+        });
+        cx.run_until_parked();
+        assert_eq!(sheet_paints(cx), paints_before);
+
+        keys(cx, "escape");
+
+        // Restarting with saved prefs.ron restores `wire_hops: true` onto the open canvas.
+        let restart_cx = TestAppContext::single();
+        restart_cx.update(|cx| {
+            cx.set_global(PrefsPath(prefs_path.clone()));
+            cx.set_global(crate::workspace::RecentFilesPath(dir.file("recent.ron")));
+            cx.set_global(crate::workspace::WindowStatePath(dir.file("window.ron")));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(crate::persist::RecentFiles::default());
+        });
+        let win = restart_cx
+            .update(|cx| crate::open_workspace(cx, None))
+            .expect("restart workspace");
+        let restart_v = VisualTestContext::from_window(win.into(), &restart_cx);
+        restart_v.run_until_parked();
+        restart_cx.update(|cx| {
+            let shell = win.read(cx).expect("restart shell");
+            let canvas = shell
+                .workspace_entity()
+                .read(cx)
+                .canvas()
+                .expect("restart canvas");
+            assert!(cx.global::<Prefs>().wire_hops);
+            assert!(canvas.read(cx).wire_hops());
+            assert!(canvas.read(cx).overlay().unwrap().read(cx).wire_hops());
+        });
+    }
 }

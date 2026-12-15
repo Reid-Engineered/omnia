@@ -285,12 +285,19 @@ struct Scratch {
     wires_end: usize,
     segments: wires::MergedSegments,
     junctions: Vec<Pt>,
+    hops: wires::Hops,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layer {
     WiresAndBoxes,
     SymbolsAndDots,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct DrawPrefs {
+    always_draw_sprites: bool,
+    wire_hops: bool,
 }
 
 enum Mark<'a> {
@@ -346,10 +353,11 @@ impl DocumentCache {
         doc: &Doc,
         camera: &Camera,
         sf: f32,
-        always_draw_sprites: bool,
+        prefs: DrawPrefs,
         hidden: &[ItemId],
         mut layer: impl FnMut(Layer, &mut EmitMarks<'a, '_>),
     ) {
+        let masks = &self.masks;
         let mut scratch = self.scratch.borrow_mut();
         let Scratch {
             items,
@@ -357,8 +365,9 @@ impl DocumentCache {
             wires_end,
             segments,
             junctions,
+            hops,
         } = &mut *scratch;
-        let use_lod_boxes = lod::use_symbol_boxes_for_doc(doc, always_draw_sprites);
+        let use_lod_boxes = lod::use_symbol_boxes_for_doc(doc, prefs.always_draw_sprites);
         let diameter = lod::junction_diameter(camera);
         let wire_width = wires::width(camera, sf);
         // Include ink whose centreline is just outside the viewport, including the one-device
@@ -417,18 +426,52 @@ impl DocumentCache {
         };
 
         layer(Layer::WiresAndBoxes, &mut |sink| {
-            let mut draw = |segment: wires::Segment| {
-                sink(Mark::Quad(segment.bounds(camera, sf, wire_width)));
-            };
-            if diameter.is_some() {
-                wire_segments().for_each(&mut draw);
+            if prefs.wire_hops {
+                // K9/WK11: keep hops out of far-zoom views where the bump would be sub-pixel.
+                let min_radius_nm = (lod::MIN_WIRE_RUN_PX / 2.0 / camera.scale()).ceil();
+                let min_radius_nm = if min_radius_nm >= f64::from(i32::MAX) {
+                    i32::MAX
+                } else {
+                    min_radius_nm as i32
+                };
+                if diameter.is_some() {
+                    hops.layout(wire_segments());
+                } else {
+                    let visible = segments.visible(wire_segments());
+                    hops.layout(
+                        visible
+                            .iter()
+                            .copied()
+                            .filter(|segment| lod::wire_run(segment.length_px(camera))),
+                    );
+                }
+                hops.visit(min_radius_nm, |mark| match mark {
+                    wires::HopMark::Segment(segment) => {
+                        sink(Mark::Quad(segment.bounds(camera, sf, wire_width)));
+                    }
+                    wires::HopMark::Hop {
+                        at,
+                        radius: radius_nm,
+                    } => {
+                        let center = camera.world_to_screen(at);
+                        let diameter = f64::from(radius_nm) * 2.0 * camera.scale();
+                        sink(Mark::Sprite(masks.hop(center.x, center.y, diameter, sf)));
+                    }
+                });
             } else {
-                segments
-                    .visible(wire_segments())
-                    .iter()
-                    .copied()
-                    .filter(|segment| lod::wire_run(segment.length_px(camera)))
-                    .for_each(draw);
+                let mut draw = |segment: wires::Segment| {
+                    sink(Mark::Quad(segment.bounds(camera, sf, wire_width)));
+                };
+                if diameter.is_some() {
+                    wire_segments().for_each(&mut draw);
+                } else {
+                    segments
+                        .visible(wire_segments())
+                        .iter()
+                        .copied()
+                        .filter(|segment| lod::wire_run(segment.length_px(camera)))
+                        .for_each(draw);
+                }
             }
             for shape in part_shapes().filter(|s| use_lod_boxes && lod::symbol_box(s.logical_side))
             {
@@ -491,6 +534,8 @@ pub struct SheetView {
     reserved_follow_labels: usize,
     /// K9 user preference: draw full symbol sprites even when small on 500+ part sheets.
     always_draw_sprites: bool,
+    /// WK11 user preference: visual wire hops at crossings (off by default).
+    wire_hops: bool,
 }
 
 impl SheetView {
@@ -504,6 +549,7 @@ impl SheetView {
             hidden_part_label: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
+            wire_hops: false,
         }
     }
 
@@ -517,12 +563,19 @@ impl SheetView {
             hidden_part_label: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
+            wire_hops: false,
         }
     }
 
     /// Sets whether K9 far-zoom LOD box replacement should be bypassed to always draw sprites.
     pub fn with_always_draw_sprites(mut self, always: bool) -> Self {
         self.always_draw_sprites = always;
+        self
+    }
+
+    /// Enables or disables visual wire hops at crossings (`WK11`, off by default).
+    pub fn with_wire_hops(mut self, hops: bool) -> Self {
+        self.wire_hops = hops;
         self
     }
 
@@ -600,7 +653,10 @@ impl SheetView {
                             doc,
                             &camera,
                             scale_factor,
-                            self.always_draw_sprites,
+                            DrawPrefs {
+                                always_draw_sprites: self.always_draw_sprites,
+                                wire_hops: self.wire_hops,
+                            },
                             hidden,
                             |_, emit| {
                                 scope.gpui(|| {
@@ -914,7 +970,7 @@ mod tests {
         let cache = DocumentCache::default();
         let paint = |camera: &Camera| {
             let mut marks = 0;
-            cache.draw(&doc, camera, 1.25, false, &[], |_, emit| {
+            cache.draw(&doc, camera, 1.25, DrawPrefs::default(), &[], |_, emit| {
                 emit(&mut |mark| {
                     match mark {
                         Mark::Quad(bounds) => {
@@ -963,12 +1019,19 @@ mod tests {
             let (sheet, _) = sheet(zoom, (0.0, 0.0));
             let mut quads = 0;
             let mut sprites = 0;
-            cache.draw(&doc, sheet.camera(), 1.5, false, &[], |_, emit| {
-                emit(&mut |mark| match mark {
-                    Mark::Quad(_) => quads += 1,
-                    Mark::Sprite(_) => sprites += 1,
-                })
-            });
+            cache.draw(
+                &doc,
+                sheet.camera(),
+                1.5,
+                DrawPrefs::default(),
+                &[],
+                |_, emit| {
+                    emit(&mut |mark| match mark {
+                        Mark::Quad(_) => quads += 1,
+                        Mark::Sprite(_) => sprites += 1,
+                    })
+                },
+            );
             (quads, sprites)
         };
         assert_eq!(count(1.0), (3, 1));
@@ -983,12 +1046,19 @@ mod tests {
             let (view, _) = sheet(zoom, (0.0, 0.0));
             let mut quads = 0;
             let mut sprites = 0;
-            cache.draw(doc, view.camera(), 1.25, false, &[], |_, emit| {
-                emit(&mut |mark| match mark {
-                    Mark::Quad(_) => quads += 1,
-                    Mark::Sprite(_) => sprites += 1,
-                })
-            });
+            cache.draw(
+                doc,
+                view.camera(),
+                1.25,
+                DrawPrefs::default(),
+                &[],
+                |_, emit| {
+                    emit(&mut |mark| match mark {
+                        Mark::Quad(_) => quads += 1,
+                        Mark::Sprite(_) => sprites += 1,
+                    })
+                },
+            );
             (quads, sprites)
         };
 
@@ -1078,12 +1148,19 @@ mod tests {
             let (view, _) = sheet(zoom, (0.0, 0.0));
             let mut quads = 0;
             let mut sprites = 0;
-            cache.draw(&doc, view.camera(), 1.25, false, &[], |_, emit| {
-                emit(&mut |mark| match mark {
-                    Mark::Quad(_) => quads += 1,
-                    Mark::Sprite(_) => sprites += 1,
-                })
-            });
+            cache.draw(
+                &doc,
+                view.camera(),
+                1.25,
+                DrawPrefs::default(),
+                &[],
+                |_, emit| {
+                    emit(&mut |mark| match mark {
+                        Mark::Quad(_) => quads += 1,
+                        Mark::Sprite(_) => sprites += 1,
+                    })
+                },
+            );
             (quads, sprites)
         };
 
@@ -1101,6 +1178,111 @@ mod tests {
         ALLOCS.set(Some(0));
         for zoom in [0.25, 0.1, 0.05, 0.1, 0.25] {
             std::hint::black_box(draw_count(zoom));
+        }
+        assert_eq!(ALLOCS.replace(None), Some(0));
+    }
+
+    fn crossing_doc() -> Doc {
+        let pt = |x, y| Pt {
+            x: x * GRID_NM,
+            y: y * GRID_NM,
+        };
+        let mut doc = Doc::new();
+        doc.apply(Command::AddWires(vec![
+            Wire {
+                a: pt(-10, 0),
+                b: pt(10, 0),
+            },
+            Wire {
+                a: pt(0, -10),
+                b: pt(0, 10),
+            },
+        ]))
+        .unwrap();
+        doc
+    }
+
+    #[test]
+    fn wk11_wire_hops_are_off_by_default_and_bridge_vertical_crossings() {
+        let doc = crossing_doc();
+        let cache = DocumentCache::default();
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let camera = Camera::new(Pt::ZERO, 1.0, bounds);
+        let count = |wire_hops: bool, zoom: f64| {
+            let mut camera = camera.clone();
+            camera.zoom_about(point(400.0, 300.0), zoom);
+            let (mut quads, mut sprites) = (0usize, 0usize);
+            let mut keys = Vec::new();
+            cache.draw(
+                &doc,
+                &camera,
+                1.0,
+                DrawPrefs {
+                    wire_hops,
+                    ..DrawPrefs::default()
+                },
+                &[],
+                |layer, emit| {
+                    emit(&mut |mark| match mark {
+                        Mark::Quad(_) => quads += 1,
+                        Mark::Sprite(shape) => {
+                            sprites += 1;
+                            if layer == Layer::WiresAndBoxes {
+                                keys.push(shape.mask.key.clone());
+                            }
+                        }
+                    })
+                },
+            );
+            (quads, sprites, keys)
+        };
+
+        // Default: only the two wire quads, no bridge.
+        assert_eq!(count(false, 1.0), (2, 0, Vec::new()));
+        // Opt-in: horizontal stays whole; vertical splits around one hop sprite.
+        let (quads, sprites, keys) = count(true, 1.0);
+        assert_eq!((quads, sprites), (3, 1));
+        assert_eq!(keys.len(), 1);
+        assert!(keys[0].starts_with("omnia-sheet-hop-"));
+        // K9/WK11 LOD: at 5% zoom the 20 px hop would be 1 px, so the wire stays straight.
+        let (quads, sprites, keys) = count(true, 0.05);
+        assert_eq!((quads, sprites, keys.len()), (2, 0, 0));
+    }
+
+    #[test]
+    fn wk11_wire_hops_allocate_nothing_once_warm() {
+        let doc = crossing_doc();
+        let cache = DocumentCache::default();
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let mut camera = Camera::new(Pt::ZERO, 1.0, bounds);
+        let paint = |camera: &Camera| {
+            cache.draw(
+                &doc,
+                camera,
+                1.0,
+                DrawPrefs {
+                    wire_hops: true,
+                    ..DrawPrefs::default()
+                },
+                &[],
+                |_, emit| {
+                    emit(&mut |mark| match mark {
+                        Mark::Quad(bounds) => {
+                            std::hint::black_box(bounds);
+                        }
+                        Mark::Sprite(shape) => {
+                            std::hint::black_box((shape.sprite(1.0), shape.mask.key.clone()));
+                        }
+                    });
+                },
+            );
+        };
+        // Warm the query, merged-run, sweep and span buffers.
+        paint(&camera);
+        ALLOCS.set(Some(0));
+        for i in 0..40 {
+            camera.pan_by(point(0.25 * f64::from(i % 2), -0.125));
+            paint(&camera);
         }
         assert_eq!(ALLOCS.replace(None), Some(0));
     }
@@ -1454,9 +1636,16 @@ mod tests {
         let cache = DocumentCache::default();
         let count_marks = |hidden: &[ItemId]| {
             let mut count = 0usize;
-            cache.draw(&doc, &camera, 1.0, false, hidden, |_, emit| {
-                emit(&mut |_| count += 1);
-            });
+            cache.draw(
+                &doc,
+                &camera,
+                1.0,
+                DrawPrefs::default(),
+                hidden,
+                |_, emit| {
+                    emit(&mut |_| count += 1);
+                },
+            );
             count
         };
 
@@ -1570,7 +1759,7 @@ mod tests {
         let collect = |cache: &DocumentCache, camera: &Camera, sf: f32| -> FrameSnapshot {
             let mut quads = Vec::new();
             let mut sprites = Vec::new();
-            cache.draw(&doc, camera, sf, false, &[], |_, emit| {
+            cache.draw(&doc, camera, sf, DrawPrefs::default(), &[], |_, emit| {
                 emit(&mut |mark| match mark {
                     Mark::Quad(rect) => quads.push([
                         f32::from(rect.origin.x),
@@ -1606,9 +1795,16 @@ mod tests {
         for step in 0..20 {
             let mut pan_cam = near_cam.clone();
             pan_cam.pan_by(point(f64::from(step) * 0.25, f64::from(step) * 0.15));
-            cache.draw(&doc, &pan_cam, 1.25, false, &[], |_, emit| {
-                emit(&mut |_| {});
-            });
+            cache.draw(
+                &doc,
+                &pan_cam,
+                1.25,
+                DrawPrefs::default(),
+                &[],
+                |_, emit| {
+                    emit(&mut |_| {});
+                },
+            );
         }
         assert_eq!(ALLOCS.replace(None), Some(0));
 
@@ -1632,7 +1828,7 @@ mod tests {
                 far_cam.clone()
             };
             cam.pan_by(point(f64::from(step) * 0.3, f64::from(step) * 0.2));
-            cache.draw(&doc, &cam, 1.5, false, &[], |_, emit| {
+            cache.draw(&doc, &cam, 1.5, DrawPrefs::default(), &[], |_, emit| {
                 emit(&mut |_| {});
             });
         }
@@ -1768,7 +1964,10 @@ mod tests {
                 doc,
                 &camera,
                 2.0,
-                always_draw_sprites,
+                DrawPrefs {
+                    always_draw_sprites,
+                    wire_hops: false,
+                },
                 &[],
                 |layer, emit| {
                     emit(&mut |mark| match (layer, mark) {

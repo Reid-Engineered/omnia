@@ -11,6 +11,11 @@ pub(super) const SYMBOL_STROKE_NM: f64 = 254_000.0;
 // Bound the atlas raster at high zoom. The instance matrix maps it to its true size.
 const MAX_BUCKET: u32 = 40; // 2^(40/4) = 1024 device pixels (2048 mask texels).
 const DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4"/></svg>"#;
+// WK11: right-bulging bridge centered on the crossing. The centerline leaves and rejoins
+// the vertical wire with vertical tangents so there is no notch at either join; stroke
+// thickness is 6.4/32 = 1/5 of the radius, matching K5's 254,000 nm wire stroke at
+// HOP_RADIUS_NM = 1,270,000 nm. Outer radius fills the 64-unit box on the right.
+const HOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 0C32 20 60.8 18 60.8 32C60.8 46 32 44 32 64" fill="none" stroke="black" stroke-width="6.4" stroke-linecap="butt" stroke-linejoin="round"/></svg>"#;
 
 #[derive(Debug)]
 pub(crate) struct Mask {
@@ -24,6 +29,7 @@ pub(crate) struct Masks {
     library: std::sync::Arc<SymbolLibrary>,
     symbols: Vec<Mask>,
     dot: Mask,
+    hops: Vec<Mask>,
 }
 
 impl Masks {
@@ -56,6 +62,16 @@ impl Masks {
                 })
             })
             .collect();
+        let hops = (0..=MAX_BUCKET)
+            .map(|bucket| {
+                let side = (2f64.powf(f64::from(bucket) / 4.0).floor() as u32).max(1);
+                Mask {
+                    key: format!("omnia-sheet-hop-{bucket}").into(),
+                    svg: HOP.to_vec(),
+                    side,
+                }
+            })
+            .collect();
         Self {
             library,
             symbols,
@@ -64,6 +80,7 @@ impl Masks {
                 svg: DOT.to_vec(),
                 side: 16,
             },
+            hops,
         }
     }
 
@@ -112,6 +129,19 @@ impl Masks {
             logical_side: diameter,
             orient: Orient::IDENTITY,
             mask: &self.dot,
+        }
+    }
+
+    /// WK11: right-bulging semicircular hop mask centered on a wire crossing.
+    pub(crate) fn hop(&self, x: f64, y: f64, diameter: f64, sf: f32) -> Shape<'_> {
+        let device_side = (diameter * f64::from(sf)).max(1.0);
+        let bucket = ((device_side.log2() * 4.0).floor() as i32).clamp(0, MAX_BUCKET as i32) as u32;
+        Shape {
+            x: x * f64::from(sf),
+            y: y * f64::from(sf),
+            logical_side: diameter,
+            orient: Orient::IDENTITY,
+            mask: &self.hops[bucket as usize],
         }
     }
 }
@@ -176,5 +206,11 @@ mod tests {
         assert_eq!(shared_a.dot.key, fresh.dot.key);
         assert_eq!(shared_a.dot.svg, fresh.dot.svg);
         assert_eq!(shared_a.dot.side, fresh.dot.side);
+        assert_eq!(shared_a.hops.len(), fresh.hops.len());
+        for (a, b) in shared_a.hops.iter().zip(fresh.hops.iter()) {
+            assert_eq!(a.key, b.key);
+            assert_eq!(a.svg, b.svg);
+            assert_eq!(a.side, b.side);
+        }
     }
 }
