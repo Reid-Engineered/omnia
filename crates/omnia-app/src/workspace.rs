@@ -621,6 +621,18 @@ impl Workspace {
         self.apply_wiring_prefs(cx);
         self.apply_render_prefs(cx);
         self.apply_simulator_prefs(cx);
+        self.apply_picker_prefs(cx);
+    }
+
+    /// Shows or hides the part descriptions in the part dropdowns (U6.3); the picker notifies
+    /// itself only when the flag changes.
+    fn apply_picker_prefs(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let show = part_descriptions_pref(cx);
+        let picker = sheet.toolbar.read(cx).picker().clone();
+        picker.update(cx, |picker, cx| picker.set_show_descriptions(show, cx));
     }
 
     fn apply_wiring_prefs(&mut self, cx: &mut Context<Self>) {
@@ -4412,6 +4424,12 @@ fn sync_canvas_wiring_prefs(canvas: &Entity<SheetCanvas>, prefs: WiringPrefs, cx
     if canvas.read(cx).wiring_prefs() != prefs {
         canvas.update(cx, |canvas, cx| canvas.set_wiring_prefs(prefs, cx));
     }
+}
+
+/// Whether the part dropdowns show descriptions (U6.3; on without a `Prefs` global).
+pub(crate) fn part_descriptions_pref(cx: &App) -> bool {
+    cx.try_global::<Prefs>()
+        .is_none_or(|prefs| prefs.wiring.part_descriptions)
 }
 
 /// Returns the user's far-zoom sprite rendering override from global [`Prefs`] (`K9`, `UD14`).
@@ -8833,9 +8851,9 @@ mod tests {
         let before_kb_choice = h.sheet_paints(cx);
         let before_kb_static = static_paints(cx);
         keys(cx, "enter");
-        // Basic rows are alphabetical: Capacitor, Inductor, Potentiometer, Resistor; `up` wraps
-        // from no highlight to the last row (Resistor).
-        keys(cx, "up");
+        // Basic rows follow the catalog (U6.3): Resistor, Potentiometer, Capacitor, Inductor;
+        // `down` moves from no highlight to the first row (Resistor).
+        keys(cx, "down");
         assert_eq!(
             h.sheet_paints(cx) - before_kb_choice,
             0,
@@ -10894,6 +10912,31 @@ mod tests {
         // Toolbar/sim-time updates never repaint the sheet (UB3).
         assert_eq!(sheet_paints(cx), before_run, "UB3: 0 SheetView paints");
         assert_eq!(before_run, before, "UB3: picker clicks painted 0 times");
+    }
+
+    /// U6.3: the Preferences flag reaches the part picker at once (no restart), and only a
+    /// change notifies it.
+    #[gpui::test]
+    fn u6_3_part_descriptions_pref_applies_live(cx: &mut TestAppContext) {
+        let (ws, cx) = open_with_workspace(cx, |cx| Workspace::new(None).with_sheet(cx));
+        cx.run_until_parked();
+        let picker = cx.update(|_, cx| ws.read(cx).toolbar().unwrap().read(cx).picker().clone());
+        assert!(
+            cx.update(|_, cx| picker.read(cx).shows_descriptions()),
+            "on by default"
+        );
+        let set = |cx: &mut VisualTestContext, on: bool| {
+            cx.update(|_, cx| {
+                let mut prefs = cx.try_global::<Prefs>().cloned().unwrap_or_default();
+                prefs.wiring.part_descriptions = on;
+                cx.set_global(prefs);
+            });
+            cx.run_until_parked();
+        };
+        set(cx, false);
+        assert!(!cx.update(|_, cx| picker.read(cx).shows_descriptions()));
+        set(cx, true);
+        assert!(cx.update(|_, cx| picker.read(cx).shows_descriptions()));
     }
 
     /// U6.2 (`docs/omnia-5-review.md` item 3): the ERC issues popover. Keyboard activation from

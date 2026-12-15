@@ -418,6 +418,18 @@ HW1 answered WQ1 "yes" on 2026-11-16 (W0.2); this milestone is unblocked.
   directions; tests cover both-clear ties, both-blocked, explicit flip, Escape, chained clicks,
   snap changes and a document edit between preview and click; warm pointer moves allocate nothing.
 
+### W5.3 Terminal departure and deliberate continuation · done
+- Lane: canvas · Depends: W5.2 · Read: WD4–6, WINV4, WINV7, INV5, B10, INV11, the Omnia_5
+  feedback (`docs/omnia-5-review.md`)
+- Owns: `crates/omnia-canvas/src/tool/wire.rs`, wire dispatch and T6.2 integration test in `tool.rs`, WD4 and WD6.
+- Done when: pin starts prefer the outward axis in all 8 orientations and equidistant pins fall
+  back to M10 (TC-corner-05, TC-corner-06), Space and clear-route fallback work, Shift-click on
+  R1 connects and continues to R2 while hovering never connects (TC-chain-01), Shift-click on
+  wire targets ends and on grid continues (TC-chain-02), and refused clicks and undo preserve
+  the expected chain (TC-chain-03). Tests: `w53_tc_corner_05_terminal_axis_in_all_orientations`,
+  `w53_tc_corner_06_equal_face_distance_falls_back_to_m10`,
+  `w53_shift_click_chains_only_accepted_pins`, `w53_tc_chain_02_shift_click_on_wire_targets_and_grid`.
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1193,3 +1205,38 @@ blocked bends keep the anchor and reuse the WD7 refusal ghost. Space no longer b
 validation. Builds on W5.1 (#334, merged). Tests TC-bend-01 to TC-bend-04 (unit and
 simulated input) and a warm-path allocation test. Local macOS checks only; Windows goldens left
 to CI. No budget certified.
+
+2026-12-14 W5.3 blocked (macOS workspace tests) — WD4, WD5, WD6, WINV4, INV5, B10.
+Omnia_5 terminal starts use transformed pin geometry. Shift-click connects and continues
+without implicit connections on hover. Space, collision fallback and per-click undo remain.
+Pinned Rust 1.98.1 on macOS arm64 passed fmt, both Clippy commands, deny and 276 canvas
+and wiring tests, including the simulated chain and warm allocation check. No budget run.
+Workspace tests failed at the manual toast dismissal in omnia-app shell.rs:2371, also in
+isolation. A supplementary no-fail-fast run showed agent approval golden differences on
+macOS and was stopped early. Leave those UI checks to Windows CI. No baselines changed.
+
+2026-12-14 W5.3 done — Review fixes after the independent review by Claude Sonnet 5.5 (WD6,
+M10, TC-corner-01..06, TC-chain-01..03). Windows CI ("Standard checks (windows-latest)") passed
+on the earlier head 45194c2f, so the macOS-only workspace failures there were not caused by this
+change. Merge waits for green CI on the current head; if it fails, the status goes back to
+`blocked`. TC-corner-01..03 now state a non-terminal start; new rows TC-corner-05/06 and
+TC-chain-01..03 specify the pin face axis, the equidistant fallback and the Shift-click chain,
+and the tests cite them. The first WD6 bullet points to the W5.3 rule, and the M10 reference
+row is restored to its original text. New tests run all 8 orientations of an asymmetric body
+with an off-face pin, the equidistant tie, Shift-click on a wire end, junction, wire body and
+grid (it fails if Shift continues from a non-pin target), and hover across both pins with no
+edit. Space before the first leg is locked now flips the doc-aware choice, including the
+terminal preference; `for_preview` documents that it uses the document-free rule. Checks
+(macOS arm64, certifies nothing): `cargo fmt --all --check`, both standard Clippy commands and
+`cargo test -p omnia-canvas` pass. Workspace tests and `cargo deny` left to CI.
+
+2026-12-14 W5.3 done — Re-review fixes after the Claude Sonnet 5.5 re-review (WD6, §8,
+TC-corner-06, TC-chain-03). The §8 introduction now says that the W5.3 rows TC-corner-05/06 and
+TC-chain-01..03 are covered by the named `omnia-canvas` tests, not by `tests/wiring/` fixtures.
+Fixtures for them, and the "all 52 TC scenarios" count in `tests/wiring/src/lib.rs` and
+`docs/measurements/W4.2.md`, are left to the owner of `tests/wiring/`. WD6 and TC-corner-06
+now define the M10 fallback as equal nearest-face distance on both axes or a pin centred on both,
+and `w53_tc_corner_06_equal_face_distance_falls_back_to_m10` adds the centred-on-both case in
+all 8 orientations. The refused Shift-click in `w53_shift_click_chains_only_accepted_pins` now
+names its blockers. Checks (macOS arm64, certifies nothing): `cargo fmt --all --check`, both
+standard Clippy commands and `cargo test -p omnia-canvas` pass; Windows CI on this head pending.
