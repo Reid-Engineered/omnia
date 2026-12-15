@@ -1,0 +1,27 @@
+timestamp_utc=2026-12-14T21:12:15Z
+power.AC=Mains:1
+power.ucsi-source-psy-USBC000:001=USB:0
+governor.cpu0=performance
+governor.cpu1=performance
+governor.cpu2=performance
+governor.cpu3=performance
+edp_dpms=On
+edp_scale=1
+baloo_state=idle
+loadavg=1.57 0.70 0.31 2/569 5672
+processes:
+    821  0.4 kwin_wayland
+    947  0.1 plasmashell
+    411  0.0 tailscaled
+   5195  0.0 konsole
+   2231  0.0 krunner
+    999  0.0 org_kde_powerde
+    824  0.0 baloo_file
+    995  0.0 gmenudbusmenupr
+    598  0.0 upowerd
+   5570  0.0 bash
+    612  0.0 kworker/u17:2-i915_flip
+   3939  0.0 kworker/1:0-i915-unordered
+     58  0.0 irq/9-acpi
+   4997  0.0 kworker/u16:4-events_unbound
+    177  0.0 kworker/3:3-events

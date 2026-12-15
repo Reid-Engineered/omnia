@@ -12,6 +12,7 @@ use crate::generate::{StressSheet, generate};
 use crate::harness::{
     BenchInstrumentScope, READY_LINE, environment, fullscreen_requested, memory_metrics, watchdog,
 };
+use crate::hover::{HoverTarget, build_hover_targets};
 use crate::scene::{STRESS_SEED, Sheet};
 use crate::stats::{self, Summary, round};
 use crate::sys;
@@ -27,6 +28,7 @@ use omnia_app::actions::{
     About, InstrumentKind, Preferences, SetTheme, ShowShortcuts, ToggleInstrument, ToggleResults,
     ToggleSpreadsheet, ToggleToolbox,
 };
+use omnia_app::chrome::dock::{DOCK_BOTTOM_GAP, DOCK_HEIGHT};
 use omnia_app::chrome::menu_bar::MenuBarMode;
 use omnia_app::chrome::tab_strip::TAB_ROW_HEIGHT;
 use omnia_app::chrome::title_bar::TITLE_BAR_HEIGHT;
@@ -3945,8 +3947,14 @@ impl ShellRunConfig {
                 self.sheet.name()
             ));
         }
-        if !matches!(self.script, Script::Pan | Script::Zoom) {
-            return Err("bench run --shell supports --script pan|zoom".into());
+        if !matches!(self.script, Script::Pan | Script::Zoom | Script::Hover) {
+            return Err("bench run --shell supports --script pan|zoom|hover".into());
+        }
+        if self.script == Script::Hover && !matches!(self.sheet, Sheet::Stress(_)) {
+            return Err(
+                "bench run --shell --script hover requires a generated stress sheet (e.g. 100, 1k, 10k)"
+                    .into(),
+            );
         }
         if self.instrument.is_some() && self.script != Script::Pan {
             return Err("--instrument requires --script pan".into());
@@ -3972,6 +3980,16 @@ const SHELL_PAN_LEG: u32 = 60;
 
 const INSTRUMENT_PAN_CLEARANCE_PX: f32 = 32.0;
 const INSTRUMENT_VIEWPORT_MARGIN_PX: f32 = 16.0;
+/// Clearance above `DraftingDock` so shell hover targets never land on the floating dock (`UK4`).
+const SHELL_HOVER_DOCK_CLEARANCE_PX: f32 = DOCK_HEIGHT + DOCK_BOTTOM_GAP + 14.0;
+
+fn shell_hover_viewport(viewport: Bounds<Pixels>) -> Bounds<Pixels> {
+    let height = (f32::from(viewport.size.height) - SHELL_HOVER_DOCK_CLEARANCE_PX).max(0.0);
+    Bounds {
+        origin: viewport.origin,
+        size: size(viewport.size.width, px(height)),
+    }
+}
 
 pub(crate) fn shell_pan_anchor_outside_frame(
     viewport: Bounds<Pixels>,
@@ -4062,10 +4080,17 @@ struct ShellRunDriver {
     startup: u32,
     anchor: Option<gpui::Point<Pixels>>,
     anchor_geometry: Option<(Bounds<Pixels>, gpui::Point<Pixels>)>,
+    hover_targets: Vec<HoverTarget>,
+    hover_transitions: u64,
+    hover_mismatches: u64,
+    net_highlight_frames: u64,
+    last_hovered: Option<ItemId>,
+    expected_hovered: Option<ItemId>,
     baseline: Option<Box<FrameDurationSnapshot>>,
     draws_before_warmup: u64,
     draws_start: u64,
     sheet_paints_start: u64,
+    overlay_paints_start: u64,
     renders_start: ShellRenderSnapshot,
     inst_layer_renders_start: u64,
     stub_ticks_start: u64,
@@ -4101,10 +4126,17 @@ impl ShellRunDriver {
             startup: 3,
             anchor: None,
             anchor_geometry: None,
+            hover_targets: Vec::new(),
+            hover_transitions: 0,
+            hover_mismatches: 0,
+            net_highlight_frames: 0,
+            last_hovered: None,
+            expected_hovered: None,
             baseline: None,
             draws_before_warmup: 0,
             draws_start: 0,
             sheet_paints_start: 0,
+            overlay_paints_start: 0,
             renders_start: ShellRenderSnapshot::default(),
             inst_layer_renders_start: 0,
             stub_ticks_start: 0,
@@ -4258,6 +4290,24 @@ impl ShellRunDriver {
                     o.set_paint_scope(Some(Rc::new(crate::hover::BenchOverlayScope)))
                 });
             }
+            if self.config.script == Script::Hover {
+                let camera = doc.read(cx).canvas().read(cx).camera().clone();
+                let safe_viewport = shell_hover_viewport(viewport);
+                let targets = match build_hover_targets(
+                    doc.read(cx).doc().read(cx),
+                    &camera,
+                    safe_viewport,
+                ) {
+                    Ok(targets) => targets,
+                    Err(err) => return self.fail(err, window),
+                };
+                // Park on the last target so step 0 (targets[0]) always changes hover and draws.
+                let seed = targets.last().copied().unwrap_or(targets[0]).screen;
+                self.hover_targets = targets;
+                self.anchor = Some(seed);
+                window.dispatch_event(mouse_move(seed, None), cx);
+                return true;
+            }
             let centre = point(
                 viewport.origin.x + viewport.size.width * 0.5,
                 viewport.origin.y + viewport.size.height * 0.5,
@@ -4281,6 +4331,11 @@ impl ShellRunDriver {
             self.draws_start = snapshot.draw_duration_histogram.len();
             self.baseline = Some(Box::new(snapshot));
             self.sheet_paints_start = self.total_sheet_paints(cx);
+            if let Some(overlay) = doc.read(cx).canvas().read(cx).overlay() {
+                let overlay_ref = overlay.read(cx);
+                self.overlay_paints_start = overlay_ref.overlay_paint_count();
+                self.last_hovered = overlay_ref.hovered();
+            }
             self.renders_start = ShellRenderSnapshot::capture(&self.shell, cx);
             if self.config.instrument.is_some() {
                 let Some(layer) = self.instrument_layer(cx) else {
@@ -4302,6 +4357,22 @@ impl ShellRunDriver {
             let counts = AllocCounts::now();
             self.allocs.push(counts.since(self.previous_counts));
             self.previous_counts = counts;
+            if self.config.script == Script::Hover
+                && let Some(overlay) = doc.read(cx).canvas().read(cx).overlay()
+            {
+                let view = overlay.read(cx);
+                let hovered = view.hovered();
+                if hovered != self.expected_hovered {
+                    self.hover_mismatches += 1;
+                }
+                if hovered != self.last_hovered {
+                    self.hover_transitions += 1;
+                    self.last_hovered = hovered;
+                }
+                if !view.highlighted_wires().is_empty() {
+                    self.net_highlight_frames += 1;
+                }
+            }
         }
         if step == last {
             let report = self.report(window, cx);
@@ -4385,6 +4456,11 @@ impl ShellRunDriver {
                     }),
                     cx,
                 );
+            }
+            Script::Hover => {
+                let target = self.hover_targets[step as usize % self.hover_targets.len()];
+                self.expected_hovered = target.expected;
+                window.dispatch_event(mouse_move(target.screen, None), cx);
             }
             _ => {}
         }
@@ -4547,6 +4623,40 @@ impl ShellRunDriver {
             }));
         }
         details.insert("view_renders".into(), view_renders);
+        if self.config.script == Script::Hover {
+            let overlay_paints = self
+                .docs
+                .first()
+                .and_then(|d| d.read(cx).canvas().read(cx).overlay())
+                .map_or(0, |o| {
+                    o.read(cx)
+                        .overlay_paint_count()
+                        .saturating_sub(self.overlay_paints_start)
+                });
+            if self.hover_mismatches > 0 {
+                warnings.push(format!(
+                    "hover hit mismatches: {} of {} steps",
+                    self.hover_mismatches, self.config.frames
+                ));
+            }
+            if self.hover_transitions < u64::from(self.config.frames) / 2 {
+                warnings.push(format!(
+                    "hover transitioned only {} times in {} frames",
+                    self.hover_transitions, self.config.frames
+                ));
+            }
+            if self.net_highlight_frames == 0 {
+                warnings.push("hover sweep never triggered NetHighlight on a wire".into());
+            }
+            details.insert("hover_targets".into(), json!(self.hover_targets.len()));
+            details.insert("hover_transitions".into(), json!(self.hover_transitions));
+            details.insert("hover_mismatches".into(), json!(self.hover_mismatches));
+            details.insert(
+                "net_highlight_frames".into(),
+                json!(self.net_highlight_frames),
+            );
+            details.insert("overlay_paints".into(), json!(overlay_paints));
+        }
 
         let mut report = json!({
             "schema": SCHEMA,
@@ -6115,6 +6225,24 @@ mod tests {
         );
         assert!(
             ShellRunConfig {
+                script: Script::Hover,
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                ..ok
+            }
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            ShellRunConfig {
+                script: Script::DragPart,
+                sheet: Sheet::Stress(StressSheet::Parts1k),
+                ..ok
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            ShellRunConfig {
                 sheet: Sheet::T01,
                 ..ok
             }
@@ -7021,6 +7149,53 @@ mod tests {
                     "readouts must update during {label}: {report}"
                 );
             }
+        }
+
+        #[test]
+        fn headless_run_shell_hover_attributes_zero_allocs_and_zero_sheet_paints() {
+            let _guard = crate::alloc::lock_ours_tests();
+            let report = run_headless_shell_run(
+                "headless-hover-1k",
+                Sheet::Stress(StressSheet::Parts1k),
+                Script::Hover,
+                24,
+            );
+            assert_only_headless_warnings(&report);
+            assert_eq!(report["config"]["script"], json!("hover"));
+            assert_eq!(report["config"]["ours_scope"], json!("overlay"));
+            assert_eq!(
+                report["metrics"]["allocs_per_frame"]["ours"]["max"],
+                json!(0.0),
+                "UB5/Q5 shell hover: {report}"
+            );
+            assert_eq!(
+                report["metrics"]["sheet_paints"],
+                json!(0),
+                "INV11/UB3 shell hover must not paint SheetView: {report}"
+            );
+            assert_eq!(
+                report["details"]["hover_mismatches"],
+                json!(0),
+                "shell hover target mismatch: {report}"
+            );
+            assert!(
+                report["details"]["hover_transitions"].as_u64().unwrap_or(0) >= 20,
+                "shell hover must transition targets every step: {report}"
+            );
+            assert!(
+                report["details"]["net_highlight_frames"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > 0,
+                "shell hover must exercise wire NetHighlight: {report}"
+            );
+            assert!(
+                report["details"]["view_renders"]["readouts"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    >= 12,
+                "readouts must update during shell hover: {report}"
+            );
         }
 
         #[test]
