@@ -1141,7 +1141,8 @@ impl PartPicker {
                     .font_family("Inter")
                     .text_size(px(12.0))
                     .text_color(theme::color(text_color))
-                    .child(label),
+                    .truncate()
+                    .child(format!("In use · {}", self.in_use_total)),
             )
             .child(Icon::new("chevron-down").size(px(16.0)).color(
                 // UQ1/UD20: `text/muted` on `bg/inset` fails 3.0:1 in Gray; step up to

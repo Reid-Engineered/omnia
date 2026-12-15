@@ -5,6 +5,7 @@ pub mod error;
 pub mod prefs;
 pub mod shortcuts;
 pub mod unsaved;
+pub(crate) mod wizard;
 
 pub use about::{AboutDialog, AboutDialogEvent, NoticeSection};
 pub use error::{ErrorDialog, ErrorDialogEvent};

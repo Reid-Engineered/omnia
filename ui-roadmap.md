@@ -669,7 +669,7 @@ without being drawn.
   `u6_3_short_window_scrolls_the_list` and `u6_3_part_descriptions_pref_applies_live` pass and
   older `prefs.ron` files load with descriptions on and round-trip.
 
-### U6.4 Component wizard · todo
+### U6.4 Component wizard · done
 - Lane: app · Depends: U6.1, P3.1 · Read: UK3, UD3, UD5, UD12, UD17, the "Component wizard
   (U6.4)" section under UD5, UINV12, UINV13, UQ18–UQ21, PD2, PD4, PD5, PK2, PK3, PK10 and
   `design/omnia-component-wizard.figcraft`
@@ -916,3 +916,104 @@ development machine.
 2026-12-14 U6.2 done — ERC issues popover (`docs/omnia-5-review.md` item 3, UK6, UD12, UD18, UINV12). `ErcBar` is now a pill with its own `UINV12` stop (`tab_order::STATUS_ERC` = 80 100) that opens `KeyTarget::Popover(ERC_POPOVER)` on press or Enter/Space without moving GPUI focus: errors then warnings as two-line rows (short title per ERC code with the first designator, hint), per-row target cycling, sheet-wide rows without a chevron, pending ("Checking…") after an edit until the debounced ERC lands, clear state kept open, "Open Diagnostics" footer opening Results → Diagnostics. `Workspace::jump_to_part` now ignores deleted parts. `ERC_RESERVE` 96 → 166 and `HINT_MIN_BAR_WIDTH` 476 → 546 (UK6, UD12). New `status/warning` token (Graphite `#F4C06A`, Gray `#8A5A00`; 41 tokens), replacing the previous warning dot's `highlight` (a hover overlay); `omnia-plugin` Level 0 themes map the new token (a `base = "none"` theme now lists 41); `Popover::radius`; the UK6 layout test now pins the pill's right edge at the readouts (x = 840) instead of its left edge at 760; Tabler 3.19.0 `circle-x`, `circle-check`, `chevron-up`, `arrow-up-right` vendored (UD17). Deviations: errors use `mark/conflict` rather than the board's red, and the clear dot and "Clear" label stay `text/secondary` because `accent/mint` fails UINV11 in Gray. Tests: `u6_2_erc_issues_popover`, `issues_put_errors_first_with_titles_and_hints`, updated `s3_1_toolbar_lifecycle_erc_jump_and_ub3` and `uinv12_tab_and_shift_tab_cycle_workspace_in_order`. No golden re-bless (Windows); no Orion runs.
 2026-12-14 U6.3 done — Part dropdowns, concept E (`docs/omnia-5-review.md` item 7, UK3, UD14, UD17, UINV10). `SYMBOL_CATALOG` is now `CatalogPart` rows with a group and a short description, in display order (Sources: Ground; Independent: DC voltage, AC voltage, Pulse voltage, DC current; Dependent: VCCS, VCVS — the board's names replace "Voltage source (DC)" and the like; Basic is now Resistor, Potentiometer, Capacitor, Inductor; transistors are grouped Bipolar and MOSFET). Category and "In use" popovers are 266 wide with a header, quiet group headings, dividers and two-line rows drawing each part's own library symbol (the asset source writes `symbols/<name>.svg` from `SymbolArt`); the list scrolls with the header kept and the keyboard highlight scrolled into view. New `Prefs.wiring.part_descriptions` (serde default on; legacy files round-trip) and a "Show part descriptions in dropdowns" toggle that applies live; it is drawn in the dialog's Rendering section because another Wiring row breaks `utc_wiring_prefs_storage_validation_and_restart_toast`'s UK1 fit (Files must stay visible with the inline error). `Popover::radius` (shared with U6.2). Updated `u5_2_paint_isolation_sheet_focused_vs_toolbar_focused_with_uq15_accounting` for the catalog order (Down to Resistor instead of Up). Not changed: the toolbar's narrow-window overflow keeps its one-line text rows. No goldens (Windows); no Orion runs.
 2026-12-14 U6.3 done — Review fixes after the independent review by Claude Sonnet 5.5 (UK3, UD14, UD17, UINV2). Opening or closing a dropdown now resets its list state: a fresh `ScrollHandle` (the old one kept its offset, so a scrolled "In use" or short-window list reopened with its first rows hidden), no highlight and no stale `pressed_row`. `u6_3_short_window_scrolls_the_list` now reopens a scrolled list and checks the first row is visible; it fails without the fix. Toggling descriptions with a row highlighted re-scrolls it into view. A disabled row never draws the highlight. Moving Up onto the first row of a headed group also brings the heading into view. The duplicated UK3, UD14 and UD17 passages in `ui-plan.md` are removed, and `part_descriptions_pref` no longer splits the doc comment of `validated_render_prefs`. Follow-up for the owner of `chrome/toolbar.rs`, not U6.3: the collapsed 220 px "In use" overflow popover still uses one-line text rows; item 7's concept E rows should be applied there in a later task. The toggle's placement in Rendering (stored under `wiring`) still needs the owner's confirmation. Checks (macOS arm64, certifies nothing): `cargo fmt --all --check`, `cargo clippy -p omnia-app --all-targets -- -D warnings` clean; `cargo test -p omnia-app --lib` 410 passed, 1 failed (the known `shell::tests::utc_toast_unreadable_prefs_launches_with_defaults_and_expires_after_8s`, which also fails on `main` on this Mac).
+2026-12-15 U6.4 blocked (desktop visual comparison outstanding) — Implemented the component
+wizard to the merged study (UK3, UD3, UD5, UD12, UD17, UINV12, UINV13, PD2, PD4, PD5,
+PK3, PK10, PD10, UQ18–UQ21). Details uses a category list and field-level errors. Invalid
+steps disable Continue for pointer and keyboard input. Refused files discard the previous
+model, show a bounded source preview and rule/line findings, and require an explicit recovery.
+Mapping conflicts mark the control and offer an unused pin when available. Bundled exports
+retain supply declarations and licence metadata; imported SPDX comments populate the licence.
+Review includes symbol, pins, roles, model and licence. Export starts in the document folder
+or home, explains a taken name, and shows the saved path, archive contents, library-install
+status and Show in folder. Native picker work also blocks the modal-layer Esc fallback.
+On macOS arm64 with pinned Rust 1.98.1: formatting, both standard Clippy commands, cargo deny,
+20 wizard tests, 11 focus tests, 35 wiki tests and a ten-frame app launch pass. The full
+workspace rerun reaches omnia-app with 431 passed and the existing unreadable-preferences toast assertion failing (also reproduced
+on main in the preceding review); this is recorded, not attributed to U6.4. Both themes have
+headless small-window coverage, but comparison against all study frames and native Show in
+folder remain outstanding: the pinned GPUI test platform does not implement reveal_path.
+Windows CI runs the standard checks. No golden images changed or reference budgets measured.
+Sonnet's re-review of `0306860a` found the earlier blockers and plan gaps closed, and
+identified duplicate Browse focus handles in the refused state. The follow-up gives Choose
+another file its own control and proves forward/reverse Tab reaches the footer in both themes
+(UINV13): the regression test failed before the fix and passes after it. Late archive-validation
+errors now stay in the error footer rather than labelling a model file Refused; a regression
+test covers that distinction. Review uses the numeric symbol id without a debug wrapper, and
+Exported includes the study's library-folder guidance. Desktop verification remains outstanding.
+Neon's review of `22875d9b` identified focus detachment during model-source transitions and
+busy work, Enter falling back to a finished step from a disabled Continue, and supply
+metadata retaining the old symbol mapping. The follow-up keeps a non-tab-stop card focus
+anchor while busy and repairs focus when a control disappears or becomes disabled (UINV13).
+Bundled supply declarations now retain model-terminal positions and resolve them through the
+edited mapping, including power-role validation on the mapped pins (PD5). Continued `.model`
+headers are folded before type selection (PD10); the toolbar tooltip omits the menu ellipsis
+(UD5). Four regression tests failed on the reviewed head and pass after these fixes; coverage
+also checks the busy native picker, source changes with pointer input, and remapped pin roles.
+Desktop visual comparison and native Show in folder remain outstanding.
+Neon approved `1c891785` with a non-blocking pointer-focus nit. The follow-up attaches the
+card's focus anchor only while busy, so clicking an idle label or empty space preserves the
+current control's focus. Formatting, app Clippy, 20 wizard tests and 11 focus tests pass
+after this change. The task remains blocked on the same desktop checks.
+
+2026-12-15 U6.4 blocked (desktop visual differences) — Completed native macOS comparison
+of the 24 FigCraft reference frames (12 per theme) on implementation `e8d0378f` (UD5,
+UINV13, UQ18–UQ21). Exercised both Gray and Graphite through export, mapping conflicts,
+pin selection and model refusal, plus native model browsing; the multi-entry inline
+list was exercised in Gray. The 920 × 616 modal was observed in a 1440 × 900 logical
+window at 2×. Show in folder PASS in both themes: after saving
+`graphite-desktop.opart` (chosen exports folder) and `gray-desktop.opart` (document folder),
+Finder opened the containing folder with the exact exported file selected. Both 635-byte
+ZIPs contain `part.toml` and `model.lib`; the native save panel initially chose the active
+document's folder and suggested `signal-npn.opart`. Isolated preferences/state and a copy
+of the example document were used; test instances were closed.
+Visual comparison did not pass: mapping-error text is clipped at the right edge in both
+themes (Emitter mapped to Base or Collector); Review requires scrolling for the remaining
+terminal mappings, whereas the study fits its summary; pin selection replaces the body
+with a full-width list instead of the anchored dropdown; model selection uses a native
+file picker and inline entry buttons instead of the study's nested selection card.
+Additional differences: filled completed-step buttons and missing header rules, nested
+field borders, internal symbol keys instead of friendly list labels, pin-row layout,
+preview caption/divider, refused-panel hierarchy and Exported button placement. The actual
+built-in NPN artwork is circled, unlike the study; PQ3 still requires built-in artwork.
+FigCraft reported a missing Chakra Petch font, so exact reference glyph metrics were not
+certified; structural differences and native clipping remain observable independently.
+This is an Apple M1 Max/macOS 27.2.1 desktop diagnostic, not an Orion budget certification
+or a Windows golden pass. No product code or checks changed. Latest implementation CI
+Standard checks, Bench regression gate and Wiki passed on `e8d0378f`; documentation-only
+follow-up checks are wiki tests and diff whitespace validation.
+
+2026-12-15 U6.4 done — Fixed desktop visual differences against
+`design/omnia-component-wizard.figcraft` across both Gray and Graphite themes (UK3, UD5, UINV1,
+UINV11, UINV12, UINV13, PQ3, PD5, UQ18–UQ21). The card matches the 920 × 616 `r=16` `bg/sheet`
+modal with full-bleed 1 px `rule` dividers under the 62 px header and 74 px stepper and above
+the 72 px footer; completed steps use transparent resting pills with circular check badges and
+`rule` connectors; typography uses Inter and Source Code Pro throughout. Text inputs use
+chromeless `TextField`s inside single-bordered `bg/raised` `r=8` frames with labels above;
+Symbol lists friendly `SYMBOL_CATALOG` display names (matching display names and internal keys)
+with scrolling and checkmarks; Pins uses the Pin / Name / Role column table; Preview uses the
+364 × 267 card with a full-width divider and friendly caption while keeping PQ3 built-in symbol
+artwork (the built-in NPN artwork stays circled per PQ3). Category, Role and Pin-mapping
+controls open anchored floating popovers (`priority = MODAL_PRIORITY + 1`) focused on the
+currently selected option rather than replacing the body. Model shows the `Model file` +
+`Browse…` row with compact `No model` / `Use built-in` chips and opens the nested
+`Choose a SPICE model` card for multi-entry files (native picker stays on `Browse…`, UG4).
+Mapping errors wrap with `min_w_0()`, use the study's concise duplicate-pin text and hug-width
+fix-it button, and no longer clip; Refused places `Refused` inside the SPICE source card header
+with the study's right-column hierarchy; Review uses the compact 8-row ruled table (fits
+without scrolling for 3-pin parts and wraps `Pins`/`Roles` for larger symbols); Exported hides
+the stepper/footer and centres the 64 px badge, saved path, archive/library note and
+side-by-side `Show in folder` / `Done` buttons. Review follow-up after independent review by
+Claude Opus 5.5 (`#345`): uncommitted multi-entry browses now live in `ModelBrowserState` with
+precomputed entry summaries (computed off the UI thread) so cancelling a second file never
+mutates `self.models` or panics on reopen, and `NavUp`/`NavDown` now navigate wizard lists,
+dropdowns and the model browser. Added regression tests
+`u6_4_visual_layout_review_fits_and_mapping_error_stays_inside_card`,
+`u6_4_cancelling_second_multi_entry_file_keeps_prior_model_and_never_panics` and
+`u6_4_uinv12_up_and_down_navigate_wizard_lists_and_dropdowns`. Rendered all 22 wizard frames
+(11 screens × Gray and Graphite at 1440 × 900) via native macOS Metal `render_to_image` (Apple
+M1 Max, diagnostic only; Exported frame used a staged display path while real native export +
+Finder reveal passed on `e8d0378f`; certifies no Orion budget or Windows golden). Local checks
+(macOS arm64, pinned Rust 1.98.1): `cargo fmt --all --check`, both standard `cargo clippy`
+commands (`-D warnings`), 23 wizard unit tests, 11 focus tests, 8 `UINV1`/`UINV11` theme tests,
+`cargo deny check`, 35 wiki tests, `omnia-app --frames 10` and `git diff --check`; full
+workspace tests run in CI.
