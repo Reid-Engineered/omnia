@@ -86,6 +86,12 @@ cargo test --workspace
 cargo deny check
 ```
 
+CI splits `cargo test --workspace` into `cargo nextest run --workspace` (which runs test
+binaries in parallel), `cargo test --workspace --doc`, and a `cargo test` of the
+`harness = false` window and golden suites, which nextest cannot list. Together they run the
+same tests. A new `harness = false` test target must be added to both
+`.config/nextest.toml` and that step in `ci.yml`.
+
 Say in the pull request which checks you ran locally and which you left to CI.
 
 ## Code standards
