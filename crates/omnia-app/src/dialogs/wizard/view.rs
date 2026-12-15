@@ -351,7 +351,7 @@ impl Wizard {
                 for (label, value) in [
                     (
                         "Symbol",
-                        format!("{} ({:?}, built-in)", symbol.name, symbol.id),
+                        format!("{} ({}, built-in)", symbol.name, symbol.id.0),
                     ),
                     (
                         "Pins",
@@ -458,7 +458,7 @@ impl Wizard {
                 findings = findings.child(issue(finding, cx));
             }
             findings = findings.child("Model files must be self-contained, at most 2 MiB, contain no disallowed SPICE directives, and match the symbol's connected pin count.")
-                .child(self.button(nav, Control::Browse, "Choose another file", cx));
+                .child(self.button(nav, Control::RetryBrowse, "Choose another file", cx));
             left = left.child(issue("Refused", cx)).child(
                 div()
                     .font_family("Source Code Pro")
@@ -581,6 +581,7 @@ impl Render for Wizard {
                         "The archive contains part.toml."
                     })
                     .child("This component has not been added to a parts library.")
+                    .child("To use it in a design, copy it into a parts library folder.")
                     .child(self.button(&mut nav, Control::Reveal, "Show in folder", cx)),
             );
         } else {

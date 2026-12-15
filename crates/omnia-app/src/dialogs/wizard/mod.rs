@@ -26,6 +26,7 @@ enum Control {
     Role(usize),
     ChooseRole(usize, usize),
     Browse,
+    RetryBrowse,
     Entry(usize),
     Page(usize),
     Unmodelled,
@@ -366,10 +367,8 @@ impl Wizard {
                                 wizard.move_to(4)
                             }
                             Err(e) => {
-                                wizard.refused = Some(Refusal::new(
-                                    wizard.model.as_ref().map_or("", |m| &m.text),
-                                    format!("PD10: {e}"),
-                                ));
+                                wizard.error =
+                                    Some(format!("Could not validate the component archive: {e}"))
                             }
                         }
                         cx.notify();
@@ -411,7 +410,7 @@ impl Wizard {
                 self.refocus = true
             }
             Control::Dismiss => self.refocus = true,
-            Control::Browse => self.browse(cx),
+            Control::Browse | Control::RetryBrowse => self.browse(cx),
             Control::Page(i) => {
                 self.page = i;
                 self.refocus = true;
@@ -886,5 +885,96 @@ mod tests {
         });
         cx.run_until_parked();
         cx.update(|_, cx| assert_eq!(dialog.read(cx).step, 4));
+    }
+    #[gpui::test]
+    fn u6_4_uinv13_refused_model_tab_reaches_footer_in_both_themes(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("refused.lib");
+        std::fs::write(&file, ".control\nshell forbidden\n.endc\n").unwrap();
+        for theme in [
+            crate::theme::ThemeChoice::Gray,
+            crate::theme::ThemeChoice::Graphite,
+        ] {
+            cx.update(|_, cx| crate::theme::set_choice(theme, cx));
+            click_on(cx, "toolbar-tools.create_component");
+            let dialog = cx.update(|_, cx| {
+                h.shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .unwrap()
+                    .clone()
+                    .downcast::<Wizard>()
+                    .unwrap()
+            });
+            for _ in 0..3 {
+                click_on(cx, "wizard-Next");
+            }
+            click_on(cx, "wizard-Browse");
+            cx.simulate_path_prompt_response(|_| Some(vec![file.clone()]));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let w = dialog.read(cx);
+                assert!(w.refused.is_some());
+                let focus = w.focus[&Control::Browse].clone();
+                window.focus(&focus, cx);
+            });
+            keys(cx, "tab tab tab tab");
+            cx.update(|window, cx| {
+                assert!(
+                    dialog.read(cx).focus[&Control::Cancel].is_focused(window),
+                    "Forward Tab must pass both browse controls and reach Cancel"
+                )
+            });
+            keys(cx, "tab");
+            cx.update(|window, cx| {
+                assert!(dialog.read(cx).focus[&Control::Back].is_focused(window))
+            });
+            keys(cx, "shift-tab shift-tab shift-tab");
+            cx.update(|window, cx| {
+                assert!(dialog.read(cx).focus[&Control::Builtin].is_focused(window))
+            });
+            keys(cx, "escape");
+            assert!(h.sheet_focused(cx));
+        }
+    }
+
+    #[gpui::test]
+    fn u6_4_late_archive_failure_does_not_refuse_the_model(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        for _ in 0..3 {
+            click_on(cx, "wizard-Next");
+        }
+        // Exercise the archive validator independently of Details' early validation.
+        cx.update(|_, cx| {
+            let description = dialog.read(cx).fields[4].clone();
+            description.update(cx, |f, cx| f.set_text_in(&"x".repeat(2049), None, cx));
+        });
+        click_on(cx, "wizard-Next");
+        cx.update(|_, cx| {
+            let w = dialog.read(cx);
+            assert_eq!(w.step, 3);
+            assert!(w.error.as_ref().unwrap().contains("component archive"));
+            assert!(w.error.as_ref().unwrap().contains("description"));
+            assert!(
+                w.refused.is_none(),
+                "An archive error must not label the model file Refused"
+            );
+            assert!(w.model.is_some());
+        });
     }
 }
