@@ -12,7 +12,7 @@ The first release should prove this complete workflow on a small, documented set
 
 ## Where the project stands
 
-The workspace comprises 15 Rust crates covering the desktop shell (`omnia-app`), GPU-accelerated canvas (`omnia-canvas`), GPUI-free document model (`omnia-doc`), derived circuit context (`omnia-circuit`), component definitions and `.opart`/`.olib` containers (`omnia-parts`), IEEE/IEC symbols (`omnia-symbols`), Graphite/Gray design tokens (`omnia-theme`), dual-engine simulation (`omnia-sim`, `omnia-sim-ngspice`, `omnia-ngspice-worker`, `omnia-sim-risc`), agent JSON-RPC and CLI (`omnia-agent`, `omnia-cli`), plugins (`omnia-plugin`), and benchmarks (`omnia-bench`).
+The workspace comprises 15 Rust crates covering the desktop shell (`omnia-app`), GPU-accelerated canvas (`omnia-canvas`), GPUI-free document model (`omnia-doc`), derived circuit context (`omnia-circuit`), component definitions and `.opart`/`.olib` containers (`omnia-parts`), IEEE/IEC symbols (`omnia-symbols`), Graphite/Gray design tokens (`omnia-theme`), dual-engine simulation (`omnia-sim`, `omnia-sim-ngspice`, `omnia-ngspice-worker`, `omnia-sim-risc`), agent operations and CLI (`omnia-agent`, `omnia-cli`), plugins (`omnia-plugin`), and benchmarks (`omnia-bench`).
 
 Stages 1 through 4 have passed their required Orion reference performance gates and sign-offs (`docs/canvas-report.md`, `docs/wiring-report.md`, `docs/ui-report.md`, `S4.4`/`HS4`, and `U5.6`/`UH4`, closing `RC2`). Stage 5 (*Prepare and validate a release*) is active in [docs/release-plan.md](docs/release-plan.md), tracking the remaining `0.1.0` checklist items (`RC3`–`RC12`) for golden baselines, clean-install verification across Windows, Linux, and macOS, and final publication.
 
@@ -66,7 +66,7 @@ Choose supported platforms, package the app and simulation dependencies, validat
 
 **Planning needed:** a release checklist with concrete platform, packaging, and validation ownership.
 
-**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the package layouts (`.msi`, `.dmg`, `.zip`, `.tar.gz`), the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. All owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 (`0.1.0`; Windows 10/11 x86_64 `.msi`+`.zip`, Linux x86_64 Wayland+Vulkan `.tar.gz`, macOS 13.0+ Apple silicon & Intel `.dmg`+`.tar.gz`; `THIRD_PARTY-RUST.txt` generated from `Cargo.lock`). Stage 5 remains open until the remaining checklist items (`RC2`–`RC12`) close with evidence.
+**Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the package layouts (`.msi`, `.dmg`, `.zip`, `.tar.gz`), the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. All owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 (`0.1.0`; Windows 10/11 x86_64 `.msi`+`.zip`, Linux x86_64 Wayland+Vulkan `.tar.gz`, macOS 13.0+ Apple silicon & Intel `.dmg`+`.tar.gz`; `THIRD_PARTY-RUST.txt` generated from `Cargo.lock`). Stage 5 remains open until the remaining checklist items (`RC3`–`RC12`) close with evidence.
 
 ## 6. Grow from a reliable baseline
 

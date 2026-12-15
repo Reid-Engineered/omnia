@@ -59,5 +59,7 @@ python3 -m unittest discover -s .github/wiki -v
 ## Opening a pull request
 
 - Keep each PR focused on a single task or change.
+- Title it `<task id>: <short summary>`, for example `W1.3: snap rules`. Work that is not a roadmap task uses a `chore/`, `docs/` or `fix/` branch.
+- Get an independent review before merge, from a different person or model than the author. Reviewers report findings and do not rewrite the change.
 - Fill out the PR template with the plan/roadmap IDs implemented, checks run locally vs. left to CI, and any screenshots or measurements.
 - Ensure any newly added dependency has an acceptable licence under [`deny.toml`](deny.toml).

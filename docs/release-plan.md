@@ -262,8 +262,6 @@ step.
 
 - **Windows golden baselines** for the live simulation workspace were waived to pre-release
   (`RC3`).
-  *(Note: `XMM1` multimeter DC/AC current and resistance modes landed in `S5.1`, PR #348, on both
-  `ngspice` and `RIS-C` and are no longer a v1 limitation.)*
 - **Unsigned distribution (`RQ3`):** `0.1.0` ships unsigned Windows `.msi` / `.zip`, macOS `.dmg`
   (`Omnia.app`, ad-hoc signed) / `.tar.gz`, and Linux `.tar.gz` packages with SHA-256 checksums,
   and no automatic updates. Windows shows an unknown-publisher prompt, and macOS Gatekeeper

@@ -8,7 +8,7 @@
 
 ## Reporting a vulnerability
 
-If you discover a security vulnerability in Omnia — including issues in `.omnia` / `.opart` / `.olib` parsing, the `omnia serve` JSON-RPC interface, plugin handling, or the bundled `ngspice` worker — please **do not** open a public issue with exploit details.
+If you discover a security vulnerability in Omnia — including issues in `.omnia` / `.opart` / `.olib` parsing, the `omnia serve` and `omnia mcp` agent interfaces, plugin handling, or the bundled `ngspice` worker — please **do not** open a public issue with exploit details.
 
 Instead, report it privately via GitHub's security advisory flow:
 

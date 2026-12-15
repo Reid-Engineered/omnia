@@ -40,9 +40,9 @@
 - **GPU-accelerated schematic canvas** — deterministic orthogonal wire routing with terminal-departure awareness, pin/junction snapping, live conflict previews, IEEE & IEC symbols, full undo/redo, and autosave crash recovery.
 - **Dual simulation engines** — ships with an isolated, replaceable `ngspice` worker (default) alongside [`RIS-C`](https://github.com/Reid-Engineered/RIS-C) (Rust SPICE engine, preview), supporting `DC OP`, `Transient`, `AC Sweep`, and `DC Sweep`.
 - **Virtual bench instruments & ERC** — floating **Oscilloscope** (`XSC1`), **Multimeter** (`XMM1`, covering DC/AC voltage, DC/AC current, and resistance), **Bode Plotter** (`XBP1`), a docked **Results** panel, and live electrical rules checking before every run.
-- **Built-in parts library** — passives, power/ground, sources, diodes, BJTs, MOSFETs, op-amps, optocouplers, and instruments, stored with deduplicated embedded definitions in standalone `.omnia` files. Build your own parts with the **Create component** wizard (pick a symbol, set pin roles, attach a SPICE model and export a validated `.opart`) or the portable [`omnia-component`](https://github.com/Reid-Engineered/omnia/blob/main/skills/omnia-component/SKILL.md) agent skill.
-- **CLI & agent automation** — `omnia` exposes the same validated document, circuit-context, ERC, and simulation commands over JSON-RPC (`omnia serve`) for scripts and coding agents.
-- **Graphite & Gray themes** — token-driven dark and light themes set in Inter and Source Code Pro.
+- **Built-in parts library** — passives, power/ground, sources, diodes, BJTs, MOSFETs, op-amps, and instruments, stored with deduplicated embedded definitions in standalone `.omnia` files. Build your own parts with the **Create component** wizard (pick a symbol, set pin roles, attach a SPICE model and export a validated `.opart`) or the portable [`omnia-component`](https://github.com/Reid-Engineered/omnia/blob/main/skills/omnia-component/SKILL.md) agent skill.
+- **CLI & agent automation** — `omnia` exposes the same validated document, circuit-context, ERC, and simulation commands for scripts and coding agents, as a JSON-lines session (`omnia serve`) or an MCP server (`omnia mcp`).
+- **Graphite & Gray themes** — token-driven dark and light themes set in Inter, Source Code Pro and Chakra Petch.
 
 ---
 
@@ -88,7 +88,7 @@ cargo build --release --locked -p omnia-app -p omnia-cli -p omnia-ngspice-worker
 
 - **Simulation engines:** `RIS-C` works out of the box. For `ngspice`, build the shared library once with `scripts/build-ngspice.sh` (Linux/macOS) or `scripts/build-ngspice.ps1` (Windows), placed beside `omnia-ngspice-worker` or pointed to by `OMNIA_NGSPICE_LIB`.
 - **Release packages & smoke tests:** run `scripts/package-release.sh --smoke-test` (Linux/macOS) or `scripts/package-release.ps1 -SmokeTest` (Windows).
-- **Command line:** run `omnia help` or drive the JSON-RPC server with `omnia serve --root examples/circuits`.
+- **Command line:** run `omnia help`, drive a JSON-lines session with `omnia serve --root examples/circuits`, or connect an MCP client to `omnia mcp --root examples/circuits`.
 
 ---
 
@@ -124,8 +124,8 @@ Found a bug? Use the [bug report form](https://github.com/Reid-Engineered/omnia/
 | `omnia-sim-ngspice` | Client for the out-of-process `ngspice` engine |
 | `omnia-ngspice-worker` | Isolated worker executable that dynamically loads `libngspice` at runtime |
 | `omnia-sim-risc` | Adapter for the `RIS-C` Rust SPICE solver |
-| `omnia-agent` | Validated JSON-RPC agent/scripting operations over the document and simulator |
-| `omnia-cli` | `omnia` command-line tool (`omnia version`, `omnia help`, `omnia serve`) |
+| `omnia-agent` | Validated agent and scripting operations over the document and simulator, shared by `omnia serve` and `omnia mcp` |
+| `omnia-cli` | `omnia` command-line tool (`omnia call`, `omnia serve` JSON-lines session, `omnia mcp` MCP server, `omnia plugin`, `omnia version`) |
 | `omnia-plugin` | Declarative bundles and plugin extension foundation |
 | `omnia-bench` | Frame-timing, allocation, and scene-count benchmark harness |
 
@@ -167,4 +167,4 @@ cargo deny check
 
 - **Code:** [Apache License, Version 2.0](LICENSE) (see [NOTICE](NOTICE) for attribution).
 - **Brand:** The "Omnia" name, wordmark, globe-O mark, app icons, and branded design assets are trademarks of Reid-Engineered and are **not** covered by Apache-2.0 — see [BRAND.md](BRAND.md).
-- **Third-party assets & dependencies:** Keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md) (schematic symbols from Chris Pikul's `electronic-symbols`, Tabler Icons, Inter, Source Code Pro, Asimovian, `ngspice`, `RIS-C`, the adapted GPUI input example, and bundled SPICE models). Compiled Rust crate notices are generated from `Cargo.lock` by [`scripts/generate-rust-notices.py`](https://github.com/Reid-Engineered/omnia/blob/main/scripts/generate-rust-notices.py) and shipped in every release package as `THIRD_PARTY-RUST.txt`.
+- **Third-party assets & dependencies:** Keep their own licences — see [THIRD_PARTY.md](THIRD_PARTY.md) (schematic symbols from Chris Pikul's `electronic-symbols`, Tabler Icons, Inter, Source Code Pro, Chakra Petch, Asimovian, `ngspice`, `RIS-C`, the adapted GPUI input example, and bundled SPICE models). Compiled Rust crate notices are generated from `Cargo.lock` by [`scripts/generate-rust-notices.py`](https://github.com/Reid-Engineered/omnia/blob/main/scripts/generate-rust-notices.py) and shipped in every release package as `THIRD_PARTY-RUST.txt`.
