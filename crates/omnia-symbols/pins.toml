@@ -224,3 +224,16 @@ pins = [
   { number = "IN", at = [105.0, 55.0] },
   { number = "OUT", at = [45.0, 55.0] },
 ]
+
+# LED anode, cathode, then isolated phototransistor emitter, collector (PD5).
+[symbols.Optocoupler-Omnia-NPN]
+id = 22
+class = "component"
+svg = "crates/omnia-symbols/svg/Optocoupler-Omnia-NPN.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 125.0] },
+  { number = "3", at = [150.0, 125.0] },
+  { number = "4", at = [150.0, 25.0] },
+]

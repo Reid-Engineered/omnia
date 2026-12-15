@@ -97,7 +97,7 @@ pub fn designator_prefix(symbol: SymbolId) -> &'static str {
         "C"
     } else if name.starts_with("Diode-") {
         "D"
-    } else if name.starts_with("IC-") {
+    } else if name.starts_with("IC-") || name.starts_with("Optocoupler-") {
         "U"
     } else if let Some(prefix) = name.strip_prefix("Instrument-Omnia-") {
         prefix
@@ -253,6 +253,8 @@ mod tests {
         assert_eq!(&*next_designator(&doc, pot), "R1");
         assert_eq!(&*next_designator(&doc, cap), "C1");
         assert_eq!(&*next_designator(&doc, opamp), "U1");
+        let optocoupler = lib.by_name("Optocoupler-Omnia-NPN").unwrap();
+        assert_eq!(&*next_designator(&doc, optocoupler), "U1");
         assert_eq!(&*next_designator(&doc, gnd), "GND1");
 
         // Place R1 and R3; next should fill gap R2.

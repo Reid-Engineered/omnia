@@ -2884,23 +2884,24 @@ fn block_origin_in_units(
     }
 }
 
-/// Perpendicular visual half-extents `(half_x, half_y)` in nm for a 2-pin symbol, excluding its
-/// outer lead axis so wide bodies (such as circular sources) push labels clear without shifting
-/// narrow passives or multi-pin ICs.
+/// Label clearance in nm. Two-pin symbols reserve just the perpendicular extent.
+/// The optocoupler enclosure needs clearance on both axes, including fallback placements.
 fn oriented_body_half_extents_nm(part: &Part, def: &SymbolDef, art_bounds: Rect) -> (f64, f64) {
-    if def.pins.len() != 2 {
+    let enclosed = def.name == "Optocoupler-Omnia-NPN";
+    if !enclosed && def.pins.len() != 2 {
         return (0.0, 0.0);
     }
     let (min_x, max_x, min_y, max_y) = oriented_part_bounds_nm(part, def);
     let (art_min_x, art_max_x, art_min_y, art_max_y) = oriented_rect_nm(part, art_bounds);
     let cx = (f64::from(min_x) + f64::from(max_x)) * 0.5;
     let cy = (f64::from(min_y) + f64::from(max_y)) * 0.5;
-    let is_vertical = part.orient.apply(Pt { x: 1, y: 0 }).x == 0;
-    if is_vertical {
-        let hx = (f64::from(art_max_x) - cx).max(cx - f64::from(art_min_x));
+    let hx = (f64::from(art_max_x) - cx).max(cx - f64::from(art_min_x));
+    let hy = (f64::from(art_max_y) - cy).max(cy - f64::from(art_min_y));
+    if enclosed {
+        (hx, hy)
+    } else if part.orient.apply(Pt { x: 1, y: 0 }).x == 0 {
         (hx, 0.0)
     } else {
-        let hy = (f64::from(art_max_y) - cy).max(cy - f64::from(art_min_y));
         (0.0, hy)
     }
 }
@@ -3101,6 +3102,39 @@ mod tests {
 
     fn viewport() -> Bounds<Pixels> {
         Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))
+    }
+
+    #[test]
+    fn d6_optocoupler_label_clears_enclosure_in_every_orientation() {
+        let library = SymbolLibrary::builtin();
+        let symbol = library.by_name("Optocoupler-Omnia-NPN").unwrap();
+        let def = library.get(symbol);
+        let art = symbol_art_bounds_nm(def);
+        for orient in Orient::ALL {
+            let part = Part {
+                symbol,
+                orient,
+                at: Pt::ZERO,
+                designator: "U1".into(),
+                value: "".into(),
+            };
+            let (x0, x1, y0, y1) = oriented_rect_nm(&part, art);
+            let body = Rect {
+                min: Pt { x: x0, y: y0 },
+                max: Pt { x: x1, y: y1 },
+            };
+            for &placement in candidate_placements(&part, def) {
+                let label = placement_world_rect(
+                    &part,
+                    def,
+                    art,
+                    placement,
+                    (21.0 * PX_TO_NM_100) as i32,
+                    (18.0 * PX_TO_NM_100) as i32,
+                );
+                assert!(!rects_overlap(body, label), "{orient:?} {placement:?}");
+            }
+        }
     }
 
     #[test]

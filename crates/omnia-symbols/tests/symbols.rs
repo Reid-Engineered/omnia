@@ -91,6 +91,7 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
         ("Instrument-Omnia-XSC", SymbolClass::Instrument),
         ("Instrument-Omnia-XMM", SymbolClass::Instrument),
         ("Instrument-Omnia-XBP", SymbolClass::Instrument),
+        ("Optocoupler-Omnia-NPN", SymbolClass::Component),
     ];
     assert_eq!(lib.len(), expected.len());
     assert!(!lib.is_empty());
@@ -211,6 +212,17 @@ fn pins_land_on_k2_lattice_and_match_symbols_mjs() {
         pins: &'static [(&'static str, f64, f64)],
     }
     let centered_cases = [
+        // PD5: LED A/K on the left, isolated NPN E/C on the right.
+        CenteredCase {
+            name: "Optocoupler-Omnia-NPN",
+            size_px: 120.0,
+            pins: &[
+                ("1", 0.0, 25.0),
+                ("2", 0.0, 125.0),
+                ("3", 150.0, 125.0),
+                ("4", 150.0, 25.0),
+            ],
+        },
         CenteredCase {
             name: "Resistor-IEEE-Standard",
             size_px: 80.0,
