@@ -10,10 +10,13 @@ use crate::{
     widgets::{ButtonGroup, ButtonVariant, TextButton},
 };
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement, Render, Role, SharedString, Window, div,
-    prelude::*, px,
+    Context, EventEmitter, FontWeight, IntoElement, ParentElement, Render, Role, SharedString,
+    Window, div, prelude::*, px,
 };
-use omnia_sim::{Sample, SimError, SimResult, Trace, TraceKind, measure};
+use omnia_sim::{
+    MultimeterFunction, Sample, SimError, SimResult, Trace, TraceKind, measure,
+    ohmmeter_resistance_from_voltage,
+};
 
 /// Measurement mode for the floating multimeter (`XMM1`, `SD4`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -72,6 +75,67 @@ impl MultimeterMode {
             Self::Resistance => "xmm1-mode-r",
         }
     }
+
+    /// Underlying electrical measurement family (`SD10`, `SQ5`).
+    pub const fn function(self) -> MultimeterFunction {
+        match self {
+            Self::DcV | Self::AcV => MultimeterFunction::Voltage,
+            Self::DcI | Self::AcI => MultimeterFunction::Current,
+            Self::Resistance => MultimeterFunction::Resistance,
+        }
+    }
+}
+
+/// Events emitted by [`MultimeterView`] when the user changes mode or input-loading settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MultimeterEvent {
+    /// Selected measurement mode changed (`DC V`, `AC V`, `DC I`, `AC I`, `R`).
+    ModeChanged(MultimeterMode),
+    /// User toggled `ideal_open` (`SQ5`) for the active sheet's `XMM1` part.
+    ToggleIdealOpen(bool),
+}
+
+/// Active input-loading configuration mirrored from the sheet's primary `XMM1` part (`SQ5`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MultimeterInputConfig {
+    /// Configured `input_resistance` parameter in ohms (default `10 MΩ`).
+    pub input_resistance_ohm: f64,
+    /// Whether `ideal_open` is enabled (`∞` input impedance, zero probe loading).
+    pub ideal_open: bool,
+    /// Whether an `XMM` part is placed on the active sheet (enables toggling `ideal_open`).
+    pub sheet_part_present: bool,
+}
+
+impl Default for MultimeterInputConfig {
+    fn default() -> Self {
+        Self {
+            input_resistance_ohm: 10e6,
+            ideal_open: false,
+            sheet_part_present: false,
+        }
+    }
+}
+
+/// Formats an input resistance value compactly (e.g. `10e6` → `"10 MΩ"`, `4.7e6` → `"4.7 MΩ"`).
+pub fn format_input_resistance(ohms: f64) -> String {
+    if !ohms.is_finite() || ohms <= 0.0 {
+        return "— Ω".to_owned();
+    }
+    let idx = SI_PREFIXES
+        .iter()
+        .rposition(|(scale, _)| ohms >= *scale)
+        .unwrap_or(0);
+    let (scale, prefix) = SI_PREFIXES[idx];
+    let scaled = ohms / scale;
+    let rounded = (scaled * 100.0).round() / 100.0;
+    let num = if (rounded - rounded.round()).abs() < 1e-6 {
+        format!("{:.0}", rounded.round())
+    } else if ((rounded * 10.0) - (rounded * 10.0).round()).abs() < 1e-6 {
+        format!("{rounded:.1}")
+    } else {
+        format!("{rounded:.2}")
+    };
+    format!("{num} {prefix}Ω")
 }
 
 /// Measured quantities held by [`MultimeterView`] across all five modes.
@@ -172,7 +236,14 @@ pub fn format_reading(value: Option<f64>, mode: MultimeterMode) -> FormattedRead
         } else {
             1
         };
-        let formatted = format!("{scaled:.decimals$}");
+        let mut formatted = format!("{scaled:.decimals$}");
+        // Keep exact 4 significant digits when rounding crosses 10.0 or 100.0
+        // (e.g. 9.9999 kΩ -> 10.00 kΩ, 99.999 V -> 100.0 V).
+        if decimals == 3 && formatted.starts_with("10.") {
+            formatted = format!("{scaled:.2}");
+        } else if decimals == 2 && formatted.starts_with("100.") {
+            formatted = format!("{scaled:.1}");
+        }
         // Promote to the next SI prefix when rounding hits 1000.0 (e.g. 999.99 mV -> 1.000 V).
         if formatted.starts_with("1000") && idx + 1 < SI_PREFIXES.len() {
             idx += 1;
@@ -319,13 +390,45 @@ pub fn compute_diff_reading_from_result(
     })
 }
 
+/// Computes a branch-current [`MultimeterReading`] from an `SD10` zero-volt ammeter trace (`DC I`
+/// and `AC I` only; voltage and resistance stay `None`).
+pub fn compute_current_reading_from_result(
+    result: &SimResult,
+    i_signal: &str,
+) -> Result<MultimeterReading, SimError> {
+    let (dc_i, ac_i_rms) = extract_dc_and_ac(result.trace(i_signal)?);
+    Ok(MultimeterReading {
+        dc_v: None,
+        ac_v_rms: None,
+        dc_i,
+        ac_i_rms,
+        resistance_ohm: None,
+    })
+}
+
+/// Computes a resistance-only [`MultimeterReading`] from the terminal differential DC voltage
+/// measured during an `SD10` [`MultimeterFunction::Resistance`] solve.
+pub fn compute_ohmmeter_reading_from_voltage(v_diff: Option<f64>) -> MultimeterReading {
+    MultimeterReading {
+        dc_v: None,
+        ac_v_rms: None,
+        dc_i: None,
+        ac_i_rms: None,
+        resistance_ohm: v_diff.and_then(ohmmeter_resistance_from_voltage),
+    }
+}
+
 /// Floating Multimeter view (`XMM1`) designed to mount inside `U4.1`'s `FloatingFrame`.
 pub struct MultimeterView {
     mode: MultimeterMode,
     reading: MultimeterReading,
+    input_config: MultimeterInputConfig,
+    status_hint: Option<SharedString>,
     theme_observer: ThemeObserver,
     renders: u64,
 }
+
+impl EventEmitter<MultimeterEvent> for MultimeterView {}
 
 impl Default for MultimeterView {
     fn default() -> Self {
@@ -338,6 +441,8 @@ impl MultimeterView {
         Self {
             mode: MultimeterMode::default(),
             reading: MultimeterReading::default(),
+            input_config: MultimeterInputConfig::default(),
+            status_hint: None,
             theme_observer: ThemeObserver::default(),
             renders: 0,
         }
@@ -350,6 +455,38 @@ impl MultimeterView {
     pub fn set_mode(&mut self, mode: MultimeterMode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.mode = mode;
+            cx.emit(MultimeterEvent::ModeChanged(mode));
+            cx.notify();
+        }
+    }
+
+    /// Initializes the selected mode without emitting [`MultimeterEvent::ModeChanged`] (for
+    /// restoring persisted per-sheet mode when reopening the floating frame).
+    pub fn set_mode_silent(&mut self, mode: MultimeterMode, cx: &mut Context<Self>) {
+        if self.mode != mode {
+            self.mode = mode;
+            cx.notify();
+        }
+    }
+
+    pub fn input_config(&self) -> MultimeterInputConfig {
+        self.input_config
+    }
+
+    pub fn set_input_config(&mut self, config: MultimeterInputConfig, cx: &mut Context<Self>) {
+        if self.input_config != config {
+            self.input_config = config;
+            cx.notify();
+        }
+    }
+
+    pub fn status_hint(&self) -> Option<&str> {
+        self.status_hint.as_deref()
+    }
+
+    pub fn set_status_hint(&mut self, hint: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.status_hint != hint {
+            self.status_hint = hint;
             cx.notify();
         }
     }
@@ -415,9 +552,11 @@ impl Render for MultimeterView {
         let formatted = self.formatted();
         let owner = cx.weak_entity();
         let screen_readout = formatted.display();
+        let show_status = self.reading.value_for(self.mode).is_none();
+        let status_hint = show_status.then(|| self.status_hint.clone()).flatten();
 
         let mut mode_group = ButtonGroup::new("xmm1-mode-group")
-            .height(px(30.0))
+            .height(px(28.0))
             .padding(px(2.0))
             .gap(px(2.0))
             .radius(px(7.0))
@@ -434,7 +573,7 @@ impl Render for MultimeterView {
                         ButtonVariant::Plain
                     })
                     .active(selected)
-                    .height(px(26.0))
+                    .height(px(24.0))
                     .padding_x(px(8.0))
                     .radius(px(5.0))
                     .on_click(move |_, _, cx| {
@@ -442,6 +581,132 @@ impl Render for MultimeterView {
                     }),
             );
         }
+
+        let input_bar = match self.mode.function() {
+            MultimeterFunction::Voltage => {
+                let ideal = self.input_config.ideal_open;
+                let load_text = if ideal {
+                    "LOAD  IDEAL (∞)".to_owned()
+                } else {
+                    format!(
+                        "LOAD  {}",
+                        format_input_resistance(self.input_config.input_resistance_ohm)
+                    )
+                };
+                let load_color = if ideal {
+                    theme::color(active.accent_mint)
+                } else {
+                    theme::color(active.text_secondary)
+                };
+                let toggle_owner = owner.clone();
+                let next_ideal = !ideal;
+                let tooltip: SharedString = if !self.input_config.sheet_part_present {
+                    "Place XMM1 on the sheet to configure input loading".into()
+                } else if ideal {
+                    format!(
+                        "Ideal open input active (∞ Ω). Click to restore {} probe loading (SQ5).",
+                        format_input_resistance(self.input_config.input_resistance_ohm)
+                    )
+                    .into()
+                } else {
+                    format!(
+                        "Realistic {} probe loading to ground per lead (SQ5). Click for ideal open (∞ Ω).",
+                        format_input_resistance(self.input_config.input_resistance_ohm)
+                    )
+                    .into()
+                };
+                div()
+                    .id("xmm1-input-bar")
+                    .debug_selector(|| "xmm1-input-bar".to_owned())
+                    .flex()
+                    .flex_none()
+                    .h(px(22.0))
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id("xmm1-load-label")
+                            .debug_selector(|| "xmm1-load-label".to_owned())
+                            .font_family("Source Code Pro")
+                            .text_size(px(10.0))
+                            .text_color(load_color)
+                            .child(load_text),
+                    )
+                    .child(
+                        TextButton::new("xmm1-ideal-toggle", "Ideal (∞)")
+                            .variant(if ideal {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Plain
+                            })
+                            .active(ideal)
+                            .disabled(!self.input_config.sheet_part_present)
+                            .height(px(20.0))
+                            .padding_x(px(7.0))
+                            .radius(px(5.0))
+                            .aria_label("Ideal open input")
+                            .tooltip(tooltip)
+                            .on_click(move |_, _, cx| {
+                                toggle_owner
+                                    .update(cx, |_, cx| {
+                                        cx.emit(MultimeterEvent::ToggleIdealOpen(next_ideal));
+                                    })
+                                    .ok();
+                            }),
+                    )
+            }
+            MultimeterFunction::Current => div()
+                .id("xmm1-input-bar")
+                .debug_selector(|| "xmm1-input-bar".to_owned())
+                .flex()
+                .flex_none()
+                .h(px(22.0))
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("xmm1-load-label")
+                        .debug_selector(|| "xmm1-load-label".to_owned())
+                        .font_family("Source Code Pro")
+                        .text_size(px(10.0))
+                        .text_color(theme::color(active.text_secondary))
+                        .child("SHUNT  0 Ω (V = 0)"),
+                )
+                .child(
+                    div()
+                        .font_family("Source Code Pro")
+                        .text_size(px(10.0))
+                        .text_color(theme::color(active.rail_icon))
+                        .child("SERIES"),
+                ),
+            MultimeterFunction::Resistance => div()
+                .id("xmm1-input-bar")
+                .debug_selector(|| "xmm1-input-bar".to_owned())
+                .flex()
+                .flex_none()
+                .h(px(22.0))
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("xmm1-load-label")
+                        .debug_selector(|| "xmm1-load-label".to_owned())
+                        .font_family("Source Code Pro")
+                        .text_size(px(10.0))
+                        .text_color(theme::color(active.text_secondary))
+                        .child("TEST  100 µA"),
+                )
+                .child(
+                    div()
+                        .font_family("Source Code Pro")
+                        .text_size(px(10.0))
+                        .text_color(theme::color(active.rail_icon))
+                        .child("DE-ENERGIZED"),
+                ),
+        };
 
         div()
             .id("xmm1-multimeter")
@@ -452,20 +717,20 @@ impl Render for MultimeterView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(10.0))
-            .p(px(10.0))
+            .gap(px(6.0))
+            .p(px(8.0))
             .bg(theme::color(active.bg_panel))
             .child(
                 div()
                     .id("xmm1-screen")
                     .debug_selector(|| "xmm1-screen".to_owned())
                     .flex_1()
-                    .min_h(px(64.0))
+                    .min_h(px(58.0))
                     .flex()
                     .flex_col()
                     .justify_between()
-                    .px(px(12.0))
-                    .py(px(10.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
                     .rounded(px(6.0))
                     .border_1()
                     .border_color(theme::color(active.rule))
@@ -492,28 +757,46 @@ impl Render for MultimeterView {
                     )
                     .child(
                         div()
-                            .id("xmm1-readout")
-                            .debug_selector(|| "xmm1-readout".to_owned())
-                            .aria_label(SharedString::from(screen_readout))
                             .flex()
                             .items_baseline()
-                            .justify_end()
+                            .justify_between()
                             .gap(px(6.0))
+                            .child(div().when_some(status_hint, |el, hint| {
+                                el.child(
+                                    div()
+                                        .id("xmm1-status")
+                                        .debug_selector(|| "xmm1-status".to_owned())
+                                        .font_family("Source Code Pro")
+                                        .text_size(px(10.0))
+                                        .text_color(theme::color(active.rail_icon))
+                                        .child(hint),
+                                )
+                            }))
                             .child(
                                 div()
-                                    .font_family("Source Code Pro")
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(28.0))
-                                    .text_color(theme::color(active.stage_tag_text))
-                                    .child(formatted.numeric),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Source Code Pro")
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_size(px(14.0))
-                                    .text_color(theme::color(active.rail_icon))
-                                    .child(formatted.unit),
+                                    .id("xmm1-readout")
+                                    .debug_selector(|| "xmm1-readout".to_owned())
+                                    .aria_label(SharedString::from(screen_readout))
+                                    .flex()
+                                    .items_baseline()
+                                    .justify_end()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .font_family("Source Code Pro")
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_size(px(26.0))
+                                            .text_color(theme::color(active.stage_tag_text))
+                                            .child(formatted.numeric),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family("Source Code Pro")
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_size(px(13.5))
+                                            .text_color(theme::color(active.rail_icon))
+                                            .child(formatted.unit),
+                                    ),
                             ),
                     ),
             )
@@ -525,6 +808,7 @@ impl Render for MultimeterView {
                     .justify_center()
                     .child(mode_group),
             )
+            .child(input_bar)
     }
 }
 
@@ -672,6 +956,14 @@ mod tests {
         assert_eq!(
             format_reading(Some(0.99999), MultimeterMode::DcV).display(),
             "1.000 V"
+        );
+        assert_eq!(
+            format_reading(Some(9999.99), MultimeterMode::Resistance).display(),
+            "10.00 kΩ"
+        );
+        assert_eq!(
+            format_reading(Some(99.999), MultimeterMode::DcV).display(),
+            "100.0 V"
         );
         assert_eq!(
             format_reading(
@@ -889,6 +1181,185 @@ mod tests {
         assert_eq!(
             format_reading(reading.dc_i, MultimeterMode::DcI).display(),
             "-8.095 mA"
+        );
+    }
+
+    #[test]
+    fn s5_1_input_resistance_formatting_and_ammeter_ohmmeter_risc_parity() {
+        use omnia_doc::{FiniteF64, ParamValue};
+        use omnia_sim::LowerOptions;
+
+        assert_eq!(format_input_resistance(10e6), "10 MΩ");
+        assert_eq!(format_input_resistance(1e6), "1 MΩ");
+        assert_eq!(format_input_resistance(4.7e6), "4.7 MΩ");
+        assert_eq!(format_input_resistance(100e3), "100 kΩ");
+        assert_eq!(format_input_resistance(500.0), "500 Ω");
+
+        // 1. Series ammeter on RIS-C: 5 V -> XMM1 (+ to -) -> 1 kΩ -> GND => +5.000 mA.
+        let run_ammeter = |reverse: bool| -> MultimeterReading {
+            let mut fx = LinFixture::new();
+            fx.part("omnia:vsource-dc", "V1", Some("5"), &["vin", GROUND]);
+            let xmm_nets = if reverse {
+                ["load", "vin"]
+            } else {
+                ["vin", "load"]
+            };
+            let xmm = fx.part("omnia:multimeter", "XMM1", None, &xmm_nets);
+            fx.part("omnia:resistor", "R1", Some("1k"), &["load", GROUND]);
+
+            let mut opts = LowerOptions::default();
+            opts.multimeter_functions
+                .insert(xmm, MultimeterFunction::Current);
+            let circuit = Circuit::build(&fx.doc, &fx.symbols);
+            let bindings = circuit.bindings(&fx.doc).unwrap();
+            let probes = [ProbeSpec::branch_current("I(XMM1)", xmm)];
+            let (ir, map) =
+                CircuitIr::lower_with_options(&fx.doc, &bindings, &Analysis::Op, &probes, &opts)
+                    .unwrap();
+            let engine = RiscEngine::with_options(SolverOptions::DIFFERENTIAL).unwrap();
+            let res = engine
+                .start_with_source_map(
+                    Arc::new(ir),
+                    Arc::new(map),
+                    Analysis::Op,
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .unwrap()
+                .wait()
+                .unwrap();
+            compute_current_reading_from_result(&res, "I(XMM1)").unwrap()
+        };
+
+        let fwd = run_ammeter(false);
+        assert!((fwd.dc_i.unwrap() - 5e-3).abs() < 1e-9);
+        assert_eq!(
+            format_reading(fwd.dc_i, MultimeterMode::DcI).display(),
+            "5.000 mA"
+        );
+        let rev = run_ammeter(true);
+        assert!((rev.dc_i.unwrap() + 5e-3).abs() < 1e-9);
+        assert_eq!(
+            format_reading(rev.dc_i, MultimeterMode::DcI).display(),
+            "-5.000 mA"
+        );
+
+        // 2. Ohmmeter on RIS-C: standalone 20 kΩ, de-energized 20k || (10k + 10k) = 10 kΩ,
+        //    shorted 0 Ω, and open-circuit capacitor -> OL Ω.
+        let run_ohmmeter = |fx: &LinFixture, xmm: PartId, pos: &str, neg: Option<&str>| {
+            let mut opts = LowerOptions::default();
+            opts.multimeter_functions
+                .insert(xmm, MultimeterFunction::Resistance);
+            let circuit = Circuit::build(&fx.doc, &fx.symbols);
+            let bindings = circuit.bindings(&fx.doc).unwrap();
+            let mut probes = vec![ProbeSpec::net_voltage("p", pos)];
+            if let Some(n) = neg {
+                probes.push(ProbeSpec::net_voltage("n", n));
+            }
+            let (ir, map) =
+                CircuitIr::lower_with_options(&fx.doc, &bindings, &Analysis::Op, &probes, &opts)
+                    .unwrap();
+            let engine = RiscEngine::with_options(SolverOptions::DIFFERENTIAL).unwrap();
+            let res = engine
+                .start_with_source_map(
+                    Arc::new(ir),
+                    Arc::new(map),
+                    Analysis::Op,
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .unwrap()
+                .wait()
+                .unwrap();
+            let v_reading = match neg {
+                Some(_) => compute_diff_reading_from_result(&res, "p", "n", None).unwrap(),
+                None => compute_reading_from_result(&res, Some("p"), None).unwrap(),
+            };
+            compute_ohmmeter_reading_from_voltage(v_reading.dc_v)
+        };
+
+        // 2a. Standalone 20 kΩ (floating above ground via ohmmeter 100 GΩ reference bleed).
+        let mut fx_20k = LinFixture::new();
+        fx_20k.part("omnia:resistor", "R2", Some("20k"), &["a", "b"]);
+        let xmm_20k = fx_20k.part("omnia:multimeter", "XMM1", None, &["a", "b"]);
+        let r_20k = run_ohmmeter(&fx_20k, xmm_20k, "a", Some("b"));
+        assert!((r_20k.resistance_ohm.unwrap() - 20_000.0).abs() < 1e-3);
+        assert_eq!(
+            format_reading(r_20k.resistance_ohm, MultimeterMode::Resistance).display(),
+            "20.00 kΩ"
+        );
+
+        // 2b. Omnia_5 divider de-energized (V1 = 0 V): R2 || (R1 + R3) = 20k || 20k = 10 kΩ.
+        let mut fx_div = LinFixture::new();
+        let v1 = fx_div.part("omnia:vsource-dc", "V1", Some("0"), &["vin", GROUND]);
+        fx_div
+            .doc
+            .apply(Command::SetParam {
+                part: v1,
+                name: "dc".into(),
+                value: Some(ParamValue::Real {
+                    raw: "0".into(),
+                    value: FiniteF64::new(0.0).unwrap(),
+                }),
+            })
+            .unwrap();
+        fx_div.part("omnia:resistor", "R1", Some("10k"), &["vin", "a"]);
+        fx_div.part("omnia:resistor", "R2", Some("20k"), &["a", "b"]);
+        fx_div.part("omnia:resistor", "R3", Some("10k"), &["b", GROUND]);
+        let xmm_div = fx_div.part("omnia:multimeter", "XMM1", None, &["a", "b"]);
+        let r_div = run_ohmmeter(&fx_div, xmm_div, "a", Some("b"));
+        assert!((r_div.resistance_ohm.unwrap() - 10_000.0).abs() < 1e-2);
+        assert_eq!(
+            format_reading(r_div.resistance_ohm, MultimeterMode::Resistance).display(),
+            "10.00 kΩ"
+        );
+
+        // 2c. Open circuit (capacitor at DC): OL Ω.
+        let mut fx_open = LinFixture::new();
+        fx_open.part("omnia:capacitor", "C1", Some("1u"), &["a", GROUND]);
+        let xmm_open = fx_open.part("omnia:multimeter", "XMM1", None, &["a", GROUND]);
+        let r_open = run_ohmmeter(&fx_open, xmm_open, "a", None);
+        assert_eq!(
+            format_reading(r_open.resistance_ohm, MultimeterMode::Resistance).display(),
+            "OL Ω"
+        );
+
+        // 3. Voltage probe loading on a 5 V / 10k / 20k / 10k divider:
+        //    10 MΩ default loads A and B to ground (~2.49875 V -> "2.499 V");
+        //    ideal_open = true removes probe loading (2.500000 V -> "2.500 V").
+        let mut fx_load = LinFixture::new();
+        fx_load.part("omnia:vsource-dc", "V1", Some("5"), &["vin", GROUND]);
+        fx_load.part("omnia:resistor", "R1", Some("10k"), &["vin", "a"]);
+        fx_load.part("omnia:resistor", "R2", Some("20k"), &["a", "b"]);
+        fx_load.part("omnia:resistor", "R3", Some("10k"), &["b", GROUND]);
+        let xmm_load = fx_load.part("omnia:multimeter", "XMM1", None, &["a", "b"]);
+
+        let probes = [
+            ProbeSpec::net_voltage("a", "a"),
+            ProbeSpec::net_voltage("b", "b"),
+        ];
+        let op_loaded = fx_load.run_op(&probes);
+        let r_loaded = compute_diff_reading_from_result(&op_loaded, "a", "b", None).unwrap();
+        assert!((r_loaded.dc_v.unwrap() - 2.49875).abs() < 1e-4);
+        assert_eq!(
+            format_reading(r_loaded.dc_v, MultimeterMode::DcV).display(),
+            "2.499 V"
+        );
+
+        fx_load
+            .doc
+            .apply(Command::SetParam {
+                part: xmm_load,
+                name: "ideal_open".into(),
+                value: Some(ParamValue::Bool(true)),
+            })
+            .unwrap();
+        let op_ideal = fx_load.run_op(&probes);
+        let r_ideal = compute_diff_reading_from_result(&op_ideal, "a", "b", None).unwrap();
+        assert!((r_ideal.dc_v.unwrap() - 2.5).abs() < 1e-7);
+        assert_eq!(
+            format_reading(r_ideal.dc_v, MultimeterMode::DcV).display(),
+            "2.500 V"
         );
     }
 }

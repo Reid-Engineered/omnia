@@ -888,3 +888,121 @@ fn sinv7_parity_never_compares_missing_signals() {
         assert_eq!(real_trace(result, "vin")[0].y, 1.0);
     }
 }
+
+/// `S5.1` / `SD10` / `SINV8`: dual-engine parity for `XMM1` zero-volt ammeter (`+5 mA` / `-5 mA`)
+/// and de-energized ohmmeter (`20 kΩ` standalone, `10 kΩ` network, `OL Ω` open) on both `RIS-C`
+/// and `ngspice`.
+#[test]
+fn s5_1_xmm_ammeter_and_ohmmeter_dual_engine_parity() {
+    use omnia_doc::{Command, FiniteF64, ParamValue};
+    use omnia_sim::{
+        CircuitIr, LowerOptions, MultimeterFunction, SimEngine, ohmmeter_resistance_from_voltage,
+    };
+
+    let Some(engines) = Engines::differential() else {
+        return;
+    };
+
+    let run_both =
+        |fx: &Fixture, analysis: &Analysis, probes: &[ProbeSpec], opts: &LowerOptions| {
+            let symbols = omnia_symbols::SymbolLibrary::builtin();
+            let circuit = omnia_circuit::Circuit::build(&fx.doc, &symbols);
+            let bindings = circuit.bindings(&fx.doc).expect("fresh bindings");
+            let (ir, map) =
+                CircuitIr::lower_with_options(&fx.doc, &bindings, analysis, probes, opts)
+                    .expect("lower_with_options");
+            let ir = Arc::new(ir);
+            let risc = engines
+                .risc
+                .start_with_source_map(
+                    Arc::clone(&ir),
+                    Arc::new(map),
+                    analysis.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                )
+                .expect("start RIS-C")
+                .wait()
+                .expect("RIS-C wait");
+            let ngspice = engines
+                .ngspice
+                .start(Arc::clone(&ir), analysis.clone(), Vec::new(), Vec::new())
+                .expect("start ngspice")
+                .wait()
+                .expect("ngspice wait");
+            (risc, ngspice)
+        };
+
+    // 1. Ammeter forward (+5 mA) and reversed (-5 mA).
+    for (reverse, expected) in [(false, 5e-3_f64), (true, -5e-3_f64)] {
+        let mut fx = Fixture::new();
+        dc_source(&mut fx, "V1", "5", "vin", GROUND);
+        let xmm_nets = if reverse {
+            ["load", "vin"]
+        } else {
+            ["vin", "load"]
+        };
+        let xmm = fx.part("omnia:multimeter", "XMM1", None, &xmm_nets);
+        resistor(&mut fx, "R1", "1k", "load", GROUND);
+
+        let mut opts = LowerOptions::default();
+        opts.multimeter_functions
+            .insert(xmm, MultimeterFunction::Current);
+        let probes = [ProbeSpec::branch_current("i_xmm", xmm)];
+        let (risc, ng) = run_both(&fx, &Analysis::Op, &probes, &opts);
+        let i_r = real_trace(&risc, "i_xmm")[0].y;
+        let i_n = real_trace(&ng, "i_xmm")[0].y;
+        assert!(
+            (i_r - expected).abs() < 1e-9,
+            "RIS-C ammeter expected {expected}, got {i_r}"
+        );
+        assert!(
+            (i_n - expected).abs() < 1e-9,
+            "ngspice ammeter expected {expected}, got {i_n}"
+        );
+        assert!(
+            (i_r - i_n).abs() <= 1e-7 * expected.abs() + 1e-12,
+            "SK4 parity mismatch: RIS-C={i_r} ngspice={i_n}"
+        );
+    }
+
+    // 2. Ohmmeter: de-energized divider (R2 || (R1 + R3) = 10 kΩ) + open capacitor (OL).
+    {
+        let mut fx = Fixture::new();
+        let v1 = dc_source(&mut fx, "V1", "0", "vin", GROUND);
+        fx.doc
+            .apply(Command::SetParam {
+                part: v1,
+                name: "dc".into(),
+                value: Some(ParamValue::Real {
+                    raw: "0".into(),
+                    value: FiniteF64::new(0.0).unwrap(),
+                }),
+            })
+            .unwrap();
+        resistor(&mut fx, "R1", "10k", "vin", "a");
+        resistor(&mut fx, "R2", "20k", "a", "b");
+        resistor(&mut fx, "R3", "10k", "b", GROUND);
+        let xmm = fx.part("omnia:multimeter", "XMM1", None, &["a", "b"]);
+
+        let mut opts = LowerOptions::default();
+        opts.multimeter_functions
+            .insert(xmm, MultimeterFunction::Resistance);
+        let probes = [ProbeSpec::diff_voltage("v_xmm", "a", "b")];
+        let (risc, ng) = run_both(&fx, &Analysis::Op, &probes, &opts);
+        let r_r = ohmmeter_resistance_from_voltage(real_trace(&risc, "v_xmm")[0].y).unwrap();
+        let r_n = ohmmeter_resistance_from_voltage(real_trace(&ng, "v_xmm")[0].y).unwrap();
+        assert!(
+            (r_r - 10_000.0).abs() < 1e-2,
+            "RIS-C ohmmeter expected 10k, got {r_r}"
+        );
+        assert!(
+            (r_n - 10_000.0).abs() < 1e-2,
+            "ngspice ohmmeter expected 10k, got {r_n}"
+        );
+        assert!(
+            (r_r - r_n).abs() <= 1e-7 * 10_000.0 + 1e-6,
+            "SK4 ohmmeter parity mismatch: RIS-C={r_r} ngspice={r_n}"
+        );
+    }
+}

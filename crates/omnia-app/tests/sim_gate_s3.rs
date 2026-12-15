@@ -2264,3 +2264,328 @@ fn s3_6_run_blocked_and_run_failed_surface_toast_and_diagnostics_ub3(cx: &mut Te
         assert_zero_sheet_overlay_paints(&ws, baseline, cx, "RunFailed");
     }
 }
+
+/// `S5.1` / `SD4` / `SD10` / `SQ5` / `UB3`: end-to-end Workspace UI test verifying:
+/// 1. `XMM1` exposes `10 MΩ` probe loading (`2.001 V`) and the undoable `Ideal (∞)` toggle (`2.000 V`)
+///    on the 5 V / 10k / 20k / 10k divider.
+/// 2. `R` mode rejects an energized circuit via `ERC005` (`"De-energize sources"`), and measures
+///    `10.00 kΩ` once `V1 = 0 V` de-energizes the network.
+/// 3. `DC I` mode measures `+5.000 mA` in series, `-5.000 mA` with reversed leads, and blocks
+///    a direct short across `V1` via `ERC004`, all with `0` `SheetView` paints on mode clicks (`UB3`).
+#[gpui::test]
+fn s5_1_multimeter_current_resistance_and_ideal_loading_end_to_end(cx: &mut TestAppContext) {
+    use omnia_app::{instruments::MultimeterMode, sim::SimController};
+    use omnia_doc::FiniteF64;
+
+    let label_pin = |doc: &mut Doc, part: PartId, idx: usize, name: &str| {
+        let at = doc.pins(part).unwrap()[idx];
+        doc.apply(Command::AddLabel(Label {
+            at,
+            text: name.into(),
+        }))
+        .unwrap();
+    };
+
+    let run_until_settled = |controller: &Entity<SimController>, cx: &mut VisualTestContext| {
+        click_selector(cx, "toolbar-simulate.run");
+        for _ in 0..400 {
+            if cx.update(|_, cx| {
+                let c = controller.read(cx);
+                match c.phase() {
+                    SimPhase::Completed { .. } => c.last_result().is_some(),
+                    SimPhase::Idle | SimPhase::Failed(_) => true,
+                    _ => false,
+                }
+            }) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            cx.executor().advance_clock(Duration::from_millis(25));
+            cx.run_until_parked();
+        }
+    };
+
+    // Part A: Omnia_5 divider (5 V, R1=10k, R2=20k, R3=10k, XMM1 across R2).
+    {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let g = apply_part(
+            &mut doc,
+            catalog
+                .place_command("omnia:ground", pt(0, 24), Orient::IDENTITY, "".into())
+                .unwrap(),
+        );
+        let v1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:vsource-dc",
+                    pt(0, 0),
+                    Orient::IDENTITY,
+                    "V1".into(),
+                    Some("5"),
+                )
+                .unwrap(),
+        );
+        let r1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(12, 0),
+                    Orient::IDENTITY,
+                    "R1".into(),
+                    Some("10k"),
+                )
+                .unwrap(),
+        );
+        let r2 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(24, 0),
+                    Orient::IDENTITY,
+                    "R2".into(),
+                    Some("20k"),
+                )
+                .unwrap(),
+        );
+        let r3 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(36, 0),
+                    Orient::IDENTITY,
+                    "R3".into(),
+                    Some("10k"),
+                )
+                .unwrap(),
+        );
+        let xmm = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:multimeter",
+                    pt(24, 12),
+                    Orient::IDENTITY,
+                    "XMM1".into(),
+                )
+                .unwrap(),
+        );
+        label_pin(&mut doc, g, 0, "0");
+        label_pin(&mut doc, v1, 0, "VIN");
+        label_pin(&mut doc, v1, 1, "0");
+        label_pin(&mut doc, r1, 0, "VIN");
+        label_pin(&mut doc, r1, 1, "A");
+        label_pin(&mut doc, r2, 0, "A");
+        label_pin(&mut doc, r2, 1, "B");
+        label_pin(&mut doc, r3, 0, "B");
+        label_pin(&mut doc, r3, 1, "0");
+        label_pin(&mut doc, xmm, 0, "A");
+        label_pin(&mut doc, xmm, 1, "B");
+
+        let (_shell, ws, cx) = open_workspace_with_doc(doc, "s5-1-divider", cx);
+        click_selector(cx, &item_selector(InstrumentKind::Multimeter));
+        let (mm, controller) = cx.update(|_, cx| {
+            (
+                ws.read(cx).multimeter_view().expect("XMM1 mounted").clone(),
+                ws.read(cx).sim_controller().unwrap().clone(),
+            )
+        });
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.select_engine(EngineChoice::RiscPreview, cx);
+                c.select_analysis(AnalysisChoice::DcOp, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        // 1. Default 10 MΩ probe loading reads ~2.49875 V ("2.499 V").
+        run_until_settled(&controller, cx);
+        cx.update(|_, cx| {
+            let view = mm.read(cx);
+            assert_eq!(view.formatted().display(), "2.499 V");
+            assert!(view.input_config().sheet_part_present);
+            assert!(!view.input_config().ideal_open);
+            assert_eq!(view.input_config().input_resistance_ohm, 10e6);
+        });
+
+        // 2. Clicking Ideal (∞) updates XMM1's ideal_open param, stales reading, and next run reads 2.500 V.
+        click_selector(cx, "xmm1-ideal-toggle");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let view = mm.read(cx);
+            assert!(view.input_config().ideal_open);
+            assert!(
+                view.reading().dc_v.is_none(),
+                "SetParam must clear stale reading"
+            );
+        });
+
+        run_until_settled(&controller, cx);
+        cx.update(|_, cx| {
+            let view = mm.read(cx);
+            let v = view.reading().dc_v.expect("ideal DC V");
+            assert!((v - 2.5).abs() < 1e-6, "expected 2.500 V ideal, got {v}");
+            assert_eq!(view.formatted().display(), "2.500 V");
+        });
+
+        // 2b. Undo reverts ideal_open back to false and restores 10 MΩ loading config.
+        cx.dispatch_action(omnia_app::actions::Undo);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                !mm.read(cx).input_config().ideal_open,
+                "Undo must revert XMM1 ideal_open param"
+            );
+        });
+
+        // 3. Switching to R mode triggers 0 SheetView paints (UB3), and Run is blocked by ERC005 while V1 = 5 V.
+        let baseline = prime_mouse_and_paints(&ws, cx);
+        click_selector(cx, MultimeterMode::Resistance.selector());
+        cx.run_until_parked();
+        assert_zero_sheet_overlay_paints(&ws, baseline, cx, "XMM1 switch to R mode");
+
+        run_until_settled(&controller, cx);
+        cx.update(|_, cx| {
+            let c = controller.read(cx);
+            assert!(
+                matches!(c.phase(), SimPhase::Idle),
+                "ERC005 must block energized R run"
+            );
+            assert!(
+                c.erc()
+                    .iter()
+                    .any(|d| d.message.contains("cannot measure resistance")),
+                "expected energized resistance ERC, got {:?}",
+                c.erc()
+            );
+            assert_eq!(mm.read(cx).status_hint(), Some("De-energize sources"));
+        });
+
+        // 4. Setting V1 = 0 V allows R mode to measure 20k || (10k + 10k) = 10.00 kΩ.
+        cx.update(|_, cx| {
+            let doc_entity = ws
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            doc_entity.update(cx, |doc, cx| {
+                let v1_id = doc
+                    .parts()
+                    .find(|(_, p)| &*p.designator == "V1")
+                    .map(|(id, _)| id)
+                    .unwrap();
+                doc.apply(Command::SetParam {
+                    part: v1_id,
+                    name: "dc".into(),
+                    value: Some(ParamValue::Real {
+                        raw: "0".into(),
+                        value: FiniteF64::new(0.0).unwrap(),
+                    }),
+                })
+                .unwrap();
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+
+        run_until_settled(&controller, cx);
+        cx.update(|_, cx| {
+            let view = mm.read(cx);
+            let r = view.reading().resistance_ohm.expect("R reading");
+            assert!((r - 10_000.0).abs() < 1.0, "expected 10 kΩ, got {r}");
+            assert_eq!(view.formatted().display(), "10.00 kΩ");
+        });
+    }
+
+    // Part B: Series ammeter (5 V -> XMM1 -> 1 kΩ -> GND => +5.000 mA; reversed => -5.000 mA).
+    for (reverse, expected_display) in [(false, "5.000 mA"), (true, "-5.000 mA")] {
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        let g = apply_part(
+            &mut doc,
+            catalog
+                .place_command("omnia:ground", pt(0, 12), Orient::IDENTITY, "".into())
+                .unwrap(),
+        );
+        let v1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:vsource-dc",
+                    pt(0, 0),
+                    Orient::IDENTITY,
+                    "V1".into(),
+                    Some("5"),
+                )
+                .unwrap(),
+        );
+        let xmm = apply_part(
+            &mut doc,
+            catalog
+                .place_command(
+                    "omnia:multimeter",
+                    pt(12, 0),
+                    Orient::IDENTITY,
+                    "XMM1".into(),
+                )
+                .unwrap(),
+        );
+        let r1 = apply_part(
+            &mut doc,
+            catalog
+                .place_command_with_value(
+                    "omnia:resistor",
+                    pt(24, 0),
+                    Orient::IDENTITY,
+                    "R1".into(),
+                    Some("1k"),
+                )
+                .unwrap(),
+        );
+        label_pin(&mut doc, g, 0, "0");
+        label_pin(&mut doc, v1, 0, "VIN");
+        label_pin(&mut doc, v1, 1, "0");
+        if reverse {
+            label_pin(&mut doc, xmm, 0, "LOAD");
+            label_pin(&mut doc, xmm, 1, "VIN");
+        } else {
+            label_pin(&mut doc, xmm, 0, "VIN");
+            label_pin(&mut doc, xmm, 1, "LOAD");
+        }
+        label_pin(&mut doc, r1, 0, "LOAD");
+        label_pin(&mut doc, r1, 1, "0");
+
+        let (_shell, ws, cx) = open_workspace_with_doc(doc, "s5-1-ammeter", cx);
+        click_selector(cx, &item_selector(InstrumentKind::Multimeter));
+        let (mm, controller) = cx.update(|_, cx| {
+            (
+                ws.read(cx).multimeter_view().expect("XMM1 mounted").clone(),
+                ws.read(cx).sim_controller().unwrap().clone(),
+            )
+        });
+        cx.update(|_, cx| {
+            controller.update(cx, |c, cx| {
+                c.select_engine(EngineChoice::RiscPreview, cx);
+                c.select_analysis(AnalysisChoice::DcOp, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let baseline = prime_mouse_and_paints(&ws, cx);
+        click_selector(cx, MultimeterMode::DcI.selector());
+        cx.run_until_parked();
+        assert_zero_sheet_overlay_paints(&ws, baseline, cx, "XMM1 switch to DC I mode");
+
+        run_until_settled(&controller, cx);
+        cx.update(|_, cx| {
+            let view = mm.read(cx);
+            assert_eq!(view.formatted().display(), expected_display);
+        });
+    }
+}

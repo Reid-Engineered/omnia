@@ -2460,3 +2460,393 @@ fn sd10_sq5_scope_input_load_can_be_opened() {
     let (_, map) = lower(&doc);
     assert!(map.devices_of_part(scope).is_empty());
 }
+
+#[test]
+fn s5_1_xmm_current_lowering_erc_and_branch_probe() {
+    use omnia_sim::{
+        DeviceOrigin, ErcCode, LowerOptions, MultimeterFunction, ResolvedProbeTarget,
+        run_erc_with_options, validate_probes_with_options,
+    };
+
+    let catalog = Catalog::builtin();
+    let symbols = SymbolLibrary::builtin();
+
+    // 1. Series ammeter: V1 (5 V) -> XMM1 (+ to -) -> R1 (1 kΩ) -> GND.
+    let build_series = |reverse_insertion: bool| {
+        let mut doc = Doc::new();
+        let place_gnd = |doc: &mut Doc| {
+            let g = place_builtin(
+                doc,
+                &catalog,
+                "omnia:ground",
+                pt(0, 12),
+                Orient::IDENTITY,
+                "",
+                None,
+            );
+            let g_pin = doc.pins(g).unwrap()[0];
+            add_label(doc, g_pin, "0");
+        };
+        let place_v1 = |doc: &mut Doc| {
+            let v1 = place_builtin(
+                doc,
+                &catalog,
+                "omnia:vsource-dc",
+                pt(0, 0),
+                Orient::IDENTITY,
+                "V1",
+                Some("5"),
+            );
+            let pins = doc.pins(v1).unwrap().to_vec();
+            add_label(doc, pins[0], "VIN");
+            add_label(doc, pins[1], "0");
+            v1
+        };
+        let place_xmm = |doc: &mut Doc| {
+            let xmm = place_builtin(
+                doc,
+                &catalog,
+                "omnia:multimeter",
+                pt(12, 0),
+                Orient::IDENTITY,
+                "XMM1",
+                None,
+            );
+            let pins = doc.pins(xmm).unwrap().to_vec();
+            add_label(doc, pins[0], "VIN");
+            add_label(doc, pins[1], "LOAD");
+            xmm
+        };
+        let place_r1 = |doc: &mut Doc| {
+            let r1 = place_builtin(
+                doc,
+                &catalog,
+                "omnia:resistor",
+                pt(24, 0),
+                Orient::IDENTITY,
+                "R1",
+                Some("1k"),
+            );
+            let pins = doc.pins(r1).unwrap().to_vec();
+            add_label(doc, pins[0], "LOAD");
+            add_label(doc, pins[1], "0");
+            r1
+        };
+
+        let xmm = if reverse_insertion {
+            place_r1(&mut doc);
+            let xmm = place_xmm(&mut doc);
+            place_v1(&mut doc);
+            place_gnd(&mut doc);
+            xmm
+        } else {
+            place_gnd(&mut doc);
+            place_v1(&mut doc);
+            let xmm = place_xmm(&mut doc);
+            place_r1(&mut doc);
+            xmm
+        };
+        (doc, xmm)
+    };
+
+    let (doc_a, xmm_a) = build_series(false);
+    let circuit_a = Circuit::build(&doc_a, &symbols);
+    let bindings_a = circuit_a.bindings(&doc_a).unwrap();
+
+    // Default Voltage function refuses BranchCurrent on XMM1.
+    let probe_a = [ProbeSpec::branch_current("I(XMM1)", xmm_a)];
+    let voltage_probe_diags =
+        validate_probes_with_options(&doc_a, &bindings_a, &probe_a, &LowerOptions::default())
+            .unwrap();
+    assert!(
+        voltage_probe_diags
+            .iter()
+            .any(|d| d.code == ErcCode::Erc005),
+        "Voltage-mode XMM1 must not accept BranchCurrent probe: {voltage_probe_diags:?}"
+    );
+
+    // Current function passes ERC, accepts BranchCurrent, lowers to V = 0 CurrentSense, and obeys SINV2.
+    let mut opts_a = LowerOptions::default();
+    opts_a
+        .multimeter_functions
+        .insert(xmm_a, MultimeterFunction::Current);
+    let erc_diags = run_erc_with_options(&doc_a, &bindings_a, &opts_a).unwrap();
+    assert!(
+        erc_diags.is_empty(),
+        "expected clean ERC, got {erc_diags:?}"
+    );
+    let cur_probe_diags =
+        validate_probes_with_options(&doc_a, &bindings_a, &probe_a, &opts_a).unwrap();
+    assert!(
+        cur_probe_diags.is_empty(),
+        "Current-mode XMM1 must accept BranchCurrent probe: {cur_probe_diags:?}"
+    );
+
+    let (ir_a, map_a) =
+        CircuitIr::lower_with_options(&doc_a, &bindings_a, &Analysis::Op, &probe_a, &opts_a)
+            .unwrap();
+    let xmm_devs = map_a.devices_of_part(xmm_a);
+    assert_eq!(xmm_devs.len(), 1);
+    let dev = ir_a.device(xmm_devs[0]).unwrap();
+    assert_eq!(dev.origin, DeviceOrigin::CurrentSense);
+    assert_eq!(dev.spice_name, "V__sense_XMM1");
+    assert!(matches!(
+        &ir_a.probes()[0].target,
+        ResolvedProbeTarget::BranchCurrent { spice_name, .. } if spice_name == "V__sense_XMM1"
+    ));
+    let netlist_a = emit_netlist(&ir_a, &SolverOptions::INTERACTIVE).unwrap();
+
+    let (doc_b, xmm_b) = build_series(true);
+    let circuit_b = Circuit::build(&doc_b, &symbols);
+    let bindings_b = circuit_b.bindings(&doc_b).unwrap();
+    let mut opts_b = LowerOptions::default();
+    opts_b
+        .multimeter_functions
+        .insert(xmm_b, MultimeterFunction::Current);
+    let probe_b = [ProbeSpec::branch_current("I(XMM1)", xmm_b)];
+    let (ir_b, _) =
+        CircuitIr::lower_with_options(&doc_b, &bindings_b, &Analysis::Op, &probe_b, &opts_b)
+            .unwrap();
+    assert_eq!(
+        netlist_a,
+        emit_netlist(&ir_b, &SolverOptions::INTERACTIVE).unwrap(),
+        "SINV2: ammeter lowering must be insertion-order independent"
+    );
+
+    // 2. ERC004 catches XMM1 ammeter wired directly across ideal V1.
+    let mut doc_loop = Doc::new();
+    let g = place_builtin(
+        &mut doc_loop,
+        &catalog,
+        "omnia:ground",
+        pt(0, 12),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let g_pin = doc_loop.pins(g).unwrap()[0];
+    add_label(&mut doc_loop, g_pin, "0");
+    let v1 = place_builtin(
+        &mut doc_loop,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("5"),
+    );
+    let v1_pins = doc_loop.pins(v1).unwrap().to_vec();
+    add_label(&mut doc_loop, v1_pins[0], "VIN");
+    add_label(&mut doc_loop, v1_pins[1], "0");
+    let xmm_loop = place_builtin(
+        &mut doc_loop,
+        &catalog,
+        "omnia:multimeter",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "XMM1",
+        None,
+    );
+    let xmm_pins = doc_loop.pins(xmm_loop).unwrap().to_vec();
+    add_label(&mut doc_loop, xmm_pins[0], "VIN");
+    add_label(&mut doc_loop, xmm_pins[1], "0");
+
+    let mut opts_loop = LowerOptions::default();
+    opts_loop
+        .multimeter_functions
+        .insert(xmm_loop, MultimeterFunction::Current);
+    let c_loop = Circuit::build(&doc_loop, &symbols);
+    let b_loop = c_loop.bindings(&doc_loop).unwrap();
+    let loop_diags = run_erc_with_options(&doc_loop, &b_loop, &opts_loop).unwrap();
+    assert!(
+        loop_diags
+            .iter()
+            .any(|d| d.code == ErcCode::Erc004 && d.message.contains("\"XMM1\" (ammeter)")),
+        "expected ERC004 voltage-source loop for ammeter across V1, got {loop_diags:?}"
+    );
+
+    // 3. ERC004 catches XMM1 ammeter shorted to the same node.
+    let mut doc_short = Doc::new();
+    let g = place_builtin(
+        &mut doc_short,
+        &catalog,
+        "omnia:ground",
+        pt(0, 12),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let g_pin = doc_short.pins(g).unwrap()[0];
+    add_label(&mut doc_short, g_pin, "0");
+    let xmm_short = place_builtin(
+        &mut doc_short,
+        &catalog,
+        "omnia:multimeter",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "XMM1",
+        None,
+    );
+    let s_pins = doc_short.pins(xmm_short).unwrap().to_vec();
+    add_label(&mut doc_short, s_pins[0], "0");
+    add_label(&mut doc_short, s_pins[1], "0");
+    let mut opts_short = LowerOptions::default();
+    opts_short
+        .multimeter_functions
+        .insert(xmm_short, MultimeterFunction::Current);
+    let c_short = Circuit::build(&doc_short, &symbols);
+    let b_short = c_short.bindings(&doc_short).unwrap();
+    let short_diags = run_erc_with_options(&doc_short, &b_short, &opts_short).unwrap();
+    assert!(
+        short_diags
+            .iter()
+            .any(|d| d.code == ErcCode::Erc004 && d.message.contains("shorted to the same node")),
+        "expected ERC004 self-short for ammeter on one node, got {short_diags:?}"
+    );
+}
+
+#[test]
+fn s5_1_xmm_resistance_lowering_erc_and_conversion() {
+    use omnia_sim::{
+        ErcCode, LowerOptions, MultimeterFunction, OHMMETER_BLEED_OHM, OHMMETER_TEST_CURRENT_A,
+        ohmmeter_resistance_from_voltage, run_erc_with_options,
+    };
+
+    let catalog = Catalog::builtin();
+    let symbols = SymbolLibrary::builtin();
+
+    let mut doc = Doc::new();
+    let g = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(0, 24),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let g_pin = doc.pins(g).unwrap()[0];
+    add_label(&mut doc, g_pin, "0");
+    let v1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("5"),
+    );
+    let v1_pins = doc.pins(v1).unwrap().to_vec();
+    add_label(&mut doc, v1_pins[0], "VIN");
+    add_label(&mut doc, v1_pins[1], "0");
+    let r1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("10k"),
+    );
+    let r1_pins = doc.pins(r1).unwrap().to_vec();
+    add_label(&mut doc, r1_pins[0], "VIN");
+    add_label(&mut doc, r1_pins[1], "A");
+    let r2 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(24, 0),
+        Orient::IDENTITY,
+        "R2",
+        Some("20k"),
+    );
+    let r2_pins = doc.pins(r2).unwrap().to_vec();
+    add_label(&mut doc, r2_pins[0], "A");
+    add_label(&mut doc, r2_pins[1], "B");
+    let r3 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(36, 0),
+        Orient::IDENTITY,
+        "R3",
+        Some("10k"),
+    );
+    let r3_pins = doc.pins(r3).unwrap().to_vec();
+    add_label(&mut doc, r3_pins[0], "B");
+    add_label(&mut doc, r3_pins[1], "0");
+    let xmm = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:multimeter",
+        pt(24, 12),
+        Orient::IDENTITY,
+        "XMM1",
+        None,
+    );
+    let xmm_pins = doc.pins(xmm).unwrap().to_vec();
+    add_label(&mut doc, xmm_pins[0], "A");
+    add_label(&mut doc, xmm_pins[1], "B");
+
+    let mut opts = LowerOptions::default();
+    opts.multimeter_functions
+        .insert(xmm, MultimeterFunction::Resistance);
+
+    // Energized V1 = 5 V must be rejected by ERC005.
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let diags = run_erc_with_options(&doc, &bindings, &opts).unwrap();
+    assert!(
+        diags.iter().any(|d| d.code == ErcCode::Erc005
+            && d.parts == vec![xmm]
+            && d.message.contains("V1")
+            && d.message.contains("cannot measure resistance")),
+        "expected ERC005 blocking energized resistance run, got {diags:?}"
+    );
+
+    // Setting V1 = 0 V de-energizes the circuit: ERC passes and ohmmeter lowers cleanly.
+    doc.apply(Command::SetParam {
+        part: v1,
+        name: "dc".into(),
+        value: Some(ParamValue::Real {
+            raw: "0".into(),
+            value: FiniteF64::new(0.0).unwrap(),
+        }),
+    })
+    .unwrap();
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let diags = run_erc_with_options(&doc, &bindings, &opts).unwrap();
+    assert!(
+        diags.is_empty(),
+        "expected clean ERC when V1=0, got {diags:?}"
+    );
+
+    let (ir, map) =
+        CircuitIr::lower_with_options(&doc, &bindings, &Analysis::Op, &[], &opts).unwrap();
+    // ISource + parallel bleed + non-ground reference bleed = 3 devices.
+    assert_eq!(map.devices_of_part(xmm).len(), 3);
+    assert!(
+        ir.devices()
+            .iter()
+            .any(|d| matches!(d.kind, DeviceKind::ISource { .. }))
+    );
+
+    // Verify conversion math across short, finite resistor, and open circuit (GMIN = 1e-12 S).
+    assert_eq!(ohmmeter_resistance_from_voltage(0.0), Some(0.0));
+    let r_eq = 20_000.0;
+    let v_20k = OHMMETER_TEST_CURRENT_A * (r_eq * OHMMETER_BLEED_OHM) / (r_eq + OHMMETER_BLEED_OHM);
+    let measured = ohmmeter_resistance_from_voltage(v_20k).unwrap();
+    assert!(
+        (measured - r_eq).abs() < 1e-6,
+        "expected 20000 Ω, got {measured}"
+    );
+    let r_gmin = 1e12;
+    let v_open =
+        OHMMETER_TEST_CURRENT_A * (r_gmin * OHMMETER_BLEED_OHM) / (r_gmin + OHMMETER_BLEED_OHM);
+    assert_eq!(
+        ohmmeter_resistance_from_voltage(v_open),
+        Some(f64::INFINITY)
+    );
+    assert_eq!(ohmmeter_resistance_from_voltage(f64::NAN), None);
+}
