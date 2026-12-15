@@ -1695,6 +1695,7 @@ workspace `omnia-parts` crate for catalog-backed placement.
 | Crate or asset | Use | Licence |
 | --- | --- | --- |
 | `gpui`, `gpui_platform` (pinned) | Everything drawn, actions, pickers, tests | Apache-2.0 |
+| `toml` 1, `tempfile` 3 (already in the workspace) | U6.4 part manifest and private export staging | MIT or Apache-2.0 |
 | `serde`, `ron` (already in the workspace) | `prefs.ron`, `recent.ron`, `window.ron`, recovery metadata | MIT or Apache-2.0 |
 | `omnia-doc`, `omnia-canvas`, `omnia-theme`, `omnia-symbols` | Documents, sheet, tokens, part list | This repository |
 | Tabler Icons 3.19.0, outline (the 13 icons in UD17 and the 12 of the 0.1 visual pass, added to `vendor/tabler-icons/outline/`) | Icons | MIT |

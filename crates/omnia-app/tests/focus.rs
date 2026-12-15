@@ -9,15 +9,15 @@ use gpui::{
 use omnia_app::{
     Shell, Workspace,
     actions::{
-        ACTIONS, About, AcSweepAnalysis, CanvasEdits, CloseTab, CommandState, Copy, Cut,
-        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, InstrumentKind, KeyContext,
-        MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open, OpenRecent, Paste,
-        PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab, Print,
-        Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll,
-        SelectTool, SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
-        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ToolbarGroup,
-        ToolsUnavailable, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn, ZoomOut,
-        action_spec, toolbar_actions,
+        ACTIONS, About, AcSweepAnalysis, CanvasEdits, CloseTab, CommandState, Copy,
+        CreateComponent, Cut, CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete,
+        InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open,
+        OpenRecent, Paste, PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences,
+        PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs,
+        ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome, ShowShortcuts, SimState,
+        StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
+        ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn,
+        ZoomOut, action_spec, toolbar_actions,
     },
     chrome::{
         menu_bar::{MenuBar, MenuBarMode},
@@ -209,6 +209,13 @@ fn collect_expected_tab_stops(
         } else {
             disabled.push(("toolbar-in-use", in_use_handle));
         }
+        enabled.push((
+            "tools.create_component",
+            toolbar
+                .action_focus("tools.create_component")
+                .unwrap()
+                .clone(),
+        ));
         enabled.push(("toolbar-analysis", toolbar.analysis_focus().clone()));
         for spec in toolbar_actions(ToolbarGroup::Sim) {
             let handle = toolbar
@@ -767,7 +774,7 @@ impl Render for SpyRoot {
         root = on_spy::<RunSimulation>(root, &self.executed);
         root = on_spy::<PauseSimulation>(root, &self.executed);
         root = on_spy::<StopSimulation>(root, &self.executed);
-        root = on_spy::<ToolsUnavailable>(root, &self.executed);
+        root = on_spy::<CreateComponent>(root, &self.executed);
         root = on_spy::<ReportsUnavailable>(root, &self.executed);
         root = on_spy::<ToggleInstrument>(root, &self.executed);
         root = on_spy::<NextTab>(root, &self.executed);
@@ -935,12 +942,7 @@ fn uinv3_every_registry_action_executes_from_keyboard_alone(cx: &mut TestAppCont
     }
     assert_eq!(
         non_enableable,
-        [
-            "file.print",
-            "place.net_label",
-            "tools.unavailable",
-            "reports.unavailable",
-        ],
+        ["file.print", "place.net_label", "reports.unavailable",],
         "unexpected permanently disabled actions in ACTIONS"
     );
 
@@ -1245,7 +1247,12 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         assert!(ecx.debug_bounds(id).is_some(), "missing {id}");
     }
     let _ = err;
-    assert!(!action_spec("tools.unavailable").unwrap().label.is_empty());
+    assert!(
+        !action_spec("tools.create_component")
+            .unwrap()
+            .label
+            .is_empty()
+    );
 }
 
 #[gpui::test]
