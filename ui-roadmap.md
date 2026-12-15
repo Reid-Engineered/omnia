@@ -668,6 +668,7 @@ without being drawn.
 - Done when: `u6_3_concept_e_rows_groups_and_description_toggle`,
   `u6_3_short_window_scrolls_the_list` and `u6_3_part_descriptions_pref_applies_live` pass and
   older `prefs.ron` files load with descriptions on and round-trip.
+
 ### U6.4 Component wizard · todo
 - Lane: app · Depends: U6.1, P3.1 · Read: UK3, UD3, UD5, UD12, UD17, the "Component wizard
   (U6.4)" section under UD5, UINV12, UINV13, UQ18–UQ21, PD2, PD4, PD5, PK2, PK3, PK10 and
