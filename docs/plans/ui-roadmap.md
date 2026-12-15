@@ -1036,7 +1036,7 @@ browser panic, and this change fixes the other two:
   The existing layout test's message fits on one line. All three fail on `cbb8c5cb` (the wizard
   closed, Back fired, the button overflowed) and pass with the fix.
 - **Evidence.** The 22 study-versus-app comparison sheets for the done-when theme check are now
-  in [docs/measurements/U6.4](docs/measurements/U6.4/README.md), with their provenance and the
+  in [docs/measurements/U6.4](../measurements/U6.4/README.md), with their provenance and the
   remaining wording differences (symbol display names, default pin names, the model-browser
   breadcrumb and the refused-model sentences) recorded as follow-ups. None of them is a layout
   difference.

@@ -17,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import posixpath
 import re
 import sys
 from dataclasses import dataclass, field
@@ -24,25 +25,25 @@ from pathlib import Path
 
 # Roadmap file, wiki page name, display name. Order follows AGENTS.md.
 ROADMAPS = (
-    ("canvas-roadmap.md", "Canvas-roadmap", "Canvas"),
-    ("wiring-roadmap.md", "Wiring-roadmap", "Wiring"),
-    ("mcp-roadmap.md", "Agent-control-roadmap", "Agent control"),
-    ("ui-roadmap.md", "Application-UI-roadmap", "Application UI"),
-    ("sim-roadmap.md", "Simulation-roadmap", "Simulation"),
-    ("parts-roadmap.md", "Parts-roadmap", "Parts"),
-    ("context-roadmap.md", "Circuit-context-roadmap", "Circuit context"),
-    ("plugin-roadmap.md", "Plugin-roadmap", "Plugins"),
+    ("docs/plans/canvas-roadmap.md", "Canvas-roadmap", "Canvas"),
+    ("docs/plans/wiring-roadmap.md", "Wiring-roadmap", "Wiring"),
+    ("docs/plans/mcp-roadmap.md", "Agent-control-roadmap", "Agent control"),
+    ("docs/plans/ui-roadmap.md", "Application-UI-roadmap", "Application UI"),
+    ("docs/plans/sim-roadmap.md", "Simulation-roadmap", "Simulation"),
+    ("docs/plans/parts-roadmap.md", "Parts-roadmap", "Parts"),
+    ("docs/plans/context-roadmap.md", "Circuit-context-roadmap", "Circuit context"),
+    ("docs/plans/plugin-roadmap.md", "Plugin-roadmap", "Plugins"),
 )
 
 PLANS = (
-    ("canvas-plan.md", "Canvas"),
-    ("wiring-plan.md", "Wiring"),
-    ("mcp-plan.md", "Agent control"),
-    ("ui-plan.md", "Application UI"),
-    ("sim-plan.md", "Simulation"),
-    ("parts-plan.md", "Parts"),
-    ("context-plan.md", "Circuit context"),
-    ("plugin-plan.md", "Plugins"),
+    ("docs/plans/canvas-plan.md", "Canvas"),
+    ("docs/plans/wiring-plan.md", "Wiring"),
+    ("docs/plans/mcp-plan.md", "Agent control"),
+    ("docs/plans/ui-plan.md", "Application UI"),
+    ("docs/plans/sim-plan.md", "Simulation"),
+    ("docs/plans/parts-plan.md", "Parts"),
+    ("docs/plans/context-plan.md", "Circuit context"),
+    ("docs/plans/plugin-plan.md", "Plugins"),
 )
 
 STATUSES = ("todo", "doing", "done", "blocked", "needs-human")
@@ -356,16 +357,24 @@ class Links:
     def file(self, path: str, anchor: str = "") -> str:
         return f"{self.base}/{path}" + (f"#{anchor}" if anchor else "")
 
-    def absolute(self, text: str) -> str:
-        """Point relative Markdown links (relative to the repository root) at the repository.
+    def absolute(self, text: str, base_dir: str = "") -> str:
+        """Point relative Markdown links at the repository.
 
-        Text inside code spans is left alone, so link syntax shown as an example survives.
+        Links are resolved against `base_dir` (a POSIX path relative to the repository root,
+        such as ``docs/plans``). Text inside code spans is left alone, so link syntax shown as
+        an example survives.
         """
         out, last = [], 0
         for link in inline_links(text):
             if EXTERNAL.match(link.dest):
                 continue
-            out += [text[last : link.start], f"{link.label}({self.file(link.dest)}{link.title})"]
+            path_part, sep, anchor = link.dest.partition("#")
+            if base_dir and path_part:
+                resolved = posixpath.normpath(posixpath.join(base_dir, path_part))
+            else:
+                resolved = path_part
+            dest = f"{resolved}{sep}{anchor}" if sep else resolved
+            out += [text[last : link.start], f"{link.label}({self.file(dest)}{link.title})"]
             last = link.end
         out.append(text[last:])
         return "".join(out)
@@ -447,7 +456,7 @@ def page_home(roadmaps: list[Roadmap], links: Links, tasks: dict[str, tuple[Task
         "",
         "A status view of the plans and roadmaps, generated from `main`. The files in the",
         f"repository are the source of truth: [ROADMAP.md]({links.file('ROADMAP.md')}) for",
-        f"product stages and the `*-roadmap.md` files for tasks. See [AGENTS.md]({links.file('AGENTS.md')})",
+        f"product stages and the `docs/plans/*-roadmap.md` files for tasks. See [AGENTS.md]({links.file('AGENTS.md')})",
         "for how work runs.",
         "",
         "> **Do not edit this wiki.** Every page is rebuilt on each push to `main` and hand",
@@ -714,11 +723,12 @@ def build(root: Path, repo: str, sha: str) -> dict[str, str]:
             if task.id in tasks:
                 raise ValueError(f"task {task.id} appears twice ({roadmap.path})")
             tasks[task.id] = (task, roadmap)
+        base_dir = posixpath.dirname(roadmap.path)
         for entry in roadmap.log:
-            entry.text = links.absolute(entry.text)
+            entry.text = links.absolute(entry.text, base_dir=base_dir)
         for checkpoint in roadmap.checkpoints:
-            checkpoint.when = links.absolute(checkpoint.when)
-            checkpoint.what = links.absolute(checkpoint.what)
+            checkpoint.when = links.absolute(checkpoint.when, base_dir=base_dir)
+            checkpoint.what = links.absolute(checkpoint.what, base_dir=base_dir)
 
     pages = {
         "Home.md": page_home(roadmaps, links, tasks),
