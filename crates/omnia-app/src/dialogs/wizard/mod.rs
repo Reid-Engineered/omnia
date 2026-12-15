@@ -75,6 +75,7 @@ pub(crate) struct Wizard {
     prepared: Arc<[u8]>,
     saved: Option<PathBuf>,
     focus: HashMap<Control, FocusHandle>,
+    anchor: FocusHandle,
     refocus: bool,
 }
 fn field(label: &str, value: &str, cx: &mut Context<Wizard>) -> Entity<TextField> {
@@ -147,6 +148,7 @@ impl Wizard {
             prepared: Arc::default(),
             saved: None,
             focus: HashMap::new(),
+            anchor: cx.focus_handle(),
             refocus: false,
         };
         wizard.set_symbol(symbol, cx);
@@ -279,7 +281,16 @@ impl Wizard {
             models.select(index, self.symbols.get(self.symbol).name)
         });
         if let Ok(mut model) = result {
-            model.supply = part.embedded.sim.supply().cloned();
+            model.supply = part.embedded.sim.supply().map(|supply| archive::Supply {
+                // Keep model terminal positions, independent of the editable symbol mapping.
+                terminals: [supply.pos, supply.neg].map(|pin| {
+                    terminals
+                        .iter()
+                        .position(|&terminal| terminal == pin)
+                        .expect("validated bundled supply terminal")
+                }),
+                implicit: supply.implicit,
+            });
             model.license = part.license.as_ref().map(|l| {
                 let mut value = json!({"spdx":l.spdx.as_ref()});
                 if let Some(source) = &l.source {
@@ -976,5 +987,203 @@ mod tests {
             );
             assert!(w.model.is_some());
         });
+    }
+    #[gpui::test]
+    fn u6_4_uinv13_retry_model_keeps_keyboard_in_dialog(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("bad.lib");
+        let good = dir.path().join("good.lib");
+        std::fs::write(&bad, ".control\nshell forbidden\n.endc\n").unwrap();
+        std::fs::write(&good, ".model GOOD NPN(BF=100)\n").unwrap();
+        for theme in [
+            crate::theme::ThemeChoice::Gray,
+            crate::theme::ThemeChoice::Graphite,
+        ] {
+            cx.update(|_, cx| crate::theme::set_choice(theme, cx));
+            click_on(cx, "toolbar-tools.create_component");
+            let dialog = cx.update(|_, cx| {
+                h.shell
+                    .read(cx)
+                    .modal_layer()
+                    .read(cx)
+                    .active_dialog()
+                    .unwrap()
+                    .clone()
+                    .downcast::<Wizard>()
+                    .unwrap()
+            });
+            for _ in 0..3 {
+                click_on(cx, "wizard-Next");
+            }
+            click_on(cx, "wizard-Browse");
+            cx.simulate_path_prompt_response(|_| Some(vec![bad.clone()]));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let focus = dialog.read(cx).focus[&Control::RetryBrowse].clone();
+                window.focus(&focus, cx);
+            });
+            keys(cx, "enter");
+            assert!(cx.did_prompt_for_paths());
+            cx.simulate_path_prompt_response(|_| Some(vec![good.clone()]));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                let w = dialog.read(cx);
+                assert!(w.refused.is_none());
+                assert!(
+                    w.focus[&Control::Browse].is_focused(window),
+                    "The removed retry control must yield focus to a rendered control"
+                );
+            });
+            keys(cx, "tab");
+            cx.update(|window, cx| {
+                assert!(dialog.read(cx).focus[&Control::Unmodelled].is_focused(window))
+            });
+            // Pointer transitions must also repair focus when an entry or mapping vanishes.
+            cx.update(|window, cx| {
+                let focus = dialog.read(cx).focus[&Control::Entry(0)].clone();
+                window.focus(&focus, cx);
+            });
+            click_on(cx, "wizard-Unmodelled");
+            cx.update(|window, cx| {
+                assert!(dialog.read(cx).focus[&Control::Browse].is_focused(window))
+            });
+            click_on(cx, "wizard-Builtin");
+            cx.update(|window, cx| {
+                let focus = dialog.read(cx).focus[&Control::Map(0)].clone();
+                window.focus(&focus, cx);
+            });
+            click_on(cx, "wizard-Browse");
+            cx.simulate_path_prompt_response(|_| Some(vec![bad.clone()]));
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                assert!(dialog.read(cx).focus[&Control::Browse].is_focused(window))
+            });
+            keys(cx, "escape");
+            assert!(h.sheet_focused(cx));
+        }
+    }
+
+    #[gpui::test]
+    fn u6_4_uinv13_disabled_continue_cannot_confirm_a_finished_step(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        for _ in 0..3 {
+            click_on(cx, "wizard-Next");
+        }
+        cx.update(|window, cx| {
+            let focus = dialog.read(cx).focus[&Control::Next].clone();
+            window.focus(&focus, cx);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("bad.lib");
+        std::fs::write(&bad, ".control\n.endc\n").unwrap();
+        click_on(cx, "wizard-Browse");
+        cx.simulate_path_prompt_response(|_| Some(vec![bad]));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(
+                !dialog.read(cx).focus[&Control::Next].is_focused(window),
+                "A newly disabled Continue must yield focus"
+            )
+        });
+        keys(cx, "enter");
+        cx.update(|_, cx| assert_eq!(dialog.read(cx).step, 3));
+        if cx.did_prompt_for_paths() {
+            cx.simulate_path_prompt_response(|_| None);
+            cx.run_until_parked();
+        }
+        keys(cx, "escape");
+        assert!(h.sheet_focused(cx));
+    }
+
+    #[gpui::test]
+    fn u6_4_pd5_supply_follows_remapped_model_terminals(cx: &mut TestAppContext) {
+        let (_h, cx) = open(cx);
+        cx.update(|_, cx| {
+            let dialog = cx.new(Wizard::new);
+            dialog.update(cx, |w, cx| {
+                let symbol = w.symbols.by_name("IC-COM-OpAmp").unwrap();
+                w.set_symbol(symbol, cx);
+                w.order.swap(2, 3);
+                let draft = w.draft(cx).unwrap();
+                assert_eq!(
+                    draft.manifest["sim"]["pins"],
+                    json!(["3", "2", "4", "8", "1"])
+                );
+                assert_eq!(draft.manifest["sim"]["supply"]["pins"], json!(["4", "8"]));
+                let bytes = draft.prepare().unwrap();
+                let dir = tempfile::tempdir().unwrap();
+                let file = archive::save(dir.path().join("swapped.opart"), &bytes).unwrap();
+                let mut catalog = Catalog::builtin();
+                let id = catalog.mount_opart(&file).unwrap();
+                let part = catalog.to_embedded(&format!("custom:{id}")).unwrap();
+                let supply = part.sim.supply().unwrap();
+                assert_eq!(part.pins[usize::from(supply.pos)].number.as_ref(), "4");
+                assert_eq!(part.pins[usize::from(supply.neg)].number.as_ref(), "8");
+                w.order.swap(0, 2);
+                assert!(w.draft(cx).err().unwrap().contains("power role"));
+                let positive_pin = w.order[2];
+                let previous_positive_pin = w.order[0];
+                w.pins[positive_pin].role = PinRole::Power;
+                w.pins[previous_positive_pin].role = PinRole::Input;
+                let draft = w.draft(cx).unwrap();
+                assert_eq!(draft.manifest["sim"]["supply"]["pins"], json!(["3", "8"]));
+                assert!(draft.prepare().is_ok());
+            });
+        });
+    }
+    #[gpui::test]
+    fn u6_4_uinv13_busy_export_keeps_focus_inside_the_modal(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        click_on(cx, "toolbar-tools.create_component");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .unwrap()
+                .clone()
+                .downcast::<Wizard>()
+                .unwrap()
+        });
+        for _ in 0..4 {
+            click_on(cx, "wizard-Next");
+        }
+        cx.update(|window, cx| {
+            let focus = dialog.read(cx).focus[&Control::Back].clone();
+            window.focus(&focus, cx);
+        });
+        click_on(cx, "wizard-Next");
+        assert!(cx.did_prompt_for_new_path());
+        cx.update(|window, cx| assert!(dialog.read(cx).anchor.is_focused(window)));
+        keys(cx, "tab shift-tab escape");
+        cx.update(|window, cx| {
+            assert!(dialog.read(cx).busy);
+            assert!(dialog.read(cx).anchor.is_focused(window));
+            assert!(h.shell.read(cx).modal_layer().read(cx).is_open());
+        });
+        cx.simulate_new_path_selection(|_| None);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let w = dialog.read(cx);
+            assert!(!w.busy);
+            assert_eq!(w.step, 4);
+            assert!(w.focus[&Control::Cancel].is_focused(window));
+        });
+        keys(cx, "escape");
+        assert!(h.sheet_focused(cx));
     }
 }

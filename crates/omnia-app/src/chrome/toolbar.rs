@@ -1042,9 +1042,14 @@ fn registry_icon_button(
     } else {
         button
     };
+    let tooltip = if spec.id == "tools.create_component" {
+        "Create component"
+    } else {
+        spec.label
+    };
     let button = match shortcut_for(spec) {
-        Some(shortcut) => button.tooltip_with_shortcut(spec.label, Some(shortcut)),
-        None => button.tooltip(spec.label),
+        Some(shortcut) => button.tooltip_with_shortcut(tooltip, Some(shortcut)),
+        None => button.tooltip(tooltip),
     };
     button.on_click(move |_, window, cx| {
         window.dispatch_action((spec.build)(), cx);

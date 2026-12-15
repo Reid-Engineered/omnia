@@ -927,8 +927,8 @@ Review includes symbol, pins, roles, model and licence. Export starts in the doc
 or home, explains a taken name, and shows the saved path, archive contents, library-install
 status and Show in folder. Native picker work also blocks the modal-layer Esc fallback.
 On macOS arm64 with pinned Rust 1.98.1: formatting, both standard Clippy commands, cargo deny,
-15 wizard tests, 11 focus tests, 35 wiki tests and a ten-frame app launch pass. The full
-workspace rerun reaches omnia-app with 426 passed and the existing unreadable-preferences toast assertion failing (also reproduced
+20 wizard tests, 11 focus tests, 35 wiki tests and a ten-frame app launch pass. The full
+workspace rerun reaches omnia-app with 431 passed and the existing unreadable-preferences toast assertion failing (also reproduced
 on main in the preceding review); this is recorded, not attributed to U6.4. Both themes have
 headless small-window coverage, but comparison against all study frames and native Show in
 folder remain outstanding: the pinned GPUI test platform does not implement reveal_path.
@@ -940,3 +940,13 @@ another file its own control and proves forward/reverse Tab reaches the footer i
 errors now stay in the error footer rather than labelling a model file Refused; a regression
 test covers that distinction. Review uses the numeric symbol id without a debug wrapper, and
 Exported includes the study's library-folder guidance. Desktop verification remains outstanding.
+Neon's review of `22875d9b` identified focus detachment during model-source transitions and
+busy work, Enter falling back to a finished step from a disabled Continue, and supply
+metadata retaining the old symbol mapping. The follow-up keeps a non-tab-stop card focus
+anchor while busy and repairs focus when a control disappears or becomes disabled (UINV13).
+Bundled supply declarations now retain model-terminal positions and resolve them through the
+edited mapping, including power-role validation on the mapped pins (PD5). Continued `.model`
+headers are folded before type selection (PD10); the toolbar tooltip omits the menu ellipsis
+(UD5). Four regression tests failed on the reviewed head and pass after these fixes; coverage
+also checks the busy native picker, source changes with pointer input, and remapped pin roles.
+Desktop visual comparison and native Show in folder remain outstanding.

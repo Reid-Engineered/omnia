@@ -115,22 +115,52 @@ impl Models {
             }
             (None, ports)
         } else {
-            let device = ex
-                .text
-                .lines()
-                .filter_map(|line| {
-                    let mut words = line.split_ascii_whitespace();
-                    if words.next()?.eq_ignore_ascii_case(".model")
-                        && words.next()?.eq_ignore_ascii_case(name)
-                    {
-                        words.next()?.split('(').next()
-                    } else {
-                        None
+            // Extraction retains physical lines. Fold header continuations before
+            // looking at the name/type, just as the shared deck validator does.
+            let mut logical: Vec<String> = Vec::new();
+            for raw in ex.text.lines() {
+                let line = raw.trim_start();
+                if line.is_empty() || line.starts_with('*') {
+                    continue;
+                }
+                let (continued, line) = match line.strip_prefix('+') {
+                    Some(body) => (true, body),
+                    None => (false, line),
+                };
+                let code = line
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .split_ascii_whitespace()
+                    .take_while(|word| *word != "$" && !word.starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if continued {
+                    if let Some(previous) = logical.last_mut() {
+                        previous.push(' ');
+                        previous.push_str(&code);
                     }
+                } else if !code.is_empty() {
+                    logical.push(code);
+                }
+            }
+            let device = logical
+                .iter()
+                .find_map(|line| {
+                    let mut words = line.split_ascii_whitespace();
+                    (words.next()?.eq_ignore_ascii_case(".model")
+                        && words.next()?.eq_ignore_ascii_case(name))
+                    .then(|| {
+                        words
+                            .next()
+                            .unwrap_or_default()
+                            .split('(')
+                            .next()
+                            .unwrap_or_default()
+                            .to_ascii_uppercase()
+                    })
                 })
-                .next()
-                .unwrap_or("")
-                .to_ascii_uppercase();
+                .unwrap_or_default();
             // A three-pin match alone cannot distinguish opposite transistor polarities.
             if let Some(polarity) = symbol.strip_prefix("Transistor-COM-BJT-")
                 && device != polarity
@@ -167,13 +197,19 @@ impl Models {
     }
 }
 
+/// Bundled supply metadata, indexed by model terminal position (PD5).
+pub(super) struct Supply {
+    pub terminals: [usize; 2],
+    pub implicit: Option<(omnia_doc::FiniteF64, omnia_doc::FiniteF64)>,
+}
+
 pub(super) struct Model {
     pub entry: String,
     pub prefix: Option<&'static str>,
     pub ports: Vec<String>,
     pub text: Arc<str>,
     pub license: Option<Value>,
-    pub supply: Option<omnia_doc::SupplyDecl>,
+    pub supply: Option<Supply>,
 }
 impl Model {
     pub fn binding(&self, order: &[usize], pins: &[Value]) -> Result<Value, String> {
@@ -208,14 +244,19 @@ impl Model {
             sim["spice_prefix"] = json!(prefix);
         }
         if let Some(supply) = &self.supply {
-            let pos = usize::from(supply.pos);
-            let neg = usize::from(supply.neg);
+            let [positive, negative] = supply.terminals;
+            let pos = *order
+                .get(positive)
+                .ok_or("Map the positive supply terminal.")?;
+            let neg = *order
+                .get(negative)
+                .ok_or("Map the negative supply terminal.")?;
             if ![pos, neg]
                 .iter()
                 .all(|&i| order.contains(&i) && pins[i]["role"] == "power")
             {
                 return Err(
-                    "The bundled model supply pins must keep the power role and remain mapped."
+                    "The pins mapped to the bundled model supply terminals must have the power role."
                         .into(),
                 );
             }
@@ -339,5 +380,19 @@ mod tests {
         assert!(refusal.findings[0].contains("line 2"));
         fs::write(&file, vec![b'*'; 2 * 1024 * 1024 + 1]).unwrap();
         assert!(Models::read(&file).err().unwrap().findings[0].contains("PK3"));
+    }
+    #[test]
+    fn u6_4_pd10_model_header_accepts_continuations() {
+        for text in [
+            ".model Q1\n+ NPN(BF=100)\n",
+            ".model\n+ Q1\n+ NPN(BF=100)\n",
+        ] {
+            let model = Models::parse(text.as_bytes().to_vec())
+                .unwrap()
+                .select(0, "Transistor-COM-BJT-NPN")
+                .unwrap();
+            assert_eq!(model.prefix, Some("Q"));
+            assert_eq!(model.ports, ["Collector", "Base", "Emitter"]);
+        }
     }
 }

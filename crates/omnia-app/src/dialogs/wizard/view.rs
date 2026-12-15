@@ -540,6 +540,8 @@ impl Render for Wizard {
         let t = theme(cx);
         let mut nav = Navigation::default();
         let mut card = dialog_card("component-wizard", "Create component", t)
+            .track_focus(&self.anchor)
+            .tab_stop(false)
             .w(px(920.))
             .max_w(px(920.))
             .h(px(f32::from(window.viewport_size().height).min(648.) - 32.))
@@ -664,7 +666,15 @@ impl Render for Wizard {
             );
         }
         let (handles, commands): (Vec<_>, Vec<_>) = nav.0.into_iter().unzip();
-        if self.refocus && !handles.is_empty() {
+        // A removed or newly disabled control must never leave focus detached from the
+        // modal dispatch tree. While busy, every action is disabled; the card is an anchor.
+        if self.busy {
+            if !self.anchor.is_focused(window) {
+                window.focus(&self.anchor, cx);
+            }
+        } else if !handles.is_empty()
+            && (self.refocus || !handles.iter().any(|handle| handle.is_focused(window)))
+        {
             self.refocus = false;
             let first = commands
                 .iter()
