@@ -121,8 +121,8 @@ pub fn format_sim_time(sim_time_ms: Option<u64>) -> String {
 
 /// One place-strip category button (mockup order, `design/build-omnia.mjs`).
 ///
-/// The placement glyphs use UK3 concept B (U6.1). Each
-/// button opens its category's popover in [`PartPicker`] (U4.2).
+/// The placement glyphs are concept B (U6.1, #331 item 6), drawn at
+/// [`PLACE_ICON_SIZE`]. Each button opens its category's popover in [`PartPicker`] (U4.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaceCategory {
     pub id: &'static str,
@@ -1744,6 +1744,16 @@ impl Toolbar {
 mod tests {
     use super::*;
 
+    use crate::actions::{CanvasEdits, ScreenKind};
+    use crate::theme::ActiveTheme;
+    use crate::theme::ThemeChoice;
+    use gpui::{
+        AppContext, Context, Entity, Modifiers, Render, StyleRefinement, TestAppContext,
+        VisualTestContext, size,
+    };
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     /// UK3, U6.1: concept B enlarges only the placement glyphs; the buttons,
     /// group and toolbar keep their sizes and the glyph keeps a 4 px inset.
     #[test]
@@ -1757,15 +1767,6 @@ mod tests {
         assert_eq!(DEFAULT_ICON_SIZE, 18.0);
         assert_eq!((ICON_BUTTON_SIZE - PLACE_ICON_SIZE) / 2.0, 4.0);
     }
-    use crate::actions::{CanvasEdits, ScreenKind};
-    use crate::theme::ActiveTheme;
-    use crate::theme::ThemeChoice;
-    use gpui::{
-        AppContext, Context, Entity, Modifiers, Render, StyleRefinement, TestAppContext,
-        VisualTestContext, size,
-    };
-    use std::cell::Cell;
-    use std::rc::Rc;
 
     fn ready_state() -> CommandState {
         CommandState {
