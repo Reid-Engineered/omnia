@@ -393,6 +393,8 @@ pub(crate) struct Tier0State {
     pub(crate) tier1_table: FindingTable,
     pub(crate) all_table: FindingTable,
     pub(crate) pool: FindingPool,
+    /// Tier 2 findings for one `(lineage, revision)`, computed on request (`CD11`, `C3.2`).
+    pub(crate) tier2: Option<crate::findings_lazy::Tier2Cache>,
     /// Index of the removed `net.single_pin` finding that was anchored on each pin row, stamped
     /// per update: the net that takes the pin over sorts at the same place.
     pub(crate) pin_hint: Vec<(u32, u32)>,
@@ -525,6 +527,7 @@ impl Circuit {
             Tier::Tier0 => self.tier0_findings(),
             Tier::Tier1 => self.tier1_findings(),
             Tier::All => self.all_findings(),
+            // Tier 2 needs the document: see `Circuit::tier2_findings` (`C3.2`).
             Tier::Tier2 | Tier::Tier3 => &[],
         };
         Findings::new(self.revision, items)
