@@ -180,7 +180,8 @@ C2.4 measures it on the question set.
     bindings.rs  revision-matched pin-to-net bindings, ground evidence (C1.9, XD4)
     update.rs    incremental update, revision stamps, backdating     (CD5)
     journal.rs   signed facts per revision, since, checkpoints       (CD6)
-    findings.rs  tier 0 and 1 in the edit; tier 2 lazy              (CD11)
+    findings.rs  tier 0 and 1 in the edit                           (CD11)
+    findings_lazy.rs tier 2 on request, cached per revision          (CD11, C3.2)
     recognise.rs pattern library, matcher, channel hash              (CD12)
     view/        outline, net, focus, since, findings, path, check   (section 9)
     render.rs    line form and JSON into a reused buffer             (CK9)
@@ -436,7 +437,12 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
 
 - Tier 0 and tier 1 (CK5) are maintained inside `update`, within CB1.
 - Tier 2 runs lazily on the first request after a revision and is cached for that revision
-  (CB7). Tier 3 arrives with part knowledge and is always at `heuristic` evidence or below.
+  (CB7). It reads each part's embedded definition, which the circuit does not keep, so the
+  request takes the document: `Circuit::tier2_findings(&mut self, doc, symbols)` refuses a
+  `(lineage, revision)` that differs from the document's with `Stale`, as `bindings` does
+  (CD18). It stays out of `all_findings`, `finding_tier_counts` and the `findings` view until a
+  view task passes it in; those keep `tier2: 0`, so existing renders are byte-identical
+  (C3.2). Tier 3 arrives with part knowledge and is always at `heuristic` evidence or below.
 - Severities are data keyed by finding id (section 9.4), so they can be tuned without code.
   They are advisory. The simulation plan's Error and Warning policy on ERC001–ERC010 (with
   ERC007 retired) is the Run gate. Findings and ERC codes share predicates through the
@@ -700,6 +706,7 @@ Each is a test with the required result. Agent transcripts live beside the A1 on
 | CTC-find-01 | A part pin alone on its net | Finding `pin.unconnected` naming the pin |
 | CTC-find-02 | An op-amp input pin with no driver (after C3.1) | Finding `input.undriven` naming the pin and its net |
 | CTC-find-03 | Parts R1 and R2; rename R2 to R1 with `SetText`, then undo; then place a third part R1 and delete it | `designator.duplicate` names every part in the group, including the unedited ones, after each step; it is gone after the undo and after the delete; incremental equals rebuild at each step |
+| CTC-find-05 | Tier 2 rules of section 9.4 over a label-built sheet (C3.2): series capacitors from a source to the reference; a `power` net fed only through a capacitor; a second ground name no DC path joins to the reference; two sources on one net. Each has a negative twin | `dc_path.none`, `power.via_capacitor_only`, `ground.fragmented` and `source_loop` each report exactly the positive fixture, with the handles and evidence section 9.4 defines, and nothing on the negative twin; the whole set equals an independent oracle over random label-built sheets, builds in any order, and equals a rebuild after any edit (CINV2, CINV3) |
 | CTC-order-01 | Two parts both `R3`, values `1k` and `2k`, built in both insertion orders | Identical outline bytes: the `1k` line first in both (CINV3) |
 | CTC-view-01 | `focus R3` on `10k` | One call; ≤ 1 KB; each pin's net and that net's other members (hubs as count and handle) |
 | CTC-view-02 | `outline` of `10k` at the default budget, then follow every cursor | Pages concatenate to the unbudgeted outline (CINV7); each page ≤ CB11 |
@@ -831,6 +838,52 @@ Tier 1 pair rules over PD5's roles: two `output` pins on one net is `output.conf
 and power count as drivers, owner decision 2026-12-14 at the C3.1 review, so a bias network
 or a meter across a resistor is not reported); a `power` net with no source is
 `power.undriven`, which needs a source role PD5 lacks (CQ2) and is off until answered.
+
+**Tier 2 rules** (C3.2). They run over a conduction model read from each part's embedded
+definition (PD5, XD5) and the circuit's pin roles. Every net carrying declared ground evidence
+(CK4) is one node, the reference ("node 0", sim SQ3).
+
+| Element | Conduction |
+| --- | --- |
+| `resistor`, `inductor`, `switch` (switched pair, terminals 0 and 1), `potentiometer` (all three terminals), `.model` letters `R`, `L`, `D`, `Q`, `J`, `Z` (all terminals) | DC edge |
+| `.model` letter `M` | DC edge between drain, source and bulk (terminals 0, 2, 3); the gate (terminal 1) is insulated |
+| `capacitor`, `.model` letter `C` | Capacitor edge: not a DC edge |
+| `vsource`, `vcvs`, `ccvs` (output pair) | DC edge inside a source; `vsource` also an ideal source edge |
+| `rail` | DC edge from its net to the reference; also an ideal source edge |
+| `ccvs`, `cccs` (control pair) | DC edge (a zero-volt ammeter) |
+| `isource`, `vccs`, the control pair of `vcvs` and `vccs`, `ground` | None |
+| `.subckt`, a definition without a binding, a part without a definition | Unknown: DC edges between all pins whose role is not `no_connect`, so no rule reports what the engine cannot classify |
+
+A net is **driven** when it is a terminal of `vsource`, `vcvs` or `ccvs`, the net of a `rail`, or
+carries a pin with role `output`.
+
+- `dc_path.none` (warning, `exact`). Declared ground evidence exists and a DC component of
+  nets does not contain the reference. One finding per such component; its handles are the
+  component's nets with at least two pins, in CD18 net order; a component with none is not
+  reported (a net with one pin is `net.single_pin`). Without declared ground evidence the rule
+  is silent and `ground.missing` speaks.
+- `power.via_capacitor_only` (warning; `exact`, `heuristic` if the net's kind evidence is
+  heuristic). A net of kind `power` that holds no driven net in its **passive** component, while
+  its component joined through capacitors to other components does. Passive means resistive
+  edges only: a source is not a conductor here, and the reference is a barrier (no edge through
+  a declared-ground net counts), so a load to ground never makes a net look driven and a bypass
+  capacitor to ground never feeds one. Handles: the net, then the capacitors that join its
+  component to another (canonical part order).
+- `ground.fragmented` (warning; `exact`, `heuristic` if any named net's kind evidence is
+  heuristic). Nets of kind `ground` that have at least one pin fall into more than one DC
+  component, with declared ground nets already one node. One finding per sheet; handles are the
+  lowest CD18 ground net of each component, in CD18 order. A `ground` kind set only by a name
+  (`AGND`, CK4) counts, which is why such a finding is `heuristic`.
+- `source_loop` (error, `exact`). Independent voltage sources (`vsource`, `rail`) form a loop,
+  with the reference as one node: the sources on a loop are exactly the non-bridge edges of the
+  source graph (a parallel pair, a self-loop and a cycle all qualify). One finding per bridgeless
+  group of such sources; handles are the parts in canonical part order. Controlled sources and
+  ammeter edges are out, because ERC004 keeps its own extra cases (crosswalk above). So two
+  rails on one net, a source across itself and a rail against a source on the same net all
+  report; sources in series, or a source hanging off a loop by a bridge, do not.
+
+Findings are in section 9.1 order. The definitions above are C3.2's: the plan listed the ids and
+severities only.
 
 `ground.missing`: the sheet has at least one part whose symbol class is not `Ground`, and no
 net carries declared ground evidence (CK4). It is a per-sheet count kept in the edit, so it
@@ -973,6 +1026,10 @@ impl Circuit {
     pub fn all_findings(&self) -> &[FindingItem];                                // C3.1, CD11, section 9.4
     pub fn finding_tier_counts(&self) -> FindingTierCounts;                      // CD11, section 9.4
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
+    pub fn tier2_findings(&mut self, doc: &Doc, symbols: &SymbolLibrary) -> Result<Findings<'_>, Stale>; // C3.2, CD11, CB7
+                                         // computed on the first call at a (lineage, revision), then cached;
+                                         // `findings(Tier::Tier2)` stays empty: tier 2 needs the document
+    pub fn tier2_cached_revision(&self) -> Option<u64>;                          // C3.2
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
                                          // the state this circuit was built or updated from
