@@ -1,0 +1,4 @@
+{"kind":"init","pc":0,"sp":2303,"sreg":0,"cycles":0,"regs_nonzero":0}
+{"kind":"edge","cycle":0,"pin":"PB5","state":"Z"}
+{"kind":"inject","cycle":3,"pin":"PD2","state":"1"}
+{"kind":"end","cycle":12,"pc":8,"sp":2303,"sreg":0,"instructions":10,"clkpr":0,"regs":{"r16":0,"r17":0,"r18":0,"r19":4,"r20":4,"r21":4,"r22":4,"r23":4}}

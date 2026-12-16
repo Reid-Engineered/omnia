@@ -1,0 +1,60 @@
+; mctc3
+  0000: 9a25  sbi DDRB,5      ; 2 cycles, cycles 0-1
+  0001: 9a2d  sbi PORTB,5     ; 2 cycles
+  0002: 982d  cbi PORTB,5     ; 2 cycles
+  0003: cffd  rjmp .-6        ; 2 cycles, back to word 1
+; loopback
+  0000: 9a25  sbi DDRB,5      ; cycles 0-1
+  0001: 9a2d  sbi PORTB,5     ; cycles 2-3, PB5 high at boundary 4
+  0002: b109  in r16,PIND     ; cycle 4
+  0003: b119  in r17,PIND     ; cycle 5
+  0004: b129  in r18,PIND     ; cycle 6
+  0005: cfff  rjmp .-2        ; park
+; inject
+  0000: b109  in r16,PIND     ; cycle 0
+  0001: b119  in r17,PIND     ; cycle 1
+  0002: b129  in r18,PIND     ; cycle 2
+  0003: b139  in r19,PIND     ; cycle 3 (PD2 changes at boundary 3)
+  0004: b149  in r20,PIND     ; cycle 4
+  0005: b159  in r21,PIND     ; cycle 5
+  0006: b169  in r22,PIND     ; cycle 6
+  0007: b179  in r23,PIND     ; cycle 7
+  0008: cfff  rjmp .-2        ; park
+; reset
+  0000: b70d  in r16,SPL
+  0001: b71e  in r17,SPH
+  0002: b72f  in r18,SREG
+  0003: b134  in r19,DDRB
+  0004: b145  in r20,PORTB
+  0005: cfff  rjmp .-2        ; park
+; u-reserved-0001
+  0000: 0001  .word 0x0001    ; reserved: 0000 0000 xxxx xxxx other than NOP
+  0001: cfff  rjmp .-2
+; u-reserved-ffff
+  0000: ffff  .word 0xffff    ; reserved: SBRS form with bit 3 set
+  0001: cfff  rjmp .-2
+; u-eijmp
+  0000: 9419  eijmp           ; not on ATmega328P (no EIND)
+  0001: cfff  rjmp .-2
+; u-des
+  0000: 940b  des 0           ; XMEGA only
+  0001: cfff  rjmp .-2
+; u-elpm
+  0000: 95d8  elpm            ; not on ATmega328P (32 KiB flash, no RAMPZ)
+  0001: cfff  rjmp .-2
+; u-spm-zplus
+  0000: 95f8  spm Z+          ; AVRxm/AVRxt only
+  0001: cfff  rjmp .-2
+; u-sts-unmapped
+  0000: e800  ldi r16,0x80
+  0001: 9300  sts 0x0900,r16  ; one past RAMEND 0x08FF
+  0002: 0900
+  0003: cfff  rjmp .-2
+; u-clkpr
+  0000: e800  ldi r16,0x80    ; CLKPCE
+  0001: 9300  sts CLKPR,r16
+  0002: 0061
+  0003: e001  ldi r16,0x01    ; divide by 2
+  0004: 9300  sts CLKPR,r16   ; clock change
+  0005: 0061
+  0006: cfff  rjmp .-2
