@@ -380,7 +380,16 @@ impl DocumentCache {
         let wire_width = wires::width(camera, sf);
         // Include ink whose centreline is just outside the viewport, including the one-device
         // pixel floor and the separately culled junction dots.
-        let margin_px = f64::from(wire_width).max(diameter.unwrap_or(0.0) * f64::from(sf));
+        // WK11: a hop bulges up to its radius beside the wire, so with hops on, wires that cross
+        // just outside the view still draw their bridge into it.
+        let hop_margin_px = if prefs.wire_hops {
+            f64::from(wires::HOP_RADIUS_NM) * camera.scale() * f64::from(sf)
+        } else {
+            0.0
+        };
+        let margin_px = f64::from(wire_width)
+            .max(diameter.unwrap_or(0.0) * f64::from(sf))
+            .max(hop_margin_px);
         let margin_nm = (margin_px / (f64::from(sf) * camera.scale())).ceil() as i32;
         let view = camera.visible();
         let area = Rect {

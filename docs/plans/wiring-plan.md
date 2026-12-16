@@ -454,8 +454,10 @@ label is never merged away.
   input order.
 - Every wire end in view is a connection point. At far zoom the sheet draws merged collinear
   runs (D4), which pass through such points, so a crossing at a connection point is a
-  junction and never hops, and a hop's radius stops short of any connection point on its own
-  line. When even a full-radius hop would fall below K9's wire-run threshold, no hop can be
+  junction and never hops, and a hop's radius reaches no further than the nearest connection
+  point on its own line (an arc may end exactly at one). A point where only pins meet, with
+  both wires passing through, joins neither wire (INV2), so the wires may still hop there; the
+  pin junction's dot and the hop then overlap. When even a full-radius hop would fall below K9's wire-run threshold, no hop can be
   drawn: the crossing sweep is skipped and the sheet draws exactly as with hops off.
 - Hover, selection and net highlight follow the hops the sheet drew: a highlighted wire is
   broken at each bridge and the arc is painted in the highlight colour, so no straight
