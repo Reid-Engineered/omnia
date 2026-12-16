@@ -1,0 +1,9 @@
+{
+  "name": "mc02-avr8js-probe",
+  "private": true,
+  "type": "module",
+  "description": "MC0.2 probe harness for AVR8js; research only, never part of the Omnia build",
+  "dependencies": {
+    "avr8js": "0.21.1"
+  }
+}
