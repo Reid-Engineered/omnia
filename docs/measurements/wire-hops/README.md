@@ -16,7 +16,7 @@ zoom, theme or capture method, and the images carry no embedded metadata. Treat 
 illustrations of the intended look, not as evidence for WD13's guarantees. Those guarantees
 are covered by the tests in `crates/omnia-canvas/src/sheet/wires.rs` and `sheet.rs` (`wk11_*`,
 `wd13_*`) and `crates/omnia-canvas/src/overlay.rs`
-(`wk11_selected_wire_highlight_follows_the_hop`).
+(`wk11_wire_highlights_leave_a_gap_at_the_hop`).
 
 **They predate the review follow-up.** They were captured before the hop layout learned to treat
 wire ends as connection points and before highlights followed hops. The example has no junction

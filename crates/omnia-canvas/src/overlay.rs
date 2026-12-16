@@ -384,24 +384,8 @@ pub(crate) mod test_quads {
         });
     }
 
-    thread_local! {
-        static HOP_SPRITES: Cell<usize> = const { Cell::new(0) };
-    }
-
-    /// Counts highlight hop sprites painted while recording (WK11).
-    pub(crate) fn record_hop_sprite() {
-        if ENABLED.with(Cell::get) {
-            HOP_SPRITES.with(|c| c.set(c.get() + 1));
-        }
-    }
-
-    pub(crate) fn hop_sprites() -> usize {
-        HOP_SPRITES.with(Cell::get)
-    }
-
     pub(crate) fn start() {
         LOG.with(|l| l.borrow_mut().clear());
-        HOP_SPRITES.with(|c| c.set(0));
         ENABLED.with(|e| e.set(true));
     }
 
@@ -2962,7 +2946,6 @@ fn label_rect_dev(
 #[derive(Clone, Copy)]
 pub(super) struct WireHighlight<'a> {
     pub hops: Option<&'a std::cell::RefCell<crate::sheet::wires::HopIndex>>,
-    pub masks: Option<&'a crate::sheet::symbols::Masks>,
     pub camera: &'a Camera,
     pub sf: f32,
     pub width_dev: u32,
@@ -2971,73 +2954,65 @@ pub(super) struct WireHighlight<'a> {
     pub scope: Option<&'a dyn OverlayPaintScope>,
 }
 
-/// WK11, WD13: paints `wire` broken wherever the sheet bridged it, with each bridge's arc in the
-/// highlight colour, so hover, selection and net highlight never draw a straight wire back
-/// through a hop. Without hops this is the plain wire rectangle.
-pub(super) fn paint_wire_highlight(
-    window: &mut Window,
-    cx: &App,
-    wire: Wire,
-    style: &WireHighlight<'_>,
-) {
+/// WK11, WD13: paints `wire`'s highlight with a gap at every bridge the sheet drew on its line,
+/// so no highlight runs straight back through a crossing; the bridge itself stays in the wire
+/// colour (owner decision 2026-12-15). Pieces keep square caps at the wire's own ends, except an
+/// end that touches a bridge, such as a neighbouring segment meeting the hop at a junction, which
+/// is cut flat. Without bridges this is the plain wire rectangle.
+pub(super) fn paint_wire_highlight(window: &mut Window, wire: Wire, style: &WireHighlight<'_>) {
     let WireHighlight {
         hops,
-        masks,
         camera,
         sf,
         width_dev,
         clip,
         color,
         scope,
+        ..
     } = *style;
     let index = hops.map(std::cell::RefCell::borrow);
     let x = wire.a.x;
     let (start, end) = (wire.a.y.min(wire.b.y), wire.a.y.max(wire.b.y));
-    let bridges = match (index.as_deref(), masks) {
-        (Some(index), Some(_)) if wire.b.x == x => index.on_vertical(x, start, end),
+    let reach = crate::sheet::wires::HOP_RADIUS_NM;
+    // Bridges whose span touches this wire, including ones centred on a neighbouring segment.
+    let bridges = match index.as_deref() {
+        Some(index) if wire.b.x == x => index.on_vertical(
+            x,
+            start.saturating_sub(reach + 1),
+            end.saturating_add(reach + 1),
+        ),
         _ => &[],
     };
-    let (Some(masks), false) = (masks, bridges.is_empty()) else {
+    let touches = |y: i32| {
+        bridges
+            .iter()
+            .any(|h| h.y - h.radius <= y && y <= h.y + h.radius)
+    };
+    if bridges.is_empty() || wire.b.x != x {
         if let Some(rect) = wire_rect_dev(wire, camera, sf, width_dev, clip) {
             paint_quad_scoped(window, fill(rect.bounds(sf), color), scope);
         }
         return;
-    };
-    // A straight piece keeps its square cap at the wire's own ends but is cut flat where it
-    // meets a bridge, so no cap reaches into the gap however small the hop (WD13).
-    let piece = |window: &mut Window, from: i32, to: i32, cap_from: bool, cap_to: bool| {
-        if let Some(rect) = vertical_piece_dev(x, (from, to), (cap_from, cap_to), style) {
+    }
+    let piece = |window: &mut Window, from: i32, to: i32| {
+        let caps = (from == start && !touches(start), to == end && !touches(end));
+        if let Some(rect) = vertical_piece_dev(x, (from, to), caps, style) {
             paint_quad_scoped(window, fill(rect.bounds(sf), color), scope);
         }
     };
     let mut cursor = start;
-    let mut cap_from = true;
     for hop in bridges {
-        let before = hop.y - hop.radius;
-        if before > cursor {
-            piece(window, cursor, before, cap_from, false);
+        let (gap_from, gap_to) = (hop.y - hop.radius, hop.y + hop.radius);
+        if gap_to <= cursor || gap_from >= end {
+            continue;
         }
-        let center = camera.world_to_screen(Pt { x, y: hop.y });
-        let diameter = f64::from(hop.radius) * 2.0 * camera.scale();
-        // The base hop's stroke is a tenth of its diameter; widen the arc to the highlight's.
-        let stroke_ratio = f64::from(width_dev) / (diameter * f64::from(sf) / 10.0).max(1e-9);
-        let shape = masks.hop_stroked(center.x, center.y, diameter, sf, stroke_ratio);
-        let (bounds, matrix) = shape.sprite(sf);
-        let key = shape.mask.key.clone();
-        #[cfg(test)]
-        test_quads::record_hop_sprite();
-        run_gpui(scope, || {
-            if let Err(error) =
-                window.paint_svg(bounds, key, Some(&shape.mask.svg), matrix, color, cx)
-            {
-                eprintln!("wire highlight hop: {error}");
-            }
-        });
-        cursor = hop.y + hop.radius;
-        cap_from = false;
+        if gap_from > cursor {
+            piece(window, cursor, gap_from);
+        }
+        cursor = cursor.max(gap_to);
     }
     if end > cursor {
-        piece(window, cursor, end, cap_from, true);
+        piece(window, cursor, end);
     }
 }
 
@@ -3494,11 +3469,9 @@ fn paint_overlay(
                                 if let Some(&wire) = doc.wire(id) {
                                     paint_wire_highlight(
                                         window,
-                                        cx,
                                         wire,
                                         &WireHighlight {
                                             hops,
-                                            masks,
                                             camera,
                                             sf,
                                             width_dev: wire_halo_dev,
@@ -3550,11 +3523,9 @@ fn paint_overlay(
                                 if let Some(&wire) = doc.wire(id) {
                                     paint_wire_highlight(
                                         window,
-                                        cx,
                                         wire,
                                         &WireHighlight {
                                             hops,
-                                            masks,
                                             camera,
                                             sf,
                                             width_dev: wire_halo_dev,
@@ -3619,10 +3590,9 @@ fn paint_overlay(
                             clip,
                             theme,
                             hops,
-                            masks,
                             scope,
                         };
-                        net::paint_wires(doc, net_highlight.wires(), &wire_paint, window, cx);
+                        net::paint_wires(doc, net_highlight.wires(), &wire_paint, window);
                     }
 
                     // Hovered item outline (hovered wires are painted by `net::paint_wires` above, with
@@ -3703,11 +3673,9 @@ fn paint_overlay(
                                 if let Some(&wire) = doc.wire(id) {
                                     paint_wire_highlight(
                                         window,
-                                        cx,
                                         wire,
                                         &WireHighlight {
                                             hops,
-                                            masks,
                                             camera,
                                             sf,
                                             width_dev: wire_select_dev,
@@ -4988,45 +4956,54 @@ mod tests {
             .collect()
     }
 
-    /// WK11, WD13: with hops on, every highlight of the bridging (vertical) wire (selection
-    /// halo, selection stroke and hover halo) is broken at the hop and a highlight arc is
-    /// drawn, at 100% and at the first zoom that draws hops (12.5%, where hops are smallest).
-    /// With hops off the same highlights are straight across the crossing.
+    /// WK11, WD13: with hops on, every highlight of the bridging line (selection halo, selection
+    /// stroke and hover halo) leaves a gap at the hop, so nothing highlighted runs straight
+    /// through the crossing; the bridge keeps the wire colour. Covered at 100% and at the first
+    /// zoom that draws hops (12.5%), for a plain crossing and for a T-junction half a grid step
+    /// above the crossing, where a neighbouring segment meets the hop at its end. With hops off
+    /// the same highlights are straight across the crossing.
     #[gpui::test]
-    fn wk11_wire_highlights_follow_the_hop(cx: &mut TestAppContext) {
+    fn wk11_wire_highlights_leave_a_gap_at_the_hop(cx: &mut TestAppContext) {
         let g = GRID_NM;
-        let doc = cx.new(|_| {
-            Doc::from_items(
-                [],
-                [
-                    Wire {
-                        a: Pt { x: -60 * g, y: 0 },
-                        b: Pt { x: 60 * g, y: 0 },
-                    },
-                    Wire {
-                        a: Pt { x: 0, y: -60 * g },
-                        b: Pt { x: 0, y: 60 * g },
-                    },
-                ],
-                [],
-            )
-            .unwrap()
-        });
-        let (overlay, cx) = cx.add_window_view(move |window, cx| {
-            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
-            let view = OverlayView::with_prefs(doc, camera, &GRAPHITE, &WiringPrefs::default(), cx);
-            window.focus(view.focus_handle(), cx);
-            view
-        });
-        let vertical = ItemId::Wire(WireId(1));
-        // Any unbordered, square highlight rectangle on the vertical wire's line whose span
-        // covers the crossing point.
+        let horizontal = Wire {
+            a: Pt { x: -60 * g, y: 0 },
+            b: Pt { x: 60 * g, y: 0 },
+        };
+        let plain = vec![
+            horizontal,
+            Wire {
+                a: Pt { x: 0, y: -60 * g },
+                b: Pt { x: 0, y: 60 * g },
+            },
+        ];
+        let tee = vec![
+            horizontal,
+            Wire {
+                a: Pt { x: 0, y: -60 * g },
+                b: Pt { x: 0, y: -g / 2 },
+            },
+            Wire {
+                a: Pt { x: 0, y: -g / 2 },
+                b: Pt { x: 0, y: 60 * g },
+            },
+            Wire {
+                a: Pt { x: 0, y: -g / 2 },
+                b: Pt {
+                    x: 10 * g,
+                    y: -g / 2,
+                },
+            },
+        ];
+        // Any unbordered, square-cornered highlight stroke (a rectangle taller than it is wide,
+        // which excludes the square endpoint handles a selection draws at wire ends) on the
+        // vertical line whose span covers the crossing point, at any alpha.
         let spans_crossing = |quads: &[test_quads::Recorded], at: gpui::Point<f64>| {
             quads.iter().any(|q| {
                 let b = q.bounds;
                 q.corner_radius == 0.0
                     && q.border_width == 0.0
                     && q.background_alpha > 0.0
+                    && b.size.height > b.size.width
                     && f64::from(b.origin.x) <= at.x
                     && at.x <= f64::from(b.origin.x + b.size.width)
                     && f64::from(b.origin.y) < at.y - 0.5
@@ -5034,33 +5011,47 @@ mod tests {
             })
         };
 
-        for zoom in [1.0, 0.125] {
-            cx.update(|_, cx| {
-                overlay.update(cx, |v, cx| {
-                    let camera = Camera::new(Pt::ZERO, zoom, v.viewport());
-                    v.set_camera(camera, cx);
-                })
+        for (name, wires, vertical) in [
+            ("crossing", plain, vec![ItemId::Wire(WireId(1))]),
+            (
+                "tee",
+                tee,
+                vec![ItemId::Wire(WireId(1)), ItemId::Wire(WireId(2))],
+            ),
+        ] {
+            let doc = cx.new(|_| Doc::from_items([], wires, []).unwrap());
+            let (overlay, vcx) = cx.add_window_view(move |window, cx| {
+                let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+                let view =
+                    OverlayView::with_prefs(doc, camera, &GRAPHITE, &WiringPrefs::default(), cx);
+                window.focus(view.focus_handle(), cx);
+                view
             });
-            for hops in [false, true] {
-                cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_wire_hops(hops, cx)));
-                cx.update(|window, _| window.refresh());
-                cx.run_until_parked();
-                let at = cx.update(|_, cx| overlay.read(cx).camera().world_to_screen(Pt::ZERO));
-                for (hovered, selection, what) in [
-                    (None, vec![vertical], "selection"),
-                    (Some(vertical), vec![], "hover"),
-                ] {
-                    let quads = painted_part_frame_order(cx, &overlay, hovered, selection);
-                    assert_eq!(
-                        spans_crossing(&quads, at),
-                        !hops,
-                        "zoom {zoom}, hops {hops}: {what} highlight across the crossing"
-                    );
-                    assert_eq!(
-                        test_quads::hop_sprites() > 0,
-                        hops,
-                        "zoom {zoom}, hops {hops}: {what} highlight arc drawn"
-                    );
+            for zoom in [1.0, 0.125] {
+                vcx.update(|_, cx| {
+                    overlay.update(cx, |v, cx| {
+                        let camera = Camera::new(Pt::ZERO, zoom, v.viewport());
+                        v.set_camera(camera, cx);
+                    })
+                });
+                for hops in [false, true] {
+                    vcx.update(|_, cx| overlay.update(cx, |v, cx| v.set_wire_hops(hops, cx)));
+                    vcx.update(|window, _| window.refresh());
+                    vcx.run_until_parked();
+                    let at =
+                        vcx.update(|_, cx| overlay.read(cx).camera().world_to_screen(Pt::ZERO));
+                    let hovered = vertical[0];
+                    for (hover, selection, what) in [
+                        (None, vertical.clone(), "selection"),
+                        (Some(hovered), vec![], "hover"),
+                    ] {
+                        let quads = painted_part_frame_order(vcx, &overlay, hover, selection);
+                        assert_eq!(
+                            spans_crossing(&quads, at),
+                            !hops,
+                            "{name}, zoom {zoom}, hops {hops}: {what} highlight across the crossing"
+                        );
+                    }
                 }
             }
         }

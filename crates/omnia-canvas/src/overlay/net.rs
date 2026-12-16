@@ -12,7 +12,7 @@
 
 use super::{OverlayPaintScope, gpui_color, item_world_bounds};
 use crate::camera::Camera;
-use gpui::{App, Window};
+use gpui::Window;
 use omnia_doc::{Doc, ItemId, NetId, Rect, WireId};
 use omnia_theme::Theme;
 
@@ -104,7 +104,6 @@ pub(super) struct WirePaintParams<'a> {
     pub theme: &'static Theme,
     /// WK11: the sheet's drawn hops, which highlighted wires follow.
     pub hops: Option<&'a std::cell::RefCell<crate::sheet::wires::HopIndex>>,
-    pub masks: Option<&'a crate::sheet::symbols::Masks>,
     pub scope: Option<&'a dyn OverlayPaintScope>,
 }
 
@@ -114,7 +113,6 @@ pub(super) fn paint_wires(
     wires: &[WireId],
     params: &WirePaintParams<'_>,
     window: &mut Window,
-    cx: &App,
 ) {
     if wires.is_empty() {
         return;
@@ -129,11 +127,9 @@ pub(super) fn paint_wires(
         if let Some(&wire) = doc.wire(id) {
             super::paint_wire_highlight(
                 window,
-                cx,
                 wire,
                 &super::WireHighlight {
                     hops: params.hops,
-                    masks: params.masks,
                     camera: params.camera,
                     sf: params.sf,
                     width_dev: params.width_dev,

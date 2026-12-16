@@ -30,22 +30,6 @@ pub(crate) struct Masks {
     symbols: Vec<Mask>,
     dot: Mask,
     hops: Vec<Mask>,
-    /// WK11: highlight hops, `[stroke multiple - 2][bucket]`, for strokes 2x..=`MAX_HOP_STROKE`x.
-    hop_strokes: Vec<Vec<Mask>>,
-}
-
-/// WK11: the widest highlight hop stroke, as a multiple of the wire stroke.
-const MAX_HOP_STROKE: u32 = 8;
-
-/// A highlight hop: the same centreline as `HOP`, stroked `multiple` times thicker, in a box
-/// padded by a quarter on every side so the thick stroke is never clipped. The centre stays at
-/// (32, 32), so the shape's logical side is 96/64 of the hop diameter.
-fn hop_stroked_svg(multiple: u32) -> Vec<u8> {
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-16 -16 96 96"><path d="M32 0C32 20 60.8 18 60.8 32C60.8 46 32 44 32 64" fill="none" stroke="currentColor" stroke-width="{}" stroke-linecap="butt" stroke-linejoin="round"/></svg>"#,
-        6.4 * f64::from(multiple)
-    )
-    .into_bytes()
 }
 
 impl Masks {
@@ -88,21 +72,6 @@ impl Masks {
                 }
             })
             .collect();
-        let hop_strokes = (2..=MAX_HOP_STROKE)
-            .map(|multiple| {
-                let svg = hop_stroked_svg(multiple);
-                (0..=MAX_BUCKET)
-                    .map(|bucket| {
-                        let side = (2f64.powf(f64::from(bucket) / 4.0).floor() as u32).max(1);
-                        Mask {
-                            key: format!("omnia-sheet-hop-x{multiple}-{bucket}").into(),
-                            svg: svg.clone(),
-                            side,
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
         Self {
             library,
             symbols,
@@ -112,7 +81,6 @@ impl Masks {
                 side: 16,
             },
             hops,
-            hop_strokes,
         }
     }
 
@@ -161,32 +129,6 @@ impl Masks {
             logical_side: diameter,
             orient: Orient::IDENTITY,
             mask: &self.dot,
-        }
-    }
-
-    /// WK11: a highlight hop whose arc is about `stroke_ratio` times the wire stroke, so a
-    /// highlighted bridge matches the width of the highlighted straight pieces around it.
-    pub(crate) fn hop_stroked(
-        &self,
-        x: f64,
-        y: f64,
-        diameter: f64,
-        sf: f32,
-        stroke_ratio: f64,
-    ) -> Shape<'_> {
-        let multiple = stroke_ratio.round().clamp(1.0, f64::from(MAX_HOP_STROKE)) as u32;
-        if multiple <= 1 {
-            return self.hop(x, y, diameter, sf);
-        }
-        let side = diameter * 96.0 / 64.0;
-        let device_side = (side * f64::from(sf)).max(1.0);
-        let bucket = ((device_side.log2() * 4.0).floor() as i32).clamp(0, MAX_BUCKET as i32) as u32;
-        Shape {
-            x: x * f64::from(sf),
-            y: y * f64::from(sf),
-            logical_side: side,
-            orient: Orient::IDENTITY,
-            mask: &self.hop_strokes[(multiple - 2) as usize][bucket as usize],
         }
     }
 

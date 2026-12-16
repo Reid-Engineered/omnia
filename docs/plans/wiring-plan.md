@@ -459,9 +459,11 @@ label is never merged away.
   both wires passing through, joins neither wire (INV2), so the wires may still hop there; the
   pin junction's dot and the hop then overlap. When even a full-radius hop would fall below K9's wire-run threshold, no hop can be
   drawn: the crossing sweep is skipped and the sheet draws exactly as with hops off.
-- Hover, selection and net highlight follow the hops the sheet drew: a highlighted wire is
-  broken at each bridge and the arc is painted in the highlight colour, so no straight
-  highlight runs back through a crossing.
+- Hover, selection and net highlight follow the hops the sheet drew: a highlighted wire's
+  highlight leaves a gap over each bridge, and the bridge keeps the wire colour (owner
+  decision 2026-12-15), so no highlight runs straight back through a crossing at any zoom.
+  Highlight pieces are cut flat at a bridge, including the end of a neighbouring segment that
+  meets the bridge at a junction; elsewhere they keep their square caps.
 - `Prefs.wire_hops` defaults to false, including when absent from older `prefs.ron` files
   (`serde(default)`; UD14). Preferences > Rendering has a "Wire hops at crossings" toggle;
   changing it applies at once and repaints the sheet once, and unrelated preference changes
