@@ -232,6 +232,7 @@ pub fn build_batch_request(
             expected_revision,
             operations,
             preview_id: None,
+            circuit: None,
         }),
         None,
     )

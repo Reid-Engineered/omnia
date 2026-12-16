@@ -310,6 +310,7 @@ fn build_request_bytes(kind: CaseKind, doc_id: DocId, revision: u64) -> Vec<u8> 
                     delta,
                     invert_follow: false,
                 }],
+                circuit: None,
             })
         }
     };

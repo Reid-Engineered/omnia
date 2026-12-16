@@ -181,14 +181,32 @@ fn edit_op() -> impl Strategy<Value = EditOp> {
     select(EditOpName::ALL.to_vec()).prop_flat_map(edit_op_for)
 }
 
-fn edit_args() -> impl Strategy<Value = EditArgs> {
-    (doc_id(), any::<u64>(), vec(edit_op(), 1..4)).prop_map(
-        |(doc_id, expected_revision, operations)| EditArgs {
-            doc_id,
-            expected_revision,
-            operations,
-        },
+fn circuit_args() -> impl Strategy<Value = CircuitArgs> {
+    (
+        option::of(prop_oneof![
+            Just(ContextFormat::Lines),
+            Just(ContextFormat::Json),
+        ]),
+        option::of(0u32..=(omnia_circuit::MAX_BUDGET_BYTES as u32)),
     )
+        .prop_map(|(format, budget)| CircuitArgs { format, budget })
+}
+
+fn edit_args() -> impl Strategy<Value = EditArgs> {
+    (
+        doc_id(),
+        any::<u64>(),
+        vec(edit_op(), 1..4),
+        option::of(circuit_args()),
+    )
+        .prop_map(
+            |(doc_id, expected_revision, operations, circuit)| EditArgs {
+                doc_id,
+                expected_revision,
+                operations,
+                circuit,
+            },
+        )
 }
 
 fn rev_args() -> impl Strategy<Value = RevArgs> {
@@ -449,8 +467,18 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
         )
             .prop_map(|(doc_id, (at, wire))| Operation::Nets(NetsArgs { doc_id, at, wire }))
             .boxed(),
-        OpName::ApplyJob => edit_args().prop_map(Operation::ApplyJob).boxed(),
-        OpName::Validate => edit_args().prop_map(Operation::Validate).boxed(),
+        OpName::ApplyJob => edit_args()
+            .prop_map(|mut e| {
+                e.circuit = None;
+                Operation::ApplyJob(e)
+            })
+            .boxed(),
+        OpName::Validate => edit_args()
+            .prop_map(|mut e| {
+                e.circuit = None;
+                Operation::Validate(e)
+            })
+            .boxed(),
         OpName::Preview => edit_args().prop_map(Operation::Preview).boxed(),
         OpName::Apply => (edit_args(), option::of(any::<u64>().prop_map(PreviewId)))
             .prop_map(|(e, preview_id)| {
@@ -459,6 +487,7 @@ fn operation_for(op: OpName) -> BoxedStrategy<Operation> {
                     expected_revision: e.expected_revision,
                     operations: e.operations,
                     preview_id,
+                    circuit: e.circuit,
                 })
             })
             .boxed(),
@@ -1056,18 +1085,31 @@ fn output_for(op: OpName, status: BoxedStrategy<RequestStatus>) -> BoxedStrategy
                 })
             })
             .boxed(),
-        OpName::Preview => (any::<u64>(), any::<u64>(), change(), diff())
-            .prop_map(|(id, base_revision, change, diff)| {
+        OpName::Preview => (
+            any::<u64>(),
+            any::<u64>(),
+            change(),
+            diff(),
+            option::of(context_rendered_view()),
+        )
+            .prop_map(|(id, base_revision, change, diff, circuit)| {
                 Output::Preview(PreviewResult {
                     preview_id: PreviewId(id),
                     base_revision,
                     change,
                     diff,
+                    circuit,
                 })
             })
             .boxed(),
-        OpName::Apply => (change(), diff())
-            .prop_map(|(change, diff)| Output::Applied(EditResult { change, diff }))
+        OpName::Apply => (change(), diff(), option::of(context_rendered_view()))
+            .prop_map(|(change, diff, circuit)| {
+                Output::Applied(EditResult {
+                    change,
+                    diff,
+                    circuit,
+                })
+            })
             .boxed(),
         OpName::Undo | OpName::Redo => change()
             .prop_map(|change| Output::Change(ChangeResult { change }))

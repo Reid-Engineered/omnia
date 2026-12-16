@@ -509,6 +509,16 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   cursor with `stale_cursor`. On close, keep replay bytes under the existing idempotency rules.
   Continuation ends at the final frozen fragment. Record retained memory and page preparation
   cost in C2.2 diagnostics without changing any budget threshold.
+- As built (C2.2): a frozen page keeps the format and budget it was frozen with, whatever the
+  `context` request's `format`, so a composite can return frozen `lines` next to live `rows`
+  (reconciled with CD10's MCP channels in C2.3). `context` enforces its own effective budget on
+  frozen pages (CINV11). A lone frozen page larger than the budget is `limit_exceeded
+  {context_budget}` naming the budget it needs. In a composite, frozen and live views share one
+  CK10 allocation in request order: a view whose share is below CK15's minimum, or a frozen page
+  larger than its share, returns as an elision whose cursor runs it alone, and actual sizes
+  carry forward. Shares are computed after reserving the envelope, every view's stub and the
+  separators between views; a supplied stub larger than its share is `FixedViewTooLarge`
+  (`limit_exceeded`), never an over-budget success.
 - The parts plan's `set_param` and `update_part_def` operations are edits on the same path, so
   they take the same `circuit` option and report `param` and `def` events (XD8).
 
@@ -946,6 +956,7 @@ pub struct Circuit { /* rows, CSR, interner, caches */ }
 impl Circuit {
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Circuit;                 // CB2
     pub fn update(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome; // CB1
+    pub fn update_preview(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool; // C2.2, CD14 lineage-preserving preview-fork transition
     pub fn lineage(&self) -> DocLineage;
     pub fn revision(&self) -> u64;
     pub fn net_of_pin(&self, part: PartId, pin: u32) -> Option<NetRef>;           // CB3
@@ -956,6 +967,7 @@ impl Circuit {
     pub fn render_structured(ctx: &mut ViewContext<'_>, req: &ViewRequest) -> Result<RenderedDocument, ViewError>;                  // CD10
     pub fn render_since(&self, journal: &Journal, revision: u64, budget: RenderBudget, format: Format, cursor: Option<&str>, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CD6, CK8, CTC-since-06
     pub fn render_since_with(&self, journal: &Journal, req: SinceRequest<'_>, scratch: &mut RenderScratch, out: &mut Vec<u8>) -> Result<Rendered, ViewError>; // CINV6 zero-alloc warm variant
+    pub fn render_since_structured(&self, journal: &Journal, revision: u64, format: Format, cursor: Option<&str>, view_budget: usize, scratch: &mut RenderScratch) -> Result<Option<RenderedView>, ViewError>; // C2.2, CD14 frozen edit-delta pages
     pub fn tier0_findings(&self) -> &[FindingItem];                              // CD11, CINV8, section 9.4
     pub fn tier1_findings(&self) -> &[FindingItem];                              // C3.1, CD11, section 9.4
     pub fn all_findings(&self) -> &[FindingItem];                                // C3.1, CD11, section 9.4
@@ -978,8 +990,9 @@ pub enum ViewSpec {
     Check(CheckQuery),
     Text { of: String, cursor: Option<String> },
     Cursor { cursor: String },
+    Fixed { page: Box<RenderedView>, stub: Box<RenderedView> }, // C2.2, CD14: a frozen page in the CK10 share loop
 }
-pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded
+pub enum RenderBudget { Bytes(usize), Unlimited, BytesWithEnvelope { bytes: usize, envelope_reserve: usize } } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded; BytesWithEnvelope (C2.2) floors `bytes` the same way, then holds back `envelope_reserve` (at most MAX_ENVELOPE_RESERVE = 256, else EnvelopeReserveTooLarge)
 pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }
 pub struct SinceRequest<'a> { pub revision: u64, pub budget: RenderBudget, pub format: Format, pub cursor: Option<&'a str> }
 pub struct RenderScratch { /* reusable view/render/since scratch pools and formatting buffers (CINV6) */ }
@@ -1035,6 +1048,8 @@ pub enum ViewError {
     TooManyViews { count: usize, max: usize },
     BudgetExceeded { requested: usize, max: usize },
     InvalidDepth { depth: u8, max: u8 },
+    FixedViewTooLarge { index: usize, bytes: usize, share: usize }, // C2.2, CK10: a Fixed view's stub exceeds its share; code limit_exceeded
+    EnvelopeReserveTooLarge { reserve: usize, max: usize },          // C2.2, CK10: BytesWithEnvelope reserve above MAX_ENVELOPE_RESERVE; code limit_exceeded
 }
 impl ViewError {
     pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5
@@ -1055,6 +1070,7 @@ impl Journal {
     pub fn with_limits(circuit: &Circuit, doc: &Doc, max_revisions: usize, max_facts: usize) -> Self;
     pub fn reset(&mut self, circuit: &Circuit, doc: &Doc);
     pub fn update(&mut self, circuit: &mut Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> UpdateOutcome;
+    pub fn update_preview(&mut self, circuit: &mut Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool; // C2.2, CD14
     pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change);
     pub fn since(&self, revision: u64) -> Since;                                  // CD6
     pub fn since_checked(&self, doc: &Doc, revision: u64) -> Result<Since, Stale>; // CINV5

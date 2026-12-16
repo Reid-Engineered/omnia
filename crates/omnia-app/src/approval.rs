@@ -3971,6 +3971,7 @@ mod tests {
                 expected_revision,
                 operations: ops,
                 preview_id: None,
+                circuit: None,
             }),
             key.map(str::to_owned),
         )
@@ -4449,6 +4450,7 @@ mod tests {
                     doc_id,
                     expected_revision: rev,
                     operations: vec![place(des, Pt::ZERO)],
+                    circuit: None,
                 }),
                 None,
             )
@@ -5238,6 +5240,7 @@ mod tests {
                     doc_id: doc_a,
                     expected_revision: 0,
                     operations: vec![place("R1", Pt::ZERO)],
+                    circuit: None,
                 }),
                 Some("g-job".into()),
             )
@@ -5570,6 +5573,7 @@ mod tests {
                     doc_id,
                     expected_revision: 0,
                     operations: vec![place("R1", Pt::ZERO)],
+                    circuit: None,
                 }),
                 None,
             )
@@ -5611,6 +5615,7 @@ mod tests {
                 doc_id,
                 expected_revision: 0,
                 operations: vec![place("R1", Pt::ZERO)],
+                circuit: None,
             }),
             Some("k-job".into()),
         )
@@ -5641,6 +5646,7 @@ mod tests {
                     doc_id,
                     expected_revision: 0,
                     operations: vec![place("R2", Pt::ZERO)],
+                    circuit: None,
                 }),
                 Some("k-job".into()),
             )
@@ -5748,11 +5754,13 @@ mod tests {
                 expected_revision: 0,
                 operations: vec![place("R1", Pt::ZERO)],
                 preview_id: None,
+                circuit: None,
             }),
             Operation::ApplyJob(EditArgs {
                 doc_id,
                 expected_revision: 0,
                 operations: vec![place("R1", Pt::ZERO)],
+                circuit: None,
             }),
             Operation::Undo(RevArgs {
                 doc_id,

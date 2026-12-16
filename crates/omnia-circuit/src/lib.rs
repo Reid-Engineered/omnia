@@ -36,9 +36,9 @@ pub use render::{
 pub use view::{
     CheckQuery, CursorEntity, CursorPayload, CursorTarget, DEFAULT_BUDGET_BYTES, Entity,
     EntityKinds, FindingItem, FindingSeverity, FindingTierCounts, Format, INLINE_MEMBER_LIMIT,
-    MAX_BUDGET_BYTES, MAX_FOCUS_DEPTH, MAX_VIEWS_PER_REQUEST, MIN_BUDGET_BYTES,
-    MIN_VIEW_SHARE_BYTES, OutlineCache, PartRowJson, PinNetJson, RenderBudget, Rendered,
-    Resolution, STRING_PREVIEW_MAX_BYTES, STRING_TRUNCATE_THRESHOLD, SinceRequest, TextTarget,
-    TextTruncationJson, ViewContext, ViewError, ViewRequest, ViewSpec,
+    MAX_BUDGET_BYTES, MAX_ENVELOPE_RESERVE, MAX_FOCUS_DEPTH, MAX_VIEWS_PER_REQUEST,
+    MIN_BUDGET_BYTES, MIN_VIEW_SHARE_BYTES, OutlineCache, PartRowJson, PinNetJson, RenderBudget,
+    Rendered, Resolution, STRING_PREVIEW_MAX_BYTES, STRING_TRUNCATE_THRESHOLD, SinceRequest,
+    TextTarget, TextTruncationJson, ViewContext, ViewError, ViewRequest, ViewSpec,
     bound_handles_for_json_budget,
 };

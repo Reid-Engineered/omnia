@@ -1137,6 +1137,7 @@ mod tests {
             expected_revision,
             operations: vec![op],
             preview_id: None,
+            circuit: None,
         })
     }
 
@@ -1225,6 +1226,7 @@ mod tests {
                 doc_id: d,
                 expected_revision: 1,
                 operations: vec![move_r1()],
+                circuit: None,
             }),
             Operation::Undo(RevArgs {
                 doc_id: d,
@@ -1268,6 +1270,7 @@ mod tests {
                 doc_id: d,
                 expected_revision: 1,
                 operations: vec![move_r1()],
+                circuit: None,
             }),
             cx,
         );

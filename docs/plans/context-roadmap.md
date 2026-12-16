@@ -267,7 +267,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: AINV5 and AINV11 cover `context`; CINV11 holds; unknown handles list a bounded
   prefix of the closest names; CTC-view-05 and CTC-handle-02 pass.
 
-### C2.2 Circuit delta on `apply` and `preview` · todo
+### C2.2 Circuit delta on `apply` and `preview` · done
 - Lane: agent · Depends: C2.1 · Read: CD14, AD3, AINV2
 - Owns: the optional `circuit` request field in `src/schema/request.rs` (`EditArgs`, `ApplyArgs`)
   and the `circuit` result field in `src/schema/response.rs`, with their schema files and the
@@ -945,3 +945,129 @@ macOS (non-reference development machine) with pinned `rustc 1.98.1` (`cargo fmt
 bias networks and meters across resistors are not reported; the library's VCVS/VCCS `out-`
 terminals still carry role `output` and can raise `output.conflict`, left to the owner. After the
 change: `cargo test -p omnia-circuit` 134/134 (one test added), `alloc_circuit` (release) 6/6, workspace Clippy clean.
+
+2026-12-15 C2.2 done — Implemented the optional `circuit: {format?, budget?}` request field on
+`preview` and `apply` and the optional `circuit` result field (`CD14`, `AINV2`, `AINV7`, `CINV7`,
+`CINV11`). `crates/omnia-agent/src/edit_delta.rs` (new) freezes one `RenderedView` `since` delta
+per edit under a deterministic result identity (preview id, resolved format, effective budget):
+preview computes it on the fork through a lineage-preserving preview update, matching apply
+reuses the same frozen pages, and results are stored per session with AK5-cache protection and
+256-result unprotected retention. Frozen pages and text fragments use opaque edit-delta cursors
+(`e1_`), text handles (`t1_`) and text cursors (`tc1_`) resolved by `context` independently of
+live revisions; eviction, document close/session end return `stale_cursor` while replay bytes stay
+in the idempotency cache. Oversized edit envelopes return bounded `limit_exceeded
+{context_budget}` before commit; requests without `circuit` serialize exactly as before;
+`validate`/`apply_job` schemas remain unchanged and reject `circuit`. Committed `preview`, `apply`,
+`request`, `response` and `request_status` schemas were regenerated (80 files), MCP transcript
+fixtures re-blessed, and `docs/agent/omnia-agent.md`, `CHANGES.md`, `mcp-plan.md` §9.3 and
+`context-plan.md` §12 synced. Necessary extensions outside the original Owns list:
+`crates/omnia-circuit/src/{update.rs,journal.rs}` add lineage-preserving preview-fork updates
+(`Circuit::update_preview`, `Journal::update_preview`) and `render.rs`/`view/mod.rs` add the
+doc-free structured `since` renderer (`Circuit::render_since_structured`); no budget threshold
+changed. Added `c2_2_*` tests in `context.rs` and `edit_delta.rs` (CTC-apply-01/02 scenarios,
+no-op preview/apply, idempotency replay/conflict, both formats, escaped paging, frozen text
+handles across later edits, 256-result expiry, document close, bounded over-budget limit before
+commit, min/max envelopes, every edit kind, schema refusals, token tamper checks, retention
+protection), plus diagnostic `docs/measurements/C2.2.md` (development machine Apple M1 Max:
+260-label delta lines 3 pages/18,718 B/15,102 µs, json 5 pages/33,743 B/28,991 µs; certifies
+no budget). Mechanical `circuit: None` initializer updates in `crates/omnia-app/src/{agent_host.rs,
+approval.rs}` tests and `crates/omnia-bench/{benches/agent.rs,src/agent_load.rs}` followed the
+first CI run. Verified with pinned `rustc 1.98.1` on macOS: `cargo fmt --all --check`,
+`cargo clippy -p omnia-agent -p omnia-circuit -p omnia-cli --all-targets -- -D warnings`,
+`cargo test -p omnia-agent --lib` (189/189), `cargo test -p omnia-agent -p omnia-circuit -p
+omnia-cli` (including CLI contract/transcripts), `python3 -m unittest discover -s .github/wiki`
+(35/35), and `git diff --check`. Full workspace tests and `omnia-bench` Clippy could not run
+locally because `gpui_apple` needs the macOS Metal Toolchain (`xcrun: cannot execute tool
+'metal'`; same limitation as C1.7) and `cargo deny check` was blocked by the sandboxed
+advisory-db lock; all are left to CI. No dependency added.
+
+2026-12-15 C2.2 done — Review follow-up to the independent review of `#355` by Gemini 4 Neon
+(`CD14`, `CINV7`, `CINV11`, `AINV2`, `CK10`, `CK12`). `context` now enforces its effective
+budget on frozen pages: a lone over-budget page is `limit_exceeded {context_budget}` naming the
+budget it needs. Frozen `e1_` cursors, `tc1_` text cursors (now also accepted as top-level
+cursor views) and `t1_` handles resolve inside composite requests. Each takes its `CK10` share
+in order, and a page larger than its share becomes a one-line elision whose cursor runs it
+alone. Live views render in the bytes left, and the merged response is checked against the
+budget. Malformed frozen tokens are `schema_violation` before any `stale_cursor` check, and a
+`doc_id` the session never opened is `document_not_found`. `preview` and `apply` reserve the
+larger of their two envelopes, so an uncached `apply` pages exactly like its `preview`. Added
+`c2_2_cinv11_frozen_continuation_respects_the_context_budget`,
+`c2_2_frozen_views_compose_with_live_views_and_stub_when_short_of_share`,
+`c2_2_frozen_text_cursor_resolves_as_a_top_level_cursor`,
+`c2_2_ctc_apply_01_forks_page_identically_without_a_shared_cache`,
+`c2_2_cinv7_frozen_pages_are_identical_on_every_path_and_lossless`,
+`c2_2_ainv2_preview_and_uncached_apply_agree_across_page_boundaries` and the property test
+`c2_2_prop_preview_apply_agree_and_pages_fit`. The document-close test now closes through
+`close` with a real cursor and text handle and checks that replay bytes survive. The budget,
+composite, text-cursor, close and boundary tests fail on `07af9caf` and pass here. Added
+`omnia-circuit` unit tests for `Circuit::update_preview`, `Journal::update_preview` and
+`Circuit::render_since_structured`. No schema file or budget threshold changed. Not done in
+this change: the `CK8` journal preallocation per edit-delta build (a diagnostics item, budget
+unchanged).
+
+2026-12-15 C2.2 done — Second review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CK15`,
+`CD14`, `CINV11`). Mixed requests now share one `CK10` allocation in request order:
+`omnia-circuit` gains `ViewSpec::Fixed {page, stub}`, which places a frozen page in the same
+share loop as live views. A view whose share is below CK15's 2,048-byte minimum, or a frozen
+page larger than its share, returns its run-alone stub, and actual sizes carry forward. The
+agent passes the whole request to that loop (so error paths keep their indices and the separate
+reserve and index remap are gone), keeps the lone-page path (`limit_exceeded {context_budget}`)
+and still enforces `CINV11` on the merged response. A `doc_id` below the first issued id (`d0`)
+is now `document_not_found`. Added `c2_2_ck10_mixed_live_and_frozen_views_share_one_allocation`
+and `c2_2_ck10_large_live_view_before_a_frozen_page_is_stubbed_not_refused`. The close test now
+requires a real paged `e1_` cursor and checks `d0`. All three fail on `9abe076e` and pass here.
+Recorded the frozen format and lone-page rules under CD14 and `ViewSpec::Fixed` in section 12.
+The exact-legacy-bytes baseline for CTC-apply-01 remains a non-blocking follow-up.
+
+2026-12-15 C2.2 done — Third review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+The `omnia-circuit` share loop now reserves the separators between views before it computes
+shares, so a share is exactly what its view may spend. A caller-supplied `ViewSpec::Fixed` stub
+larger than its share is the new `ViewError::FixedViewTooLarge` (`limit_exceeded`, mapped by the
+agent to `context_budget`), never an over-budget success.
+- `c2_2_ck10_shares_reserve_view_separators` places a fixed page exactly on the old share. It
+  fails without the reservation.
+- `c2_2_ck10_oversized_fixed_stub_is_refused` covers the oversized stub.
+- `c2_2_ck10_share_loop_needs_no_guard_at_any_budget` sweeps mixed requests byte by byte from
+  4,096 to 9,000 bytes. It shows the CINV11 guard never replaces a kept page. Its document
+  revision leaves the envelope shorter than the reserve, so the circuit test, not this sweep,
+  pins the separator.
+
+2026-12-15 C2.2 done — Fourth review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+`budget_for_agent_envelope` now compares the complete empty agent response with the share
+loop's 96-byte envelope reserve. It had subtracted the circuit's own `{"views":[]}` first, so a
+nine-digit revision left one byte allocated that the response could not spend.
+- `c2_2_ck10_agent_envelope_is_fully_reserved` checks doc-id and revision widths up to
+  `u64::MAX`.
+- `c2_2_ck10_wide_revision_needs_no_guard` binds a document at revision 100,000,000 and sweeps
+  `[outline, frozen]` budgets byte by byte, checking that the CINV11 guard never replaces a kept
+  page.
+Both fail with the old formula. Live-only outputs and CLI transcripts are unchanged.
+
+2026-12-15 C2.2 done — Fifth review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+The 4,096-byte request floor raised the agent's lowered render budget back up, so a
+minimum-budget request still allocated one byte the wire could not spend. `omnia-circuit` gains
+`RenderBudget::BytesWithEnvelope {bytes, envelope_reserve}`. It applies the same floor and range
+check to `bytes` and holds `envelope_reserve` back after the floor, and the agent passes its
+extra envelope bytes through it.
+- `c2_2_ck10_minimum_budget_packing_needs_no_guard` walks a frozen continuation byte by byte
+  through the last spendable byte of a 4,096-byte `[outline, frozen]` request on a nine-digit
+  revision. It uses 92, 93 and 94 padded labels to cover every residue. It fails with the old
+  floor.
+- Correction to the previous entry: live-only output is not byte-identical at every budget.
+  Reserving the full envelope moves CK15's share boundary by one byte where the agent response
+  is wider than the reserve. For example, on a revision-100,000,000 sheet `[since, outline]` at
+  4,193 bytes now stubs `since`, because its corrected share is 2,047 bytes. The CLI
+  transcripts and existing context tests are unchanged.
+
+2026-12-15 C2.2 done — Sixth review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+`RenderBudget::BytesWithEnvelope` now refuses a reserve above `MAX_ENVELOPE_RESERVE` (256
+bytes) with `ViewError::EnvelopeReserveTooLarge` (`limit_exceeded`). So at least 3,840 bytes
+always remain for views and their mandatory output, and a large public reserve can no longer
+produce an over-budget success on the composite or the standalone `since` path. The agent's
+own reserve is a few dozen bytes even at `DocId(u64::MAX)` and revision `u64::MAX`.
+- `c2_2_ck10_envelope_reserve_is_capped` covers both paths and the cap itself.
+- `c2_2_ck10_agent_reserve_is_within_the_renderer_cap` checks the agent's reserve.
+Section 12 now lists `BytesWithEnvelope`, the cap and the new error.
+Qualifying the previous entry: the live-only CK15 boundary moves by exactly the agent's extra
+reserve, which grows with the doc-id and revision width. On `d2` it is one byte at revision
+100,000,000 (4,193 bytes) and four bytes at revision 10,000,000,000 (4,196 bytes).
