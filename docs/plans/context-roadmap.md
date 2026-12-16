@@ -1108,4 +1108,8 @@ machine did not answer a ping, so it waits for that machine. Verified with pinne
 omnia-circuit -p omnia-doc --all-targets -- -D warnings`, `cargo test -p omnia-cli`,
 `cargo deny check`. Full workspace tests and `omnia-bench` Clippy could not run locally because
 `gpui_apple` needs the macOS Metal Toolchain (same limitation as C1.7 and C2.2); left to CI. No
-dependency added.
+dependency added. The owner accepted the Windows round-trip deferral at merge (2026-12-15); the
+labelled Windows run is a follow-up for when that machine is reachable. Independent review
+(approve-with-comments) follow-ups: M1, choose the text channel from the requested format
+rather than view contents (or document the content rule in mcp-plan.md 10.1 and CD10 and test
+both frozen-page directions); L1–L5 stay open in the review threads.
