@@ -279,7 +279,7 @@ journal and the views, so that sim S1.2 can start.
   option give byte-identical `circuit` fields (AINV2); an idempotent replay returns the stored
   bytes and a replay with a different option is `idempotency_conflict` (AINV7).
 
-### C2.3 `omnia_context` over MCP · todo
+### C2.3 `omnia_context` over MCP · done
 - Lane: agent · Depends: C2.2 · Read: CD10, CQ3; mcp-plan.md 10 and 10.5
 - Owns: the `omnia_context` tool mapping and the `omnia://doc/{doc_id}/context` resource in
   `crates/omnia-cli/`; their transcript fixtures
@@ -1072,6 +1072,47 @@ Qualifying the previous entry: the live-only CK15 boundary moves by exactly the 
 reserve, which grows with the doc-id and revision width. On `d2` it is one byte at revision
 100,000,000 (4,193 bytes) and four bytes at revision 10,000,000,000 (4,196 bytes).
 
+2026-12-15 C2.3 done — `omnia_context` over MCP, in `crates/omnia-cli/src/mcp.rs` (`CD9`, `CD10`,
+`CQ3`, `CB11`, `CINV11`). The tool was already listed from the catalog; this task adds the
+result channels, the examples and the resource. A successful `lines` response puts the compact
+lines in both channels: `structuredContent` stays the 9.1 envelope (views hold `lines`) and the
+text block is every view's `lines` joined by newlines (`context_lines_text`). Errors, `json`
+rows, an empty view list and a response that mixes frozen `lines` pages with live `rows` keep the
+serialized JSON text copy (the C2.2 note "reconciled in C2.3": a joined text would drop the
+rows). The `omnia_context` description gains five worked `arguments` examples and the channel
+contract, appended by `tool_description` in the CLI; the catalog text in `omnia-agent` is
+unchanged and the AINV11 test now checks that the CLI text starts with it. The
+`omnia://doc/{doc_id}/context` resource is an empty-`views` `context` call in `lines` format at
+the default budget, `text/plain`, listed, templated, readable and subscribable in all three AK1
+revisions, with `updated` on every revision change (`resources_read` now takes `&mut self` to
+run the call). Exact transcripts for all three revisions, each with one request per CK12 error
+(`ambiguous_handle`, `unknown_revision`, `stale_cursor`) plus an `unknown_item` suggestion
+error, are in `crates/omnia-cli/tests/context-transcripts/` and run against the spawned binary
+in `crates/omnia-cli/tests/context_mcp.rs`, not in `tests/transcripts/`: cursors embed the
+document lineage (a per-process counter), so the in-process transcript suite, which shares a
+process with other tests, cannot hold them (deviation from the Owns wording, `context-plan.md`
+CD10 updated). Tests (`CTC-mcp-01`): exact bytes; text equals the joined structured lines;
+structured results validate against the `context.response` schema; each channel at most 12,288
+bytes by default and 32,768 at the maximum budget, following every cursor over a 400-part sheet;
+escaped quotes, newlines and non-ASCII keep both channels equal; the tool list order is fixed
+(26 tools, `omnia_context` last) and the examples decode; the resource equals the empty-`views`
+text; and negative control: forcing the JSON text copy fails four of the six integration tests.
+`atc-mcp-01`, `jobs-handshake` and `jobs-stateless` transcripts were re-blessed for the new
+description and the resource template. `mcp-plan.md` 10.1 and 10.2, `context-plan.md` CD10,
+section 11.4 and section 15, and `docs/agent/omnia-agent.md` synced. Round trip measured on
+macOS only (Apple M1 Max, release build, AC power, 1,000 samples per case): summary 1,555 B p50
+176 µs, 12 KiB outline 24,170 B p50 297 µs, 32 KiB outline plus findings 64,592 B p50 758 µs, in
+`docs/measurements/C2.3.md`; certifies no budget. The Windows run is not done: the Windows
+machine did not answer a ping, so it waits for that machine. Verified with pinned `rustc
+1.98.1` on macOS: `cargo fmt --all --check`, `cargo clippy -p omnia-cli -p omnia-agent -p
+omnia-circuit -p omnia-doc --all-targets -- -D warnings`, `cargo test -p omnia-cli`,
+`cargo deny check`. Full workspace tests and `omnia-bench` Clippy could not run locally because
+`gpui_apple` needs the macOS Metal Toolchain (same limitation as C1.7 and C2.2); left to CI. No
+dependency added. The owner accepted the Windows round-trip deferral at merge (2026-12-15); the
+labelled Windows run is a follow-up for when that machine is reachable. Independent review
+(approve-with-comments) follow-ups: M1, choose the text channel from the requested format
+rather than view contents (or document the content rule in mcp-plan.md 10.1 and CD10 and test
+both frozen-page directions); L1–L5 stay open in the review threads.
 2026-12-15 C3.2 done — Tier 2 findings (`CD11`, `CK5`, `CB7`, `CINV2`, `CINV3`, section 9.4).
 New `crates/omnia-circuit/src/findings_lazy.rs` with `Circuit::tier2_findings(&mut self, doc,
 symbols) -> Result<Findings, Stale>` and `tier2_cached_revision`: computed on the first request
@@ -1104,3 +1145,8 @@ read from each part's embedded definition and pin roles; `CTC-find-05` is new; s
   warnings`; `cargo test -p omnia-circuit`. Left to CI: workspace clippy, `omnia-bench` clippy,
   `cargo test --workspace` and `cargo deny check` (GPUI crates do not build on this Mac; no
   dependency added).
+Independent review (approve-with-comments) follow-ups, recorded at merge with owner approval
+(2026-12-15): M1, fixtures and oracle for the rest of the conduction table (`.model` M, C, S and
+controlled sources); M2, compare `ground.fragmented` handles, not only their count; M3, decide
+`.model` S and add it to section 9.4; M4, bucket capacitor feeders or add a capacitor-fed power
+case to CB7; M5, define the `source_loop` group. L1–L4 stay open in the review threads.

@@ -646,7 +646,8 @@ Every tool declares an `inputSchema` and an `outputSchema`. A result carries
 (context-plan.md CD10, CQ3): for a successful `omnia_context` response in `lines` format,
 `structuredContent` is still the 9.1 envelope (its views hold `lines: [string]`) and the text
 block is those lines joined by newlines instead of the serialized JSON. `format: "json"`
-responses, errors and every other tool keep the serialized JSON text.
+responses, errors, a response that mixes frozen `lines` pages with `rows`, and every other tool
+keep the serialized JSON text.
 
 A tool's arguments are its operation's params, plus `idempotency_key` for `omnia_apply`, `omnia_apply_job`,
 `omnia_undo`, `omnia_redo` and `omnia_save` (11.2); the `inputSchema` is `<op>.arguments` and
@@ -672,7 +673,7 @@ errors.
 | `omnia://doc/{doc_id}/nets` | Canonical nets | Yes |
 | `omnia://symbols`, `omnia://symbols/{name}` | Pins, bounds, placed size (K7) | No |
 | `omnia://jobs/{job_id}` | Job state (A3) | Yes |
-| `omnia://doc/{doc_id}/context` | The context summary view (context-plan.md CD8), cacheable; built by context C2.3 | `updated` on every revision change |
+| `omnia://doc/{doc_id}/context` | The context summary view (context-plan.md CD8, an empty-`views` `omnia_context` call) as `text/plain` lines, built by context C2.3 | `updated` on every revision change |
 
 Tools duplicate the key resources because client support for resources varies.
 

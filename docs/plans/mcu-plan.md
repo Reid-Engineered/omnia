@@ -106,6 +106,15 @@ reference or physical capture. Reject a backend that cannot report unsupported
 operations or yield at observable I/O boundaries. Log licences before adding
 dependencies and pass `cargo deny`. No backend is preselected.
 
+**MCS1 evidence (MC0.2, 2026-12-15, pending HF1).** [MC0.2](../measurements/MC0.2.md) ran
+the same probes on AVR8js, simavr, litz-avr, avr8rs and avr-emulator. MCTC3 matched on simavr,
+litz-avr and avr-emulator. AVR8js and its port avr8rs charge CBI one cycle. No core models
+input synchronization, and none traps every unsupported instruction or a clock change. The
+adapter therefore owns the MCINV2 phase and the MCD3 traps for any core. The proposed phase,
+pending MC1.3 capture: a pad change at cycle boundary *c* is visible to reads in cycle *c + 1*
+or later (DS40002061B §14.2.4). The recommendation is avr-emulator (BSD-3-Clause, no
+dependencies) as the CPU, with an Omnia ATmega328P device layer. The owner decides at HF1.
+
 The adapter resets from flash, advances to the next I/O event or cycle deadline,
 accepts sampled inputs and reports changed drives, cycle, PC and faults. Start
 with reset, CPU, SRAM, stack and GPIO registers DDRx, PORTx and PINx. Publish

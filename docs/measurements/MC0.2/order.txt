@@ -1,0 +1,10 @@
+0 avr8js simavr litz-avr avr8rs avr-emulator
+1 simavr litz-avr avr8rs avr-emulator avr8js
+2 litz-avr avr8rs avr-emulator avr8js simavr
+3 avr8rs avr-emulator avr8js simavr litz-avr
+4 avr-emulator avr8js simavr litz-avr avr8rs
+5 avr8js simavr litz-avr avr8rs avr-emulator
+6 simavr litz-avr avr8rs avr-emulator avr8js
+7 litz-avr avr8rs avr-emulator avr8js simavr
+8 avr8rs avr-emulator avr8js simavr litz-avr
+9 avr-emulator avr8js simavr litz-avr avr8rs

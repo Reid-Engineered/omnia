@@ -432,6 +432,20 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   remaining fully encoded edit envelope in both channels. If the envelope cannot fit mandatory
   metadata and at least one fragment with a continuation when needed, return a bounded `limit_exceeded` before committing the edit.
   Use fixed-size error metadata and omit echoed input when needed to meet the ceiling.
+- As built (C2.3): `omnia-cli` builds the text block in `mcp.rs` (`context_lines_text`). It is
+  the `lines` of every view joined by newlines when the response succeeded and every view
+  carries `lines`; the text block is never longer than the structured channel, since each line
+  costs at least a quote and a comma there. A response that holds any view of `rows` (`format:
+  "json"`, or a frozen `json` page) keeps the serialized JSON text copy, and so does one that
+  mixes frozen `lines` pages with live `rows`, because a joined text would drop the rows. The
+  tool description carries the five worked examples of CD9 and states this contract. The
+  exact transcripts live in `crates/omnia-cli/tests/context-transcripts/` and run against the
+  spawned binary, because cursors embed the document lineage, which is a per-process counter
+  (CD18) and so is not stable inside the in-process transcript suite. The
+  `omnia://doc/{doc_id}/context` resource is an empty-`views` `context` call in `lines` format
+  at the default budget (the summary of section 9.1), served as `text/plain` with the same
+  text a tool call carries. It is not cached (`ttlMs` 0) because it moves with the revision,
+  and subscribers get `updated` on every revision change like the other document resources.
 
 ### CD11 Findings run where their cost allows. DECIDED (HC1, 2026-11-23)
 
@@ -517,7 +531,7 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   cost in C2.2 diagnostics without changing any budget threshold.
 - As built (C2.2): a frozen page keeps the format and budget it was frozen with, whatever the
   `context` request's `format`, so a composite can return frozen `lines` next to live `rows`
-  (reconciled with CD10's MCP channels in C2.3). `context` enforces its own effective budget on
+  (reconciled with CD10's MCP channels in C2.3: such a mixed response keeps the JSON text copy). `context` enforces its own effective budget on
   frozen pages (CINV11). A lone frozen page larger than the budget is `limit_exceeded
   {context_budget}` naming the budget it needs. In a composite, frozen and live views share one
   CK10 allocation in request order: a view whose share is below CK15's minimum, or a frozen page
@@ -998,7 +1012,8 @@ path keeps its allocation proof. Every response echoes the snapshot's revision (
 
 One locked stdout, one `write_all` per newline-terminated message, one flush, logs on stderr
 only. A pipe round trip is microseconds on Linux; Windows is measured, labelled and not
-budgeted (C2.3).
+budgeted (C2.3). C2.3 recorded a labelled macOS round trip in `docs/measurements/C2.3.md`; the
+Windows run waits for a reachable Windows machine.
 
 ## 12. Crates and APIs
 
@@ -1255,7 +1270,7 @@ Applied by C0.2 after HC1 (2026-11-23), for the decisions HC1 keeps; the Status 
 | Where | Change | Status |
 | --- | --- | --- |
 | mcp-plan.md 9.2, 9.3, 9.4 | The `context` operation; the optional `circuit` request and result fields on `apply` and `preview` (CD14); the error codes of CK12 | Applied by C0.2 |
-| mcp-plan.md 10.1, 10.2 | `omnia_context` and its result channels (CD10); `omnia://doc/{doc_id}/context`, the summary view as a cacheable resource (built by C2.3) | Applied by C0.2 |
+| mcp-plan.md 10.1, 10.2 | `omnia_context` and its result channels (CD10); `omnia://doc/{doc_id}/context`, the summary view as a cacheable resource (built by C2.3) | Applied by C0.2; resource built by C2.3 |
 | mcp-plan.md 13 | The safe loop orients with `omnia_context` and verifies with the `circuit` delta | Applied by C0.2 |
 | canvas-plan.md section 10 | Use column: `rustc-hash`, `smallvec`, `serde_json`, `hdrhistogram` in `omnia-circuit` | Applied by C0.2 |
 | canvas-plan.md section 9 (`Change`) and D2 | `net_delta`, `edited_parts`, `modified_wires` and `modified_labels` beside P2.2's `modified` (CD2), once C1.1 fixes their shape; any amendment to `nets_changed`'s meaning | Applied by C1.1 (`nets_changed` keeps its D2 meaning with `!net_delta.is_empty() ⇒ nets_changed`) |
