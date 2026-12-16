@@ -182,7 +182,9 @@ C2.4 measures it on the question set.
     journal.rs   signed facts per revision, since, checkpoints       (CD6)
     findings.rs  tier 0 and 1 in the edit                           (CD11)
     findings_lazy.rs tier 2 on request, cached per revision          (CD11, C3.2)
-    recognise.rs pattern library, matcher, channel hash              (CD12)
+    recognise.rs matcher, local rematch, structure stamps (C4.1)    (CD12)
+    patterns/    pattern library as data (C4.1)                      (CD12)
+    channels.rs  channel hash, grouping, confirmation (C4.2)         (CD12)
     view/        outline, net, focus, since, findings, path, check   (section 9)
     render.rs    line form and JSON into a reused buffer             (CK9)
       |                     |                          |
@@ -289,7 +291,8 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
 
 - Every derived record (net row, pin row, finding, recognised structure) stores `changed_at`.
   A recomputed record equal to the old one keeps its old stamp, so a wire re-route that changes
-  no membership never appears in `since`.
+  no membership never appears in `since`. This includes a full recompute on the same lineage
+  (recognised structures, CD12); only a new lineage restamps everything.
 - Invalidation is derived from what each record reads, not listed case by case:
 
   | Record | Reads | Marked when |
@@ -488,6 +491,81 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   learned output can differ across hardware, and only a match explains itself. Community
   detection is excluded from facts: it is reproducible only with a fixed seed and
   implementation [Ref28]; if ever offered, it is seeded, debounced and labelled `suggested`.
+- Built as (C4.1): a `Recognition` value beside the `Circuit`, like the `Journal`, updated after
+  `Circuit::update` takes the same `Change`. A pattern is data (`src/patterns/`): part slots
+  (slot 0 is the anchor), net variables with a rule (`internal` = non-hub and the only rule the
+  search walks; `ground`, `power`, `non-ground` = terminals whose kind is read, never walked)
+  and edges from a slot's pin role class to a net variable. Role classes: `P` for both pins of a
+  two-terminal passive; `in+`, `in-` and `out` for an op-amp (its supply pins have no class).
+  A part has a kind only from its embedded definition: a `resistor`, `capacitor` or `inductor`
+  primitive with two `passive` pins, or an op-amp (exactly one `input` pin named `in+`/`+in`/
+  `inp`/`+`, one named `in-`/`-in`/`inn`/`-`, ASCII case-insensitive, and one `output` pin).
+  Unmodelled parts (pins `unspecified`) have no kind and never match. Net variables bind to
+  distinct nets and slots to distinct parts.
+- The anchor is fixed per pattern: the rarest kind in the library's expected order (op-amp, then
+  inductor, then capacitor, then resistor). Every pattern in the C4.1 library gives each slot a
+  distinct role, so each structure is found from exactly one anchor and the lowest-id rule for
+  interchangeable parts has nothing to break; pin symmetry inside a passive is absorbed by `P`.
+- A step is one class pin tried against an edge or one pin examined on a walked or checked net.
+  At CK11's cap the anchor's search stops for that pattern, what it found is kept, and
+  `(pattern, anchor)` is listed as truncated.
+- Locality and shape (enforced for every pattern by a unit test and a debug assertion): at least
+  one slot and one net variable, no more than the structure arrays hold, every edge index in
+  range; edges grouped by slot; slot 0 has one to three edges; every `internal` net variable is
+  bound by slot 0 (so the anchor walks exactly its own internal nets, and an edit on any of them
+  puts the anchor in the rematch region, step count and `truncated` status included); every
+  non-anchor slot shares one of them; every net an extra condition reads is one of them; every
+  net variable is used. So every part of a match is within two part–net hops of the anchor and
+  every net within three (CK11). A pattern that breaks this is refused; admitting one means
+  widening the rematch region below first.
+- Local rematch: the *core* is every added, `modified` or `edited_parts` part, every part with a
+  pin in `net_delta.moved`, and every part on a re-derived net that is non-hub or whose class
+  (hub flag, kind, kind evidence) changed; the anchors rematched are the core plus every part
+  sharing a non-hub net with a core part, which by locality is every anchor whose result can
+  change. Structures anchored there, or holding a removed part, are dropped first. Only a real
+  edit (`dirty` set, or an `ext`-only change, which moves the revision with empty schematic
+  lists) that moved the circuit by one revision of the same lineage and the same
+  `Circuit::build` is rematched locally. Any other transition is a full pass: a lineage change, a
+  skipped revision, a validated no-op arriving while the recognition lags the circuit (the no-op
+  leaves the circuit's lists of re-derived nets describing an earlier edit), or a circuit that
+  descends from a different build, even at the same revision. Rows only mean the same thing
+  within one build and the `Circuit::update` transitions of one document, so `Circuit` carries a
+  process-unique `build_id` (taken by every `Circuit::build`, kept by updates, `update_preview`
+  and clones) and the recognition records it. `build_id` is a build-lineage identity, not a
+  row-layout identity on its own: two clones, or a preview-derived circuit and its committed
+  sibling, share it while their rows diverge, so a recognition must not be paired with a
+  preview-derived circuit or a diverged clone. A circuit that does not describe the document (lineage or revision differ) is
+  refused as `Stale` and nothing changes. `build` expects a circuit that describes the document,
+  and `write_lines` the state the recognition was brought to (both checked in debug builds).
+- Stamps (CD5): each structure stores `changed_at` and a fingerprint of its nets' CK1 keys (a
+  deterministic 64-bit FxHash of the keys in order; no random seed). Equality for backdating is
+  kind, evidence, parts, key fingerprint and derived value, never net rows (rows are reused and
+  renumbered). A structure found again equal to the one it replaces keeps its stamp, after a
+  local rematch or after a full pass on the same lineage; a different or new one takes the
+  current revision; a full pass on a new lineage stamps everything with the revision. A surviving
+  structure whose hub net was re-keyed in place (its class unchanged, so it is not rematched) is
+  restamped, detected from a per-row key snapshot. A fingerprint collision (probability about
+  2^-64) could only keep a stamp. CINV2 compares structures without stamps.
+- Evidence: a match is `exact`; it is `heuristic` when a `ground` or `power` terminal it binds
+  has only name evidence (CK4). A derived value is present only when every value its formula
+  reads is a positive finite real primary parameter, and is `derived` (or `heuristic` with its
+  structure).
+- Output order (CINV3): by kind in the table order below, then the parts in slot order under the
+  `outline` part order (section 9.1); truncated anchors by pattern, then anchor.
+
+| Kind (`S` token) | Slots (anchor first) | Nets | Extra condition | Derived |
+| --- | --- | --- | --- | --- |
+| `divider` | R top, R bottom | power, tap (internal), ground | tap carries exactly two resistor pins | `ratio` = Rb/(Rt+Rb) |
+| `rc_lowpass` | C, R | node (internal), ground, input (non-ground); R input–node, C node–ground | node carries exactly two R/C/L pins | `cutoff_hz` = 1/(2πRC) |
+| `rc_highpass` | C, R | node, input, ground; C input–node, R node–ground | as above | `cutoff_hz` |
+| `lc_lowpass` | L, C | node, input, ground; L input–node, C node–ground | as above | `resonance_hz` = 1/(2π√(LC)) |
+| `lc_highpass` | L, C | node, ground, input; C input–node, L node–ground | as above | `resonance_hz` |
+| `pull_up` | R | power, pulled (internal) | every other pin on the pulled net is `input`, `output` or `bidir`, at least one | — |
+| `pull_down` | R | ground, pulled (internal) | as `pull_up` | — |
+| `decoupling` | C | power, ground | — | — |
+| `opamp_inverting` | U, R feedback, R input | out (internal), `in-` node (internal), `in+` (ground), input (non-ground) | `in-` node carries exactly two resistor pins | `gain` = −Rf/Rin |
+| `opamp_non_inverting` | U, R feedback, R gain | out, `in-` node, `in+` input (non-ground), ground | as above | `gain` = 1+Rf/Rg |
+| `opamp_follower` | U | out and `in-` (one internal net), `in+` (non-ground) | — | — |
 
 ### CD13 Ground and power come from declarations. DECIDED (HC1, 2026-11-23) (ground evidence DECIDED by XD4)
 
@@ -677,8 +755,8 @@ Each has a test; the roadmap task that adds it is in brackets.
 | ID | Rule |
 | --- | --- |
 | CINV1 | `omnia-circuit` never mutates a `Doc` and does not depend on GPUI, an async runtime or `omnia-agent`; `omnia-doc` does not depend on it. [C1.2] |
-| CINV2 | After every step of a random sequence of commands (including `SetText` renames and duplicate designators), undos and redos, the incrementally updated circuit equals `Circuit::build` on the same document: graph, keys, names, outline cache, tier 0 and 1 findings. [C1.3, C1.6, C3.1] |
-| CINV3 | A document rebuilt with its items inserted in another order renders identical views after replacing every id-bearing token (item ids, `net:pin:` and `net:wire:` keys, `N(wire:<id>)` names, cursors) with its counterpart under the id mapping. For content-and-geometry ties, map indistinguishable items by ascending id within each tied group, preserving references and tied anchors. Use order-preserving mapped ranks for sorted typed handles within such groups. Compare decoded cursor bindings and positions under the same mapping. [C1.5] |
+| CINV2 | After every step of a random sequence of commands (including `SetText` renames and duplicate designators), undos and redos, the incrementally updated circuit equals `Circuit::build` on the same document: graph, keys, names, outline cache, tier 0 and 1 findings, recognised structures and truncated anchors. [C1.3, C1.6, C3.1, C4.1] |
+| CINV3 | A document rebuilt with its items inserted in another order renders identical views after replacing every id-bearing token (item ids, `net:pin:` and `net:wire:` keys, `N(wire:<id>)` names, cursors) with its counterpart under the id mapping. For content-and-geometry ties, map indistinguishable items by ascending id within each tied group, preserving references and tied anchors. Use order-preserving mapped ranks for sorted typed handles within such groups. Compare decoded cursor bindings and positions under the same mapping. Recognition `S` lines are compared the same way. [C1.5, C4.1] |
 | CINV4 | For any r0 < r1 within the retained journal, the consolidated journal over (r0, r1] equals the diff of the two snapshots' fact sets; an edit followed by its undo consolidates to nothing. Independently classify events from full endpoint snapshots and compare with journal-derived events, including retained memberships and historical endpoints. [C1.4] |
 | CINV5 | Every view requires the circuit's lineage and revision to match the document's (CD18). [C1.3, C2.1] |
 | CINV6 | Allocation proof, counting `alloc` and `realloc`, each test with a negative control that must count above zero. Warm means: after `build`, plus one pass of the same fixed case set. Then query and render paths allocate nothing; a rerun of the same fixed edit cases through `update` allocates nothing (the journal is preallocated, CK8; CSR slices have the spare capacity the warm pass gave them). Excluded and stated: the first computation of a lazy tier 2 result per revision, compaction (which runs only on idle), edits that introduce new strings, and allocation of the single oversized journal entry in CK8 (only when its fact count exceeds 262,144). Separately count that path with a one-over-capacity entry, verify that only its storage allocates, verify lossless paging and eviction, and rerun the warm zero-allocation check on the next ordinary edit. [C1.7] |
@@ -786,7 +864,7 @@ Every line starts with a fixed tag:
 | `M` | Members: `designator.pin` tokens of the net above |
 | `E` | Event (`since`): `move`, `merge`, `split`, `rename`, `value`, `add`, `remove` |
 | `F` | Finding: id, severity, evidence tier, handles |
-| `S` | Recognised structure: kind, evidence tier, handles, derived values |
+| `S` | Recognised structure: kind, evidence tier, handles, derived values. C4.1 writes `S <kind> <evidence> part:<id>... \| <net key>... [\| <name>=<value> <evidence>]`, and `S truncated <kind> part:<id>` for a capped anchor (CK11) |
 | `+` | Continuation of the previous record (CK15) |
 | `.` | Elision: count left out and the cursor that fetches it; at most once, last |
 
@@ -1187,6 +1265,44 @@ impl BoundNet<'_> { pub const fn is_ground_reference(&self) -> bool; }
 pub enum GroundEvidence { GroundSymbol(PartId), ZeroLabel(LabelId) }
 
 pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
+
+// Structure recognition beside the Circuit (C4.1, CD12, CK11, CB8).
+pub const RECOGNITION_STEPS_PER_ANCHOR: u32 = 10_000;                            // CK11
+pub const PATTERN_RADIUS_HOPS: u8 = 3;                                           // CK11
+pub struct Recognition { /* lineage, revision, build_id, step_limit, structures, truncated, part classes, net (hub) classes, net_keys_seen (per-row CK1 key snapshot), scratch */ }
+impl Recognition {
+    pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self; // CB8 full pass; circuit must describe doc (debug-checked)
+    pub fn with_step_limit(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, step_limit: u32) -> Self; // circuit must describe doc (debug-checked)
+    pub fn update(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> RematchOutcome; // CB8, after Circuit::update
+    pub const fn lineage(&self) -> DocLineage;
+    pub const fn revision(&self) -> u64;
+    pub const fn step_limit(&self) -> u32;
+    pub fn structures(&self) -> &[Structure];                                    // CINV3 order
+    pub fn truncated(&self) -> &[TruncatedAnchor];                               // CK11
+    pub fn write_lines(&self, circuit: &Circuit, out: &mut String);              // `S` records; circuit = the state last brought to (debug-checked)
+}
+pub enum RematchOutcome { NoOp, Local { anchors: usize }, Rebuilt, Stale } // Rebuilt also for a circuit from another build; Stale: circuit does not describe doc, nothing changed
+// Circuit gains `pub(crate) build_id: u64` (C4.1): process-unique per `Circuit::build`, kept by updates, update_preview and clones (build-lineage identity, CD12).
+pub struct Structure { /* kind, evidence, parts (slot order), nets (variable order), key_print (net-key fingerprint), derived, changed_at */ }
+impl Structure {
+    pub const fn changed_at(&self) -> u64;                                       // CD5
+    pub fn same_content(&self, other: &Structure) -> bool;                       // kind, evidence, parts, net-key fingerprint, derived
+    pub const fn kind(&self) -> StructureKind;
+    pub const fn evidence(&self) -> EvidenceTier;                                // CINV8: exact or heuristic
+    pub fn parts(&self) -> &[PartId];
+    pub const fn anchor(&self) -> PartId;
+    pub fn nets(&self) -> &[NetRow];
+    pub const fn derived(&self) -> Option<Derived>;
+    pub fn write_line(&self, circuit: &Circuit, out: &mut String);
+}
+pub struct TruncatedAnchor { pub pattern: StructureKind, pub anchor: PartId }
+pub enum StructureKind { Divider, RcLowPass, RcHighPass, LcLowPass, LcHighPass, PullUp, PullDown, Decoupling, OpAmpInverting, OpAmpNonInverting, OpAmpFollower }
+impl StructureKind { pub const ALL: [StructureKind; 11]; pub const fn as_str(self) -> &'static str; } // output order; `S` token
+pub enum PartKind { Resistor, Capacitor, Inductor, OpAmp }
+pub enum DerivedName { Ratio, CutoffHz, ResonanceHz, Gain }
+impl DerivedName { pub const fn as_str(self) -> &'static str; }
+// The pattern tables (`Pattern`, `Edge`, `NetRule`, `PinClass`, `Check`, `Formula`, `PATTERNS`) are crate-private.
+pub struct Derived { pub name: DerivedName, pub value: f64, pub evidence: EvidenceTier }
 pub enum Format { Lines, Json }
 
 // ---- omnia-doc (C1.9) ----
