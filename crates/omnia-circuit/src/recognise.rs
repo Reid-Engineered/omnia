@@ -592,15 +592,15 @@ impl Recognition {
 
         let merged = &mut self.scratch.merged;
         merged.clear();
-        merge_sorted(&self.structures, &found, merged, |a, b| {
+        merge_sorted(&mut self.structures, &mut found, merged, |a, b| {
             cmp_structures(circuit, doc, symbols, a, b)
         });
         std::mem::swap(&mut self.structures, merged);
         let merged_truncated = &mut self.scratch.merged_truncated;
         merged_truncated.clear();
         merge_sorted(
-            &self.truncated,
-            &found_truncated,
+            &mut self.truncated,
+            &mut found_truncated,
             merged_truncated,
             |a, b| cmp_truncated(circuit, doc, symbols, a, b),
         );
@@ -1086,25 +1086,27 @@ fn stamp_from(old: &[Structure], found: &mut [Structure], revision: u64) {
     }
 }
 
-fn merge_sorted<T: Clone>(
-    a: &[T],
-    b: &[T],
+/// Moves the sorted `a` and `b` into `out` in order, leaving both empty with their capacity
+/// (no clones: structures hold `Arc` keys, CB8).
+fn merge_sorted<T>(
+    a: &mut Vec<T>,
+    b: &mut Vec<T>,
     out: &mut Vec<T>,
     mut cmp: impl FnMut(&T, &T) -> Ordering,
 ) {
     out.reserve(a.len() + b.len());
-    let (mut i, mut j) = (0, 0);
-    while i < a.len() && j < b.len() {
-        if cmp(&a[i], &b[j]) == Ordering::Greater {
-            out.push(b[j].clone());
-            j += 1;
-        } else {
-            out.push(a[i].clone());
-            i += 1;
-        }
+    let mut a = a.drain(..).peekable();
+    let mut b = b.drain(..).peekable();
+    loop {
+        let take_b = match (a.peek(), b.peek()) {
+            (Some(x), Some(y)) => cmp(x, y) == Ordering::Greater,
+            (Some(_), None) => false,
+            (None, Some(_)) => true,
+            (None, None) => break,
+        };
+        let next = if take_b { b.next() } else { a.next() };
+        out.extend(next);
     }
-    out.extend_from_slice(&a[i..]);
-    out.extend_from_slice(&b[j..]);
 }
 
 fn evidence_str(e: EvidenceTier) -> &'static str {
