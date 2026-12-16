@@ -337,7 +337,9 @@ journal and the views, so that sim S1.2 can start.
 ### C4.1 Patterns and matcher · done
 - Lane: circuit · Depends: C3.1 · Read: CD12, CK6, CK11, CB8, CINV8
 - Owns: `crates/omnia-circuit/src/recognise.rs`, `src/patterns/`; the CB8 cases in
-  `crates/omnia-bench/benches/circuit.rs`
+  `crates/omnia-bench/benches/circuit.rs`; added during the task (logged 2026-12-15):
+  `crates/omnia-circuit/tests/recognise.rs`, the `OMNIA_CIRCUIT_CASES` group switch in that
+  bench's `bench()`, and `docs/measurements/C4.1.md` with `docs/measurements/C4.1/`
 - Do: the anchored, step-capped matcher over role classes with hub exclusion and local
   rematch; patterns: divider, RC and LC filter, pull-up and pull-down, decoupling, op-amp
   inverting, non-inverting and follower.
@@ -1092,3 +1094,34 @@ and section 12 record the design and API.
   full pass p50 2.07 ms. The existing CB1 bench setup panics at `warm apply` on this machine,
   in code this change does not touch; not investigated. Rule-1 scan of the plan and roadmap
   changes: clean.
+
+2026-12-15 C4.1 done — Review follow-up to `#361` (independent review, request-changes: 5
+medium, 5 low).
+- **M1 (bug).** `Recognition::update` rematches locally only for a real edit (`dirty` set).
+  Before this, a validated no-op arriving while the recognition lagged the circuit could reuse
+  the earlier edit's `derived_*` lists and leave a stale order. Regression test:
+  `cd12_lagging_validated_noop_is_a_full_pass` (it fails without the fix).
+- **M2.** Structures store `changed_at` with CD5 backdating:
+  `cd5_structures_store_changed_at_with_backdating`.
+- **M3.** The locality rule that one-hop rematch relies on is now written in CD12 and enforced by
+  `pattern_is_local`: a unit test over every pattern, a negative test with a two-hop slot, and a
+  debug assertion at build.
+- **M4, L1, L4.** The CINV2 generator adds designator and label `SetText` renames, duplicate
+  designators and stacked identical parts, and asserts a count per operation. CINV3 adds the
+  same tied groups and duplicates plus a quoted net key, and maps ids to outline-order ranks
+  with ascending id inside tied groups. Rule 21 deviation, recorded here: recognition's CINV2
+  and CINV3 tests stay in their own file rather than the shared suites, to avoid conflicts with
+  the parallel C3.2 work; the generators now cover what the shared ones do. The Owns line lists
+  the test file and the other additions.
+- **M5.** The CB8 numbers are re-measured from committed code with
+  `docs/measurements/C4.1/run_cb8.sh`, which uses the new `OMNIA_CIRCUIT_CASES=cb8` switch;
+  record in `docs/measurements/C4.1.md`. Non-reference (development Mac, M1 Max, AC power;
+  certifies nothing): rematch p99 0.077 ms on apply and 0.078 ms on undo; full pass p50 2.09 ms.
+  The first numbers came from a scratch edit of `bench()`. The CB1 setup panic is
+  `Follow(NoRoute …)` from the 100-part `Move` on `Parts10k`, outside this task.
+- **L2.** Tests now cover a skipped revision, a lineage change and a rebuilt circuit (all
+  `Rebuilt`), and the exact `S truncated` line.
+- **L3.** `update` refuses a circuit that does not describe the document
+  (`RematchOutcome::Stale`, nothing changes).
+- **L5.** The pattern tables and the MAX constants are crate-private; section 12 lists the
+  public surface.

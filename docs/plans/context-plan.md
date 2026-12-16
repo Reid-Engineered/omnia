@@ -487,12 +487,28 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
 - A step is one class pin tried against an edge or one pin examined on a walked or checked net.
   At CK11's cap the anchor's search stops for that pattern, what it found is kept, and
   `(pattern, anchor)` is listed as truncated.
+- Locality (enforced for every pattern by a unit test and a debug assertion): edges are grouped
+  by slot; every non-anchor slot shares an `internal` net variable with slot 0; every net an extra
+  condition reads is an `internal` net of slot 0; every net variable is used. So every part of a
+  match is within two part–net hops of the anchor and every net within three (CK11). A pattern
+  whose slot reaches the anchor only through another slot is refused; admitting one means
+  widening the rematch region below first.
 - Local rematch: the *core* is every added, `modified` or `edited_parts` part, every part with a
   pin in `net_delta.moved`, and every part on a re-derived net that is non-hub or whose class
   (hub flag, kind, kind evidence) changed; the anchors rematched are the core plus every part
-  sharing a non-hub net with a core part. Structures anchored there, or holding a removed part,
-  are dropped first. Any other transition (lineage change, skipped revision, rebuilt circuit) is
-  a full pass.
+  sharing a non-hub net with a core part, which by locality is every anchor whose result can
+  change. Structures anchored there, or holding a removed part, are dropped first. Only a real
+  edit (`dirty` set) that moved the circuit by one revision of the same lineage is rematched
+  locally. Any other transition is a full pass: a lineage change, a skipped revision, a rebuilt
+  circuit, or a validated no-op arriving while the recognition lags the circuit (the no-op
+  leaves the circuit's lists of re-derived nets describing an earlier edit). A circuit that does
+  not describe the document (lineage or revision differ) is refused as `Stale` and nothing
+  changes.
+- Stamps (CD5): each structure stores `changed_at`. A rematched structure equal to the one it
+  replaces in everything but the stamp (kind, evidence, parts, nets, derived value) keeps the old
+  stamp. A new or different one takes the current revision. A full pass stamps every structure
+  with the circuit's revision, as `Circuit::build` does for nets. CINV2 compares structures
+  without stamps.
 - Evidence: a match is `exact`; it is `heuristic` when a `ground` or `power` terminal it binds
   has only name evidence (CK4). A derived value is present only when every value its formula
   reads is a positive finite real primary parameter, and is `derived` (or `heuristic` with its
@@ -1164,7 +1180,7 @@ pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
 // Structure recognition beside the Circuit (C4.1, CD12, CK11, CB8).
 pub const RECOGNITION_STEPS_PER_ANCHOR: u32 = 10_000;                            // CK11
 pub const PATTERN_RADIUS_HOPS: u8 = 3;                                           // CK11
-pub struct Recognition { /* lineage, revision, structures, truncated, part classes, scratch */ }
+pub struct Recognition { /* lineage, revision, step_limit, structures, truncated, part classes, net (hub) classes, scratch */ }
 impl Recognition {
     pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self; // CB8 full pass
     pub fn with_step_limit(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, step_limit: u32) -> Self;
@@ -1176,9 +1192,11 @@ impl Recognition {
     pub fn truncated(&self) -> &[TruncatedAnchor];                               // CK11
     pub fn write_lines(&self, circuit: &Circuit, out: &mut String);              // `S` records
 }
-pub enum RematchOutcome { NoOp, Local { anchors: usize }, Rebuilt }
-pub struct Structure { /* kind, evidence, parts (slot order), nets (variable order), derived */ }
+pub enum RematchOutcome { NoOp, Local { anchors: usize }, Rebuilt, Stale } // Stale: circuit does not describe doc; nothing changed
+pub struct Structure { /* kind, evidence, parts (slot order), nets (variable order), derived, changed_at */ }
 impl Structure {
+    pub const fn changed_at(&self) -> u64;                                       // CD5
+    pub fn same_content(&self, other: &Structure) -> bool;                       // all but changed_at
     pub const fn kind(&self) -> StructureKind;
     pub const fn evidence(&self) -> EvidenceTier;                                // CINV8: exact or heuristic
     pub fn parts(&self) -> &[PartId];
@@ -1189,8 +1207,11 @@ impl Structure {
 }
 pub struct TruncatedAnchor { pub pattern: StructureKind, pub anchor: PartId }
 pub enum StructureKind { Divider, RcLowPass, RcHighPass, LcLowPass, LcHighPass, PullUp, PullDown, Decoupling, OpAmpInverting, OpAmpNonInverting, OpAmpFollower }
+impl StructureKind { pub const ALL: [StructureKind; 11]; pub const fn as_str(self) -> &'static str; } // output order; `S` token
 pub enum PartKind { Resistor, Capacitor, Inductor, OpAmp }
 pub enum DerivedName { Ratio, CutoffHz, ResonanceHz, Gain }
+impl DerivedName { pub const fn as_str(self) -> &'static str; }
+// The pattern tables (`Pattern`, `Edge`, `NetRule`, `PinClass`, `Check`, `Formula`, `PATTERNS`) are crate-private.
 pub struct Derived { pub name: DerivedName, pub value: f64, pub evidence: EvidenceTier }
 pub enum Format { Lines, Json }
 

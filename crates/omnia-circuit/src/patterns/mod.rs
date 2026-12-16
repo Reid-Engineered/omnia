@@ -101,7 +101,7 @@ pub enum PartKind {
 /// op-amp has one each of `InP`, `InN` and `Out` (its supply pins carry no class and are not
 /// part of any pattern).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PinClass {
+pub(crate) enum PinClass {
     P,
     InP,
     InN,
@@ -110,7 +110,7 @@ pub enum PinClass {
 
 /// What a net variable may bind to. A net is a hub when `CK7` says so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NetRule {
+pub(crate) enum NetRule {
     /// A non-hub net. The only rule the search walks through to find further slots.
     Internal,
     /// A net of kind `ground` (any hub status). A terminal: never walked.
@@ -131,10 +131,10 @@ impl NetRule {
 
 /// One pattern edge: `slot`'s pin of class `class` lies on net variable `net`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Edge {
-    pub slot: u8,
-    pub class: PinClass,
-    pub net: u8,
+pub(crate) struct Edge {
+    pub(crate) slot: u8,
+    pub(crate) class: PinClass,
+    pub(crate) net: u8,
 }
 
 /// Names of derived values (`CK6` `derived`).
@@ -174,7 +174,7 @@ pub struct Derived {
 
 /// Extra conditions a full binding must meet, checked once every slot is bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Check {
+pub(crate) enum Check {
     None,
     /// Net variable `net` carries exactly two resistor pins (the pattern's own).
     TwoResistorPins {
@@ -194,7 +194,7 @@ pub enum Check {
 
 /// The formula for a derived value; slot indices name the parts whose values it reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Formula {
+pub(crate) enum Formula {
     None,
     /// `slots[bottom] / (slots[top] + slots[bottom])`.
     Ratio {
@@ -251,16 +251,16 @@ impl Formula {
 
 /// One pattern (`CD12`).
 #[derive(Debug, Clone, Copy)]
-pub struct Pattern {
-    pub kind: StructureKind,
+pub(crate) struct Pattern {
+    pub(crate) kind: StructureKind,
     /// Part kind per slot; slot 0 is the anchor, the pattern's rarest part kind.
-    pub slots: &'static [PartKind],
-    pub nets: &'static [NetRule],
+    pub(crate) slots: &'static [PartKind],
+    pub(crate) nets: &'static [NetRule],
     /// Grouped by slot, ascending. Each slot after 0 has at least one edge to an
     /// [`NetRule::Internal`] net bound by an earlier slot: the search finds it there.
-    pub edges: &'static [Edge],
-    pub check: Check,
-    pub formula: Formula,
+    pub(crate) edges: &'static [Edge],
+    pub(crate) check: Check,
+    pub(crate) formula: Formula,
 }
 
 impl Pattern {
@@ -279,7 +279,7 @@ pub(crate) const fn e(slot: u8, class: PinClass, net: u8) -> Edge {
 }
 
 /// The whole library in [`StructureKind`] order.
-pub const PATTERNS: [Pattern; 11] = [
+pub(crate) const PATTERNS: [Pattern; 11] = [
     passive::DIVIDER,
     passive::RC_LOWPASS,
     passive::RC_HIGHPASS,
@@ -296,4 +296,68 @@ pub const PATTERNS: [Pattern; 11] = [
 /// The library's anchor kinds: which patterns to run for an anchor of each [`PartKind`].
 pub(crate) fn patterns_anchored_at(kind: PartKind) -> impl Iterator<Item = &'static Pattern> {
     PATTERNS.iter().filter(move |p| p.slots[0] == kind)
+}
+
+/// The locality rule local rematch relies on (`CD12`, `CK11`): edges are grouped by ascending
+/// slot; every slot after 0 has an edge to an [`NetRule::Internal`] net variable that slot 0
+/// also binds; and the net an extra [`Check`] reads is such an internal net of slot 0. Then
+/// every part of a match is within two part–net hops of the anchor and every net within
+/// [`PATTERN_RADIUS_HOPS`], and the rematch region (core plus one shared non-hub net) is enough.
+pub(crate) fn pattern_is_local(p: &Pattern) -> bool {
+    let grouped = p.edges.windows(2).all(|w| w[0].slot <= w[1].slot);
+    let anchor_internal = |var: u8| {
+        p.nets.get(usize::from(var)) == Some(&NetRule::Internal)
+            && p.edges.iter().any(|e| e.slot == 0 && e.net == var)
+    };
+    let slots_local = (1..p.slots.len() as u8)
+        .all(|slot| p.slot_edges(slot).iter().any(|e| anchor_internal(e.net)));
+    let check_local = match p.check {
+        Check::None => true,
+        Check::TwoResistorPins { net }
+        | Check::TwoPassivePins { net }
+        | Check::OthersActive { net } => anchor_internal(net),
+    };
+    let every_net_used = (0..p.nets.len() as u8).all(|v| p.edges.iter().any(|e| e.net == v));
+    grouped && slots_local && check_local && every_net_used && PATTERN_RADIUS_HOPS >= 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `CD12`, `CK11`: every pattern in the library obeys the locality rule local rematch relies on.
+    #[test]
+    fn cd12_every_pattern_is_local() {
+        for p in &PATTERNS {
+            assert!(pattern_is_local(p), "{:?} breaks the locality rule", p.kind);
+        }
+    }
+
+    /// The rule refuses a pattern whose third slot reaches the anchor only through the second.
+    #[test]
+    fn cd12_locality_refuses_a_two_hop_slot() {
+        const CHAIN: Pattern = Pattern {
+            kind: StructureKind::Divider,
+            slots: &[PartKind::Resistor, PartKind::Resistor, PartKind::Resistor],
+            nets: &[NetRule::Internal, NetRule::Internal, NetRule::Ground],
+            edges: &[
+                e(0, PinClass::P, 0),
+                e(0, PinClass::P, 2),
+                e(1, PinClass::P, 0),
+                e(1, PinClass::P, 1),
+                e(2, PinClass::P, 1),
+                e(2, PinClass::P, 2),
+            ],
+            check: Check::None,
+            formula: Formula::None,
+        };
+        assert!(!pattern_is_local(&CHAIN));
+    }
+
+    /// Each pattern's position in the library matches its kind's output order.
+    #[test]
+    fn patterns_are_in_kind_order() {
+        let kinds: Vec<_> = PATTERNS.iter().map(|p| p.kind).collect();
+        assert_eq!(kinds, StructureKind::ALL);
+    }
 }

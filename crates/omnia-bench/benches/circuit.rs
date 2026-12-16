@@ -23,6 +23,9 @@
 //! Run timed benchmarks (and HDRHistogram p50/p95/p99 observations):
 //!   `cargo bench -p omnia-bench --bench circuit`
 //!
+//! Run only some groups (setup included), for example the `CB8` recognition cases:
+//!   `OMNIA_CIRCUIT_CASES=cb8 cargo bench -p omnia-bench --bench circuit`
+//!
 //! Run resident memory probe (`CB10`):
 //!   `cargo bench -p omnia-bench --features circuit-mem-probe --bench circuit`
 
@@ -1212,12 +1215,32 @@ fn bench(c: &mut Criterion) {
 
     #[cfg(not(feature = "circuit-mem-probe"))]
     {
-        timing::bench_cb1_update(c);
-        timing::bench_cb2_build(c);
-        timing::bench_cb3_point_queries(c);
-        timing::bench_cb4_cb5_cb6_views(c);
-        timing::bench_xd9_bindings(c);
-        timing::bench_cb8_recognition(c);
+        // `OMNIA_CIRCUIT_CASES=cb8` (comma-separated groups: cb1, cb2, cb3, cb4, xd9, cb8) runs
+        // only those groups' setup and measurement; unset runs every group (`C4.1`).
+        let groups = std::env::var("OMNIA_CIRCUIT_CASES").ok();
+        let run = |group: &str| {
+            groups
+                .as_deref()
+                .is_none_or(|g| g.split(',').any(|x| x.trim() == group))
+        };
+        if run("cb1") {
+            timing::bench_cb1_update(c);
+        }
+        if run("cb2") {
+            timing::bench_cb2_build(c);
+        }
+        if run("cb3") {
+            timing::bench_cb3_point_queries(c);
+        }
+        if run("cb4") {
+            timing::bench_cb4_cb5_cb6_views(c);
+        }
+        if run("xd9") {
+            timing::bench_xd9_bindings(c);
+        }
+        if run("cb8") {
+            timing::bench_cb8_recognition(c);
+        }
     }
 }
 

@@ -11,7 +11,7 @@ pub mod graph;
 pub mod intern;
 pub mod journal;
 pub mod keys;
-pub mod patterns;
+mod patterns;
 pub mod recognise;
 pub mod render;
 mod splice;
@@ -35,10 +35,7 @@ pub use patterns::{
     Derived, DerivedName, PATTERN_RADIUS_HOPS, PartKind, RECOGNITION_STEPS_PER_ANCHOR,
     StructureKind,
 };
-pub use recognise::{
-    MAX_STRUCTURE_NETS, MAX_STRUCTURE_PARTS, Recognition, RematchOutcome, Structure,
-    TruncatedAnchor,
-};
+pub use recognise::{Recognition, RematchOutcome, Structure, TruncatedAnchor};
 pub use render::{
     ElidedInfo, ParseLineError, ParsedField, ParsedLine, ParsedPinNet, ParsedPinRef, RenderScratch,
     RenderedDocument, RenderedView, TextSliceRowJson, ViewCountsJson, ViewRowJson, parse_lines,
