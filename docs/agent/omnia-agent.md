@@ -210,6 +210,7 @@ not returned by headless handlers today and therefore carry `implemented (read i
 | `omnia://doc/{doc_id}` | Document summary; subscribable (`updated` on revision change) | `implemented and tested` |
 | `omnia://doc/{doc_id}/items{?cursor}` | Paged items in canonical id order; subscribable | `implemented and tested` |
 | `omnia://doc/{doc_id}/nets` | Canonical nets; subscribable | `implemented and tested` |
+| `omnia://doc/{doc_id}/context` | Circuit summary view as `text/plain` lines (an empty-`views` `omnia_context` call); subscribable (`updated` on revision change) | `implemented and tested` |
 | `omnia://symbols`, `omnia://symbols/{name}` | Built-in symbol catalog (`bounds`, `width`, `height`, `pins`) | `implemented and tested` |
 | `omnia://jobs/{job_id}` | Job state and progress (A3); subscribable (`updated` on state or progress change) | `implemented and tested` |
 | `omnia_inspect_sheet` | Static MCP prompt (`{doc_id}`) | `implemented and tested` |
@@ -224,7 +225,6 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 | Capability | Milestone | Evidence |
 | --- | --- | --- |
 | App-hosted `DocHost`, gesture gate, preview ghosts, approval dialog, local IPC bridge | A4.1–A4.4 | `planned` |
-| `omnia://doc/{doc_id}/context`, MCP dual-channel text formatting | Context C2.3 | `planned` |
 | `set_param`, `list_parts`, `update_part_def` | Parts P2 adoption (`XD8`) | `planned` |
 | Network transport (Streamable HTTP) | A5 (gated by `HA3`) | `planned` |
 
@@ -241,8 +241,10 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
    A4 (`AD13`).
 4. **Circuit context over `omnia-agent` (`C2.1`, `C2.2`).** The `context` operation (`CD9`) and
    optional edit-delta `circuit` fields on `preview`/`apply` (`CD14`) are active in
-   `omnia-agent` and exposed in the catalog. MCP dual-channel `lines` formatting (`CD10`) and
-   `omnia://doc/{doc_id}/context` arrive in C2.3. Jobs are wired (`omnia_job_status`,
+   `omnia-agent` and exposed in the catalog. Over MCP (`C2.3`), a successful `lines` response
+   carries the compact lines in both channels (`CD10`) and `omnia://doc/{doc_id}/context`
+   serves the summary view; exact transcripts for all three protocol revisions are in
+   `crates/omnia-cli/tests/context-transcripts/`. Jobs are wired (`omnia_job_status`,
    `omnia_job_cancel`, `omnia://jobs/{job_id}`) since A3.2; `apply_job` starts atomic edit jobs
    since A3.3.
 5. **In-memory session lifetime.** `doc_id` handles, idempotency entries (`AK5` = 256 per
