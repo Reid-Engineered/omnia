@@ -40,10 +40,12 @@ use std::{
 };
 
 use omnia_agent::{
-    AgentService, CallContext, CancelToken, Catalog, ErrorKind, Form, MAX_REQUEST_BYTES, Operation,
-    Output, PROTOCOL_REVISIONS, Progress, ProgressSink, Request, Response, SessionId, read,
+    AgentService, CallContext, CancelToken, Catalog, ErrorKind, Form, MAX_REQUEST_BYTES, OpName,
+    Operation, Output, PROTOCOL_REVISIONS, Progress, ProgressSink, Request, Response, SessionId,
+    read,
     schema::{
-        DocId, Include, InspectArgs, JobArgs, JobId, KeyArgs, NetsArgs, RequestStatus, schema_text,
+        ContextArgs, ContextFormat, DocId, Include, InspectArgs, JobArgs, JobId, KeyArgs, NetsArgs,
+        RequestStatus, schema_text,
     },
 };
 use serde_json::{Map, Value};
@@ -323,6 +325,8 @@ enum ResourceUri {
         cursor: Option<String>,
     },
     DocNets(DocId),
+    /// The `context` summary view of a document (context-plan.md CD8, C2.3).
+    DocContext(DocId),
     Job(JobId),
     Symbols,
     Symbol(String),
@@ -1257,7 +1261,10 @@ impl<'a> Server<'a> {
 
             let mut tool = JsonObj::new();
             tool.str("name", &entry.tool);
-            tool.str("description", &entry.description);
+            tool.str(
+                "description",
+                &tool_description(entry.name, &entry.description),
+            );
             tool.raw("inputSchema", input_schema);
             tool.raw("outputSchema", output_schema);
             tool.raw("annotations", annotations.finish());
@@ -1424,13 +1431,16 @@ impl<'a> Server<'a> {
             self.emit_changed_jobs(&before_jobs, &mut post_notifications);
         }
 
-        // Build CallToolResult: structuredContent + text block with identical JSON (section 10.1).
+        // Build CallToolResult: structuredContent is the 9.1 envelope; the text block carries the
+        // same JSON, except for a successful `lines` context response, whose text block is the
+        // lines joined by newlines (section 10.1, context-plan.md CD10, CQ3).
         let response_json = response.to_json();
         let is_error = response.outcome().is_err();
+        let text = context_lines_text(&response).unwrap_or_else(|| response_json.clone());
 
         let mut text_block = JsonObj::new();
         text_block.str("type", "text");
-        text_block.str("text", &response_json);
+        text_block.str("text", &text);
 
         let mut res = JsonObj::new();
         if stateless {
@@ -1867,6 +1877,13 @@ impl<'a> Server<'a> {
                 "Canonical nets of this open document.",
                 "application/json",
             ));
+            resources.push(resource_entry(
+                &format!("omnia://doc/{id}/context"),
+                &format!("{id} context"),
+                "Circuit summary of this open document: counts, rails, the largest nets and \
+                 finding counts, in the compact lines form.",
+                CONTEXT_MIME,
+            ));
         }
 
         let jobs: Vec<JobId> = match &self.backend {
@@ -1931,6 +1948,13 @@ impl<'a> Server<'a> {
                 "application/json",
             ),
             resource_template_entry(
+                "omnia://doc/{doc_id}/context",
+                "doc_context",
+                "Circuit summary view of an open document in the compact lines form; \
+                 subscribable.",
+                CONTEXT_MIME,
+            ),
+            resource_template_entry(
                 "omnia://symbols/{name}",
                 "symbol",
                 "Single symbol definition: local bounds, placed size (K7) and pins.",
@@ -1957,7 +1981,7 @@ impl<'a> Server<'a> {
     }
 
     fn resources_read(
-        &self,
+        &mut self,
         params: &Map<String, Value>,
         stateless: bool,
     ) -> Result<String, RpcError> {
@@ -2160,6 +2184,30 @@ impl<'a> Server<'a> {
                     ("application/json", body.finish(), CacheHints::LIVE)
                 }
             },
+            ResourceUri::DocContext(doc_id) => {
+                let req = Request::new(
+                    Operation::Context(ContextArgs {
+                        doc_id,
+                        views: Vec::new(),
+                        budget: None,
+                        format: Some(ContextFormat::Lines),
+                    }),
+                    None,
+                )
+                .expect("valid context");
+                let resp = match &mut self.backend {
+                    Backend::Headless { service, session } => service.handle(*session, &req),
+                    Backend::Attached { bridge, .. } => bridge
+                        .request(Form::Arguments, &req)
+                        .map_err(|_| RpcError::resource_not_found(uri, stateless))?,
+                };
+                // The same compact text the tool's text block carries, so the resource is a
+                // cacheable copy of an empty-views `omnia_context` call (CD10).
+                let Some(text) = context_lines_text(&resp) else {
+                    return Err(RpcError::resource_not_found(uri, stateless));
+                };
+                (CONTEXT_MIME, text, CacheHints::LIVE)
+            }
             ResourceUri::Job(job_id) => match &self.backend {
                 Backend::Headless { service, session } => {
                     let Ok(state) = service.job_status(*session, job_id) else {
@@ -2226,7 +2274,8 @@ impl<'a> Server<'a> {
         match parsed {
             ResourceUri::DocSummary(doc_id)
             | ResourceUri::DocItems { doc_id, .. }
-            | ResourceUri::DocNets(doc_id) => {
+            | ResourceUri::DocNets(doc_id)
+            | ResourceUri::DocContext(doc_id) => {
                 if !self.open_docs.contains_key(&doc_id) {
                     return Err(RpcError::resource_not_found(uri, false));
                 }
@@ -2659,6 +2708,10 @@ fn parse_resource_uri(uri: &str) -> Option<ResourceUri> {
                 let doc_id: DocId = id_str.parse().ok()?;
                 return Some(ResourceUri::DocNets(doc_id));
             }
+            [id_str, "context"] if query.is_none() => {
+                let doc_id: DocId = id_str.parse().ok()?;
+                return Some(ResourceUri::DocContext(doc_id));
+            }
             _ => return None,
         }
     }
@@ -2670,7 +2723,8 @@ fn subscribed_doc_id(uri: &str) -> Option<DocId> {
     match parse_resource_uri(uri)? {
         ResourceUri::DocSummary(id)
         | ResourceUri::DocItems { doc_id: id, .. }
-        | ResourceUri::DocNets(id) => Some(id),
+        | ResourceUri::DocNets(id)
+        | ResourceUri::DocContext(id) => Some(id),
         _ => None,
     }
 }
@@ -2961,6 +3015,85 @@ impl JsonObj {
         self.out.push('}');
         self.out
     }
+}
+
+/// The text block of a successful `lines` context response: every view's `lines` joined by
+/// newlines (context-plan.md CD10, CQ3). `None` for errors, for other tools, for `json` rows and
+/// for a response that mixes frozen `lines` pages with live `rows` (C2.2), which keep the
+/// serialized JSON text copy of mcp-plan.md 10.1. A response with no views has no lines and keeps
+/// the JSON copy too.
+fn context_lines_text(response: &Response) -> Option<String> {
+    let Ok(Output::Context(result)) = response.outcome() else {
+        return None;
+    };
+    if result.views.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    for view in &result.views {
+        let lines = view.lines.as_ref().filter(|_| view.rows.is_none())?;
+        for line in lines {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(line);
+        }
+    }
+    Some(text)
+}
+
+/// Media type of the context summary resource: the lines form is plain text, not JSON.
+const CONTEXT_MIME: &str = "text/plain";
+
+/// Worked `omnia_context` calls appended to the tool description (context-plan.md CD9: one to
+/// five examples, because examples improve argument accuracy on complex parameters). Each is a
+/// complete `arguments` object; the tests decode every one with `Request::from_arguments`.
+const CONTEXT_EXAMPLES: [(&str, &str); 5] = [
+    (
+        "Sheet summary: counts, rails, the largest nets and finding counts",
+        r#"{"doc_id":"d1","views":[]}"#,
+    ),
+    (
+        "Every part with each pin's net, plus tier 0 findings, in one call",
+        r#"{"doc_id":"d1","views":[{"outline":{"limit":50}},{"findings":{"tier":0}}],"budget":12288}"#,
+    ),
+    (
+        "A part's neighbourhood two hops out, and one net's members",
+        r#"{"doc_id":"d1","views":[{"focus":{"at":"R1","depth":2}},{"net":{"name":"VCC"}}]}"#,
+    ),
+    (
+        "What changed since revision 3, as typed rows for a program",
+        r#"{"doc_id":"d1","views":[{"since":{"revision":3}}],"format":"json"}"#,
+    ),
+    (
+        "The next page of an elided view: pass `elided.next` or the line's `cursor=` value",
+        r#"{"doc_id":"d1","views":[{"cursor":"<cursor from the previous result>"}]}"#,
+    ),
+];
+
+/// The `tools/list` description of an operation: the catalog text, and for `omnia_context` the worked
+/// examples and the result-channel contract (CD9, CD10).
+fn tool_description(name: OpName, description: &str) -> String {
+    if name != OpName::Context {
+        return description.to_owned();
+    }
+    let mut text = description.to_owned();
+    text.push_str(
+        " An empty `views` list is the sheet summary. Views share one byte `budget` (default \
+         12288, at most 32768) and end with an elision line whose cursor fetches the rest; pass \
+         it back as `{\"cursor\": ...}`. With `format: \"lines\"` (the default) the text block \
+         is the compact lines and `structuredContent.result.views[*].lines` holds the same \
+         lines; errors and `format: \"json\"` carry the JSON envelope in both. Circuit \
+         questions (what connects to what, what is missing) belong here, not in `omnia_nets`. \
+         Examples of `arguments`:",
+    );
+    for (what, arguments) in CONTEXT_EXAMPLES {
+        text.push_str("\n- ");
+        text.push_str(what);
+        text.push_str(": ");
+        text.push_str(arguments);
+    }
+    text
 }
 
 fn json_str(s: &str) -> String {
@@ -3997,7 +4130,14 @@ mod tests {
         assert_eq!(tools.len(), catalog.operations.len());
         for (tool, entry) in tools.iter().zip(&catalog.operations) {
             assert_eq!(tool["name"], json!(entry.tool));
-            assert_eq!(tool["description"], json!(entry.description));
+            if entry.name == OpName::Context {
+                // C2.3: the catalog text, then the worked examples and the channel contract.
+                let text = tool["description"].as_str().unwrap();
+                assert!(text.starts_with(&entry.description), "{text}");
+                assert!(text.len() > entry.description.len());
+            } else {
+                assert_eq!(tool["description"], json!(entry.description));
+            }
             assert_eq!(tool["annotations"]["readOnlyHint"], json!(entry.read_only));
             assert_eq!(
                 tool["annotations"]["destructiveHint"],
@@ -5656,5 +5796,127 @@ mod tests {
         assert!(remaining.contains("omnia://docs"));
         assert!(!remaining.contains("omnia://doc/d2"));
         let _ = d2;
+    }
+
+    // ---- C2.3: `omnia_context` text channel, examples and the context resource ------------
+
+    /// A `context` response built from its wire JSON, as a client would decode it.
+    fn context_response(views: Vec<Value>) -> Response {
+        Response::from_value(
+            OpName::Context,
+            json!({
+                "schema": "omnia.agent/1", "doc_id": "d1", "revision": 1,
+                "result": {"views": views}, "warnings": []
+            }),
+        )
+        .expect("context response")
+    }
+
+    fn lines_view(lines: &[&str]) -> Value {
+        json!({"view": "outline", "revision": 1, "counts": {"shown": 0, "parts": 0}, "lines": lines})
+    }
+
+    fn rows_view() -> Value {
+        json!({"view": "outline", "revision": 1, "counts": {"shown": 0, "parts": 0}, "rows": []})
+    }
+
+    /// CD10, CQ3: only a successful response whose every view is `lines` gets the compact text.
+    #[test]
+    fn c2_3_text_channel_is_lines_only_for_successful_lines_responses() {
+        let ok = context_response(vec![
+            lines_view(&["# lines/1 outline", "= outline rev=1"]),
+            lines_view(&["P R1 r 10k"]),
+        ]);
+        assert_eq!(
+            context_lines_text(&ok).as_deref(),
+            Some("# lines/1 outline\n= outline rev=1\nP R1 r 10k")
+        );
+        // json rows, a mix with a frozen lines page, an empty view list and errors keep JSON.
+        assert_eq!(
+            context_lines_text(&context_response(vec![rows_view()])),
+            None
+        );
+        assert_eq!(
+            context_lines_text(&context_response(vec![lines_view(&["= x"]), rows_view()])),
+            None
+        );
+        assert_eq!(context_lines_text(&context_response(Vec::new())), None);
+        let err = Response::new(
+            Some("d1".parse().unwrap()),
+            Some(1),
+            Err(omnia_agent::AgentError::new(ErrorKind::StaleCursor)),
+        )
+        .expect("error response");
+        assert_eq!(context_lines_text(&err), None);
+    }
+
+    /// CD9: one to five worked examples, each a valid `arguments` object.
+    #[test]
+    fn c2_3_context_examples_are_valid_arguments() {
+        assert!((1..=5).contains(&CONTEXT_EXAMPLES.len()));
+        for (what, arguments) in CONTEXT_EXAMPLES {
+            assert!(!what.is_empty());
+            Request::from_arguments(OpName::Context, arguments.as_bytes())
+                .unwrap_or_else(|e| panic!("{arguments}: {e}"));
+        }
+        // Other tools keep the catalog description untouched.
+        assert_eq!(tool_description(OpName::Nets, "text"), "text");
+    }
+
+    #[test]
+    fn c2_3_context_resource_uri_parses_and_is_subscribable() {
+        let id = "d3".parse::<DocId>().unwrap();
+        assert_eq!(
+            parse_resource_uri("omnia://doc/d3/context"),
+            Some(ResourceUri::DocContext(id))
+        );
+        assert_eq!(subscribed_doc_id("omnia://doc/d3/context"), Some(id));
+        for bad in [
+            "omnia://doc/d3/context?cursor=x",
+            "omnia://doc/d3/context/extra",
+            "omnia://doc/context",
+        ] {
+            assert_eq!(parse_resource_uri(bad), None, "{bad}");
+        }
+    }
+
+    /// Stateless era: `subscriptions/listen` on the context URI gets `updated` on a revision
+    /// change, tagged with the listen request's subscription id.
+    #[test]
+    fn c2_3_stateless_listen_on_context_resource_notifies_on_revision_change() {
+        let replies = run_mcp_lines(&[
+            stateless_req(
+                1,
+                "tools/call",
+                json!({"name": "omnia_new", "arguments": {}}),
+            ),
+            stateless_req(
+                2,
+                "subscriptions/listen",
+                json!({"notifications": {"resourceSubscriptions": ["omnia://doc/d1/context"]}}),
+            ),
+            stateless_req(
+                3,
+                "tools/call",
+                json!({"name": "omnia_apply", "arguments": {
+                    "doc_id": "d1", "expected_revision": 0, "operations": [{
+                        "op": "place_part", "symbol": RESISTOR, "at": [0, 0],
+                        "orient": "identity", "designator": "R1", "value": "10k"
+                    }]
+                }}),
+            ),
+        ]);
+        let updates: Vec<&Value> = replies
+            .iter()
+            .filter(|m| {
+                m["method"] == json!("notifications/resources/updated")
+                    && m["params"]["uri"] == json!("omnia://doc/d1/context")
+            })
+            .collect();
+        assert_eq!(updates.len(), 1, "{replies:?}");
+        assert_eq!(
+            updates[0]["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            json!(2)
+        );
     }
 }

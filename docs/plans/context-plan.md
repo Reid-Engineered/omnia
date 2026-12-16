@@ -180,7 +180,8 @@ C2.4 measures it on the question set.
     bindings.rs  revision-matched pin-to-net bindings, ground evidence (C1.9, XD4)
     update.rs    incremental update, revision stamps, backdating     (CD5)
     journal.rs   signed facts per revision, since, checkpoints       (CD6)
-    findings.rs  tier 0 and 1 in the edit; tier 2 lazy              (CD11)
+    findings.rs  tier 0 and 1 in the edit                           (CD11)
+    findings_lazy.rs tier 2 on request, cached per revision          (CD11, C3.2)
     recognise.rs matcher, local rematch; channel hash (C4.2)        (CD12)
     patterns/    pattern library as data (C4.1)                      (CD12)
     view/        outline, net, focus, since, findings, path, check   (section 9)
@@ -432,12 +433,31 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   remaining fully encoded edit envelope in both channels. If the envelope cannot fit mandatory
   metadata and at least one fragment with a continuation when needed, return a bounded `limit_exceeded` before committing the edit.
   Use fixed-size error metadata and omit echoed input when needed to meet the ceiling.
+- As built (C2.3): `omnia-cli` builds the text block in `mcp.rs` (`context_lines_text`). It is
+  the `lines` of every view joined by newlines when the response succeeded and every view
+  carries `lines`; the text block is never longer than the structured channel, since each line
+  costs at least a quote and a comma there. A response that holds any view of `rows` (`format:
+  "json"`, or a frozen `json` page) keeps the serialized JSON text copy, and so does one that
+  mixes frozen `lines` pages with live `rows`, because a joined text would drop the rows. The
+  tool description carries the five worked examples of CD9 and states this contract. The
+  exact transcripts live in `crates/omnia-cli/tests/context-transcripts/` and run against the
+  spawned binary, because cursors embed the document lineage, which is a per-process counter
+  (CD18) and so is not stable inside the in-process transcript suite. The
+  `omnia://doc/{doc_id}/context` resource is an empty-`views` `context` call in `lines` format
+  at the default budget (the summary of section 9.1), served as `text/plain` with the same
+  text a tool call carries. It is not cached (`ttlMs` 0) because it moves with the revision,
+  and subscribers get `updated` on every revision change like the other document resources.
 
 ### CD11 Findings run where their cost allows. DECIDED (HC1, 2026-11-23)
 
 - Tier 0 and tier 1 (CK5) are maintained inside `update`, within CB1.
 - Tier 2 runs lazily on the first request after a revision and is cached for that revision
-  (CB7). Tier 3 arrives with part knowledge and is always at `heuristic` evidence or below.
+  (CB7). It reads each part's embedded definition, which the circuit does not keep, so the
+  request takes the document: `Circuit::tier2_findings(&mut self, doc, symbols)` refuses a
+  `(lineage, revision)` that differs from the document's with `Stale`, as `bindings` does
+  (CD18). It stays out of `all_findings`, `finding_tier_counts` and the `findings` view until a
+  view task passes it in; those keep `tier2: 0`, so existing renders are byte-identical
+  (C3.2). Tier 3 arrives with part knowledge and is always at `heuristic` evidence or below.
 - Severities are data keyed by finding id (section 9.4), so they can be tuned without code.
   They are advisory. The simulation plan's Error and Warning policy on ERC001–ERC010 (with
   ERC007 retired) is the Run gate. Findings and ERC codes share predicates through the
@@ -572,7 +592,7 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   cost in C2.2 diagnostics without changing any budget threshold.
 - As built (C2.2): a frozen page keeps the format and budget it was frozen with, whatever the
   `context` request's `format`, so a composite can return frozen `lines` next to live `rows`
-  (reconciled with CD10's MCP channels in C2.3). `context` enforces its own effective budget on
+  (reconciled with CD10's MCP channels in C2.3: such a mixed response keeps the JSON text copy). `context` enforces its own effective budget on
   frozen pages (CINV11). A lone frozen page larger than the budget is `limit_exceeded
   {context_budget}` naming the budget it needs. In a composite, frozen and live views share one
   CK10 allocation in request order: a view whose share is below CK15's minimum, or a frozen page
@@ -761,6 +781,7 @@ Each is a test with the required result. Agent transcripts live beside the A1 on
 | CTC-find-01 | A part pin alone on its net | Finding `pin.unconnected` naming the pin |
 | CTC-find-02 | An op-amp input pin with no driver (after C3.1) | Finding `input.undriven` naming the pin and its net |
 | CTC-find-03 | Parts R1 and R2; rename R2 to R1 with `SetText`, then undo; then place a third part R1 and delete it | `designator.duplicate` names every part in the group, including the unedited ones, after each step; it is gone after the undo and after the delete; incremental equals rebuild at each step |
+| CTC-find-05 | Tier 2 rules of section 9.4 over a label-built sheet (C3.2): series capacitors from a source to the reference; a `power` net fed only through a capacitor; a second ground name no DC path joins to the reference; two sources on one net. Each has a negative twin | `dc_path.none`, `power.via_capacitor_only`, `ground.fragmented` and `source_loop` each report exactly the positive fixture, with the handles and evidence section 9.4 defines, and nothing on the negative twin; the whole set equals an independent oracle over random label-built sheets, builds in any order, and equals a rebuild after any edit (CINV2, CINV3) |
 | CTC-order-01 | Two parts both `R3`, values `1k` and `2k`, built in both insertion orders | Identical outline bytes: the `1k` line first in both (CINV3) |
 | CTC-view-01 | `focus R3` on `10k` | One call; ≤ 1 KB; each pin's net and that net's other members (hubs as count and handle) |
 | CTC-view-02 | `outline` of `10k` at the default budget, then follow every cursor | Pages concatenate to the unbudgeted outline (CINV7); each page ≤ CB11 |
@@ -893,6 +914,52 @@ and power count as drivers, owner decision 2026-12-14 at the C3.1 review, so a b
 or a meter across a resistor is not reported); a `power` net with no source is
 `power.undriven`, which needs a source role PD5 lacks (CQ2) and is off until answered.
 
+**Tier 2 rules** (C3.2). They run over a conduction model read from each part's embedded
+definition (PD5, XD5) and the circuit's pin roles. Every net carrying declared ground evidence
+(CK4) is one node, the reference ("node 0", sim SQ3).
+
+| Element | Conduction |
+| --- | --- |
+| `resistor`, `inductor`, `switch` (switched pair, terminals 0 and 1), `potentiometer` (all three terminals), `.model` letters `R`, `L`, `D`, `Q`, `J`, `Z` (all terminals) | DC edge |
+| `.model` letter `M` | DC edge between drain, source and bulk (terminals 0, 2, 3); the gate (terminal 1) is insulated |
+| `capacitor`, `.model` letter `C` | Capacitor edge: not a DC edge |
+| `vsource`, `vcvs`, `ccvs` (output pair) | DC edge inside a source; `vsource` also an ideal source edge |
+| `rail` | DC edge from its net to the reference; also an ideal source edge |
+| `ccvs`, `cccs` (control pair) | DC edge (a zero-volt ammeter) |
+| `isource`, `vccs`, the control pair of `vcvs` and `vccs`, `ground` | None |
+| `.subckt`, a definition without a binding, a part without a definition | Unknown: DC edges between all pins whose role is not `no_connect`, so no rule reports what the engine cannot classify |
+
+A net is **driven** when it is a terminal of `vsource`, `vcvs` or `ccvs`, the net of a `rail`, or
+carries a pin with role `output`.
+
+- `dc_path.none` (warning, `exact`). Declared ground evidence exists and a DC component of
+  nets does not contain the reference. One finding per such component; its handles are the
+  component's nets with at least two pins, in CD18 net order; a component with none is not
+  reported (a net with one pin is `net.single_pin`). Without declared ground evidence the rule
+  is silent and `ground.missing` speaks.
+- `power.via_capacitor_only` (warning; `exact`, `heuristic` if the net's kind evidence is
+  heuristic). A net of kind `power` that holds no driven net in its **passive** component, while
+  its component joined through capacitors to other components does. Passive means resistive
+  edges only: a source is not a conductor here, and the reference is a barrier (no edge through
+  a declared-ground net counts), so a load to ground never makes a net look driven and a bypass
+  capacitor to ground never feeds one. Handles: the net, then the capacitors that join its
+  component to another (canonical part order).
+- `ground.fragmented` (warning; `exact`, `heuristic` if any named net's kind evidence is
+  heuristic). Nets of kind `ground` that have at least one pin fall into more than one DC
+  component, with declared ground nets already one node. One finding per sheet; handles are the
+  lowest CD18 ground net of each component, in CD18 order. A `ground` kind set only by a name
+  (`AGND`, CK4) counts, which is why such a finding is `heuristic`.
+- `source_loop` (error, `exact`). Independent voltage sources (`vsource`, `rail`) form a loop,
+  with the reference as one node: the sources on a loop are exactly the non-bridge edges of the
+  source graph (a parallel pair, a self-loop and a cycle all qualify). One finding per bridgeless
+  group of such sources; handles are the parts in canonical part order. Controlled sources and
+  ammeter edges are out, because ERC004 keeps its own extra cases (crosswalk above). So two
+  rails on one net, a source across itself and a rail against a source on the same net all
+  report; sources in series, or a source hanging off a loop by a bridge, do not.
+
+Findings are in section 9.1 order. The definitions above are C3.2's: the plan listed the ids and
+severities only.
+
 `ground.missing`: the sheet has at least one part whose symbol class is not `Ground`, and no
 net carries declared ground evidence (CK4). It is a per-sheet count kept in the edit, so it
 needs no roles. `ground.name_only`: a net whose label text folds (below) to `gnd`, `agnd`,
@@ -1006,7 +1073,8 @@ path keeps its allocation proof. Every response echoes the snapshot's revision (
 
 One locked stdout, one `write_all` per newline-terminated message, one flush, logs on stderr
 only. A pipe round trip is microseconds on Linux; Windows is measured, labelled and not
-budgeted (C2.3).
+budgeted (C2.3). C2.3 recorded a labelled macOS round trip in `docs/measurements/C2.3.md`; the
+Windows run waits for a reachable Windows machine.
 
 ## 12. Crates and APIs
 
@@ -1034,6 +1102,10 @@ impl Circuit {
     pub fn all_findings(&self) -> &[FindingItem];                                // C3.1, CD11, section 9.4
     pub fn finding_tier_counts(&self) -> FindingTierCounts;                      // CD11, section 9.4
     pub fn findings(&mut self, tier: Tier) -> Findings<'_>;                       // CD11
+    pub fn tier2_findings(&mut self, doc: &Doc, symbols: &SymbolLibrary) -> Result<Findings<'_>, Stale>; // C3.2, CD11, CB7
+                                         // computed on the first call at a (lineage, revision), then cached;
+                                         // `findings(Tier::Tier2)` stays empty: tier 2 needs the document
+    pub fn tier2_cached_revision(&self) -> Option<u64>;                          // C3.2
     pub fn bindings(&self, doc: &Doc) -> Result<Bindings<'_>, Stale>;            // C1.9, CINV14
                                          // Stale unless (doc.lineage(), doc.revision()) equals
                                          // the state this circuit was built or updated from
@@ -1296,7 +1368,7 @@ Applied by C0.2 after HC1 (2026-11-23), for the decisions HC1 keeps; the Status 
 | Where | Change | Status |
 | --- | --- | --- |
 | mcp-plan.md 9.2, 9.3, 9.4 | The `context` operation; the optional `circuit` request and result fields on `apply` and `preview` (CD14); the error codes of CK12 | Applied by C0.2 |
-| mcp-plan.md 10.1, 10.2 | `omnia_context` and its result channels (CD10); `omnia://doc/{doc_id}/context`, the summary view as a cacheable resource (built by C2.3) | Applied by C0.2 |
+| mcp-plan.md 10.1, 10.2 | `omnia_context` and its result channels (CD10); `omnia://doc/{doc_id}/context`, the summary view as a cacheable resource (built by C2.3) | Applied by C0.2; resource built by C2.3 |
 | mcp-plan.md 13 | The safe loop orients with `omnia_context` and verifies with the `circuit` delta | Applied by C0.2 |
 | canvas-plan.md section 10 | Use column: `rustc-hash`, `smallvec`, `serde_json`, `hdrhistogram` in `omnia-circuit` | Applied by C0.2 |
 | canvas-plan.md section 9 (`Change`) and D2 | `net_delta`, `edited_parts`, `modified_wires` and `modified_labels` beside P2.2's `modified` (CD2), once C1.1 fixes their shape; any amendment to `nets_changed`'s meaning | Applied by C1.1 (`nets_changed` keeps its D2 meaning with `!net_delta.is_empty() ⇒ nets_changed`) |

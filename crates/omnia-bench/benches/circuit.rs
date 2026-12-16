@@ -1,4 +1,4 @@
-//! Circuit-context (`omnia-circuit`) performance and memory benchmarks (`CB1`–`CB6`, `CB10`, `XD9`).
+//! Circuit-context (`omnia-circuit`) performance and memory benchmarks (`CB1`–`CB7`, `CB10`, `XD9`).
 //!
 //! Covers:
 //! - `CB1`: `Circuit::update` + `Journal::record` + `OutlineCache::update` paired with the frozen
@@ -11,6 +11,9 @@
 //!   `RenderScratch` + `OutlineCache` in both `Format::Lines` and `Format::Json`.
 //! - `CB5`: 4-view `context` bundle at the default 12 KB (`12_288` B) budget in both formats.
 //! - `CB6`: Whole-sheet `outline` of `10k` under `RenderBudget::Unlimited` in both formats.
+//! - `CB7`: Tier 2 findings, full recompute (`Circuit::tier2_findings` on a circuit that has not
+//!   computed them) and the cached repeat, on `Modelled10k` (every part carries a simulation
+//!   binding) and on the unmodelled `Parts10k` baseline.
 //! - `XD9`: Whole-sheet `Circuit::bindings(&doc)` read (cold and post-incremental edit).
 //! - `CB8`: `Recognition::update` local rematch after one single-part edit (apply and undo) on a
 //!   10,000-part recognition sheet built here from catalog definitions (1,250 cells, each holding
@@ -180,7 +183,7 @@ mod timing {
     };
     use omnia_doc::prefs::FollowPolicy;
     use omnia_doc::{
-        Command, GRID_NM, ItemId, Label, Orient, PIN_LATTICE_NM, PartId, Pt, TextField, WireId,
+        Command, Doc, GRID_NM, ItemId, Label, Orient, PIN_LATTICE_NM, PartId, Pt, TextField, WireId,
     };
     use omnia_parts::Catalog;
     use omnia_symbols::SymbolLibrary;
@@ -914,6 +917,129 @@ mod timing {
         });
     }
 
+    /// A connected 10,000-part sheet for `CB7`: a ladder of resistors with a capacitor every
+    /// third element, wired only by net labels, with the `0` reference every 500th net. The long
+    /// series runs leave floating segments, so tier 2 has real findings to build and sort.
+    fn ladder_10k() -> Doc {
+        let symbols = SymbolLibrary::builtin();
+        let catalog = Catalog::builtin();
+        let resistor = symbols.by_name("Resistor-IEEE-Standard").expect("resistor");
+        let capacitor = symbols
+            .by_name("Capacitor-IEEE-NonPolarized")
+            .expect("capacitor");
+        let pitch = 15 * PIN_LATTICE_NM;
+        let mut doc = Doc::new();
+        let mut parts = Vec::with_capacity(10_000);
+        for i in 0..10_000usize {
+            let symbol = if i % 3 == 2 { capacitor } else { resistor };
+            let at = Pt {
+                x: ((i % 100) as i32 - 50) * pitch,
+                y: ((i / 100) as i32 - 50) * pitch,
+            };
+            let command = catalog
+                .place_symbol(
+                    symbol,
+                    at,
+                    Orient::IDENTITY,
+                    Arc::from(format!("U{}", i + 1)),
+                    None,
+                )
+                .expect("built-in symbol places");
+            let change = doc.apply(command).expect("place");
+            let [ItemId::Part(id)] = change.added[..] else {
+                panic!("one part placed");
+            };
+            parts.push(id);
+        }
+        for (i, &id) in parts.iter().enumerate() {
+            let pins = doc.pins(id).expect("pins").to_vec();
+            for (pin, net) in [(0usize, i), (1, i + 1)] {
+                let text = if net % 500 == 0 {
+                    "0".to_owned()
+                } else {
+                    format!("N{net}")
+                };
+                doc.apply(Command::AddLabel(Label {
+                    at: pins[pin],
+                    text: Arc::from(text),
+                }))
+                .expect("label");
+            }
+        }
+        doc
+    }
+
+    /// `CB7`: tier 2 findings, full recompute and cached repeat. The circuit is cloned outside the
+    /// timer, so each observation is the first request at its revision.
+    pub fn bench_cb7_tier2(c: &mut Criterion) {
+        let symbols = SymbolLibrary::builtin();
+        let n_obs = obs_count(100);
+        for (doc, tag) in [
+            (generate(StressSheet::Modelled10k, SEED), "modelled_10k"),
+            (generate(StressSheet::Parts10k, SEED), "parts_10k"),
+            (ladder_10k(), "ladder_10k"),
+        ] {
+            let circuit = Circuit::build(&doc, &symbols);
+            let mut full_hist = Histogram::<u64>::new(3).expect("histogram");
+            let mut found = 0usize;
+            for _ in 0..n_obs {
+                let mut fresh = circuit.clone();
+                let t0 = Instant::now();
+                let findings = fresh.tier2_findings(&doc, &symbols).expect("fresh circuit");
+                record_ns(&mut full_hist, t0.elapsed());
+                found = findings.len();
+                black_box(findings.len());
+            }
+            let mut cached = circuit.clone();
+            let _ = cached
+                .tier2_findings(&doc, &symbols)
+                .expect("fresh circuit");
+            let mut cached_hist = Histogram::<u64>::new(3).expect("histogram");
+            for _ in 0..n_obs {
+                let t0 = Instant::now();
+                let n = cached
+                    .tier2_findings(&doc, &symbols)
+                    .expect("fresh circuit")
+                    .len();
+                record_ns(&mut cached_hist, t0.elapsed());
+                black_box(n);
+            }
+            if is_live_bench() {
+                println!("observations cb7_tier2_{tag}: findings={found}");
+                print_summary(
+                    &format!("cb7_tier2_full_recompute_{tag}"),
+                    "CB7",
+                    &full_hist,
+                );
+                print_summary(&format!("cb7_tier2_cached_{tag}"), "CB7", &cached_hist);
+            }
+            c.bench_function(&format!("cb7_tier2_cached_{tag}"), |b| {
+                b.iter(|| {
+                    black_box(
+                        cached
+                            .tier2_findings(&doc, &symbols)
+                            .expect("fresh circuit")
+                            .len(),
+                    )
+                });
+            });
+            c.bench_function(&format!("cb7_tier2_full_recompute_{tag}"), |b| {
+                b.iter_batched(
+                    || circuit.clone(),
+                    |mut fresh| {
+                        black_box(
+                            fresh
+                                .tier2_findings(&doc, &symbols)
+                                .expect("fresh circuit")
+                                .len(),
+                        )
+                    },
+                    criterion::BatchSize::LargeInput,
+                );
+            });
+        }
+    }
+
     pub fn bench_xd9_bindings(c: &mut Criterion) {
         let symbols = SymbolLibrary::builtin();
         let follow = FollowPolicy::new(false, 10, false).expect("valid policy");
@@ -1215,7 +1341,7 @@ fn bench(c: &mut Criterion) {
 
     #[cfg(not(feature = "circuit-mem-probe"))]
     {
-        // `OMNIA_CIRCUIT_CASES=cb8` (comma-separated groups: cb1, cb2, cb3, cb4, xd9, cb8) runs
+        // `OMNIA_CIRCUIT_CASES=cb8` (comma-separated groups: cb1, cb2, cb3, cb4, cb7, xd9, cb8) runs
         // only those groups' setup and measurement; unset runs every group (`C4.1`).
         let groups = std::env::var("OMNIA_CIRCUIT_CASES").ok();
         let run = |group: &str| {
@@ -1234,6 +1360,9 @@ fn bench(c: &mut Criterion) {
         }
         if run("cb4") {
             timing::bench_cb4_cb5_cb6_views(c);
+        }
+        if run("cb7") {
+            timing::bench_cb7_tier2(c);
         }
         if run("xd9") {
             timing::bench_xd9_bindings(c);
