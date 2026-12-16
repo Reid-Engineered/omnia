@@ -1,4 +1,4 @@
-//! Circuit-context (`omnia-circuit`) performance and memory benchmarks (`CB1`–`CB7`, `CB10`, `XD9`).
+//! Circuit-context (`omnia-circuit`) performance and memory benchmarks (`CB1`–`CB8`, `CB10`, `XD9`).
 //!
 //! Covers:
 //! - `CB1`: `Circuit::update` + `Journal::record` + `OutlineCache::update` paired with the frozen
@@ -15,11 +15,21 @@
 //!   computed them) and the cached repeat, on `Modelled10k` (every part carries a simulation
 //!   binding) and on the unmodelled `Parts10k` baseline.
 //! - `XD9`: Whole-sheet `Circuit::bindings(&doc)` read (cold and post-incremental edit).
+//! - `CB8`: `Recognition::update` local rematch after one single-part edit (apply and undo) on a
+//!   10,000-part recognition sheet built here from catalog definitions (1,250 cells, each holding
+//!   a divider, a non-inverting amplifier, an RC low-pass and a decoupling capacitor), plus a
+//!   recorded full `Recognition::build` pass (`C4.1`). The stress sheets wire each part only to
+//!   its own stubs, so no two parts share a net and nothing on them can be recognised.
 //! - `CB10` (`--features circuit-mem-probe`): resident heap bytes of `Circuit`, `Journal`, and
 //!   `OutlineCache` on `10k`, isolated from timed runs via an opt-in global allocator.
 //!
 //! Run timed benchmarks (and HDRHistogram p50/p95/p99 observations):
 //!   `cargo bench -p omnia-bench --bench circuit`
+//!
+//! Run only some groups (setup included), for example the `CB8` recognition cases:
+//!   `OMNIA_CIRCUIT_CASES=cb8 cargo bench -p omnia-bench --bench circuit`
+//! Groups: `cb1`, `cb2`, `cb3`, `cb4` (also `cb5` and `cb6`, measured in the same group), `cb7`,
+//! `xd9`, `cb8`. Unset or empty runs every group; an unknown name stops the run with an error.
 //!
 //! Run resident memory probe (`CB10`):
 //!   `cargo bench -p omnia-bench --features circuit-mem-probe --bench circuit`
@@ -170,8 +180,8 @@ mod timing {
     use omnia_bench::stats::Summary;
     use omnia_circuit::{
         Circuit, CircuitKey, EntityKinds, Format, JOURNAL_MAX_REVISIONS, Journal, NetRow,
-        OutlineCache, RenderBudget, RenderScratch, SinceRequest, ViewContext, ViewRequest,
-        ViewSpec,
+        OutlineCache, Recognition, RematchOutcome, RenderBudget, RenderScratch, SinceRequest,
+        ViewContext, ViewRequest, ViewSpec,
     };
     use omnia_doc::prefs::FollowPolicy;
     use omnia_doc::{
@@ -1098,6 +1108,241 @@ mod timing {
             });
         });
     }
+
+    /// `CB8` recognition sheet: 1,250 cells of eight catalog parts (10,000 parts), every net
+    /// joined by labels at the pins. Per cell: divider `R1` `VCC`–`T`, `R2` `T`–`0`; op-amp `U1`
+    /// `in+` `T`, `in-` `N`, `out` `O`, supplies `VCC`/`0`; `R3` `O`–`N`, `R4` `N`–`0`
+    /// (non-inverting); `R5` `O`–`F`, `C1` `F`–`0` (RC low-pass); `C2` `VCC`–`0` (decoupling).
+    fn recognition_sheet_10k() -> (omnia_doc::Doc, Vec<PartId>) {
+        const CELLS: usize = 1_250;
+        let catalog = Catalog::builtin();
+        let mut doc = omnia_doc::Doc::new();
+        let mut ids = Vec::with_capacity(CELLS * 8);
+        let columns = 100usize;
+        let rows = (CELLS * 8).div_ceil(columns);
+        let pitch = 15 * PIN_LATTICE_NM;
+        let place = |doc: &mut omnia_doc::Doc,
+                     ids: &mut Vec<PartId>,
+                     source: &str,
+                     des: String,
+                     value: Option<&str>,
+                     nets: &[&str]| {
+            let k = ids.len();
+            let at = Pt {
+                x: (k % columns) as i32 * pitch
+                    - (columns as i32 - 1) * pitch / 2 / PIN_LATTICE_NM * PIN_LATTICE_NM,
+                y: (k / columns) as i32 * pitch
+                    - (rows as i32 - 1) * pitch / 2 / PIN_LATTICE_NM * PIN_LATTICE_NM,
+            };
+            let cmd = catalog
+                .place_command_with_value(source, at, Orient::IDENTITY, Arc::from(des), value)
+                .expect("catalog placement");
+            let change = doc.apply(cmd).expect("place");
+            let [ItemId::Part(id)] = change.added[..] else {
+                panic!("expected one part");
+            };
+            let pins = doc.pins(id).expect("live part").to_vec();
+            for (pin, net) in pins.iter().zip(nets) {
+                doc.apply(Command::AddLabel(Label {
+                    at: *pin,
+                    text: Arc::from(*net),
+                }))
+                .expect("label");
+            }
+            ids.push(id);
+        };
+        for c in 0..CELLS {
+            let (t, n, o, f) = (
+                format!("T{c}"),
+                format!("N{c}"),
+                format!("O{c}"),
+                format!("F{c}"),
+            );
+            let r = "omnia:resistor";
+            let cap = "omnia:capacitor";
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}a"),
+                Some("10k"),
+                &["VCC", &t],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}b"),
+                Some("10k"),
+                &[&t, "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                "omnia:opamp-generic",
+                format!("U{c}"),
+                None,
+                &[&t, &n, &o, "VCC", "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}c"),
+                Some("90k"),
+                &[&o, &n],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}d"),
+                Some("10k"),
+                &[&n, "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}e"),
+                Some("1k"),
+                &[&o, &f],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                cap,
+                format!("C{c}a"),
+                Some("100n"),
+                &[&f, "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                cap,
+                format!("C{c}b"),
+                Some("100n"),
+                &["VCC", "0"],
+            );
+        }
+        (doc, ids)
+    }
+
+    /// `CB8` (`C4.1`): one single-part `Move` per observation over a seeded pool of parts on the
+    /// recognition sheet, apply and undo. `Circuit::update` runs untimed first; only
+    /// `Recognition::update` is timed. A full `Recognition::build` pass is recorded, not budgeted.
+    pub fn bench_cb8_recognition(c: &mut Criterion) {
+        let symbols = SymbolLibrary::builtin();
+        let follow = FollowPolicy::new(false, 10, false).expect("valid policy");
+        let delta = Pt {
+            x: GRID_NM,
+            y: GRID_NM,
+        };
+        let n_obs = obs_count(200);
+
+        let (mut doc, part_ids) = recognition_sheet_10k();
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut rec = Recognition::build(&circuit, &doc, &symbols);
+        let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();
+        for s in rec.structures() {
+            *by_kind.entry(s.kind().as_str()).or_default() += 1;
+        }
+        assert_eq!(
+            rec.structures().len(),
+            1_250 * 4,
+            "four structures per cell: {by_kind:?}"
+        );
+
+        let mut rng = SEED ^ 0xC4_1C_B8;
+        let targets: Vec<PartId> = (0..TARGET_POOL_LEN)
+            .map(|_| part_ids[(splitmix64(&mut rng) as usize) % part_ids.len()])
+            .collect();
+        if is_live_bench() {
+            println!(
+                "record cb8_recognition_rec10k: structures={} truncated={} parts={} nets={}",
+                rec.structures().len(),
+                rec.truncated().len(),
+                circuit.part_count(),
+                circuit.net_count(),
+            );
+        }
+
+        // One single-part edit and its undo; returns the timed `Recognition::update` for each.
+        let one = |idx: usize,
+                   doc: &mut omnia_doc::Doc,
+                   circuit: &mut Circuit,
+                   rec: &mut Recognition|
+         -> (Duration, Duration) {
+            // Every observation must be a real local rematch: a refused move or a fallback to
+            // a full pass would report the wrong thing under a CB8 name, so either stops the run.
+            let ca = doc
+                .apply(Command::Move {
+                    follow,
+                    items: vec![ItemId::Part(targets[idx % targets.len()])],
+                    delta,
+                })
+                .expect("CB8 single-part move applies");
+            circuit.update(doc, &symbols, &ca);
+            let t0 = Instant::now();
+            let outcome = rec.update(circuit, doc, &symbols, &ca);
+            let apply = t0.elapsed();
+            assert!(
+                matches!(outcome, RematchOutcome::Local { .. }),
+                "CB8 apply must rematch locally, got {outcome:?}"
+            );
+            let cu = doc.undo().expect("undo");
+            circuit.update(doc, &symbols, &cu);
+            let t1 = Instant::now();
+            let outcome = rec.update(circuit, doc, &symbols, &cu);
+            let undo = t1.elapsed();
+            assert!(
+                matches!(outcome, RematchOutcome::Local { .. }),
+                "CB8 undo must rematch locally, got {outcome:?}"
+            );
+            black_box(rec.structures().len());
+            (apply, undo)
+        };
+
+        // Warm pass (CINV6).
+        for idx in 0..TARGET_POOL_LEN {
+            one(idx, &mut doc, &mut circuit, &mut rec);
+        }
+        let mut apply_hist = Histogram::<u64>::new(3).expect("histogram");
+        let mut undo_hist = Histogram::<u64>::new(3).expect("histogram");
+        for iter in 0..n_obs {
+            let (apply, undo) = one(iter, &mut doc, &mut circuit, &mut rec);
+            record_ns(&mut apply_hist, apply);
+            record_ns(&mut undo_hist, undo);
+        }
+        let mut full_hist = Histogram::<u64>::new(3).expect("histogram");
+        for _ in 0..obs_count(20) {
+            let t0 = Instant::now();
+            let full = Recognition::build(&circuit, &doc, &symbols);
+            record_ns(&mut full_hist, t0.elapsed());
+            black_box(full.structures().len());
+        }
+        if is_live_bench() {
+            print_summary("cb8_rematch_one_part_rec10k_apply", "CB8", &apply_hist);
+            print_summary("cb8_rematch_one_part_rec10k_undo", "CB8", &undo_hist);
+            print_summary("cb8_full_pass_rec10k", "CB8 (record)", &full_hist);
+        }
+
+        c.bench_function("cb8_rematch_one_part_rec10k", |b| {
+            let mut idx = 0usize;
+            b.iter_custom(|iters| {
+                let mut total = Duration::ZERO;
+                for _ in 0..iters {
+                    let (apply, undo) = one(idx, &mut doc, &mut circuit, &mut rec);
+                    total += apply + undo;
+                    idx += 1;
+                }
+                total
+            });
+        });
+        c.bench_function("cb8_full_pass_rec10k", |b| {
+            b.iter(|| black_box(Recognition::build(&circuit, &doc, &symbols)));
+        });
+    }
 }
 
 fn bench(c: &mut Criterion) {
@@ -1106,12 +1351,50 @@ fn bench(c: &mut Criterion) {
 
     #[cfg(not(feature = "circuit-mem-probe"))]
     {
-        timing::bench_cb1_update(c);
-        timing::bench_cb2_build(c);
-        timing::bench_cb3_point_queries(c);
-        timing::bench_cb4_cb5_cb6_views(c);
-        timing::bench_cb7_tier2(c);
-        timing::bench_xd9_bindings(c);
+        // `OMNIA_CIRCUIT_CASES=cb8` (comma-separated groups) runs only those groups' setup and
+        // measurement; unset or empty runs every group; an unknown name is an error (`C4.1`).
+        const GROUPS: [&str; 9] = [
+            "cb1", "cb2", "cb3", "cb4", "cb5", "cb6", "cb7", "xd9", "cb8",
+        ];
+        let selected: Vec<String> = std::env::var("OMNIA_CIRCUIT_CASES")
+            .unwrap_or_default()
+            .split(',')
+            .map(|x| x.trim().to_ascii_lowercase())
+            .filter(|x| !x.is_empty())
+            .collect();
+        for name in &selected {
+            assert!(
+                GROUPS.contains(&name.as_str()),
+                "OMNIA_CIRCUIT_CASES: unknown group {name:?}; known groups: {GROUPS:?}"
+            );
+        }
+        let run = |group: &str| {
+            selected.is_empty()
+                || selected
+                    .iter()
+                    .any(|x| x == group || (group == "cb4" && (x == "cb5" || x == "cb6")))
+        };
+        if run("cb1") {
+            timing::bench_cb1_update(c);
+        }
+        if run("cb2") {
+            timing::bench_cb2_build(c);
+        }
+        if run("cb3") {
+            timing::bench_cb3_point_queries(c);
+        }
+        if run("cb4") {
+            timing::bench_cb4_cb5_cb6_views(c);
+        }
+        if run("cb7") {
+            timing::bench_cb7_tier2(c);
+        }
+        if run("xd9") {
+            timing::bench_xd9_bindings(c);
+        }
+        if run("cb8") {
+            timing::bench_cb8_recognition(c);
+        }
     }
 }
 

@@ -334,10 +334,13 @@ journal and the views, so that sim S1.2 can start.
 
 ## Milestone C4: structure recognition
 
-### C4.1 Patterns and matcher · todo
+### C4.1 Patterns and matcher · done
 - Lane: circuit · Depends: C3.1 · Read: CD12, CK6, CK11, CB8, CINV8
 - Owns: `crates/omnia-circuit/src/recognise.rs`, `src/patterns/`; the CB8 cases in
-  `crates/omnia-bench/benches/circuit.rs`
+  `crates/omnia-bench/benches/circuit.rs`; added during the task (logged 2026-12-15):
+  `crates/omnia-circuit/tests/recognise.rs`, the `OMNIA_CIRCUIT_CASES` group switch in that
+  bench's `bench()`, and `docs/measurements/C4.1.md` with `docs/measurements/C4.1/`; one field,
+  `Circuit::build_id`, in `crates/omnia-circuit/src/graph.rs` (logged 2026-12-16)
 - Do: the anchored, step-capped matcher over role classes with hub exclusion and local
   rematch; patterns: divider, RC and LC filter, pull-up and pull-down, decoupling, op-amp
   inverting, non-inverting and follower.
@@ -1150,3 +1153,139 @@ Independent review (approve-with-comments) follow-ups, recorded at merge with ow
 controlled sources); M2, compare `ground.fragmented` handles, not only their count; M3, decide
 `.model` S and add it to section 9.4; M4, bucket capacitor feeders or add a capacitor-fed power
 case to CB7; M5, define the `source_loop` group. L1–L4 stay open in the review threads.
+
+2026-12-15 C4.1 done — Patterns and matcher (`CD12`, `CK6`, `CK11`, `CB8`, `CINV8`).
+*Superseded in part (annotated 2026-12-16): the CB8 numbers and the CB1 note below are replaced
+by the 2026-12-16 entry and `docs/measurements/C4.1.md`; the coverage claims are corrected
+there.*
+`omnia-circuit` gains `recognise.rs` (a `Recognition` beside the `Circuit`, updated after
+`Circuit::update` with the same `Change`) and `src/patterns/` (the library as data: slots, net
+rules, role-class edges). Eleven kinds: divider, RC and LC low- and high-pass, pull-up,
+pull-down, decoupling, op-amp inverting, non-inverting and follower. Searches are anchored at
+slot 0, walk only non-hub nets, and stop at 10,000 steps per anchor and pattern, listing the
+anchor as truncated. Local rematch reruns the edit's core plus its non-hub neighbours; a hub
+whose class changed adds every part on it. Context-plan CD12, the `S` row of 9.2, CINV2, CINV3
+and section 12 record the design and API.
+- `CTC-rec-01` passes; every pattern has positive, negative and symmetric fixtures (every
+  two-terminal part reversed end for end; the follower has none to reverse); name-only ground gives `heuristic`; unmodelled parts never match.
+- CINV2 (256 cases with edits, value and definition swaps, undo and redo) and CINV3 (256 cases,
+  reversed insertion) property tests in `tests/recognise.rs`, kept out of the shared suites so
+  they don't conflict with parallel C3.2 work; CB9 warm rematch allocates nothing.
+- CB8 bench cases run on a 10,000-part recognition sheet built in the bench (5,000 structures),
+  because the stress sheets share no nets between parts. Non-reference (macOS development
+  Mac, not Orion; certifies nothing): rematch after one part move p99 0.075 ms apply and undo;
+  full pass p50 2.07 ms. The existing CB1 bench setup panics at `warm apply` on this machine,
+  in code this change does not touch; not investigated. Rule-1 scan of the plan and roadmap
+  changes: clean.
+
+2026-12-15 C4.1 done — Review follow-up to `#361` (independent review, request-changes: 5
+medium, 5 low).
+- **M1 (bug).** `Recognition::update` rematches locally only for a real edit (`dirty` set).
+  Before this, a validated no-op arriving while the recognition lagged the circuit could reuse
+  the earlier edit's `derived_*` lists and leave a stale order. Regression test:
+  `cd12_lagging_validated_noop_is_a_full_pass` (it fails without the fix).
+- **M2.** Structures store `changed_at` with CD5 backdating:
+  `cd5_structures_store_changed_at_with_backdating`.
+- **M3.** The locality rule that one-hop rematch relies on is now written in CD12 and enforced by
+  `pattern_is_local`: a unit test over every pattern, a negative test with a two-hop slot, and a
+  debug assertion at build.
+- **M4, L1, L4.** The CINV2 generator adds designator and label `SetText` renames, duplicate
+  designators and stacked identical parts, and asserts a count per operation. CINV3 adds the
+  same tied groups and duplicates plus a quoted net key, and maps ids to outline-order ranks
+  with ascending id inside tied groups. Rule 21 deviation, recorded here: recognition's CINV2
+  and CINV3 tests stay in their own file rather than the shared suites, to avoid conflicts with
+  the parallel C3.2 work; the generators now cover what the shared ones do. The Owns line lists
+  the test file and the other additions.
+- **M5.** The CB8 numbers are re-measured from committed code with
+  `docs/measurements/C4.1/run_cb8.sh`, which uses the new `OMNIA_CIRCUIT_CASES=cb8` switch;
+  record in `docs/measurements/C4.1.md`. Non-reference (development Mac, M1 Max, AC power;
+  certifies nothing): rematch p99 0.077 ms on apply and 0.078 ms on undo; full pass p50 2.09 ms.
+  The first numbers came from a scratch edit of `bench()`. The CB1 setup panic is
+  `Follow(NoRoute …)` from the 100-part `Move` on `Parts10k`, outside this task.
+- **L2.** Tests now cover a skipped revision, a lineage change and a rebuilt circuit (all
+  `Rebuilt`), and the exact `S truncated` line.
+- **L3.** `update` refuses a circuit that does not describe the document
+  (`RematchOutcome::Stale`, nothing changes).
+- **L5.** The pattern tables and the MAX constants are crate-private; section 12 lists the
+  public surface.
+
+2026-12-16 C4.1 done — Round-2 review follow-up to `#361` (5 medium, 11 low).
+- **R2-M1 (bug).** A circuit rebuilt at the recognition's revision was accepted as `NoOp`,
+  although its row layout differs. Fix: `Circuit` gains `build_id` (one field in `graph.rs`,
+  outside Owns: the only way to tell builds apart). The recognition records it, and a circuit
+  from another build is a full pass, at the same revision or after advancing. Tests:
+  `cd12_same_revision_rebuild_is_a_full_pass` and `cd12_rebuild_then_advance_is_a_full_pass`;
+  both fail without the check.
+- **R2-M2 (bug).** `ext`-only edits are now real edits for the local path (`dirty` set or
+  `ext_changed`). Test: `cd12_ext_only_edits_are_local_in_sync_and_full_when_lagging`.
+- **R2-M3 (bug).** CD5 equality now uses a fingerprint of the nets' keys, never rows. A survivor
+  on a hub re-keyed in place is restamped (per-row key snapshot). Stamp lookup is a binary
+  search. Tests: `cd5_hub_rekey_restamps` and `cd5_pin_anchor_key_change_and_row_reuse_restamp`.
+  The first fix, which stored the four keys, made structures about three times larger and the
+  CB8 rematch about three times slower (p50 0.145 ms). That was caught by the re-measurement and
+  replaced by the fingerprint, which keeps `Structure` `Copy`.
+- **R2-M4.** Correction to the 2026-12-15 follow-up: it said "a count per operation" and that
+  the generators "cover what the shared ones do". Neither was true then: placement, wires and
+  value `SetText` were missing, and only six aggregates were counted. Now CINV2 applies 14
+  operation types (value `SetParam` and `SetText`, `PlacePart`, part `Delete` and `Move`,
+  `AddWires`, wire `Delete`, `AddLabel`, label `Delete` and `SetText`, designator `SetText`,
+  `SetPartDef`, undo, redo) and asserts that each one applies at least once. A recognition
+  capped at 6 steps runs beside the default one and must truncate. Seeds are pinned
+  (`PROPTEST_RNG_SEED` overrides). The rule-21 deviation (own file, not the shared suites)
+  stands.
+- **R2-M5.** `run_cb8.sh` hardened:
+  - bash with `set -euo pipefail`;
+  - refuses uncommitted `crates/` or lock changes, a manifest that already names `gpui_apple`,
+    and any rustc other than the pin;
+  - restores its own saved copies of the manifest and lock file;
+  - clears Criterion's CB8 baseline, writes a provenance header (UTC date, HEAD, command,
+    machine, power, rustc), and replaces the raw file only on success.
+
+  Re-measured from `dcf195c5` (non-reference, M1 Max on battery; certifies nothing): rematch p99
+  0.081 ms on apply and 0.079 ms on undo, full pass p50 2.16 ms.
+- **Lows.**
+  - L1: CINV3 ranks by symbol name, then id. It guards tied groups, quoted keys and `net:pin:`
+    keys, and adds a wired-tap reversal test.
+  - L2: provenance header in the raw file.
+  - L3: CB1 cause reworded.
+  - L4: the CB8 bench asserts `Local` and that every move applies.
+  - L5: `OMNIA_CIRCUIT_CASES` rejects unknown names, treats empty as unset, and maps
+    `cb5`/`cb6` to the `cb4` group.
+  - L6: `pattern_is_local` checks bounds and that every internal net is bound by slot 0.
+  - L7: `build` and `write_lines` preconditions are debug-checked and documented.
+  - L8: the stale test compares lines and stamps.
+  - L9: same-lineage full passes backdate (CD5 and CD12 agree).
+  - L10: the first entry is annotated.
+  - L11: §5 gives the channel hash to `channels.rs` (C4.2).
+
+2026-12-16 C4.1 done — Round-3 review follow-up to `#361` (1 medium, 9 low; every round-2 thread
+resolved).
+- **R3-M1.** `run_cb8.sh` cleans up exactly once, from its `EXIT` trap. It restores the manifest
+  and lock file only if it saved them and always removes its temporary directory. Exit statuses:
+  2 for a refusal, cargo's status for a failed run, 130 for SIGINT, 143 for SIGTERM. Checked by
+  hand (all paths in `docs/measurements/C4.1.md`): uncommitted input and existing `gpui_apple`
+  refusals, SIGINT and SIGTERM during the build, and a full run.
+- **R3-L1.** The script refuses uncommitted build inputs (`crates/`, `Cargo.toml`, `Cargo.lock`,
+  `rust-toolchain.toml`, `.cargo/`) and lists them in the header.
+- **R3-L5.** The header records memory, power mode and governor, and every row of the machine
+  table now comes from it. Re-run from `4a7a9fc9` (non-reference, M1 Max on battery; certifies
+  nothing): rematch p99 0.077 ms on apply and on undo, full pass p50 2.06 ms. The recognition
+  code is unchanged since `dcf195c5`.
+- **R3-L2.** `build_id` is documented as a build-lineage identity: clones and `update_preview`
+  keep it. A recognition must not be paired with a preview-derived or diverged clone (code doc
+  and CD12).
+- **R3-L3.** CINV2 counts only real edits per operation. It asserts that every in-sync real edit
+  is rematched locally and that every validated no-op is a `NoOp`.
+- **R3-L4.** New `cinv3_rank_orders_symbol_name_before_id`: an inductor and a resistor that tie
+  on designator and value, where name order and id order disagree. The `make_spec` comment is
+  corrected.
+- **R3-L6.** New `cd5_row_reuse_never_carries_a_stamp`, a genuine reuse case. A rename merges the
+  follower's `in+` into `B`, which survives in the follower's row; a second rename creates a net
+  in the row `B` retired. It fails if equality compares rows. The old test is renamed
+  `cd5_pin_anchor_key_change_restamps` and its reuse claims are removed; both CD5 tests now
+  assert equal lengths before comparing.
+- **R3-L7.** The skipped-revision fallback restamps the changed divider and keeps the unchanged
+  decoupling capacitor's stamp.
+- **R3-L8.** `with_step_limit` states the precondition (doc and §12).
+- **R3-L9.** §12 field summaries list `build_id`, `net_keys_seen` and `key_print`.
+

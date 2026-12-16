@@ -654,7 +654,20 @@ pub struct Circuit {
 
     // ---- Tier 0 findings store and incremental tracking (CD11, C1.6) ----
     pub(crate) tier0: Tier0State,
+
+    /// Process-unique id of the `Circuit::build` this state descends from (its build lineage):
+    /// every build, including a rebuild inside `update`, takes a new one; incremental updates,
+    /// `update_preview` and clones keep it. It is not a row-layout identity on its own: two
+    /// clones, or a preview-derived circuit and its committed sibling, share it while their rows
+    /// diverge. Together with lineage and revision it identifies the row layout only for a
+    /// circuit that has taken `Circuit::update` transitions of one document. Dependent caches
+    /// keyed by row (recognition, C4.1) use it to detect a rebuild, and must not be paired with a
+    /// preview-derived or diverged clone.
+    pub(crate) build_id: u64,
 }
+
+/// Source of [`Circuit::build_id`] values.
+static NEXT_BUILD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
 enum SymPinOrder {
@@ -1317,6 +1330,7 @@ impl Circuit {
             derived_has_moved_pin: false,
             derived_has_moved_pin_or_label: false,
             derived_revision: None,
+            build_id: NEXT_BUILD_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             scratch: {
                 let mut s = UpdateScratch::pre_sized();
                 if scratch_wires.capacity() > s.wires.capacity() {
