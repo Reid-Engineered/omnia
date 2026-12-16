@@ -353,14 +353,14 @@ impl Workspace {
     ) -> Self {
         let theme = theme::theme(cx);
         let wiring_prefs = validated_wiring_prefs(cx);
-        let always_draw_sprites = validated_render_prefs(cx);
+        let render_prefs = validated_render_prefs(cx);
         for doc in &documents {
             let doc_canvas = doc.read(cx).canvas().clone();
             sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
-            sync_canvas_render_prefs(&doc_canvas, always_draw_sprites, cx);
+            sync_canvas_render_prefs(&doc_canvas, render_prefs, cx);
         }
         sync_canvas_wiring_prefs(&readout_canvas, wiring_prefs, cx);
-        sync_canvas_render_prefs(&readout_canvas, always_draw_sprites, cx);
+        sync_canvas_render_prefs(&readout_canvas, render_prefs, cx);
         let library = SymbolLibrary::builtin();
         let tabs: Vec<(u64, TabInfo)> = documents
             .iter()
@@ -654,14 +654,14 @@ impl Workspace {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        let always_draw_sprites = validated_render_prefs(cx);
+        let render_prefs = validated_render_prefs(cx);
         let canvases: Vec<Entity<SheetCanvas>> = sheet
             .documents
             .iter()
             .map(|doc| doc.read(cx).canvas().clone())
             .collect();
         for canvas in canvases {
-            sync_canvas_render_prefs(&canvas, always_draw_sprites, cx);
+            sync_canvas_render_prefs(&canvas, render_prefs, cx);
         }
     }
 
@@ -806,10 +806,10 @@ impl Workspace {
     ) {
         self.bind_window_subscriptions(window, cx);
         let wiring_prefs = validated_wiring_prefs(cx);
-        let always_draw_sprites = validated_render_prefs(cx);
+        let render_prefs = validated_render_prefs(cx);
         let doc_canvas = document.read(cx).canvas().clone();
         sync_canvas_wiring_prefs(&doc_canvas, wiring_prefs, cx);
-        sync_canvas_render_prefs(&doc_canvas, always_draw_sprites, cx);
+        sync_canvas_render_prefs(&doc_canvas, render_prefs, cx);
         let Some(sheet) = &mut self.sheet else {
             return;
         };
@@ -1157,10 +1157,10 @@ impl Workspace {
                     );
                 });
                 let wiring_prefs = validated_wiring_prefs(cx);
-                let always_draw_sprites = validated_render_prefs(cx);
+                let render_prefs = validated_render_prefs(cx);
                 let loaded_canvas = doc_handle.read(cx).canvas().clone();
                 sync_canvas_wiring_prefs(&loaded_canvas, wiring_prefs, cx);
-                sync_canvas_render_prefs(&loaded_canvas, always_draw_sprites, cx);
+                sync_canvas_render_prefs(&loaded_canvas, render_prefs, cx);
                 let is_active = self
                     .sheet
                     .as_ref()
@@ -4289,10 +4289,10 @@ impl Workspace {
                     );
                 });
                 let wiring_prefs = validated_wiring_prefs(cx);
-                let always_draw_sprites = validated_render_prefs(cx);
+                let render_prefs = validated_render_prefs(cx);
                 let recovered_canvas = doc_handle.read(cx).canvas().clone();
                 sync_canvas_wiring_prefs(&recovered_canvas, wiring_prefs, cx);
-                sync_canvas_render_prefs(&recovered_canvas, always_draw_sprites, cx);
+                sync_canvas_render_prefs(&recovered_canvas, render_prefs, cx);
 
                 let Some(current_idx) = self
                     .sheet
@@ -4432,18 +4432,38 @@ pub(crate) fn part_descriptions_pref(cx: &App) -> bool {
         .is_none_or(|prefs| prefs.wiring.part_descriptions)
 }
 
-/// Returns the user's far-zoom sprite rendering override from global [`Prefs`] (`K9`, `UD14`).
-fn validated_render_prefs(cx: &App) -> bool {
-    cx.try_global::<Prefs>()
-        .is_some_and(|prefs| prefs.always_draw_sprites)
+#[derive(Clone, Copy, Default)]
+struct RenderPrefs {
+    always_draw_sprites: bool,
+    wire_hops: bool,
 }
 
-/// Pushes `always_draw_sprites` onto `canvas` only when it differs, avoiding unnecessary sheet
+/// Returns the user's rendering preferences from global [`Prefs`] (`K9`, `WK11`, `UD14`).
+fn validated_render_prefs(cx: &App) -> RenderPrefs {
+    cx.try_global::<Prefs>()
+        .map(|prefs| RenderPrefs {
+            always_draw_sprites: prefs.always_draw_sprites,
+            wire_hops: prefs.wire_hops,
+        })
+        .unwrap_or_default()
+}
+
+/// Pushes render preferences onto `canvas` only when they differ, avoiding unnecessary sheet
 /// repaints on unrelated preference changes (`UINV2`, `UB3`, `INV11`).
-fn sync_canvas_render_prefs(canvas: &Entity<SheetCanvas>, always_draw_sprites: bool, cx: &mut App) {
-    if canvas.read(cx).always_draw_sprites() != always_draw_sprites {
+fn sync_canvas_render_prefs(canvas: &Entity<SheetCanvas>, prefs: RenderPrefs, cx: &mut App) {
+    let differs = {
+        let canvas_ref = canvas.read(cx);
+        canvas_ref.always_draw_sprites() != prefs.always_draw_sprites
+            || canvas_ref.wire_hops() != prefs.wire_hops
+    };
+    if differs {
         canvas.update(cx, |canvas, cx| {
-            canvas.set_always_draw_sprites(always_draw_sprites, cx)
+            if canvas.always_draw_sprites() != prefs.always_draw_sprites {
+                canvas.set_always_draw_sprites(prefs.always_draw_sprites, cx);
+            }
+            if canvas.wire_hops() != prefs.wire_hops {
+                canvas.set_wire_hops(prefs.wire_hops, cx);
+            }
         });
     }
 }

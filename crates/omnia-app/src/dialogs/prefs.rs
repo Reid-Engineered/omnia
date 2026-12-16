@@ -60,8 +60,32 @@ enum PrefControl {
     SimVntolField,
     SimItl1Field,
     AlwaysDrawSprites,
+    WireHops,
     PartDescriptions,
     Close,
+}
+
+impl PrefControl {
+    /// The body section (a direct child of `dialog-prefs-body`) that holds this control, so
+    /// keyboard focus can scroll it into view (`UINV12`). `Close` sits below the body.
+    fn section(self) -> Option<usize> {
+        Some(match self {
+            Self::Theme(_) => 0,
+            Self::Symbols(_) => 2,
+            Self::FollowOnMove
+            | Self::ThresholdField
+            | Self::SelectMode(_)
+            | Self::DeleteWiresWithPart => 4,
+            Self::Autosave => 6,
+            Self::SimEngine(_)
+            | Self::SimReltolField
+            | Self::SimAbstolField
+            | Self::SimVntolField
+            | Self::SimItl1Field => 8,
+            Self::AlwaysDrawSprites | Self::WireHops | Self::PartDescriptions => 10,
+            Self::Close => return None,
+        })
+    }
 }
 
 /// Modal Preferences dialog (`UD14`).
@@ -77,6 +101,8 @@ pub struct PreferencesDialog {
     simulator_error: Option<SharedString>,
     _sim_field_subs: Vec<Subscription>,
     scroll_handle: ScrollHandle,
+    /// The control focused at the last render, so a focus move scrolls it into view (`UINV12`).
+    last_focused: Option<PrefControl>,
     controls: Vec<(PrefControl, FocusHandle)>,
     close_index: usize,
     renders: u64,
@@ -178,6 +204,7 @@ impl PreferencesDialog {
             (PrefControl::SimVntolField, vntol_focus),
             (PrefControl::SimItl1Field, itl1_focus),
             (PrefControl::AlwaysDrawSprites, cx.focus_handle()),
+            (PrefControl::WireHops, cx.focus_handle()),
             (PrefControl::PartDescriptions, cx.focus_handle()),
             (PrefControl::Close, cx.focus_handle()),
         ];
@@ -196,6 +223,7 @@ impl PreferencesDialog {
             simulator_error: None,
             _sim_field_subs: sim_field_subs,
             scroll_handle: ScrollHandle::new(),
+            last_focused: None,
             controls,
             close_index,
             renders: 0,
@@ -334,6 +362,12 @@ impl PreferencesDialog {
         self.emit_change(next, cx);
     }
 
+    fn toggle_wire_hops(&mut self, cx: &mut Context<Self>) {
+        let mut next = self.prefs.clone();
+        next.wire_hops = !next.wire_hops;
+        self.emit_change(next, cx);
+    }
+
     fn on_threshold_changed(&mut self, cx: &mut Context<Self>) {
         let raw = self.threshold_field.read(cx).text().trim().to_owned();
         match parse_and_validate_threshold(&raw, &self.prefs.wiring) {
@@ -408,6 +442,7 @@ impl PreferencesDialog {
             | PrefControl::SimVntolField
             | PrefControl::SimItl1Field => self.on_sim_tolerances_changed(cx),
             PrefControl::AlwaysDrawSprites => self.toggle_always_draw_sprites(cx),
+            PrefControl::WireHops => self.toggle_wire_hops(cx),
             PrefControl::Close => self.close(cx),
         }
     }
@@ -629,9 +664,22 @@ fn pref_row(
 }
 
 impl Render for PreferencesDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
+        // UINV12: a control that takes keyboard focus is scrolled into view, so focus never
+        // lands on a control clipped out of the scrolling body.
+        let focused = self
+            .controls
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(control, _)| *control);
+        if focused != self.last_focused {
+            self.last_focused = focused;
+            if let Some(section) = focused.and_then(PrefControl::section) {
+                self.scroll_handle.scroll_to_item(section);
+            }
+        }
 
         let theme_group = ButtonGroup::new("dialog-prefs-theme-group")
             .aria_label("Appearance")
@@ -724,6 +772,13 @@ impl Render for PreferencesDialog {
             "Always draw symbol sprites",
             self.prefs.always_draw_sprites,
             PrefControl::AlwaysDrawSprites,
+            cx,
+        );
+        let wire_hops_toggle = self.toggle_button(
+            "dialog-prefs-wire-hops",
+            "Draw hops where wires cross",
+            self.prefs.wire_hops,
+            PrefControl::WireHops,
             cx,
         );
 
@@ -908,6 +963,12 @@ impl Render for PreferencesDialog {
                         "Always draw symbol sprites",
                         Some("May slow 500+ part sheets when zoomed out"),
                         always_draw_sprites_toggle,
+                        active,
+                    ))
+                    .child(pref_row(
+                        "Wire hops at crossings",
+                        Some("Bridge vertical wires over horizontal ones"),
+                        wire_hops_toggle,
                         active,
                     ))
                     // Stored with the wiring preferences in `prefs.ron` (U6.3); drawn here

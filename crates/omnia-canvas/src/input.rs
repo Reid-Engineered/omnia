@@ -268,6 +268,10 @@ pub struct SheetCanvas {
     always_draw_sprites: bool,
     /// Tracks whether `set_always_draw_sprites` was called before an overlay attached.
     has_always_draw_sprites: bool,
+    /// WK11 user preference: draw visual hops at wire crossings.
+    wire_hops: bool,
+    /// Tracks whether `set_wire_hops` was called before an overlay attached.
+    has_wire_hops: bool,
     /// W2.3: latest status notice forwarded from the active overlay under C2 (`WD11`, `UD11`).
     last_notice: Option<SharedString>,
     focus: FocusHandle,
@@ -318,6 +322,8 @@ impl SheetCanvas {
             has_wiring_prefs: false,
             always_draw_sprites: false,
             has_always_draw_sprites: false,
+            wire_hops: false,
+            has_wire_hops: false,
             last_notice: None,
             focus: cx.focus_handle(),
             pointer: None,
@@ -565,24 +571,32 @@ impl SheetCanvas {
             let push_prefs = self.has_wiring_prefs;
             let always_draw_sprites = self.always_draw_sprites;
             let push_always_draw_sprites = self.has_always_draw_sprites;
+            let wire_hops = self.wire_hops;
+            let push_wire_hops = self.has_wire_hops;
             let provider = self.place_provider.clone();
-            let (adopted_wiring, adopted_sprites) = overlay.update(cx, |o, cx| {
+            let (adopted_wiring, adopted_sprites, adopted_hops) = overlay.update(cx, |o, cx| {
                 if push_prefs {
                     o.apply_prefs(&prefs, cx);
                 }
                 if push_always_draw_sprites {
                     o.set_always_draw_sprites(always_draw_sprites, cx);
                 }
+                if push_wire_hops {
+                    o.set_wire_hops(wire_hops, cx);
+                }
                 if provider.is_some() {
                     o.set_place_provider(provider);
                 }
-                (o.wiring_prefs(), o.always_draw_sprites())
+                (o.wiring_prefs(), o.always_draw_sprites(), o.wire_hops())
             });
             if !push_prefs {
                 self.wiring_prefs = adopted_wiring;
             }
             if !push_always_draw_sprites {
                 self.always_draw_sprites = adopted_sprites;
+            }
+            if !push_wire_hops {
+                self.wire_hops = adopted_hops;
             }
         }
     }
@@ -619,6 +633,26 @@ impl SheetCanvas {
         self.always_draw_sprites = always;
         if let Some(overlay) = self.overlay.clone() {
             overlay.update(cx, |o, cx| o.set_always_draw_sprites(always, cx));
+        } else if !self.mount_overlay {
+            cx.notify();
+        }
+    }
+
+    /// Whether visual wire hops at crossings are enabled (`WK11`).
+    pub fn wire_hops(&self) -> bool {
+        self.wire_hops
+    }
+
+    /// Updates the visual wire-hop preference (`WK11`), forwarding to any attached or future
+    /// overlay and notifying the sheet only when changed (`INV11`, `UB3`).
+    pub fn set_wire_hops(&mut self, hops: bool, cx: &mut Context<Self>) {
+        self.has_wire_hops = true;
+        if self.wire_hops == hops {
+            return;
+        }
+        self.wire_hops = hops;
+        if let Some(overlay) = self.overlay.clone() {
+            overlay.update(cx, |o, cx| o.set_wire_hops(hops, cx));
         } else if !self.mount_overlay {
             cx.notify();
         }
@@ -1070,6 +1104,7 @@ impl Render for SheetCanvas {
             Some(document) => {
                 SheetView::with_document(self.camera.clone(), self.theme, document.clone())
                     .with_always_draw_sprites(self.always_draw_sprites)
+                    .with_wire_hops(self.wire_hops)
             }
             None => SheetView::new(self.camera.clone(), self.theme),
         };

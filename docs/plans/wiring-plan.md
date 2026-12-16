@@ -96,6 +96,7 @@ small share of a 16.7 ms frame because the overlay still has to paint the result
 | WK8 | Router trigger (chosen) | WB7's 2%. |
 | WK9 | Router costs, if built (chosen; see M11) | Step 2, bend 30, crossing a foreign wire 20. |
 | WK10 | Preference defaults | `follow_on_move` true (WQ1 yes); `follow_pin_threshold` 10; `select_mode` Intersecting (WQ3); `delete_wires_with_part` false (WQ4). |
+| WK11 | Wire hop (chosen; exploratory, off by default) | A visual right-bulging bridge on a vertical wire at a strict interior crossing with a horizontal wire. Its centerline leaves and rejoins the vertical wire with vertical tangents (no join notch). Radius `GRID_NM / 2` = 1,270,000 nm (10 logical px at 100%); at that radius the K5 wire stroke is 2 px. The radius shrinks to fit between neighbouring crossings and segment ends; hops below half the radius stay straight, and hops are omitted below K9's 2.5 px far-zoom wire-run length. No document, connectivity, hit-test or agent-SVG change. |
 
 ## 4. Design considerations
 
@@ -432,6 +433,45 @@ label is never merged away.
   `follow_policy` captures the supplied Alt state; `part_follows` inverts the entire
   conjunction in WD3, including the threshold result, and `wire_follows` implements
   its moved-wire case. Counts use `usize` to avoid narrowing a document pin count.
+
+### WD13 Wire hops at crossings. DECIDED (exploratory; optional, off by default)
+
+- When `Prefs.wire_hops` is on, a vertical wire bridges a horizontal wire at a crossing of
+  their interiors with a smooth right-bulging hop centered on the crossing; its centerline
+  leaves and rejoins the vertical wire with vertical tangents so neither join has a notch.
+  The horizontal wire stays straight. Strictly interior on
+  both segments: endpoints, junctions and touching wires never hop. A crossing still never
+  connects (INV2 unchanged).
+- WK11 fixes the radius at half the K2 grid step, so at 100% zoom the bump is 10 px in
+  radius and its stroke matches the 2 px K5 wire. A hop shrinks when another crossing or the
+  end of its vertical segment is closer than the full radius (its stroke shrinks with it);
+  below half the radius the wire stays straight. Hops are hidden below K9's 2.5 px far-zoom
+  wire-run threshold.
+- The feature is visual only: no document command, revision, connectivity, hit test, undo or
+  SVG export (`omnia-agent`) changes. It is drawn as a cached monochrome atlas mask in the
+  sheet's quads/sprites layer, never `paint_path`, so INV7 and the warm-paint zero-allocation
+  rule (B10) hold. The crossing sweep reuses scratch buffers and breaks nothing by hash or
+  input order.
+- Every wire end in view is a connection point. At far zoom the sheet draws merged collinear
+  runs (D4), which pass through such points, so a crossing at a connection point is a
+  junction and never hops, and a hop's radius reaches no further than the nearest connection
+  point on its own line (an arc may end exactly at one). A point where only pins meet, with
+  both wires passing through, joins neither wire (INV2), so the wires may still hop there; the
+  pin junction's dot and the hop then overlap. When even a full-radius hop would fall below K9's wire-run threshold, no hop can be
+  drawn: the crossing sweep is skipped and the sheet draws exactly as with hops off.
+- Hover, selection and net highlight follow the hops the sheet drew: a highlighted wire's
+  highlight leaves a gap over each bridge, and the bridge keeps the wire colour (owner
+  decision 2026-12-15), so no highlight runs straight back through a crossing at any zoom.
+  Every highlight rectangle (strokes, square caps, a spur ending at a junction beside the
+  hop, and selection endpoint handles) has each nearby bridge's ink box cut out of it along
+  its long axis. That box runs from half a wire stroke left of the line to the arc's outer
+  edge, over the hop's height, snapped outward to device pixels. So no highlight paints over a
+  bridge at any zoom, display scale or fractional pan, while a wire beside the hop's empty left
+  side keeps its highlight.
+- `Prefs.wire_hops` defaults to false, including when absent from older `prefs.ron` files
+  (`serde(default)`; UD14). Preferences > Rendering has a "Wire hops at crossings" toggle;
+  changing it applies at once and repaints the sheet once, and unrelated preference changes
+  still repaint it zero times (UB3, UINV2).
 
 ## 7. Invariants
 
