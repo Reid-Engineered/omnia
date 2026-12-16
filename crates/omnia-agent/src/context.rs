@@ -248,7 +248,7 @@ fn map_view_error(
             AgentError::with_message(ErrorKind::SchemaViolation { path }, err.to_string())
         }
         // The agent's own reserve is a few dozen bytes, far below the cap (see the
-        // `c2_2_ck10_agent_envelope_is_fully_reserved` test), so this is never reached in practice.
+        // `c2_2_ck10_agent_reserve_is_within_the_renderer_cap` test), so this is never reached in practice.
         ViewError::EnvelopeReserveTooLarge { reserve, .. } => {
             AgentError::new(ErrorKind::LimitExceeded {
                 limit: Limit::ContextBudget,

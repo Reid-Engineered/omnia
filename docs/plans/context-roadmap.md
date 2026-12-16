@@ -1068,7 +1068,6 @@ own reserve is a few dozen bytes even at `DocId(u64::MAX)` and revision `u64::MA
 - `c2_2_ck10_envelope_reserve_is_capped` covers both paths and the cap itself.
 - `c2_2_ck10_agent_reserve_is_within_the_renderer_cap` checks the agent's reserve.
 Section 12 now lists `BytesWithEnvelope`, the cap and the new error.
-
 Qualifying the previous entry: the live-only CK15 boundary moves by exactly the agent's extra
 reserve, which grows with the doc-id and revision width. On `d2` it is one byte at revision
 100,000,000 (4,193 bytes) and four bytes at revision 10,000,000,000 (4,196 bytes).
