@@ -1,9 +1,10 @@
 # Brand use policy
 
-The "Omnia" name, the wordmark, the globe-O mark, the app icons and the brand assets built
-from them are trademarks of Reid-Engineered. These include the files under `brand/`, the boards
-under `design/boards/`, the branded mockup renders under `design/mockups/`, and the Omnia mark
-and wordmark components in `design/omnia.figcraft`.
+The "Omnia" name, the wordmark, the globe-O mark, the app icons, the "MCU Picker" mark and the
+brand assets built from them are trademarks of Reid-Engineered. These include the files under
+`brand/`, the boards under `design/boards/`, the branded mockup renders under `design/mockups/`,
+the Omnia mark and wordmark components in `design/omnia.figcraft`, and the MCU Picker mark in
+`design/mcu-picker-logo.figcraft`.
 
 These assets are **not** covered by the Apache License, Version 2.0 that covers the code in
 this repository, and they are not licensed for reuse. Everything else in `design/` is code or
