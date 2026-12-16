@@ -13,9 +13,9 @@ use omnia_circuit::{
     Recognition, RematchOutcome, StructureKind, cmp_natural,
 };
 use omnia_doc::{
-    Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
-    ItemId, Label, LabelId, Orient, ParamKind, ParamValue, Params, Part, PartId, PinRole, PlaceDef,
-    PrimitiveKind, Pt, TextField, parse_value,
+    Command, Doc, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, ExtEntry,
+    ExtOp, ExtPayload, FiniteF64, ItemId, Label, LabelId, Orient, ParamKind, ParamValue, Params,
+    Part, PartId, PinRole, PlaceDef, PluginNamespace, PrimitiveKind, Pt, TextField, parse_value,
 };
 use omnia_symbols::SymbolLibrary;
 use proptest::prelude::*;
@@ -344,32 +344,8 @@ fn place(
     slot: usize,
     def_override: Option<&Arc<EmbeddedPartDef>>,
 ) -> (PartId, Vec<LabelId>) {
-    let def = def_override.unwrap_or_else(|| defs.of(spec.kind)).clone();
-    let at = pt((slot % 10) as i32 * 20 - 90, (slot / 10) as i32 * 20 - 90);
-    let mut params = Params::new();
-    if let Some((name, unit)) = Defs::unit(spec.kind)
-        && def.primary_param.is_some()
-    {
-        let value = real(&spec.value, Some(unit));
-        // PD6: overrides store only values that differ from the default.
-        if def.param(name).is_some_and(|p| p.default != value) {
-            params.insert(Arc::from(name), value);
-        }
-    }
     let change = doc
-        .apply(Command::PlacePart {
-            part: Part {
-                symbol: def.symbol,
-                at,
-                orient: Orient::IDENTITY,
-                designator: Arc::from(spec.des.as_str()),
-                value: Arc::from(spec.value.as_str()),
-            },
-            local_pins: def.local_pins.clone(),
-            local_bounds: def.local_bounds,
-            def: PlaceDef::Embed(def),
-            params,
-        })
+        .apply(place_command(defs, spec, slot, def_override))
         .expect("place part");
     let [ItemId::Part(id)] = change.added[..] else {
         panic!("expected one part: {:?}", change.added);
@@ -382,6 +358,40 @@ fn place(
         }
     }
     (id, labels)
+}
+
+/// The `PlacePart` command for `spec` in grid slot `slot` (no labels).
+fn place_command(
+    defs: &Defs,
+    spec: &Spec,
+    slot: usize,
+    def_override: Option<&Arc<EmbeddedPartDef>>,
+) -> Command {
+    let def = def_override.unwrap_or_else(|| defs.of(spec.kind)).clone();
+    let at = pt((slot % 10) as i32 * 20 - 90, (slot / 10) as i32 * 20 - 90);
+    let mut params = Params::new();
+    if let Some((name, unit)) = Defs::unit(spec.kind)
+        && def.primary_param.is_some()
+    {
+        let value = real(&spec.value, Some(unit));
+        // PD6: overrides store only values that differ from the default.
+        if def.param(name).is_some_and(|p| p.default != value) {
+            params.insert(Arc::from(name), value);
+        }
+    }
+    Command::PlacePart {
+        part: Part {
+            symbol: def.symbol,
+            at,
+            orient: Orient::IDENTITY,
+            designator: Arc::from(spec.des.as_str()),
+            value: Arc::from(spec.value.as_str()),
+        },
+        local_pins: def.local_pins.clone(),
+        local_bounds: def.local_bounds,
+        def: PlaceDef::Embed(def),
+        params,
+    }
 }
 
 fn add_label(doc: &mut Doc, at: Pt, text: &str) -> LabelId {
@@ -992,6 +1002,7 @@ fn cd12_lagging_validated_noop_is_a_full_pass() {
     );
     let mut circuit = Circuit::build(&doc, &symbols);
     let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let built_at = circuit.revision();
     // r1: rename C1 so it sorts after C2. Its nets are hubs whose class does not change.
     let rename = doc
         .apply(Command::SetText {
@@ -1030,6 +1041,8 @@ fn cd12_lagging_validated_noop_is_a_full_pass() {
             r#"S decoupling exact part:Z9 | net:"VCC" net:"0""#,
         ]
     );
+    // R2-L9: the fallback full pass backdates unchanged structures (same lineage, CD5).
+    assert!(rec.structures().iter().all(|s| s.changed_at() == built_at));
 }
 
 /// `L2`: every transition the incremental guard rejects runs a full pass: a skipped revision,
@@ -1113,7 +1126,9 @@ fn cd18_update_refuses_a_stale_circuit() {
     );
     let circuit = Circuit::build(&doc, &symbols);
     let mut rec = Recognition::build(&circuit, &doc, &symbols);
-    let before = canonical_lines(&rec, &circuit, &doc);
+    let mut before = String::new();
+    rec.write_lines(&circuit, &mut before);
+    let stamps_before: Vec<u64> = rec.structures().iter().map(|s| s.changed_at()).collect();
     let change = doc
         .apply(Command::Delete {
             items: vec![ItemId::Part(ids[1])],
@@ -1126,9 +1141,17 @@ fn cd18_update_refuses_a_stale_circuit() {
         RematchOutcome::Stale
     );
     assert_eq!(rec.revision(), circuit.revision());
-    let mut out = String::new();
-    rec.write_lines(&circuit, &mut out);
-    assert_eq!(out.lines().count(), before.len());
+    // R2-L8: the exact lines and every stamp are unchanged.
+    let mut after = String::new();
+    rec.write_lines(&circuit, &mut after);
+    assert_eq!(after, before);
+    assert_eq!(
+        rec.structures()
+            .iter()
+            .map(|s| s.changed_at())
+            .collect::<Vec<_>>(),
+        stamps_before
+    );
 }
 
 /// `CD5`: a rematched structure equal to the one it replaces keeps its `changed_at`; a changed
@@ -1200,6 +1223,302 @@ fn ck11_truncated_line_form() {
     assert!(out.ends_with('\n'));
 }
 
+fn divider_sheet() -> (Doc, Vec<PartId>) {
+    let symbols = SymbolLibrary::builtin();
+    let defs = Defs::new(&symbols);
+    build_doc(
+        &defs,
+        &[
+            two(K::R, "R1", "10k", "VCC", "TAP"),
+            two(K::R, "R2", "10k", "TAP", "0"),
+            two(K::R, "R3", "1k", "VCC", "EN"),
+            opamp("U1", "TAP", "EN", "OUT"),
+            two(K::C, "C1", "100n", "VCC", "0"),
+        ],
+    )
+}
+
+/// R2-M1: a circuit rebuilt at the recognition's revision has another row layout (deleting a
+/// middle part frees rows that a fresh build packs). It is a full pass, not a `NoOp`.
+#[test]
+fn cd12_same_revision_rebuild_is_a_full_pass() {
+    let symbols = SymbolLibrary::builtin();
+    let (mut doc, ids) = divider_sheet();
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let change = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Part(ids[1])],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &change);
+    assert!(matches!(
+        rec.update(&circuit, &doc, &symbols, &change),
+        RematchOutcome::Local { .. }
+    ));
+    let rebuilt = Circuit::build(&doc, &symbols);
+    assert_eq!(rebuilt.revision(), rec.revision());
+    assert_eq!(
+        rec.update(&rebuilt, &doc, &symbols, &change),
+        RematchOutcome::Rebuilt
+    );
+    let fresh = Recognition::build(&rebuilt, &doc, &symbols);
+    assert_eq!(
+        canonical_lines(&rec, &rebuilt, &doc),
+        canonical_lines(&fresh, &rebuilt, &doc)
+    );
+    assert_eq!(
+        rec.update(&rebuilt, &doc, &symbols, &change),
+        RematchOutcome::NoOp
+    );
+}
+
+/// R2-M1: a circuit rebuilt and then advanced incrementally by one edit passes every revision
+/// check, but descends from another build: a full pass, with output equal to a fresh one.
+#[test]
+fn cd12_rebuild_then_advance_is_a_full_pass() {
+    let symbols = SymbolLibrary::builtin();
+    let (mut doc, ids) = divider_sheet();
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let change = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Part(ids[1])],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &change);
+    rec.update(&circuit, &doc, &symbols, &change);
+    // The host rebuilds its circuit, then the next edit advances it incrementally.
+    let mut rebuilt = Circuit::build(&doc, &symbols);
+    let next = doc
+        .apply(Command::SetParam {
+            part: ids[2],
+            name: Arc::from("resistance"),
+            value: Some(real("4.7k", Some("ohm"))),
+        })
+        .unwrap();
+    rebuilt.update(&doc, &symbols, &next);
+    assert_eq!(rebuilt.revision(), rec.revision() + 1);
+    assert_eq!(
+        rec.update(&rebuilt, &doc, &symbols, &next),
+        RematchOutcome::Rebuilt
+    );
+    let fresh = Recognition::build(&rebuilt, &doc, &symbols);
+    assert_eq!(
+        canonical_lines(&rec, &rebuilt, &doc),
+        canonical_lines(&fresh, &rebuilt, &doc)
+    );
+}
+
+fn ext_patch(doc: &mut Doc, text: &str) -> omnia_doc::Change {
+    doc.apply(Command::PluginPatch {
+        namespace: PluginNamespace::parse("example.omnia.c4-1").unwrap(),
+        label: Arc::from("ext"),
+        schematic_ops: Vec::new(),
+        ext_ops: vec![ExtOp::SetDoc(ExtEntry {
+            schema_version: 1,
+            payload: ExtPayload::Text(Arc::from(text)),
+        })],
+    })
+    .unwrap()
+}
+
+/// R2-M2: an `ext`-only edit (`dirty: None`, `ext_changed`) and its undo advance the revision
+/// and are rematched locally with no anchors, keeping every stamp (CB8, CD5). While the
+/// recognition lags by an earlier edit, the same change is a full pass.
+#[test]
+fn cd12_ext_only_edits_are_local_in_sync_and_full_when_lagging() {
+    let symbols = SymbolLibrary::builtin();
+    let (mut doc, ids) = divider_sheet();
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let built_at = circuit.revision();
+    let before = canonical_lines(&rec, &circuit, &doc);
+
+    let ext = ext_patch(&mut doc, "v1");
+    assert!(ext.dirty.is_none() && ext.ext_changed);
+    circuit.update(&doc, &symbols, &ext);
+    assert_eq!(
+        rec.update(&circuit, &doc, &symbols, &ext),
+        RematchOutcome::Local { anchors: 0 }
+    );
+    let undo = doc.undo().unwrap();
+    assert!(undo.dirty.is_none() && undo.ext_changed);
+    circuit.update(&doc, &symbols, &undo);
+    assert_eq!(
+        rec.update(&circuit, &doc, &symbols, &undo),
+        RematchOutcome::Local { anchors: 0 }
+    );
+    let redo = doc.redo().unwrap();
+    circuit.update(&doc, &symbols, &redo);
+    assert_eq!(
+        rec.update(&circuit, &doc, &symbols, &redo),
+        RematchOutcome::Local { anchors: 0 }
+    );
+    assert_eq!(canonical_lines(&rec, &circuit, &doc), before);
+    assert!(rec.structures().iter().all(|s| s.changed_at() == built_at));
+
+    // Lagging: a real edit reaches only the circuit, then an `ext`-only edit arrives.
+    let skipped = doc
+        .apply(Command::SetParam {
+            part: ids[1],
+            name: Arc::from("resistance"),
+            value: Some(real("30k", Some("ohm"))),
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &skipped);
+    let ext = ext_patch(&mut doc, "v2");
+    circuit.update(&doc, &symbols, &ext);
+    assert_eq!(
+        rec.update(&circuit, &doc, &symbols, &ext),
+        RematchOutcome::Rebuilt
+    );
+    let fresh = Recognition::build(&circuit, &doc, &symbols);
+    assert_eq!(
+        canonical_lines(&rec, &circuit, &doc),
+        canonical_lines(&fresh, &circuit, &doc)
+    );
+}
+
+/// R2-M3: a hub net re-keyed in place (a label `AAA` added to `VCC` sorts first, CK1) keeps
+/// its row and class, so structures on it are not rematched; their printed key changes, so
+/// they are restamped, and removing the label restamps them again (CD5).
+#[test]
+fn cd5_hub_rekey_restamps() {
+    let symbols = SymbolLibrary::builtin();
+    let (mut doc, ids) = divider_sheet();
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let built_at = circuit.revision();
+    let decoupling = |rec: &Recognition| {
+        rec.structures()
+            .iter()
+            .find(|s| s.kind() == StructureKind::Decoupling)
+            .cloned()
+            .expect("decoupling structure")
+    };
+    let vcc_row = decoupling(&rec).nets()[0];
+    let c1_vcc_pin = doc.pins(ids[4]).unwrap()[0];
+    let add = doc
+        .apply(Command::AddLabel(Label {
+            at: c1_vcc_pin,
+            text: Arc::from("AAA"),
+        }))
+        .unwrap();
+    let [ItemId::Label(aaa)] = add.added[..] else {
+        panic!()
+    };
+    circuit.update(&doc, &symbols, &add);
+    assert!(matches!(
+        rec.update(&circuit, &doc, &symbols, &add),
+        RematchOutcome::Local { .. }
+    ));
+    let d = decoupling(&rec);
+    assert_eq!(d.nets()[0], vcc_row, "same row");
+    assert_eq!(d.net_keys()[0].to_string(), "net:\"AAA\"");
+    assert_eq!(d.changed_at(), doc.revision());
+    assert!(d.changed_at() > built_at);
+    let fresh = Recognition::build(&circuit, &doc, &symbols);
+    assert_eq!(
+        canonical_lines(&rec, &circuit, &doc),
+        canonical_lines(&fresh, &circuit, &doc)
+    );
+
+    let remove = doc
+        .apply(Command::Delete {
+            items: vec![ItemId::Label(aaa)],
+            with_wires: false,
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &remove);
+    rec.update(&circuit, &doc, &symbols, &remove);
+    let d = decoupling(&rec);
+    assert_eq!(d.net_keys()[0].to_string(), "net:\"VCC\"");
+    assert_eq!(d.changed_at(), doc.revision());
+    for s in rec.structures() {
+        for (row, key) in s.nets().iter().zip(s.net_keys()) {
+            assert_eq!(circuit.net_key(*row), key, "stored key matches the row");
+        }
+    }
+}
+
+/// R2-M3: an unlabelled net keyed by its anchor pin (`net:pin:`) changes key when a lower pin
+/// joins it; a structure on it is restamped although its parts and evidence are unchanged.
+/// Also checks that a reused net row never carries an old stamp onto a different net.
+#[test]
+fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
+    let symbols = SymbolLibrary::builtin();
+    let defs = Defs::new(&symbols);
+    let mut doc = Doc::new();
+    // An op-amp follower whose `in+` pin is alone: its net is keyed `net:pin:<U1>.0`.
+    let mut u = opamp("U1", "IN", "OUT", "OUT");
+    u.nets[0] = None;
+    let (u1, _) = place(&mut doc, &defs, &u, 5, None);
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let built_at = circuit.revision();
+    let follower = |rec: &Recognition| rec.structures()[0].clone();
+    assert_eq!(
+        follower(&rec).net_keys()[1].to_string(),
+        format!("net:pin:{}.0", u1.0)
+    );
+
+    // A resistor placed to the left with a pin on the same point joins the net and becomes its
+    // anchor pin (lower in CD18 order): the key changes, so the follower is restamped.
+    let in_plus = doc.pins(u1).unwrap()[0];
+    let rdef = defs.r.clone();
+    let offset = Pt {
+        x: in_plus.x - rdef.local_pins[1].x,
+        y: in_plus.y - rdef.local_pins[1].y,
+    };
+    let change = doc
+        .apply(Command::PlacePart {
+            part: Part {
+                symbol: rdef.symbol,
+                at: offset,
+                orient: Orient::IDENTITY,
+                designator: Arc::from("R9"),
+                value: Arc::from("1k"),
+            },
+            local_pins: rdef.local_pins.clone(),
+            local_bounds: rdef.local_bounds,
+            def: PlaceDef::Embed(rdef.clone()),
+            params: Params::new(),
+        })
+        .unwrap();
+    circuit.update(&doc, &symbols, &change);
+    rec.update(&circuit, &doc, &symbols, &change);
+    let f = follower(&rec);
+    assert_ne!(
+        f.net_keys()[1].to_string(),
+        format!("net:pin:{}.0", u1.0),
+        "a lower pin re-keys the net"
+    );
+    assert_eq!(f.changed_at(), doc.revision());
+    assert!(f.changed_at() > built_at);
+    let fresh = Recognition::build(&circuit, &doc, &symbols);
+    assert_eq!(
+        canonical_lines(&rec, &circuit, &doc),
+        canonical_lines(&fresh, &circuit, &doc)
+    );
+
+    // Undo: the key returns to the op-amp pin. Rows of the retired net are reused; the stamp
+    // follows the key, never the row, so it is the new revision, not the stale one.
+    let undo = doc.undo().unwrap();
+    circuit.update(&doc, &symbols, &undo);
+    rec.update(&circuit, &doc, &symbols, &undo);
+    let f = follower(&rec);
+    assert_eq!(f.net_keys()[1].to_string(), format!("net:pin:{}.0", u1.0));
+    assert_eq!(f.changed_at(), doc.revision());
+    for s in rec.structures() {
+        for (row, key) in s.nets().iter().zip(s.net_keys()) {
+            assert_eq!(circuit.net_key(*row), key, "stored key matches the row");
+        }
+    }
+}
+
 // ---- CINV2 / CINV3 property tests ---------------------------------------------------------
 
 /// Net names; `"A B"` exercises a quoted key. Indices past the end leave a pin on its own net.
@@ -1251,18 +1570,22 @@ fn place_entry(doc: &mut Doc, defs: &Defs, entry: &(Spec, usize, bool)) -> (Part
 }
 
 /// `CINV3` canonical form: `part:<id>` becomes `part:#<rank>`, and `net:pin:<id>.<pin>` becomes
-/// `net:pin:#<rank>.<pin>`, where the rank orders parts by designator (natural order), value,
-/// symbol and position, then by ascending id. Inside a content-and-geometry tied group that is
-/// the plan's ascending-id mapping, with order-preserving ranks.
+/// `net:pin:#<rank>.<pin>`, where the rank is the `outline` part order: designator (natural
+/// order), value, symbol name then symbol id, position, then ascending id. Inside a
+/// content-and-geometry tied group that is the plan's ascending-id mapping, with
+/// order-preserving ranks.
 fn rank_lines(rec: &Recognition, circuit: &Circuit, doc: &Doc) -> Vec<String> {
     let mut ids: Vec<PartId> = circuit.part_rows().map(|r| circuit.part_id(r)).collect();
+    let symbols = SymbolLibrary::builtin();
     let key = |id: PartId| {
         let row = circuit.part_row(id).unwrap();
         let at = doc.part(id).unwrap().at;
+        let sym = circuit.part_symbol(row);
         (
             circuit.part_designator(row).to_string(),
             circuit.part_value(row).to_string(),
-            circuit.part_symbol(row).raw(),
+            symbols.get(sym).name,
+            sym.raw(),
             (at.x, at.y),
         )
     };
@@ -1270,7 +1593,8 @@ fn rank_lines(rec: &Recognition, circuit: &Circuit, doc: &Doc) -> Vec<String> {
         let (ka, kb) = (key(a), key(b));
         cmp_natural(&ka.0, &kb.0)
             .then_with(|| ka.1.as_bytes().cmp(kb.1.as_bytes()))
-            .then_with(|| (ka.2, ka.3).cmp(&(kb.2, kb.3)))
+            .then_with(|| ka.2.as_bytes().cmp(kb.2.as_bytes()))
+            .then_with(|| (ka.3, ka.4).cmp(&(kb.3, kb.4)))
             .then_with(|| a.0.cmp(&b.0))
     });
     let rank: BTreeMap<u32, usize> = ids.iter().enumerate().map(|(r, id)| (id.0, r)).collect();
@@ -1339,8 +1663,51 @@ enum Op {
     SwapDef(usize, bool),
     RenameDesignator(usize, u8),
     RenameLabel(usize, u8),
+    SetValueText(usize, u8),
+    Place(RawSpec),
+    AddWire(usize, u8, usize, u8),
+    DeleteWire(usize),
     Undo,
     Redo,
+}
+
+impl Op {
+    /// The operation's name in the per-operation coverage counts.
+    const fn name(&self) -> &'static str {
+        match self {
+            Self::SetValue(..) => "SetParam value",
+            Self::Delete(..) => "Delete part",
+            Self::Move(..) => "Move part",
+            Self::Label(..) => "AddLabel",
+            Self::Unlabel(..) => "Delete label",
+            Self::SwapDef(..) => "SetPartDef",
+            Self::RenameDesignator(..) => "SetText designator",
+            Self::RenameLabel(..) => "SetText label",
+            Self::SetValueText(..) => "SetText value",
+            Self::Place(..) => "PlacePart",
+            Self::AddWire(..) => "AddWires",
+            Self::DeleteWire(..) => "Delete wire",
+            Self::Undo => "Undo",
+            Self::Redo => "Redo",
+        }
+    }
+
+    const ALL_NAMES: [&'static str; 14] = [
+        "SetParam value",
+        "Delete part",
+        "Move part",
+        "AddLabel",
+        "Delete label",
+        "SetPartDef",
+        "SetText designator",
+        "SetText label",
+        "SetText value",
+        "PlacePart",
+        "AddWires",
+        "Delete wire",
+        "Undo",
+        "Redo",
+    ];
 }
 
 fn op_strategy() -> impl Strategy<Value = Op> {
@@ -1353,20 +1720,45 @@ fn op_strategy() -> impl Strategy<Value = Op> {
         (0usize..64, any::<bool>()).prop_map(|(i, b)| Op::SwapDef(i, b)),
         (0usize..64, 0u8..4).prop_map(|(i, d)| Op::RenameDesignator(i, d)),
         (0usize..64, 0u8..11).prop_map(|(i, n)| Op::RenameLabel(i, n)),
+        (0usize..64, 0u8..4).prop_map(|(i, v)| Op::SetValueText(i, v)),
+        spec_strategy().prop_map(Op::Place),
+        (0usize..64, 0u8..5, 0usize..64, 0u8..5).prop_map(|(i, p, j, q)| Op::AddWire(i, p, j, q)),
+        (0usize..64).prop_map(Op::DeleteWire),
         Just(Op::Undo),
         Just(Op::Redo),
     ]
 }
 
+/// A fixed seed, so the per-operation and per-feature coverage guards are deterministic rather
+/// than depending on a random draw (override with `PROPTEST_RNG_SEED` to explore).
+fn seeded_config(cases: u32) -> ProptestConfig {
+    let seed = std::env::var("PROPTEST_RNG_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0x0C41_2026);
+    ProptestConfig {
+        rng_seed: proptest::test_runner::RngSeed::Fixed(seed),
+        ..ProptestConfig::with_cases(cases)
+    }
+}
+
+/// Step cap for the capped recognition run beside the default one in CINV2: small enough that
+/// real searches truncate, so the `truncated` list is compared non-vacuously.
+const CINV2_CAPPED_STEPS: u32 = 6;
+
 /// `CINV2`: after every step of a random sequence of edits, undos and redos, the locally
 /// rematched recognition equals a full pass on the same circuit and on a fresh
-/// `Circuit::build`.
+/// `Circuit::build`, both at the default step cap and at a cap small enough to truncate.
+/// Operations: value `SetParam` and `SetText`, part `PlacePart`, `Delete` and `Move`, wire
+/// `AddWires` and `Delete`, label add, delete and `SetText`, designator `SetText`,
+/// `SetPartDef`, undo and redo; sheets include duplicate designators and stacked identical
+/// parts. Each operation must apply at least once over the run.
 #[test]
 fn cinv2_recognition_incremental_equals_rebuild() {
     let symbols = SymbolLibrary::builtin();
     let defs = Defs::new(&symbols);
     let follow = omnia_doc::prefs::FollowPolicy::new(false, 2, false).unwrap();
-    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(256));
+    let mut runner = proptest::test_runner::TestRunner::new(seeded_config(256));
     let strat = (
         prop::collection::vec(spec_strategy(), 2..14),
         prop::collection::vec(op_strategy(), 1..24),
@@ -1378,6 +1770,8 @@ fn cinv2_recognition_incremental_equals_rebuild() {
     let seen_des_renames = Cell::new(0usize);
     let seen_label_renames = Cell::new(0usize);
     let seen_duplicates = Cell::new(0usize);
+    let seen_truncated = Cell::new(0usize);
+    let applied: std::cell::RefCell<BTreeMap<&'static str, usize>> = Default::default();
     runner
         .run(&strat, |(raw, ops)| {
             let entries = build_entries(&raw);
@@ -1396,7 +1790,12 @@ fn cinv2_recognition_incremental_equals_rebuild() {
             }
             let mut circuit = Circuit::build(&doc, &symbols);
             let mut rec = Recognition::build(&circuit, &doc, &symbols);
+            let mut capped =
+                Recognition::with_step_limit(&circuit, &doc, &symbols, CINV2_CAPPED_STEPS);
+            let mut wires: Vec<omnia_doc::WireId> = Vec::new();
+            let mut placed = 0usize;
             for op in ops {
+                let name = op.name();
                 let change = match op {
                     Op::SetValue(i, v) => {
                         let (id, kind) = parts[i % parts.len()];
@@ -1502,10 +1901,81 @@ fn cinv2_recognition_incremental_equals_rebuild() {
                         })
                         .ok()
                     }
+                    Op::SetValueText(i, v) => {
+                        let (id, kind) = parts[i % parts.len()];
+                        let text = match kind {
+                            K::R => ["2.2k", "10k", "47", "1M"],
+                            K::C => ["10n", "100n", "1u", "4.7p"],
+                            K::L => ["2.2u", "10u", "1m", "100n"],
+                            K::U => ["LM358", "TL072", "", "x"],
+                        }[usize::from(v)];
+                        doc.apply(Command::SetText {
+                            item: ItemId::Part(id),
+                            field: TextField::Value,
+                            text: Arc::from(text),
+                        })
+                        .ok()
+                    }
+                    Op::Place(raw) => {
+                        // One transition: the part alone. Later `AddLabel` and `AddWires`
+                        // operations (which pick any part, this one included) connect it.
+                        let spec = make_spec(100 + parts.len(), &raw);
+                        let slot = 40 + placed;
+                        placed += 1;
+                        doc.apply(place_command(&defs, &spec, slot, None))
+                            .inspect(|c| {
+                                if let [ItemId::Part(id)] = c.added[..] {
+                                    parts.push((id, spec.kind));
+                                }
+                            })
+                            .ok()
+                    }
+                    Op::AddWire(i, p, j, q) => {
+                        let (a_id, _) = parts[i % parts.len()];
+                        let (b_id, _) = parts[j % parts.len()];
+                        let (Some(pa), Some(pb)) = (doc.pins(a_id), doc.pins(b_id)) else {
+                            continue;
+                        };
+                        let a = pa[usize::from(p) % pa.len()];
+                        let b = pb[usize::from(q) % pb.len()];
+                        if a == b {
+                            continue;
+                        }
+                        let ws = if a.x == b.x || a.y == b.y {
+                            vec![omnia_doc::Wire { a, b }]
+                        } else {
+                            let corner = Pt { x: b.x, y: a.y };
+                            vec![
+                                omnia_doc::Wire { a, b: corner },
+                                omnia_doc::Wire { a: corner, b },
+                            ]
+                        };
+                        doc.apply(Command::AddWires(ws))
+                            .inspect(|c| {
+                                for item in &c.added {
+                                    if let ItemId::Wire(w) = item {
+                                        wires.push(*w);
+                                    }
+                                }
+                            })
+                            .ok()
+                    }
+                    Op::DeleteWire(i) => {
+                        if wires.is_empty() {
+                            continue;
+                        }
+                        let w = wires[i % wires.len()];
+                        doc.apply(Command::Delete {
+                            items: vec![ItemId::Wire(w)],
+                            with_wires: false,
+                        })
+                        .ok()
+                    }
                     Op::Undo => doc.undo(),
                     Op::Redo => doc.redo(),
                 };
                 let Some(change) = change else { continue };
+                *applied.borrow_mut().entry(name).or_default() += 1;
                 circuit.update(&doc, &symbols, &change);
                 if matches!(
                     rec.update(&circuit, &doc, &symbols, &change),
@@ -1526,6 +1996,19 @@ fn cinv2_recognition_incremental_equals_rebuild() {
                 }
                 prop_assert_eq!(rec.truncated(), same.truncated());
 
+                // The same at a step cap that truncates.
+                capped.update(&circuit, &doc, &symbols, &change);
+                let capped_same =
+                    Recognition::with_step_limit(&circuit, &doc, &symbols, CINV2_CAPPED_STEPS);
+                prop_assert_eq!(capped.truncated(), capped_same.truncated());
+                prop_assert_eq!(capped.structures().len(), capped_same.structures().len());
+                for (a, b) in capped.structures().iter().zip(capped_same.structures()) {
+                    prop_assert!(a.same_content(b), "{:?} != {:?}", a, b);
+                }
+                if !capped.truncated().is_empty() {
+                    seen_truncated.set(seen_truncated.get() + 1);
+                }
+
                 let fresh_circuit = Circuit::build(&doc, &symbols);
                 let fresh = Recognition::build(&fresh_circuit, &doc, &symbols);
                 let mut a = String::new();
@@ -1540,14 +2023,25 @@ fn cinv2_recognition_incremental_equals_rebuild() {
     let counts = [
         ("structures over all steps", seen_structures.get()),
         ("local rematches", seen_local.get()),
-        ("definition swaps", seen_swaps.get()),
-        ("designator SetText renames", seen_des_renames.get()),
-        ("label SetText renames", seen_label_renames.get()),
+        ("definition swaps applied", seen_swaps.get()),
+        ("non-no-op designator renames", seen_des_renames.get()),
+        ("non-no-op label renames", seen_label_renames.get()),
         ("sheets with duplicate designators", seen_duplicates.get()),
+        (
+            "steps with truncated anchors (capped run)",
+            seen_truncated.get(),
+        ),
     ];
-    eprintln!("CINV2 coverage: {counts:?}");
+    let applied = applied.into_inner();
+    eprintln!("CINV2 coverage: {counts:?}; applied per operation: {applied:?}");
     for (what, n) in counts {
         assert!(n > 0, "CINV2 never exercised {what}");
+    }
+    for name in Op::ALL_NAMES {
+        assert!(
+            applied.get(name).copied().unwrap_or(0) > 0,
+            "CINV2 never applied {name}"
+        );
     }
 }
 
@@ -1559,10 +2053,12 @@ fn cinv2_recognition_incremental_equals_rebuild() {
 fn cinv3_recognition_insertion_order_independent() {
     let symbols = SymbolLibrary::builtin();
     let defs = Defs::new(&symbols);
-    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(256));
+    let mut runner = proptest::test_runner::TestRunner::new(seeded_config(256));
     let strat = prop::collection::vec(spec_strategy(), 1..16);
     let seen_ties = Cell::new(0usize);
     let seen_structures = Cell::new(0usize);
+    let seen_quoted = Cell::new(0usize);
+    let seen_pin_keys = Cell::new(0usize);
     runner
         .run(&strat, |raw| {
             let entries = build_entries(&raw);
@@ -1583,12 +2079,75 @@ fn cinv3_recognition_insertion_order_independent() {
             };
             let forward = render(&order);
             seen_structures.set(seen_structures.get() + forward.len());
+            if forward.iter().any(|l| l.contains(r#"net:"A B""#)) {
+                seen_quoted.set(seen_quoted.get() + 1);
+            }
+            if forward.iter().any(|l| l.contains("net:pin:#")) {
+                seen_pin_keys.set(seen_pin_keys.get() + 1);
+            }
             let reversed: Vec<usize> = order.iter().rev().copied().collect();
             prop_assert_eq!(&forward, &render(&reversed));
             Ok(())
         })
         .expect("CINV3 recognition proptest failed");
-    assert!(seen_ties.get() > 0 && seen_structures.get() > 0);
+    let guards = [
+        ("sheets with tied groups", seen_ties.get()),
+        ("structure lines", seen_structures.get()),
+        (
+            "structures on the quoted key net:\"A B\"",
+            seen_quoted.get(),
+        ),
+        ("structures on a net:pin: key", seen_pin_keys.get()),
+    ];
+    eprintln!("CINV3 coverage: {guards:?}");
+    for (what, n) in guards {
+        assert!(n > 0, "CINV3 never exercised {what}");
+    }
+}
+
+/// `CINV3` with wires (R2-L1): a divider whose tap is joined by a wire (no label, so the tap is
+/// keyed `net:pin:`) and a follower whose `in+` pin is alone, built in both insertion orders.
+#[test]
+fn cinv3_wired_tap_and_pin_keys_reversed_order() {
+    let symbols = SymbolLibrary::builtin();
+    let defs = Defs::new(&symbols);
+    let mut r1 = two(K::R, "R1", "10k", "VCC", "TAP");
+    r1.nets[1] = None;
+    let mut r2 = two(K::R, "R2", "10k", "TAP", "0");
+    r2.nets[0] = None;
+    let mut u = opamp("U1", "IN", "OUT", "OUT");
+    u.nets[0] = None;
+    // R1 and R2 in adjacent slots on one row: R1's right pin and R2's left pin share y.
+    let specs = [(r1, 0usize), (r2, 1usize), (u, 5usize)];
+    let render = |order: &[usize]| {
+        let mut doc = Doc::new();
+        let mut ids = [PartId(0); 3];
+        for &i in order {
+            ids[i] = place(&mut doc, &defs, &specs[i].0, specs[i].1, None).0;
+        }
+        let a = doc.pins(ids[0]).unwrap()[1];
+        let b = doc.pins(ids[1]).unwrap()[0];
+        assert_eq!(a.y, b.y, "fixture: tap pins on one row");
+        doc.apply(Command::AddWires(vec![omnia_doc::Wire { a, b }]))
+            .expect("tap wire");
+        let circuit = Circuit::build(&doc, &symbols);
+        let rec = Recognition::build(&circuit, &doc, &symbols);
+        rank_lines(&rec, &circuit, &doc)
+    };
+    let forward = render(&[0, 1, 2]);
+    assert!(
+        forward
+            .iter()
+            .any(|l| l.starts_with("S divider") && l.contains("net:pin:#")),
+        "{forward:#?}"
+    );
+    assert!(
+        forward
+            .iter()
+            .any(|l| l.starts_with("S opamp_follower") && l.contains("net:pin:#")),
+        "{forward:#?}"
+    );
+    assert_eq!(forward, render(&[2, 1, 0]));
 }
 
 /// `CINV3` on a fixed sheet where every pattern appears once.

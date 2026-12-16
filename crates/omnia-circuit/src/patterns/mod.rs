@@ -257,7 +257,8 @@ pub(crate) struct Pattern {
     pub(crate) slots: &'static [PartKind],
     pub(crate) nets: &'static [NetRule],
     /// Grouped by slot, ascending. Each slot after 0 has at least one edge to an
-    /// [`NetRule::Internal`] net bound by an earlier slot: the search finds it there.
+    /// [`NetRule::Internal`] net that slot 0 binds: the search finds it there
+    /// ([`pattern_is_local`]).
     pub(crate) edges: &'static [Edge],
     pub(crate) check: Check,
     pub(crate) formula: Formula,
@@ -298,27 +299,56 @@ pub(crate) fn patterns_anchored_at(kind: PartKind) -> impl Iterator<Item = &'sta
     PATTERNS.iter().filter(move |p| p.slots[0] == kind)
 }
 
-/// The locality rule local rematch relies on (`CD12`, `CK11`): edges are grouped by ascending
-/// slot; every slot after 0 has an edge to an [`NetRule::Internal`] net variable that slot 0
-/// also binds; and the net an extra [`Check`] reads is such an internal net of slot 0. Then
-/// every part of a match is within two part–net hops of the anchor and every net within
-/// [`PATTERN_RADIUS_HOPS`], and the rematch region (core plus one shared non-hub net) is enough.
+/// The shape rules a pattern must meet (`CD12`, `CK11`), checked for the whole library by a
+/// unit test and by a debug assertion in `Recognition::build`.
+///
+/// Bounds: at least one slot and one net variable, no more than the structure arrays hold
+/// (`MAX_STRUCTURE_PARTS`, `MAX_STRUCTURE_NETS`), and every edge's slot and net variable in
+/// range. Shape: edges grouped by ascending slot; slot 0 has edges and at most three class pins
+/// (the class-pin array); every net variable is used by some edge.
+///
+/// Locality, which local rematch relies on: every [`NetRule::Internal`] net variable is bound by
+/// slot 0 (so the anchor's walked nets are exactly its own internal nets, and an edit on any of
+/// them puts the anchor in the rematch region, including its step count and `truncated`
+/// status); every slot after 0 has an edge to such a net; and the net an extra [`Check`] reads is
+/// one of them. Then every part of a match is within two part–net hops of the anchor and every
+/// net within [`PATTERN_RADIUS_HOPS`], and the rematch region (core plus one shared non-hub net)
+/// is enough.
 pub(crate) fn pattern_is_local(p: &Pattern) -> bool {
+    use crate::recognise::{MAX_STRUCTURE_NETS, MAX_STRUCTURE_PARTS};
+    let bounds = !p.slots.is_empty()
+        && p.slots.len() <= MAX_STRUCTURE_PARTS
+        && !p.nets.is_empty()
+        && p.nets.len() <= MAX_STRUCTURE_NETS
+        && p.edges
+            .iter()
+            .all(|e| usize::from(e.slot) < p.slots.len() && usize::from(e.net) < p.nets.len());
+    if !bounds {
+        return false;
+    }
     let grouped = p.edges.windows(2).all(|w| w[0].slot <= w[1].slot);
-    let anchor_internal = |var: u8| {
-        p.nets.get(usize::from(var)) == Some(&NetRule::Internal)
-            && p.edges.iter().any(|e| e.slot == 0 && e.net == var)
-    };
+    let anchor_edges = p.slot_edges(0).len();
+    let anchor_binds = |var: u8| p.edges.iter().any(|e| e.slot == 0 && e.net == var);
+    let anchor_internal =
+        |var: u8| p.nets[usize::from(var)] == NetRule::Internal && anchor_binds(var);
+    let internals_on_anchor = (0..p.nets.len() as u8)
+        .all(|v| p.nets[usize::from(v)] != NetRule::Internal || anchor_binds(v));
     let slots_local = (1..p.slots.len() as u8)
         .all(|slot| p.slot_edges(slot).iter().any(|e| anchor_internal(e.net)));
     let check_local = match p.check {
         Check::None => true,
         Check::TwoResistorPins { net }
         | Check::TwoPassivePins { net }
-        | Check::OthersActive { net } => anchor_internal(net),
+        | Check::OthersActive { net } => usize::from(net) < p.nets.len() && anchor_internal(net),
     };
     let every_net_used = (0..p.nets.len() as u8).all(|v| p.edges.iter().any(|e| e.net == v));
-    grouped && slots_local && check_local && every_net_used && PATTERN_RADIUS_HOPS >= 3
+    grouped
+        && (1..=3).contains(&anchor_edges)
+        && internals_on_anchor
+        && slots_local
+        && check_local
+        && every_net_used
+        && PATTERN_RADIUS_HOPS >= 3
 }
 
 #[cfg(test)]
@@ -352,6 +382,53 @@ mod tests {
             formula: Formula::None,
         };
         assert!(!pattern_is_local(&CHAIN));
+    }
+
+    /// The rule refuses an internal net that slot 0 does not bind, even when each later slot
+    /// also touches one of the anchor's internal nets (R2-L6).
+    #[test]
+    fn cd12_locality_refuses_an_internal_net_off_the_anchor() {
+        const OFF: Pattern = Pattern {
+            kind: StructureKind::Divider,
+            slots: &[PartKind::Resistor, PartKind::Resistor, PartKind::Resistor],
+            nets: &[NetRule::Internal, NetRule::Internal, NetRule::Ground],
+            edges: &[
+                e(0, PinClass::P, 0),
+                e(0, PinClass::P, 2),
+                e(1, PinClass::P, 0),
+                e(1, PinClass::P, 1),
+                e(2, PinClass::P, 0),
+                e(2, PinClass::P, 1),
+            ],
+            check: Check::None,
+            formula: Formula::None,
+        };
+        assert!(!pattern_is_local(&OFF));
+    }
+
+    /// Out-of-range indices, empty and over-capacity tables are refused instead of panicking.
+    #[test]
+    fn cd12_pattern_bounds_are_checked() {
+        const NET_OUT_OF_RANGE: [Edge; 2] = [e(0, PinClass::P, 0), e(0, PinClass::P, 9)];
+        const SLOT_OUT_OF_RANGE: [Edge; 2] = [e(0, PinClass::P, 0), e(5, PinClass::P, 1)];
+        let mut bad = PATTERNS[0];
+        bad.edges = &NET_OUT_OF_RANGE;
+        assert!(!pattern_is_local(&bad));
+        let mut bad = PATTERNS[0];
+        bad.edges = &SLOT_OUT_OF_RANGE;
+        assert!(!pattern_is_local(&bad));
+        let mut bad = PATTERNS[0];
+        bad.slots = &[];
+        assert!(!pattern_is_local(&bad));
+        let mut bad = PATTERNS[0];
+        bad.slots = &[PartKind::Resistor; 4];
+        assert!(!pattern_is_local(&bad));
+        let mut bad = PATTERNS[0];
+        bad.nets = &[NetRule::Internal; 5];
+        assert!(!pattern_is_local(&bad));
+        let mut bad = PATTERNS[0];
+        bad.check = Check::TwoResistorPins { net: 7 };
+        assert!(!pattern_is_local(&bad));
     }
 
     /// Each pattern's position in the library matches its kind's output order.

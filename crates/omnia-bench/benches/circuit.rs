@@ -1,4 +1,4 @@
-//! Circuit-context (`omnia-circuit`) performance and memory benchmarks (`CB1`–`CB7`, `CB10`, `XD9`).
+//! Circuit-context (`omnia-circuit`) performance and memory benchmarks (`CB1`–`CB8`, `CB10`, `XD9`).
 //!
 //! Covers:
 //! - `CB1`: `Circuit::update` + `Journal::record` + `OutlineCache::update` paired with the frozen
@@ -28,6 +28,8 @@
 //!
 //! Run only some groups (setup included), for example the `CB8` recognition cases:
 //!   `OMNIA_CIRCUIT_CASES=cb8 cargo bench -p omnia-bench --bench circuit`
+//! Groups: `cb1`, `cb2`, `cb3`, `cb4` (also `cb5` and `cb6`, measured in the same group), `cb7`,
+//! `xd9`, `cb8`. Unset or empty runs every group; an unknown name stops the run with an error.
 //!
 //! Run resident memory probe (`CB10`):
 //!   `cargo bench -p omnia-bench --features circuit-mem-probe --bench circuit`
@@ -178,8 +180,8 @@ mod timing {
     use omnia_bench::stats::Summary;
     use omnia_circuit::{
         Circuit, CircuitKey, EntityKinds, Format, JOURNAL_MAX_REVISIONS, Journal, NetRow,
-        OutlineCache, Recognition, RenderBudget, RenderScratch, SinceRequest, ViewContext,
-        ViewRequest, ViewSpec,
+        OutlineCache, Recognition, RematchOutcome, RenderBudget, RenderScratch, SinceRequest,
+        ViewContext, ViewRequest, ViewSpec,
     };
     use omnia_doc::prefs::FollowPolicy;
     use omnia_doc::{
@@ -1270,38 +1272,47 @@ mod timing {
                    doc: &mut omnia_doc::Doc,
                    circuit: &mut Circuit,
                    rec: &mut Recognition|
-         -> Option<(Duration, Duration)> {
+         -> (Duration, Duration) {
+            // Every observation must be a real local rematch: a refused move or a fallback to
+            // a full pass would report the wrong thing under a CB8 name, so either stops the run.
             let ca = doc
                 .apply(Command::Move {
                     follow,
                     items: vec![ItemId::Part(targets[idx % targets.len()])],
                     delta,
                 })
-                .ok()?;
+                .expect("CB8 single-part move applies");
             circuit.update(doc, &symbols, &ca);
             let t0 = Instant::now();
-            rec.update(circuit, doc, &symbols, &ca);
+            let outcome = rec.update(circuit, doc, &symbols, &ca);
             let apply = t0.elapsed();
+            assert!(
+                matches!(outcome, RematchOutcome::Local { .. }),
+                "CB8 apply must rematch locally, got {outcome:?}"
+            );
             let cu = doc.undo().expect("undo");
             circuit.update(doc, &symbols, &cu);
             let t1 = Instant::now();
-            rec.update(circuit, doc, &symbols, &cu);
+            let outcome = rec.update(circuit, doc, &symbols, &cu);
             let undo = t1.elapsed();
+            assert!(
+                matches!(outcome, RematchOutcome::Local { .. }),
+                "CB8 undo must rematch locally, got {outcome:?}"
+            );
             black_box(rec.structures().len());
-            Some((apply, undo))
+            (apply, undo)
         };
 
         // Warm pass (CINV6).
         for idx in 0..TARGET_POOL_LEN {
-            let _ = one(idx, &mut doc, &mut circuit, &mut rec);
+            one(idx, &mut doc, &mut circuit, &mut rec);
         }
         let mut apply_hist = Histogram::<u64>::new(3).expect("histogram");
         let mut undo_hist = Histogram::<u64>::new(3).expect("histogram");
         for iter in 0..n_obs {
-            if let Some((apply, undo)) = one(iter, &mut doc, &mut circuit, &mut rec) {
-                record_ns(&mut apply_hist, apply);
-                record_ns(&mut undo_hist, undo);
-            }
+            let (apply, undo) = one(iter, &mut doc, &mut circuit, &mut rec);
+            record_ns(&mut apply_hist, apply);
+            record_ns(&mut undo_hist, undo);
         }
         let mut full_hist = Histogram::<u64>::new(3).expect("histogram");
         for _ in 0..obs_count(20) {
@@ -1321,9 +1332,8 @@ mod timing {
             b.iter_custom(|iters| {
                 let mut total = Duration::ZERO;
                 for _ in 0..iters {
-                    if let Some((apply, undo)) = one(idx, &mut doc, &mut circuit, &mut rec) {
-                        total += apply + undo;
-                    }
+                    let (apply, undo) = one(idx, &mut doc, &mut circuit, &mut rec);
+                    total += apply + undo;
                     idx += 1;
                 }
                 total
@@ -1341,13 +1351,28 @@ fn bench(c: &mut Criterion) {
 
     #[cfg(not(feature = "circuit-mem-probe"))]
     {
-        // `OMNIA_CIRCUIT_CASES=cb8` (comma-separated groups: cb1, cb2, cb3, cb4, cb7, xd9, cb8) runs
-        // only those groups' setup and measurement; unset runs every group (`C4.1`).
-        let groups = std::env::var("OMNIA_CIRCUIT_CASES").ok();
+        // `OMNIA_CIRCUIT_CASES=cb8` (comma-separated groups) runs only those groups' setup and
+        // measurement; unset or empty runs every group; an unknown name is an error (`C4.1`).
+        const GROUPS: [&str; 9] = [
+            "cb1", "cb2", "cb3", "cb4", "cb5", "cb6", "cb7", "xd9", "cb8",
+        ];
+        let selected: Vec<String> = std::env::var("OMNIA_CIRCUIT_CASES")
+            .unwrap_or_default()
+            .split(',')
+            .map(|x| x.trim().to_ascii_lowercase())
+            .filter(|x| !x.is_empty())
+            .collect();
+        for name in &selected {
+            assert!(
+                GROUPS.contains(&name.as_str()),
+                "OMNIA_CIRCUIT_CASES: unknown group {name:?}; known groups: {GROUPS:?}"
+            );
+        }
         let run = |group: &str| {
-            groups
-                .as_deref()
-                .is_none_or(|g| g.split(',').any(|x| x.trim() == group))
+            selected.is_empty()
+                || selected
+                    .iter()
+                    .any(|x| x == group || (group == "cb4" && (x == "cb5" || x == "cb6")))
         };
         if run("cb1") {
             timing::bench_cb1_update(c);

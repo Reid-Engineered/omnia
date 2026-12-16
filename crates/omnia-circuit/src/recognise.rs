@@ -25,8 +25,17 @@
 //! rematched (`CD12`).
 //!
 //! Stamps (`CD5`): every structure stores `changed_at`, the revision at which it was last found
-//! different. A rematched structure equal to one it replaces keeps the old stamp; a full pass
-//! stamps every structure with the circuit's revision, as `Circuit::build` does for nets.
+//! different, and the [`CircuitKey`] of each of its nets as of that stamp. Equality for
+//! backdating compares kind, evidence, parts, those keys and the derived value, never net rows
+//! (rows are revision-local and are reused). A structure found again equal to the one it replaces,
+//! by a local rematch or by a full pass on the same lineage, keeps its stamp; a surviving structure
+//! whose hub net was re-derived to a new key is restamped. A full pass on a new lineage stamps
+//! the circuit's revision.
+//!
+//! Row safety: part classes, hub classes and structure net rows are indexed by the circuit's
+//! rows, which only mean the same thing within one `Circuit::build` and the incremental updates
+//! that descend from it. The recognition records that build (`build_id`) and runs a full pass
+//! whenever the circuit descends from another one, even at the same revision.
 //!
 //! Output order is deterministic (`CINV3`, `CINV10`): structures sort by kind, then their parts in
 //! slot order under the `outline` part order (designator, value, symbol, position, then id).
@@ -36,12 +45,13 @@ use std::fmt::Write as _;
 
 use omnia_doc::{
     Change, Doc, DocLineage, EmbeddedSimBinding, ItemId, NetMember, ParamValue, PartId,
-    PrimitiveKind,
+    PrimitiveKind, WireId,
 };
 use omnia_symbols::SymbolLibrary;
 
 use crate::{
     graph::{Circuit, EvidenceTier, NetKind, NetRow, PartRow, PinRole, PinRow},
+    keys::CircuitKey,
     patterns::{
         Check, Derived, NetRule, PATTERNS, PartKind, Pattern, PinClass,
         RECOGNITION_STEPS_PER_ANCHOR, StructureKind, pattern_is_local, patterns_anchored_at,
@@ -54,14 +64,19 @@ pub(crate) const MAX_STRUCTURE_PARTS: usize = 3;
 /// Most net variables in any pattern.
 pub(crate) const MAX_STRUCTURE_NETS: usize = 4;
 
+/// Placeholder key for unused net slots (never read: `net_len` bounds every access).
+const NO_KEY: CircuitKey = CircuitKey::Wire(WireId(u32::MAX));
+
 /// One recognised structure (`CD12`, `CINV8`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Structure {
     kind: StructureKind,
     evidence: EvidenceTier,
     parts: [PartId; MAX_STRUCTURE_PARTS],
     part_len: u8,
     nets: [NetRow; MAX_STRUCTURE_NETS],
+    /// Each net's `CK1` key as of `changed_at`: the cross-revision net identity for `CD5`.
+    keys: [CircuitKey; MAX_STRUCTURE_NETS],
     net_len: u8,
     derived: Option<Derived>,
     changed_at: u64,
@@ -73,13 +88,19 @@ impl Structure {
         self.changed_at
     }
 
-    /// Equal in everything but the stamp: kind, evidence, parts, nets and derived value.
+    /// Equal in everything but the stamp and the revision-local net rows: kind, evidence,
+    /// parts, net keys and derived value (`CD5`).
     pub fn same_content(&self, other: &Self) -> bool {
         self.kind == other.kind
             && self.evidence == other.evidence
             && self.parts() == other.parts()
-            && self.nets() == other.nets()
+            && self.net_keys() == other.net_keys()
             && self.derived == other.derived
+    }
+
+    /// Each net's `CK1` key as of [`Structure::changed_at`], in net-variable order.
+    pub fn net_keys(&self) -> &[CircuitKey] {
+        &self.keys[..usize::from(self.net_len)]
     }
 
     /// The structure's kind.
@@ -104,7 +125,8 @@ impl Structure {
         self.parts[0]
     }
 
-    /// Nets in the pattern's net-variable order. Rows are valid at the recognition's revision.
+    /// Nets in the pattern's net-variable order. Rows are valid only for the circuit state the
+    /// recognition was last brought to (same build, lineage and revision).
     pub fn nets(&self) -> &[NetRow] {
         &self.nets[..usize::from(self.net_len)]
     }
@@ -116,6 +138,7 @@ impl Structure {
 
     /// Writes this structure's `S` record (section 9.2) without a trailing newline:
     /// `S <kind> <evidence> <part handles> | <net keys>[ | <name>=<value> <evidence>]`.
+    /// Precondition: `circuit` is the state the recognition was last brought to.
     pub fn write_line(&self, circuit: &Circuit, out: &mut String) {
         out.push_str("S ");
         out.push_str(self.kind.as_str());
@@ -154,8 +177,9 @@ pub enum RematchOutcome {
     NoOp,
     /// Only the neighbourhood of the edit was rematched (`CB8`).
     Local { anchors: usize },
-    /// A full pass ran (lineage change, skipped revision, a validated no-op arriving while the
-    /// recognition lags the circuit, or a circuit rebuilt from scratch).
+    /// A full pass ran: a lineage change, a skipped revision, a validated no-op arriving while
+    /// the recognition lags the circuit, or a circuit that descends from a different
+    /// `Circuit::build` (rebuilt), even at the same revision.
     Rebuilt,
     /// Refused: `circuit` does not describe `doc` (lineage or revision differ), so nothing
     /// changed. Update the circuit first (`CD18`).
@@ -209,6 +233,8 @@ struct Scratch {
     dropped: Vec<Structure>,
     merged: Vec<Structure>,
     merged_truncated: Vec<TruncatedAnchor>,
+    /// Re-derived hub nets whose class did not change (their parts are not rematched).
+    quiet_hubs: Vec<NetRow>,
 }
 
 /// Recognised structure for one circuit state (`CD12`, `C4.1`).
@@ -216,6 +242,8 @@ struct Scratch {
 pub struct Recognition {
     lineage: DocLineage,
     revision: u64,
+    /// The `Circuit::build` the circuit state descends from (row-layout identity).
+    build_id: u64,
     step_limit: u32,
     structures: Vec<Structure>,
     truncated: Vec<TruncatedAnchor>,
@@ -227,7 +255,8 @@ pub struct Recognition {
 }
 
 impl Recognition {
-    /// A full recognition pass over `circuit` with the `CK11` step cap.
+    /// A full recognition pass over `circuit` with the `CK11` step cap. Precondition: `circuit`
+    /// describes `doc` (same lineage and revision; checked in debug builds).
     pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self {
         Self::with_step_limit(circuit, doc, symbols, RECOGNITION_STEPS_PER_ANCHOR)
     }
@@ -243,9 +272,14 @@ impl Recognition {
             PATTERNS.iter().all(pattern_is_local),
             "every pattern must satisfy the local-rematch locality rule (CD12)"
         );
+        debug_assert!(
+            doc.lineage() == circuit.lineage() && doc.revision() == circuit.revision(),
+            "Recognition::build needs a circuit that describes the document (CD18)"
+        );
         let mut rec = Self {
             lineage: circuit.lineage(),
             revision: circuit.revision(),
+            build_id: circuit.build_id,
             step_limit,
             structures: Vec::new(),
             truncated: Vec::new(),
@@ -253,7 +287,7 @@ impl Recognition {
             net_classes: Vec::new(),
             scratch: Scratch::default(),
         };
-        rec.full_pass(circuit, doc, symbols);
+        rec.full_pass(circuit, doc, symbols, false);
         rec
     }
 
@@ -283,8 +317,14 @@ impl Recognition {
     }
 
     /// Appends one `S` line per structure, then one `S truncated <pattern> part:<id>` line per
-    /// truncated anchor, each newline-terminated.
+    /// truncated anchor, each newline-terminated. Precondition: `circuit` is the state this
+    /// recognition was last brought to (same build, lineage and revision; checked in debug
+    /// builds), because structures hold that state's net rows.
     pub fn write_lines(&self, circuit: &Circuit, out: &mut String) {
+        debug_assert!(
+            self.describes(circuit),
+            "Recognition::write_lines needs the circuit state it was brought to"
+        );
         for s in &self.structures {
             s.write_line(circuit, out);
             out.push('\n');
@@ -299,11 +339,19 @@ impl Recognition {
         }
     }
 
+    /// Whether `circuit` is the state this recognition was last brought to.
+    fn describes(&self, circuit: &Circuit) -> bool {
+        circuit.lineage() == self.lineage
+            && circuit.revision() == self.revision
+            && circuit.build_id == self.build_id
+    }
+
     /// Brings the recognition to `circuit`'s state after [`Circuit::update`] took `change`
     /// (`CB8`). Precondition: `circuit` describes `doc` (same lineage and revision); otherwise
     /// the call is refused with [`RematchOutcome::Stale`] and nothing changes. Rematches only the
-    /// edit's neighbourhood when `change` is the real edit (`dirty` set) that moved `circuit`
-    /// incrementally by one revision of the same lineage; any other transition is a full pass.
+    /// edit's neighbourhood when `change` is a real edit (`dirty` set, or an `ext`-only change)
+    /// that moved `circuit` incrementally by one revision of the same lineage and the same
+    /// `Circuit::build`; any other transition is a full pass.
     pub fn update(
         &mut self,
         circuit: &Circuit,
@@ -314,20 +362,24 @@ impl Recognition {
         if doc.lineage() != circuit.lineage() || doc.revision() != circuit.revision() {
             return RematchOutcome::Stale;
         }
-        if circuit.lineage() == self.lineage && circuit.revision() == self.revision {
+        if self.describes(circuit) {
             return RematchOutcome::NoOp;
         }
-        // A validated no-op (`dirty: None`) never moves the circuit, so it cannot be the
-        // transition from `self.revision`: the circuit's `derived_*` lists still describe an
-        // earlier edit this recognition did not see. Only a real edit is rematched locally.
+        // A validated no-op (`dirty: None` and no `ext` change) never moves the circuit, so it
+        // cannot be the transition from `self.revision`: the circuit's `derived_*` lists still
+        // describe an earlier edit this recognition did not see. An `ext`-only change does move
+        // the revision (with empty schematic lists), so it is rematched locally like any edit.
+        let real_edit = change.dirty.is_some() || change.ext_changed;
         let incremental = circuit.lineage() == self.lineage
+            && circuit.build_id == self.build_id
             && change.lineage == self.lineage
-            && change.dirty.is_some()
+            && real_edit
             && Some(circuit.revision()) == self.revision.checked_add(1)
             && change.revision == circuit.revision()
             && circuit.derived_revision == Some(circuit.revision());
         if !incremental {
-            self.full_pass(circuit, doc, symbols);
+            let backdate = circuit.lineage() == self.lineage;
+            self.full_pass(circuit, doc, symbols, backdate);
             return RematchOutcome::Rebuilt;
         }
         let anchors = self.local_rematch(circuit, doc, symbols, change);
@@ -338,10 +390,24 @@ impl Recognition {
 
     // ---- full pass ------------------------------------------------------------------------
 
-    fn full_pass(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) {
+    /// Recomputes everything. With `backdate`, a structure equal to one the previous state of
+    /// the same lineage held keeps that stamp (`CD5`); otherwise every stamp is the revision.
+    fn full_pass(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, backdate: bool) {
         self.lineage = circuit.lineage();
         self.revision = circuit.revision();
+        self.build_id = circuit.build_id;
+        // Rows from another build mean nothing here: forget every row-indexed cache.
+        self.part_classes.clear();
+        self.net_classes.clear();
+        self.scratch.core_mark.clear();
+        self.scratch.anchor_mark.clear();
         self.ensure_capacity(circuit);
+        let mut dropped = std::mem::take(&mut self.scratch.dropped);
+        dropped.clear();
+        if backdate {
+            dropped.append(&mut self.structures);
+            sort_by_identity(&mut dropped);
+        }
         for row in circuit.part_rows() {
             self.part_classes[row.index()] = classify_part(circuit, doc, row);
         }
@@ -357,9 +423,8 @@ impl Recognition {
         }
         sort_structures(circuit, doc, symbols, &mut found);
         sort_truncated(circuit, doc, symbols, &mut found_truncated);
-        for s in &mut found {
-            s.changed_at = circuit.revision();
-        }
+        stamp_from(&dropped, &mut found, circuit.revision());
+        self.scratch.dropped = dropped;
         self.structures.clear();
         self.structures.extend_from_slice(&found);
         self.truncated.clear();
@@ -426,6 +491,7 @@ impl Recognition {
             }
         }
         // 3. Re-derived nets: every part on a non-hub net, or on a hub whose class changed.
+        self.scratch.quiet_hubs.clear();
         for &net in &circuit.derived_nets {
             if !circuit.net_live.get(net.index()).copied().unwrap_or(false) {
                 continue;
@@ -433,6 +499,7 @@ impl Recognition {
             let class = net_class(circuit, net);
             let old = std::mem::replace(&mut self.net_classes[net.index()], class);
             if circuit.net_is_hub(net) && old == class {
+                self.scratch.quiet_hubs.push(net);
                 continue;
             }
             for &pin in circuit.net_pin_rows(net) {
@@ -468,10 +535,11 @@ impl Recognition {
         self.structures.retain(|s| {
             let gone = stale(s.anchor(), s.parts());
             if gone {
-                dropped.push(*s);
+                dropped.push(s.clone());
             }
             !gone
         });
+        sort_by_identity(&mut dropped);
         self.truncated.retain(|t| !stale(t.anchor, &[t.anchor]));
 
         // 6. Rematch the region and merge it into the sorted survivors.
@@ -486,13 +554,25 @@ impl Recognition {
         sort_structures(circuit, doc, symbols, &mut found);
         sort_truncated(circuit, doc, symbols, &mut found_truncated);
         // CD5 backdating: a rematched structure equal to one it replaces keeps its stamp.
-        for s in &mut found {
-            s.changed_at = dropped
-                .iter()
-                .find(|old| old.same_content(s))
-                .map_or(circuit.revision(), |old| old.changed_at);
-        }
+        stamp_from(&dropped, &mut found, circuit.revision());
         self.scratch.dropped = dropped;
+        // A survivor on a quietly re-derived hub whose key changed (a hub label rename) is not
+        // rematched, but its `S` line changes: restamp it and record the new key.
+        if !self.scratch.quiet_hubs.is_empty() {
+            let quiet = &self.scratch.quiet_hubs;
+            for s in &mut self.structures {
+                let mut changed = false;
+                for i in 0..usize::from(s.net_len) {
+                    if quiet.contains(&s.nets[i]) && *circuit.net_key(s.nets[i]) != s.keys[i] {
+                        s.keys[i] = circuit.net_key(s.nets[i]).clone();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    s.changed_at = circuit.revision();
+                }
+            }
+        }
 
         let merged = &mut self.scratch.merged;
         merged.clear();
@@ -705,6 +785,7 @@ impl Search<'_> {
             parts: [PartId(0); MAX_STRUCTURE_PARTS],
             part_len: self.pattern.slots.len() as u8,
             nets: [NetRow(0); MAX_STRUCTURE_NETS],
+            keys: [NO_KEY; MAX_STRUCTURE_NETS],
             net_len: self.pattern.nets.len() as u8,
             derived: None,
             changed_at: 0,
@@ -718,6 +799,7 @@ impl Search<'_> {
         for (i, rule) in self.pattern.nets.iter().enumerate() {
             let Some(net) = self.nets[i] else { return };
             s.nets[i] = net;
+            s.keys[i] = c.net_key(net).clone();
             if rule.reads_kind() && c.net_kind_evidence(net) == EvidenceTier::Heuristic {
                 s.evidence = EvidenceTier::Heuristic;
             }
@@ -960,7 +1042,35 @@ fn sort_truncated(
     v.dedup();
 }
 
-fn merge_sorted<T: Copy>(
+/// Orders structures by identity (kind, then part ids): a lookup order for `CD5` backdating.
+fn sort_by_identity(v: &mut [Structure]) {
+    v.sort_unstable_by(cmp_identity);
+}
+
+fn cmp_identity(a: &Structure, b: &Structure) -> Ordering {
+    a.kind
+        .cmp(&b.kind)
+        .then_with(|| a.part_len.cmp(&b.part_len))
+        .then_with(|| {
+            let ids = |s: &Structure| s.parts.map(|p| p.0);
+            ids(a).cmp(&ids(b))
+        })
+}
+
+/// Stamps each of `found`: the old stamp of an equal structure in `old` (sorted by identity),
+/// else `revision` (`CD5`). `O(found × log old)`.
+fn stamp_from(old: &[Structure], found: &mut [Structure], revision: u64) {
+    for s in found {
+        s.changed_at = old
+            .binary_search_by(|o| cmp_identity(o, s))
+            .ok()
+            .map(|i| &old[i])
+            .filter(|o| o.same_content(s))
+            .map_or(revision, |o| o.changed_at);
+    }
+}
+
+fn merge_sorted<T: Clone>(
     a: &[T],
     b: &[T],
     out: &mut Vec<T>,
@@ -970,10 +1080,10 @@ fn merge_sorted<T: Copy>(
     let (mut i, mut j) = (0, 0);
     while i < a.len() && j < b.len() {
         if cmp(&a[i], &b[j]) == Ordering::Greater {
-            out.push(b[j]);
+            out.push(b[j].clone());
             j += 1;
         } else {
-            out.push(a[i]);
+            out.push(a[i].clone());
             i += 1;
         }
     }
