@@ -2973,7 +2973,10 @@ pub(super) fn paint_wire_highlight(window: &mut Window, wire: Wire, style: &Wire
     let index = hops.map(std::cell::RefCell::borrow);
     let x = wire.a.x;
     let (start, end) = (wire.a.y.min(wire.b.y), wire.a.y.max(wire.b.y));
-    let reach = crate::sheet::wires::HOP_RADIUS_NM;
+    // A square cap reaches half the highlight width past a wire end on screen. In world units
+    // that can be several hop radii at far zoom, so it decides which ends may keep a cap.
+    let cap_nm = world_extent_nm(f64::from(width_dev / 2), camera, sf);
+    let reach = crate::sheet::wires::HOP_RADIUS_NM.saturating_add(cap_nm);
     // Bridges whose span touches this wire, including ones centred on a neighbouring segment.
     let bridges = match index.as_deref() {
         Some(index) if wire.b.x == x => index.on_vertical(
@@ -2986,7 +2989,7 @@ pub(super) fn paint_wire_highlight(window: &mut Window, wire: Wire, style: &Wire
     let touches = |y: i32| {
         bridges
             .iter()
-            .any(|h| h.y - h.radius <= y && y <= h.y + h.radius)
+            .any(|h| h.y - h.radius - cap_nm <= y && y <= h.y + h.radius + cap_nm)
     };
     if bridges.is_empty() || wire.b.x != x {
         if let Some(rect) = wire_rect_dev(wire, camera, sf, width_dev, clip) {
@@ -3014,6 +3017,67 @@ pub(super) fn paint_wire_highlight(window: &mut Window, wire: Wire, style: &Wire
     if end > cursor {
         piece(window, cursor, end);
     }
+}
+
+/// World nanometres covered by `device_px` device pixels at the current zoom, rounded up.
+fn world_extent_nm(device_px: f64, camera: &Camera, sf: f32) -> i32 {
+    let nm = (device_px / (f64::from(sf) * camera.scale())).ceil();
+    if nm >= f64::from(i32::MAX) {
+        i32::MAX
+    } else {
+        nm as i32
+    }
+}
+
+/// WK11, WD13: `square` (a selection handle at wire end `end`) trimmed so it never covers a
+/// bridge gap on the vertical line through `end`; the bridge stays readable however close the
+/// end sits to the crossing. Returns `None` when nothing of the handle is left.
+fn trim_handle_to_bridges(
+    square: Bounds<Pixels>,
+    end: Pt,
+    hops: Option<&std::cell::RefCell<crate::sheet::wires::HopIndex>>,
+    camera: &Camera,
+) -> Option<Bounds<Pixels>> {
+    let Some(hops) = hops else {
+        return Some(square);
+    };
+    let index = hops.borrow();
+    let half_nm = (f64::from(square.size.height) / camera.scale()).ceil() as i32;
+    let reach = crate::sheet::wires::HOP_RADIUS_NM.saturating_add(half_nm);
+    let (mut top, mut bottom) = (square.top(), square.bottom());
+    let center = camera.world_to_screen(end).y;
+    for hop in index.on_vertical(
+        end.x,
+        end.y.saturating_sub(reach),
+        end.y.saturating_add(reach),
+    ) {
+        let gap_top = px(camera
+            .world_to_screen(Pt {
+                x: end.x,
+                y: hop.y - hop.radius,
+            })
+            .y as f32);
+        let gap_bottom = px(camera
+            .world_to_screen(Pt {
+                x: end.x,
+                y: hop.y + hop.radius,
+            })
+            .y as f32);
+        if bottom <= gap_top || top >= gap_bottom {
+            continue;
+        }
+        if center <= f64::from((gap_top + gap_bottom) / 2.0) {
+            bottom = bottom.min(gap_top);
+        } else {
+            top = top.max(gap_bottom);
+        }
+    }
+    (bottom > top).then(|| {
+        Bounds::new(
+            point(square.origin.x, top),
+            gpui::size(square.size.width, bottom - top),
+        )
+    })
 }
 
 /// One vertical highlight piece on line `x` over `(from, to)`, with a square cap at each end
@@ -3686,14 +3750,18 @@ fn paint_overlay(
                                     );
                                     for end in [wire.a, wire.b] {
                                         let screen = camera.world_to_screen(end);
-                                        paint_quad_scoped(
-                                            window,
-                                            fill(
-                                                centered_square(screen, handle_dev, sf),
-                                                select_color,
-                                            ),
-                                            scope,
-                                        );
+                                        if let Some(square) = trim_handle_to_bridges(
+                                            centered_square(screen, handle_dev, sf),
+                                            end,
+                                            hops,
+                                            camera,
+                                        ) {
+                                            paint_quad_scoped(
+                                                window,
+                                                fill(square, select_color),
+                                                scope,
+                                            );
+                                        }
                                     }
                                 }
                             }
@@ -4956,12 +5024,12 @@ mod tests {
             .collect()
     }
 
-    /// WK11, WD13: with hops on, every highlight of the bridging line (selection halo, selection
-    /// stroke and hover halo) leaves a gap at the hop, so nothing highlighted runs straight
-    /// through the crossing; the bridge keeps the wire colour. Covered at 100% and at the first
-    /// zoom that draws hops (12.5%), for a plain crossing and for a T-junction half a grid step
-    /// above the crossing, where a neighbouring segment meets the hop at its end. With hops off
-    /// the same highlights are straight across the crossing.
+    /// WK11, WD13: with hops on, no highlight paint (selection halo, selection stroke, endpoint
+    /// handles, hover halo) covers a crossing: highlights leave a gap at the hop, the bridge
+    /// keeps the wire colour, and a wire end near the hop keeps no cap or handle inside the gap.
+    /// Covered at 100% and at the first zoom that draws hops (12.5%), for a plain crossing and for
+    /// T-junctions half a grid step and one grid step above the crossing, with both collinear
+    /// segments selected and each hovered. With hops off the highlights are straight across.
     #[gpui::test]
     fn wk11_wire_highlights_leave_a_gap_at_the_hop(cx: &mut TestAppContext) {
         let g = GRID_NM;
@@ -4976,48 +5044,50 @@ mod tests {
                 b: Pt { x: 0, y: 60 * g },
             },
         ];
-        let tee = vec![
-            horizontal,
-            Wire {
-                a: Pt { x: 0, y: -60 * g },
-                b: Pt { x: 0, y: -g / 2 },
-            },
-            Wire {
-                a: Pt { x: 0, y: -g / 2 },
-                b: Pt { x: 0, y: 60 * g },
-            },
-            Wire {
-                a: Pt { x: 0, y: -g / 2 },
-                b: Pt {
-                    x: 10 * g,
-                    y: -g / 2,
+        // A T-junction `above` the crossing on the vertical line.
+        let tee = |above: i32| {
+            vec![
+                horizontal,
+                Wire {
+                    a: Pt { x: 0, y: -60 * g },
+                    b: Pt { x: 0, y: -above },
                 },
-            },
-        ];
-        // Any unbordered, square-cornered highlight stroke (a rectangle taller than it is wide,
-        // which excludes the square endpoint handles a selection draws at wire ends) on the
-        // vertical line whose span covers the crossing point, at any alpha.
-        let spans_crossing = |quads: &[test_quads::Recorded], at: gpui::Point<f64>| {
+                Wire {
+                    a: Pt { x: 0, y: -above },
+                    b: Pt { x: 0, y: 60 * g },
+                },
+                Wire {
+                    a: Pt { x: 0, y: -above },
+                    b: Pt {
+                        x: 10 * g,
+                        y: -above,
+                    },
+                },
+            ]
+        };
+        let covers = |b: Bounds<Pixels>, at: gpui::Point<f64>| {
+            f64::from(b.origin.x) <= at.x
+                && at.x <= f64::from(b.origin.x + b.size.width)
+                && f64::from(b.origin.y) < at.y - 0.5
+                && at.y + 0.5 < f64::from(b.origin.y + b.size.height)
+        };
+        // An unbordered, square-cornered fill at any alpha covering the crossing point; with
+        // `strokes_only`, only vertical strokes (taller than wide) count.
+        let painted_over = |quads: &[test_quads::Recorded], at, strokes_only: bool| {
             quads.iter().any(|q| {
-                let b = q.bounds;
                 q.corner_radius == 0.0
                     && q.border_width == 0.0
                     && q.background_alpha > 0.0
-                    && b.size.height > b.size.width
-                    && f64::from(b.origin.x) <= at.x
-                    && at.x <= f64::from(b.origin.x + b.size.width)
-                    && f64::from(b.origin.y) < at.y - 0.5
-                    && at.y + 0.5 < f64::from(b.origin.y + b.size.height)
+                    && (!strokes_only || q.bounds.size.height > q.bounds.size.width)
+                    && covers(q.bounds, at)
             })
         };
 
-        for (name, wires, vertical) in [
-            ("crossing", plain, vec![ItemId::Wire(WireId(1))]),
-            (
-                "tee",
-                tee,
-                vec![ItemId::Wire(WireId(1)), ItemId::Wire(WireId(2))],
-            ),
+        let wire = |id| ItemId::Wire(WireId(id));
+        for (name, wires, verticals) in [
+            ("crossing", plain, vec![wire(1)]),
+            ("tee-half", tee(g / 2), vec![wire(1), wire(2)]),
+            ("tee-one", tee(g), vec![wire(1), wire(2)]),
         ] {
             let doc = cx.new(|_| Doc::from_items([], wires, []).unwrap());
             let (overlay, vcx) = cx.add_window_view(move |window, cx| {
@@ -5040,17 +5110,23 @@ mod tests {
                     vcx.run_until_parked();
                     let at =
                         vcx.update(|_, cx| overlay.read(cx).camera().world_to_screen(Pt::ZERO));
-                    let hovered = vertical[0];
-                    for (hover, selection, what) in [
-                        (None, vertical.clone(), "selection"),
-                        (Some(hovered), vec![], "hover"),
-                    ] {
+                    let mut cases = vec![(None, verticals.clone(), "selection".to_owned())];
+                    for &v in &verticals {
+                        cases.push((Some(v), vec![], format!("hover {v:?}")));
+                    }
+                    for (hover, selection, what) in cases {
                         let quads = painted_part_frame_order(vcx, &overlay, hover, selection);
-                        assert_eq!(
-                            spans_crossing(&quads, at),
-                            !hops,
-                            "{name}, zoom {zoom}, hops {hops}: {what} highlight across the crossing"
-                        );
+                        if hops {
+                            assert!(
+                                !painted_over(&quads, at, false),
+                                "{name}, zoom {zoom}: {what} paints over the hop's crossing"
+                            );
+                        } else if what == "selection" || name == "crossing" {
+                            assert!(
+                                painted_over(&quads, at, true),
+                                "{name}, zoom {zoom}: {what} without hops is straight across"
+                            );
+                        }
                     }
                 }
             }
