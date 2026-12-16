@@ -339,7 +339,8 @@ journal and the views, so that sim S1.2 can start.
 - Owns: `crates/omnia-circuit/src/recognise.rs`, `src/patterns/`; the CB8 cases in
   `crates/omnia-bench/benches/circuit.rs`; added during the task (logged 2026-12-15):
   `crates/omnia-circuit/tests/recognise.rs`, the `OMNIA_CIRCUIT_CASES` group switch in that
-  bench's `bench()`, and `docs/measurements/C4.1.md` with `docs/measurements/C4.1/`
+  bench's `bench()`, and `docs/measurements/C4.1.md` with `docs/measurements/C4.1/`; one field,
+  `Circuit::build_id`, in `crates/omnia-circuit/src/graph.rs` (logged 2026-12-16)
 - Do: the anchored, step-capped matcher over role classes with hub exclusion and local
   rematch; patterns: divider, RC and LC filter, pull-up and pull-down, decoupling, op-amp
   inverting, non-inverting and follower.
@@ -1154,6 +1155,9 @@ controlled sources); M2, compare `ground.fragmented` handles, not only their cou
 case to CB7; M5, define the `source_loop` group. L1–L4 stay open in the review threads.
 
 2026-12-15 C4.1 done — Patterns and matcher (`CD12`, `CK6`, `CK11`, `CB8`, `CINV8`).
+*Superseded in part (annotated 2026-12-16): the CB8 numbers and the CB1 note below are replaced
+by the 2026-12-16 entry and `docs/measurements/C4.1.md`; the coverage claims are corrected
+there.*
 `omnia-circuit` gains `recognise.rs` (a `Recognition` beside the `Circuit`, updated after
 `Circuit::update` with the same `Change`) and `src/patterns/` (the library as data: slots, net
 rules, role-class edges). Eleven kinds: divider, RC and LC low- and high-pass, pull-up,
@@ -1162,8 +1166,8 @@ slot 0, walk only non-hub nets, and stop at 10,000 steps per anchor and pattern,
 anchor as truncated. Local rematch reruns the edit's core plus its non-hub neighbours; a hub
 whose class changed adds every part on it. Context-plan CD12, the `S` row of 9.2, CINV2, CINV3
 and section 12 record the design and API.
-- `CTC-rec-01` passes; every pattern has positive, negative and symmetric (ends swapped)
-  fixtures; name-only ground gives `heuristic`; unmodelled parts never match.
+- `CTC-rec-01` passes; every pattern has positive, negative and symmetric fixtures (every
+  two-terminal part reversed end for end; the follower has none to reverse); name-only ground gives `heuristic`; unmodelled parts never match.
 - CINV2 (256 cases with edits, value and definition swaps, undo and redo) and CINV3 (256 cases,
   reversed insertion) property tests in `tests/recognise.rs`, kept out of the shared suites so
   they don't conflict with parallel C3.2 work; CB9 warm rematch allocates nothing.
@@ -1204,3 +1208,52 @@ medium, 5 low).
   (`RematchOutcome::Stale`, nothing changes).
 - **L5.** The pattern tables and the MAX constants are crate-private; section 12 lists the
   public surface.
+
+2026-12-16 C4.1 done — Round-2 review follow-up to `#361` (5 medium, 11 low).
+- **R2-M1 (bug).** A circuit rebuilt at the recognition's revision was accepted as `NoOp`,
+  although its row layout differs. Fix: `Circuit` gains `build_id` (one field in `graph.rs`,
+  outside Owns: the only way to tell builds apart). The recognition records it, and a circuit
+  from another build is a full pass, at the same revision or after advancing. Tests:
+  `cd12_same_revision_rebuild_is_a_full_pass` and `cd12_rebuild_then_advance_is_a_full_pass`;
+  both fail without the check.
+- **R2-M2 (bug).** `ext`-only edits are now real edits for the local path (`dirty` set or
+  `ext_changed`). Test: `cd12_ext_only_edits_are_local_in_sync_and_full_when_lagging`.
+- **R2-M3 (bug).** CD5 equality now uses a fingerprint of the nets' keys, never rows. A survivor
+  on a hub re-keyed in place is restamped (per-row key snapshot). Stamp lookup is a binary
+  search. Tests: `cd5_hub_rekey_restamps` and `cd5_pin_anchor_key_change_and_row_reuse_restamp`.
+  The first fix, which stored the four keys, made structures about three times larger and the
+  CB8 rematch about three times slower (p50 0.145 ms). That was caught by the re-measurement and
+  replaced by the fingerprint, which keeps `Structure` `Copy`.
+- **R2-M4.** Correction to the 2026-12-15 follow-up: it said "a count per operation" and that
+  the generators "cover what the shared ones do". Neither was true then: placement, wires and
+  value `SetText` were missing, and only six aggregates were counted. Now CINV2 applies 14
+  operation types (value `SetParam` and `SetText`, `PlacePart`, part `Delete` and `Move`,
+  `AddWires`, wire `Delete`, `AddLabel`, label `Delete` and `SetText`, designator `SetText`,
+  `SetPartDef`, undo, redo) and asserts that each one applies at least once. A recognition
+  capped at 6 steps runs beside the default one and must truncate. Seeds are pinned
+  (`PROPTEST_RNG_SEED` overrides). The rule-21 deviation (own file, not the shared suites)
+  stands.
+- **R2-M5.** `run_cb8.sh` hardened:
+  - bash with `set -euo pipefail`;
+  - refuses uncommitted `crates/` or lock changes, a manifest that already names `gpui_apple`,
+    and any rustc other than the pin;
+  - restores its own saved copies of the manifest and lock file;
+  - clears Criterion's CB8 baseline, writes a provenance header (UTC date, HEAD, command,
+    machine, power, rustc), and replaces the raw file only on success.
+
+  Re-measured from `dcf195c5` (non-reference, M1 Max on battery; certifies nothing): rematch p99
+  0.081 ms on apply and 0.079 ms on undo, full pass p50 2.16 ms.
+- **Lows.**
+  - L1: CINV3 ranks by symbol name, then id. It guards tied groups, quoted keys and `net:pin:`
+    keys, and adds a wired-tap reversal test.
+  - L2: provenance header in the raw file.
+  - L3: CB1 cause reworded.
+  - L4: the CB8 bench asserts `Local` and that every move applies.
+  - L5: `OMNIA_CIRCUIT_CASES` rejects unknown names, treats empty as unset, and maps
+    `cb5`/`cb6` to the `cb4` group.
+  - L6: `pattern_is_local` checks bounds and that every internal net is bound by slot 0.
+  - L7: `build` and `write_lines` preconditions are debug-checked and documented.
+  - L8: the stale test compares lines and stamps.
+  - L9: same-lineage full passes backdate (CD5 and CD12 agree).
+  - L10: the first entry is annotated.
+  - L11: §5 gives the channel hash to `channels.rs` (C4.2).
