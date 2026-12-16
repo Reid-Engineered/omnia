@@ -12,6 +12,11 @@
 //! - `CB5`: 4-view `context` bundle at the default 12 KB (`12_288` B) budget in both formats.
 //! - `CB6`: Whole-sheet `outline` of `10k` under `RenderBudget::Unlimited` in both formats.
 //! - `XD9`: Whole-sheet `Circuit::bindings(&doc)` read (cold and post-incremental edit).
+//! - `CB8`: `Recognition::update` local rematch after one single-part edit (apply and undo) on a
+//!   10,000-part recognition sheet built here from catalog definitions (1,250 cells, each holding
+//!   a divider, a non-inverting amplifier, an RC low-pass and a decoupling capacitor), plus a
+//!   recorded full `Recognition::build` pass (`C4.1`). The stress sheets wire each part only to
+//!   its own stubs, so no two parts share a net and nothing on them can be recognised.
 //! - `CB10` (`--features circuit-mem-probe`): resident heap bytes of `Circuit`, `Journal`, and
 //!   `OutlineCache` on `10k`, isolated from timed runs via an opt-in global allocator.
 //!
@@ -167,11 +172,14 @@ mod timing {
     use omnia_bench::stats::Summary;
     use omnia_circuit::{
         Circuit, CircuitKey, EntityKinds, Format, JOURNAL_MAX_REVISIONS, Journal, NetRow,
-        OutlineCache, RenderBudget, RenderScratch, SinceRequest, ViewContext, ViewRequest,
-        ViewSpec,
+        OutlineCache, Recognition, RenderBudget, RenderScratch, SinceRequest, ViewContext,
+        ViewRequest, ViewSpec,
     };
     use omnia_doc::prefs::FollowPolicy;
-    use omnia_doc::{Command, GRID_NM, ItemId, PartId, Pt, TextField, WireId};
+    use omnia_doc::{
+        Command, GRID_NM, ItemId, Label, Orient, PIN_LATTICE_NM, PartId, Pt, TextField, WireId,
+    };
+    use omnia_parts::Catalog;
     use omnia_symbols::SymbolLibrary;
 
     const SEED: u64 = 42;
@@ -969,6 +977,233 @@ mod timing {
             });
         });
     }
+
+    /// `CB8` recognition sheet: 1,250 cells of eight catalog parts (10,000 parts), every net
+    /// joined by labels at the pins. Per cell: divider `R1` `VCC`–`T`, `R2` `T`–`0`; op-amp `U1`
+    /// `in+` `T`, `in-` `N`, `out` `O`, supplies `VCC`/`0`; `R3` `O`–`N`, `R4` `N`–`0`
+    /// (non-inverting); `R5` `O`–`F`, `C1` `F`–`0` (RC low-pass); `C2` `VCC`–`0` (decoupling).
+    fn recognition_sheet_10k() -> (omnia_doc::Doc, Vec<PartId>) {
+        const CELLS: usize = 1_250;
+        let catalog = Catalog::builtin();
+        let mut doc = omnia_doc::Doc::new();
+        let mut ids = Vec::with_capacity(CELLS * 8);
+        let columns = 100usize;
+        let rows = (CELLS * 8).div_ceil(columns);
+        let pitch = 15 * PIN_LATTICE_NM;
+        let place = |doc: &mut omnia_doc::Doc,
+                     ids: &mut Vec<PartId>,
+                     source: &str,
+                     des: String,
+                     value: Option<&str>,
+                     nets: &[&str]| {
+            let k = ids.len();
+            let at = Pt {
+                x: (k % columns) as i32 * pitch
+                    - (columns as i32 - 1) * pitch / 2 / PIN_LATTICE_NM * PIN_LATTICE_NM,
+                y: (k / columns) as i32 * pitch
+                    - (rows as i32 - 1) * pitch / 2 / PIN_LATTICE_NM * PIN_LATTICE_NM,
+            };
+            let cmd = catalog
+                .place_command_with_value(source, at, Orient::IDENTITY, Arc::from(des), value)
+                .expect("catalog placement");
+            let change = doc.apply(cmd).expect("place");
+            let [ItemId::Part(id)] = change.added[..] else {
+                panic!("expected one part");
+            };
+            let pins = doc.pins(id).expect("live part").to_vec();
+            for (pin, net) in pins.iter().zip(nets) {
+                doc.apply(Command::AddLabel(Label {
+                    at: *pin,
+                    text: Arc::from(*net),
+                }))
+                .expect("label");
+            }
+            ids.push(id);
+        };
+        for c in 0..CELLS {
+            let (t, n, o, f) = (
+                format!("T{c}"),
+                format!("N{c}"),
+                format!("O{c}"),
+                format!("F{c}"),
+            );
+            let r = "omnia:resistor";
+            let cap = "omnia:capacitor";
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}a"),
+                Some("10k"),
+                &["VCC", &t],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}b"),
+                Some("10k"),
+                &[&t, "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                "omnia:opamp-generic",
+                format!("U{c}"),
+                None,
+                &[&t, &n, &o, "VCC", "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}c"),
+                Some("90k"),
+                &[&o, &n],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}d"),
+                Some("10k"),
+                &[&n, "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                r,
+                format!("R{c}e"),
+                Some("1k"),
+                &[&o, &f],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                cap,
+                format!("C{c}a"),
+                Some("100n"),
+                &[&f, "0"],
+            );
+            place(
+                &mut doc,
+                &mut ids,
+                cap,
+                format!("C{c}b"),
+                Some("100n"),
+                &["VCC", "0"],
+            );
+        }
+        (doc, ids)
+    }
+
+    /// `CB8` (`C4.1`): one single-part `Move` per observation over a seeded pool of parts on the
+    /// recognition sheet, apply and undo. `Circuit::update` runs untimed first; only
+    /// `Recognition::update` is timed. A full `Recognition::build` pass is recorded, not budgeted.
+    pub fn bench_cb8_recognition(c: &mut Criterion) {
+        let symbols = SymbolLibrary::builtin();
+        let follow = FollowPolicy::new(false, 10, false).expect("valid policy");
+        let delta = Pt {
+            x: GRID_NM,
+            y: GRID_NM,
+        };
+        let n_obs = obs_count(200);
+
+        let (mut doc, part_ids) = recognition_sheet_10k();
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut rec = Recognition::build(&circuit, &doc, &symbols);
+        let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();
+        for s in rec.structures() {
+            *by_kind.entry(s.kind().as_str()).or_default() += 1;
+        }
+        assert_eq!(
+            rec.structures().len(),
+            1_250 * 4,
+            "four structures per cell: {by_kind:?}"
+        );
+
+        let mut rng = SEED ^ 0xC4_1C_B8;
+        let targets: Vec<PartId> = (0..TARGET_POOL_LEN)
+            .map(|_| part_ids[(splitmix64(&mut rng) as usize) % part_ids.len()])
+            .collect();
+        if is_live_bench() {
+            println!(
+                "record cb8_recognition_rec10k: structures={} truncated={} parts={} nets={}",
+                rec.structures().len(),
+                rec.truncated().len(),
+                circuit.part_count(),
+                circuit.net_count(),
+            );
+        }
+
+        // One single-part edit and its undo; returns the timed `Recognition::update` for each.
+        let one = |idx: usize,
+                   doc: &mut omnia_doc::Doc,
+                   circuit: &mut Circuit,
+                   rec: &mut Recognition|
+         -> Option<(Duration, Duration)> {
+            let ca = doc
+                .apply(Command::Move {
+                    follow,
+                    items: vec![ItemId::Part(targets[idx % targets.len()])],
+                    delta,
+                })
+                .ok()?;
+            circuit.update(doc, &symbols, &ca);
+            let t0 = Instant::now();
+            rec.update(circuit, doc, &symbols, &ca);
+            let apply = t0.elapsed();
+            let cu = doc.undo().expect("undo");
+            circuit.update(doc, &symbols, &cu);
+            let t1 = Instant::now();
+            rec.update(circuit, doc, &symbols, &cu);
+            let undo = t1.elapsed();
+            black_box(rec.structures().len());
+            Some((apply, undo))
+        };
+
+        // Warm pass (CINV6).
+        for idx in 0..TARGET_POOL_LEN {
+            let _ = one(idx, &mut doc, &mut circuit, &mut rec);
+        }
+        let mut apply_hist = Histogram::<u64>::new(3).expect("histogram");
+        let mut undo_hist = Histogram::<u64>::new(3).expect("histogram");
+        for iter in 0..n_obs {
+            if let Some((apply, undo)) = one(iter, &mut doc, &mut circuit, &mut rec) {
+                record_ns(&mut apply_hist, apply);
+                record_ns(&mut undo_hist, undo);
+            }
+        }
+        let mut full_hist = Histogram::<u64>::new(3).expect("histogram");
+        for _ in 0..obs_count(20) {
+            let t0 = Instant::now();
+            let full = Recognition::build(&circuit, &doc, &symbols);
+            record_ns(&mut full_hist, t0.elapsed());
+            black_box(full.structures().len());
+        }
+        if is_live_bench() {
+            print_summary("cb8_rematch_one_part_rec10k_apply", "CB8", &apply_hist);
+            print_summary("cb8_rematch_one_part_rec10k_undo", "CB8", &undo_hist);
+            print_summary("cb8_full_pass_rec10k", "CB8 (record)", &full_hist);
+        }
+
+        c.bench_function("cb8_rematch_one_part_rec10k", |b| {
+            let mut idx = 0usize;
+            b.iter_custom(|iters| {
+                let mut total = Duration::ZERO;
+                for _ in 0..iters {
+                    if let Some((apply, undo)) = one(idx, &mut doc, &mut circuit, &mut rec) {
+                        total += apply + undo;
+                    }
+                    idx += 1;
+                }
+                total
+            });
+        });
+        c.bench_function("cb8_full_pass_rec10k", |b| {
+            b.iter(|| black_box(Recognition::build(&circuit, &doc, &symbols)));
+        });
+    }
 }
 
 fn bench(c: &mut Criterion) {
@@ -982,6 +1217,7 @@ fn bench(c: &mut Criterion) {
         timing::bench_cb3_point_queries(c);
         timing::bench_cb4_cb5_cb6_views(c);
         timing::bench_xd9_bindings(c);
+        timing::bench_cb8_recognition(c);
     }
 }
 

@@ -11,6 +11,8 @@ pub mod graph;
 pub mod intern;
 pub mod journal;
 pub mod keys;
+pub mod patterns;
+pub mod recognise;
 pub mod render;
 mod splice;
 mod stream;
@@ -29,6 +31,14 @@ pub use journal::{
     NetEndpoint, PartFieldKind, SignedFact, Since, SinceScratch, SinceView,
 };
 pub use keys::{CircuitKey, cmp_natural, write_ck9_quoted};
+pub use patterns::{
+    Derived, DerivedName, PATTERN_RADIUS_HOPS, PartKind, RECOGNITION_STEPS_PER_ANCHOR,
+    StructureKind,
+};
+pub use recognise::{
+    MAX_STRUCTURE_NETS, MAX_STRUCTURE_PARTS, Recognition, RematchOutcome, Structure,
+    TruncatedAnchor,
+};
 pub use render::{
     ElidedInfo, ParseLineError, ParsedField, ParsedLine, ParsedPinNet, ParsedPinRef, RenderScratch,
     RenderedDocument, RenderedView, TextSliceRowJson, ViewCountsJson, ViewRowJson, parse_lines,

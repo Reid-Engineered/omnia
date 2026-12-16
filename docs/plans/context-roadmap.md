@@ -334,7 +334,7 @@ journal and the views, so that sim S1.2 can start.
 
 ## Milestone C4: structure recognition
 
-### C4.1 Patterns and matcher · todo
+### C4.1 Patterns and matcher · done
 - Lane: circuit · Depends: C3.1 · Read: CD12, CK6, CK11, CB8, CINV8
 - Owns: `crates/omnia-circuit/src/recognise.rs`, `src/patterns/`; the CB8 cases in
   `crates/omnia-bench/benches/circuit.rs`
@@ -1071,3 +1071,24 @@ Section 12 now lists `BytesWithEnvelope`, the cap and the new error.
 Qualifying the previous entry: the live-only CK15 boundary moves by exactly the agent's extra
 reserve, which grows with the doc-id and revision width. On `d2` it is one byte at revision
 100,000,000 (4,193 bytes) and four bytes at revision 10,000,000,000 (4,196 bytes).
+
+2026-12-15 C4.1 done — Patterns and matcher (`CD12`, `CK6`, `CK11`, `CB8`, `CINV8`).
+`omnia-circuit` gains `recognise.rs` (a `Recognition` beside the `Circuit`, updated after
+`Circuit::update` with the same `Change`) and `src/patterns/` (the library as data: slots, net
+rules, role-class edges). Eleven kinds: divider, RC and LC low- and high-pass, pull-up,
+pull-down, decoupling, op-amp inverting, non-inverting and follower. Searches are anchored at
+slot 0, walk only non-hub nets, and stop at 10,000 steps per anchor and pattern, listing the
+anchor as truncated. Local rematch reruns the edit's core plus its non-hub neighbours; a hub
+whose class changed adds every part on it. Context-plan CD12, the `S` row of 9.2, CINV2, CINV3
+and section 12 record the design and API.
+- `CTC-rec-01` passes; every pattern has positive, negative and symmetric (ends swapped)
+  fixtures; name-only ground gives `heuristic`; unmodelled parts never match.
+- CINV2 (256 cases with edits, value and definition swaps, undo and redo) and CINV3 (256 cases,
+  reversed insertion) property tests in `tests/recognise.rs`, kept out of the shared suites so
+  they don't conflict with parallel C3.2 work; CB9 warm rematch allocates nothing.
+- CB8 bench cases run on a 10,000-part recognition sheet built in the bench (5,000 structures),
+  because the stress sheets share no nets between parts. Non-reference (macOS development
+  Mac, not Orion; certifies nothing): rematch after one part move p99 0.075 ms apply and undo;
+  full pass p50 2.07 ms. The existing CB1 bench setup panics at `warm apply` on this machine,
+  in code this change does not touch; not investigated. Rule-1 scan of the plan and roadmap
+  changes: clean.
