@@ -1,0 +1,1 @@
+[31mCORE: *** 0002: Invalid Opcode SP=08ff O=cfff[0m

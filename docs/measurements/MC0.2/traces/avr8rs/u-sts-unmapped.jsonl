@@ -1,0 +1,3 @@
+{"kind":"init","pc":0,"sp":2303,"sreg":0,"cycles":0,"regs_nonzero":0}
+{"kind":"edge","cycle":0,"pin":"PB5","state":"Z"}
+{"kind":"end","cycle":13,"pc":3,"sp":2303,"sreg":0,"instructions":7,"clkpr":0,"stop":"budget","regs":{"r16":128,"r17":0,"r18":0,"r19":0,"r20":0,"r21":0,"r22":0,"r23":0}}

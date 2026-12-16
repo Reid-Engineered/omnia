@@ -1,0 +1,4 @@
+{"kind":"init","pc":0,"sp":2303,"sreg":0,"cycles":0,"regs_nonzero":0}
+{"kind":"edge","cycle":0,"pin":"PB5","state":"Z"}
+{"kind":"trap","cycle":0,"pc":0,"detail":"unknown opcode 0x0001 at byte address 0x0000"}
+{"kind":"end","cycle":0,"pc":1,"sp":2303,"sreg":0,"instructions":0,"clkpr":0,"stop":"trap","regs":{"r16":0,"r17":0,"r18":0,"r19":0,"r20":0,"r21":0,"r22":0,"r23":0}}

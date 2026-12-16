@@ -1,0 +1,5 @@
+{"kind":"init","pc":0,"sp":2303,"sreg":0,"cycles":0,"regs_nonzero":0}
+{"kind":"edge","cycle":0,"pin":"PB5","state":"Z"}
+{"kind":"edge","cycle":2,"pin":"PB5","state":"0"}
+{"kind":"edge","cycle":4,"pin":"PB5","state":"1"}
+{"kind":"end","cycle":7,"pc":5,"sp":2303,"sreg":0,"instructions":5,"clkpr":0,"stop":"cpu_Done","trapped":0,"regs":{"r16":4,"r17":4,"r18":4,"r19":0,"r20":0,"r21":0,"r22":0,"r23":0}}

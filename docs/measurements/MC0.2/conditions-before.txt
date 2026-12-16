@@ -1,0 +1,24 @@
+# before 2026-12-15T22:40:20-0500
+macOS-27.2.1-arm64-arm-64bit-Mach-O
+$ sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+Apple M1 Max
+10
+34359738368
+$ sysctl -n vm.loadavg
+{ 16.77 11.10 8.26 }
+$ pmset -g batt
+Now drawing from 'Battery Power'
+ -InternalBattery-0 (id=23265379)	54%; discharging; 1:05 remaining present: true
+$ pmset -g therm
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+$ node --version
+v26.14.0
+$ cc --version
+Apple clang version 21.0.0 (clang-2100.5.3.3)
+Target: arm64-apple-darwin27.2.0
+Thread model: posix
+InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+$ rustc --version
+rustc 1.98.1 (48a229cea 2026-09-01)
