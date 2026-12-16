@@ -76,7 +76,7 @@ work into testable steps and identify which decisions need the owner's approval.
 - Owns: mcu-plan.md, mcu-roadmap.md, ROADMAP.md, AGENTS.md, .github/wiki/build_wiki.py source lists
 - Done when: the target, defaults, evidence and independent delivery boundaries are recorded and the roadmap parses.
 
-### MC0.2 Compare AVR implementations and review the scope · todo → HF1
+### MC0.2 Compare AVR implementations and review the scope · doing → HF1
 
 Run the same short programs on several chip simulators and check when each pin changes.
 Compare timing, licences, maintenance needs and operating system support so the owner
