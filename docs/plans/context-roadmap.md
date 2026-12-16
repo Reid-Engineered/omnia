@@ -317,7 +317,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: CTC-find-02 and the whole of CTC-gnd-02 pass; tier 1 findings are in CINV2; pin
   names appear in the line form; CINV14 still holds with roles present.
 
-### C3.2 Tier 2 findings · todo
+### C3.2 Tier 2 findings · done
 - Lane: circuit · Depends: C3.1 · Read: CD11, CB7
 - Owns: `crates/omnia-circuit/src/findings_lazy.rs`; the CB7 cases in
   `crates/omnia-bench/benches/circuit.rs`
@@ -1113,3 +1113,40 @@ labelled Windows run is a follow-up for when that machine is reachable. Independ
 (approve-with-comments) follow-ups: M1, choose the text channel from the requested format
 rather than view contents (or document the content rule in mcp-plan.md 10.1 and CD10 and test
 both frozen-page directions); L1–L5 stay open in the review threads.
+2026-12-15 C3.2 done — Tier 2 findings (`CD11`, `CK5`, `CB7`, `CINV2`, `CINV3`, section 9.4).
+New `crates/omnia-circuit/src/findings_lazy.rs` with `Circuit::tier2_findings(&mut self, doc,
+symbols) -> Result<Findings, Stale>` and `tier2_cached_revision`: computed on the first request
+at a `(lineage, revision)` and cached for it, refused as `Stale` on any other state. The plan
+listed only the ids and severities, so section 9.4 now defines the four rules (`dc_path.none`,
+`power.via_capacitor_only`, `ground.fragmented`, `source_loop`) and the conduction model they
+read from each part's embedded definition and pin roles; `CTC-find-05` is new; section 12 and
+`CD11` carry the signature.
+- Deviation, signature: `findings(Tier::Tier2)` cannot compute (it has no document and the circuit
+  keeps no part kinds), so it stays empty and the doc-taking call is new. Tier 2 is not in
+  `all_findings`, `finding_tier_counts` or the `findings` view, which keep `tier2: 0` and
+  byte-identical output (tested). Wiring it into the view, counts and the agent contract is for
+  C3.3 or the owner of `view/`; logged here, not done.
+- Deviation, files: one field (`Tier0State::tier2`) and a comment in `findings.rs`, and the `mod`
+  line in `lib.rs`, beyond `Owns`. Needed to hold the cache; no behaviour of tiers 0 and 1 changed.
+- Tests, `crates/omnia-circuit/tests/findings_lazy.rs` (17): positive and negative fixture per
+  rule (`CTC-find-05`); canonical order; cache, stale refusal and warm zero-allocation with a
+  negative control (`CINV6`); no change to existing tiers or views; `CINV3` build-order independence
+  and an independent label-sheet oracle (proptest, 96 cases; oracle's bridge test is
+  remove-and-reconnect, not the engine's lowlink search); a 3,000-sheet check that the generator
+  reaches every rule; `CINV2` incremental equals rebuild over label, delete, move, undo, redo.
+- CB7, non-reference (this Mac, Apple silicon, release, scratch harness compiling the bench
+  function and `generate.rs` unchanged; `omnia-bench` itself cannot build here, no Metal toolchain,
+  so the new `bench_cb7_tier2` is left to CI and the reference machine). Full recompute, 200
+  observations, p50 / p99: `Modelled10k` 0.44 / 0.47 ms (0 findings), `Parts10k` 0.36 / 0.39 ms
+  (423 findings), a connected 10,000-part label ladder 1.00 / 1.10 ms (3,313 findings); cached
+  repeat about 2.6 ns. All far under the 10 ms CB7 budget, which certifies nothing from this
+  machine (hard rule 3). Reference-machine record belongs to C3.3 / HC4.
+- Checks run locally: `cargo fmt --all --check`; `cargo clippy -p omnia-circuit --all-targets -- -D
+  warnings`; `cargo test -p omnia-circuit`. Left to CI: workspace clippy, `omnia-bench` clippy,
+  `cargo test --workspace` and `cargo deny check` (GPUI crates do not build on this Mac; no
+  dependency added).
+Independent review (approve-with-comments) follow-ups, recorded at merge with owner approval
+(2026-12-15): M1, fixtures and oracle for the rest of the conduction table (`.model` M, C, S and
+controlled sources); M2, compare `ground.fragmented` handles, not only their count; M3, decide
+`.model` S and add it to section 9.4; M4, bucket capacitor feeders or add a capacitor-fed power
+case to CB7; M5, define the `source_loop` group. L1–L4 stay open in the review threads.
