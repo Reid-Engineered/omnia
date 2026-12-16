@@ -23,12 +23,16 @@ Initial release of Omnia — native schematic capture and circuit simulation wri
 - **Create component** wizard (Tools menu and toolbar): choose a built-in symbol, name and assign pin roles, attach a bundled or file SPICE model, map terminals, review and export a validated `.opart` archive (`U6.4`).
 - Portable `omnia-component` skill (`skills/omnia-component/`) for authoring custom `.opart` packages from datasheets or part numbers.
 - Four-pin NPN optocoupler symbol in the Analog picker (`PD5`).
-- Full Multimeter (`XMM1`) DC/AC current (`V = 0` ammeter) and resistance (`100 µA` de-energized ohmmeter) lowering and ERC guards on both `ngspice` and `RIS-C` (`S5.1`).
+- Full Multimeter (`XMM1`) DC/AC current (`V = 0` ammeter) and resistance (`100 µA` de-energized ohmmeter) lowering and ERC guards on both `ngspice` and `RIS-C`, with input-loading controls (`S5.1`).
 - Component category part dropdowns in the placement toolbar (`U6.3`), placement glyphs (`U6.1`), and ERC issues popover above the status indicator (`U6.2`).
 - Terminal-departure wire routing and Shift-click continuous wiring (`W5.1`–`W5.3`).
 - Agent circuit-context `context` operation with pin roles, net kinds, and ground detection (`C2.1`, `C3.1`).
+- Optional circuit delta on agent `preview` and `apply`: the circuit change an edit makes, with preview and apply returning identical bytes and large results paged losslessly within one budget (`C2.2`).
+- Optional wire hops at crossings (Preferences > Rendering, off by default): a vertical wire bridges a horizontal one it crosses, and selection and hover highlights stop at the hop so the bridge stays visible (`WK11`, `WD13`).
+- Preferences: moving keyboard focus scrolls the focused control into view.
 - `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and updated GitHub issue/PR templates.
 
 ### Fixed
+- Clicks outside an open dropdown or dialog in the Create component wizard no longer reach the control underneath (`U6.4`).
 - Windows builds no longer spawn a console window on launch or during simulation runs.
 - Source labels stay clear of symbol bodies and support independent drag and inline editing.
