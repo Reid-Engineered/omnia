@@ -289,9 +289,9 @@ journal and the views, so that sim S1.2 can start.
 - Done when: CTC-mcp-01 passes in every AK1 revision; structured results validate against the
   `outputSchema`; each channel stays within CB11; the tool list order is fixed and tested.
 
-### C2.4 Circuit question set · todo
+### C2.4 Circuit question set · done
 - Lane: circuit · Depends: C2.3 · Read: section 10; CB11, CB12, CQ6
-- Owns: `crates/omnia-circuit/tests/questions/`; `docs/measurements/C2.4.md`
+- Owns: `crates/omnia-circuit/tests/questions/`; `docs/measurements/C2.4.md` and `docs/measurements/C2.4/`
 - Do: the question families and sheets of section 10, each with a call plan and oracle answer;
   the CI proxy; token counts for the default budget with the tokenizers available.
 - Done when: every question passes the proxy within CB11 and CB12; the bytes-per-token ratio is
@@ -1332,3 +1332,53 @@ for `omnia-bench` / `C1.7` owner (`AGENTS.md` step 4): `crates/omnia-bench/bench
 (`bench_cb1_update`) fails at runtime under `W5.1` (`Follow(NoRoute)` / `Capture`) when moving
 `PartId(0..100)`, `WireId(0..100)`, and the `C1.8` mixed list. Orion run pending (`HC4` gated;
 AGENTS hard rules 3 & 4). Rule-1 scan clean.
+
+2026-12-16 C2.4 done — Implemented the deterministic circuit question set and CI proxy in
+`crates/omnia-circuit/tests/questions/` (`main.rs`, `sheets.rs`, `oracle.rs`, `proxy.rs`,
+`questions.rs`) and recorded raw payloads, reproducible script, and token measurements in
+`docs/measurements/C2.4/` (`responses.jsonl`, `measure_tokens.py`) and `docs/measurements/C2.4.md`
+(`context-plan.md` §10, `CB11`, `CB12`, `CD10`, `CD14`, `CK9`, `CINV9`, `CQ6`). Covers all 7
+question families (`orientation`: 13, `attribute`: 11, `node_incidence`: 11,
+`terminal_neighbours`: 11, `equivalence`: 10, `absence`: 10, `edit_verification`: 11) across 23
+sheets: 20 hand-built circuits (`hb01`–`hb20`: voltage divider, RC/LC filters,
+inverting/non-inverting/cascaded op-amps, 4- and 8-channel arrays, multi-rail power tree, 36-pin
+`CK7` hub decoupling array `hb10_decoupling_hub_36pins`, unconnected-pin / `NoConnect` audit,
+missing ground / name-only hint, `"0"`-label ground + `AGND`, duplicate/blank designators,
+multiple/case labels + dangling label + wire island, Tier 1 role conflicts, BJT common-emitter,
+MOSFET half-bridge, optocoupler isolation, `CK9` quoted/escaped values and unlabelled anchor net)
+plus the generated `100`, `1k`, and `10k` benchmark sheets (reproducing `omnia-bench/src/generate.rs`
+at seed `42` and verified against frozen 64-bit FNV-1a fingerprints `0x30a133dcd0493e6c`,
+`0xf5c4aef3720022c0`, `0x8e2c84ae42a7d2b6`, keeping `omnia-circuit` free of GPUI/bench
+dependencies). `77` unique questions (`79` rendered calls) pass `100%` against independent
+`DocOracle` answers parsed via `omnia_circuit::parse_lines` (`CINV9`), with `CD10`
+structured-lines parity, `CheckHeader` binding `match=yes`/`match=no` with `left=`/`right=` on the
+same `= check` header, `ExactFindingSet` on `hb11`, non-elided `findings`-view enforcement on
+`AbsentFinding`, `CB11` checks on all channels (`<= 12,288` B default, including serialized
+`structured_lines_json.len()`), `CB12` call counts (orientation `1 <= 1`, local families
+`1..=2 <= 2`, edit verification `0 == 0` extra calls via `CD14` `since` deltas; `CallPlan::EditDelta`
+tests `omnia-circuit`'s `since` delta path with `CIRCUIT_ENVELOPE_RESERVE_BYTES = 96` `CK10` due
+to `CINV1`, while `omnia-agent` `preview`/`apply` envelope budgeting is verified by `C2.2` tests),
+byte-identical determinism across repeated runs and from-scratch rebuilds (masking per-`Doc`
+`DocLineage` cursors), and negative controls for wrong values, swapped `match=yes`/`match=no` on
+one call, false/unrendered/elided `AbsentFinding`, incomplete `ExactFindingSet`, over-budget
+channels (including raw `structured_lines_json.len()`), and `CB12` call-count violations.
+Measured bytes and tokens on macOS (non-certifying dev machine: Apple M1 Max, 32 GiB RAM,
+macOS 27.2.1, Battery Power 50%, pinned `rustc 1.98.1`, `--release`) using `measure_tokens.py`
+over `responses.jsonl` with 248k-vocab byte-level BPE (`qwen4` GGUF metadata, 247,587 merges),
+deterministic `cl100k_base` pre-tokenization regex lower bound, and deterministic ASCII structural
+tokenization: `lines/1` measures `1.536–3.750` B/tok (median `2.440`, mean `2.457`, p95 `3.401`,
+pooled `1.891`) under `qwen4` BPE and `1.823–3.871` B/tok (median `2.740`, pooled `2.385`) under
+`cl100k_base` pre-tokens (UB); local queries take `32–306` BPE tokens (`105–645` B), full 12 KiB
+pages take `4,011–7,598` BPE tokens (`< 10,000`), while a 32 KiB `outline` page projects above
+`10,000` tokens (`CQ6` note recorded in `context-plan.md` §3 and §14 with all thresholds unchanged
+for owner disposition at `HC3`). Local checks: `cargo fmt -p omnia-circuit --check` (`--all --check`
+only flags pre-existing `origin/main` `crates/omnia-agent/src/schema/codec.rs`), `cargo clippy -p
+omnia-circuit --all-targets -- -D warnings`, `cargo test -p omnia-circuit` (`170/170` passed across
+lib/doc/integration suites including `questions` `5/5` in `1.69 s` debug and `1` ignored dump;
+`invariants.rs` `2/3` passed with pre-existing `cinv10_clippy_rejects_all_hash_iteration_paths`
+failing under Cargo 1.98 `build-dir` layout), `cargo test --release -p omnia-circuit --test
+questions` (`5/5` passed in `0.26 s`), `python3 docs/measurements/C2.4/measure_tokens.py` (with and
+without `--gguf`), `cargo deny check` (`advisories/bans/licenses/sources ok`), `python3 -m
+unittest discover -s .github/wiki` (`35/35`), `git diff --check`, and Rule-1 neutral-reference scan
+passed; workspace GPUI/`omnia-bench` checks left to CI (`gpui_apple` needs macOS Metal Toolchain).
+No dependency added; zero `#[allow]`/`#[expect]` added.
