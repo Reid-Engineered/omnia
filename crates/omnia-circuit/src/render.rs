@@ -781,8 +781,16 @@ pub(crate) fn resolve_effective_budget(budget: RenderBudget) -> Result<usize, Vi
         RenderBudget::BytesWithEnvelope {
             bytes,
             envelope_reserve,
-        } => resolve_effective_budget(RenderBudget::Bytes(bytes))
-            .map(|total| total.saturating_sub(envelope_reserve)),
+        } => {
+            if envelope_reserve > crate::view::MAX_ENVELOPE_RESERVE {
+                return Err(ViewError::EnvelopeReserveTooLarge {
+                    reserve: envelope_reserve,
+                    max: crate::view::MAX_ENVELOPE_RESERVE,
+                });
+            }
+            resolve_effective_budget(RenderBudget::Bytes(bytes))
+                .map(|total| total - envelope_reserve)
+        }
         RenderBudget::Bytes(b) => {
             if b > MAX_BUDGET_BYTES {
                 return Err(ViewError::BudgetExceeded {
@@ -7695,5 +7703,56 @@ mod tests {
             render_fixed(views, budget),
             Err(ViewError::FixedViewTooLarge { index: 0, .. })
         ));
+    }
+
+    /// CK10, CINV11: `BytesWithEnvelope` refuses a reserve above `MAX_ENVELOPE_RESERVE` on both
+    /// the composite and the standalone `since` paths, and a reserve at the cap still yields
+    /// output within the budget it leaves.
+    #[test]
+    fn c2_2_ck10_envelope_reserve_is_capped() {
+        let symbols = SymbolLibrary::builtin();
+        let doc = Doc::new();
+        let circuit = Circuit::build(&doc, &symbols);
+        let journal = crate::Journal::open(&circuit, &doc);
+        let max = crate::view::MAX_ENVELOPE_RESERVE;
+        let budget = |reserve| RenderBudget::BytesWithEnvelope {
+            bytes: MIN_BUDGET_BYTES,
+            envelope_reserve: reserve,
+        };
+        let outline = |reserve| {
+            let mut ctx = crate::view::ViewContext::new(&circuit, &doc, &symbols);
+            Circuit::render_structured(
+                &mut ctx,
+                &ViewRequest {
+                    views: vec![ViewSpec::Outline { limit: None }],
+                    budget: budget(reserve),
+                    format: Format::Json,
+                },
+            )
+        };
+        let since = |reserve| {
+            let mut out = Vec::new();
+            circuit.render_since(
+                &journal,
+                doc.revision(),
+                budget(reserve),
+                Format::Json,
+                None,
+                &mut out,
+            )
+        };
+        for reserve in [max + 1, 4_032, MIN_BUDGET_BYTES] {
+            assert!(matches!(
+                outline(reserve),
+                Err(ViewError::EnvelopeReserveTooLarge { .. })
+            ));
+            assert!(matches!(
+                since(reserve),
+                Err(ViewError::EnvelopeReserveTooLarge { .. })
+            ));
+        }
+        let at_cap = outline(max).unwrap();
+        assert!(serde_json::to_vec(&at_cap).unwrap().len() <= MIN_BUDGET_BYTES - max);
+        assert!(since(max).unwrap().json_channel_bytes <= MIN_BUDGET_BYTES - max);
     }
 }

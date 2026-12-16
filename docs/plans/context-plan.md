@@ -992,7 +992,7 @@ pub enum ViewSpec {
     Cursor { cursor: String },
     Fixed { page: Box<RenderedView>, stub: Box<RenderedView> }, // C2.2, CD14: a frozen page in the CK10 share loop
 }
-pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded
+pub enum RenderBudget { Bytes(usize), Unlimited, BytesWithEnvelope { bytes: usize, envelope_reserve: usize } } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded; BytesWithEnvelope (C2.2) floors `bytes` the same way, then holds back `envelope_reserve` (at most MAX_ENVELOPE_RESERVE = 256, else EnvelopeReserveTooLarge)
 pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }
 pub struct SinceRequest<'a> { pub revision: u64, pub budget: RenderBudget, pub format: Format, pub cursor: Option<&'a str> }
 pub struct RenderScratch { /* reusable view/render/since scratch pools and formatting buffers (CINV6) */ }
@@ -1049,6 +1049,7 @@ pub enum ViewError {
     BudgetExceeded { requested: usize, max: usize },
     InvalidDepth { depth: u8, max: u8 },
     FixedViewTooLarge { index: usize, bytes: usize, share: usize }, // C2.2, CK10: a Fixed view's stub exceeds its share; code limit_exceeded
+    EnvelopeReserveTooLarge { reserve: usize, max: usize },          // C2.2, CK10: BytesWithEnvelope reserve above MAX_ENVELOPE_RESERVE; code limit_exceeded
 }
 impl ViewError {
     pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5

@@ -1058,3 +1058,17 @@ extra envelope bytes through it.
   is wider than the reserve. For example, on a revision-100,000,000 sheet `[since, outline]` at
   4,193 bytes now stubs `since`, because its corrected share is 2,047 bytes. The CLI
   transcripts and existing context tests are unchanged.
+
+2026-12-15 C2.2 done — Sixth review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+`RenderBudget::BytesWithEnvelope` now refuses a reserve above `MAX_ENVELOPE_RESERVE` (256
+bytes) with `ViewError::EnvelopeReserveTooLarge` (`limit_exceeded`). So at least 3,840 bytes
+always remain for views and their mandatory output, and a large public reserve can no longer
+produce an over-budget success on the composite or the standalone `since` path. The agent's
+own reserve is a few dozen bytes even at `DocId(u64::MAX)` and revision `u64::MAX`.
+- `c2_2_ck10_envelope_reserve_is_capped` covers both paths and the cap itself.
+- `c2_2_ck10_agent_reserve_is_within_the_renderer_cap` checks the agent's reserve.
+Section 12 now lists `BytesWithEnvelope`, the cap and the new error.
+
+Qualifying the previous entry: the live-only CK15 boundary moves by exactly the agent's extra
+reserve, which grows with the doc-id and revision width. On `d2` it is one byte at revision
+100,000,000 (4,193 bytes) and four bytes at revision 10,000,000,000 (4,196 bytes).

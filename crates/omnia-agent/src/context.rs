@@ -247,6 +247,14 @@ fn map_view_error(
             let path = find_invalid_depth_path(views);
             AgentError::with_message(ErrorKind::SchemaViolation { path }, err.to_string())
         }
+        // The agent's own reserve is a few dozen bytes, far below the cap (see the
+        // `c2_2_ck10_agent_envelope_is_fully_reserved` test), so this is never reached in practice.
+        ViewError::EnvelopeReserveTooLarge { reserve, .. } => {
+            AgentError::new(ErrorKind::LimitExceeded {
+                limit: Limit::ContextBudget,
+                value: u64::try_from(effective_budget.saturating_add(reserve)).unwrap_or(u64::MAX),
+            })
+        }
         // CD14, CK10: a frozen view's stub did not fit its share; the request needs more budget.
         ViewError::FixedViewTooLarge { bytes, share, .. } => {
             AgentError::new(ErrorKind::LimitExceeded {
@@ -3020,5 +3028,13 @@ mod tests {
             0,
             "the CINV11 guard replaced a page the share loop kept at the request floor"
         );
+    }
+
+    /// CK10: the agent's envelope reserve stays far below the renderer's cap at the widest doc
+    /// id and revision, so `EnvelopeReserveTooLarge` cannot occur on the agent path.
+    #[test]
+    fn c2_2_ck10_agent_reserve_is_within_the_renderer_cap() {
+        let widest = super::agent_envelope_reserve(DocId(u64::MAX), u64::MAX);
+        assert!(widest <= omnia_circuit::MAX_ENVELOPE_RESERVE, "{widest}");
     }
 }

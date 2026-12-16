@@ -78,6 +78,11 @@ pub const MAX_BUDGET_BYTES: usize = 32_768;
 /// `CK15`: minimum effective per-request byte budget (4 KB).
 pub const MIN_BUDGET_BYTES: usize = 4_096;
 
+/// Largest `envelope_reserve` a [`RenderBudget::BytesWithEnvelope`] may hold back, so at
+/// least `MIN_BUDGET_BYTES - MAX_ENVELOPE_RESERVE` bytes always remain for views and their
+/// mandatory metadata (`CK10`, `CINV11`). An agent response envelope needs a few dozen bytes.
+pub const MAX_ENVELOPE_RESERVE: usize = 256;
+
 /// `CK10`, `CK15`: minimum per-view share required to run a view instead of eliding it (2 KB).
 pub const MIN_VIEW_SHARE_BYTES: usize = 2_048;
 
@@ -114,7 +119,9 @@ pub enum RenderBudget {
     Unlimited,
     /// Like [`RenderBudget::Bytes`], with `envelope_reserve` further bytes kept back for a
     /// caller's wider response envelope. The reserve applies after the request floor, so a
-    /// minimum-budget request still leaves room for that envelope (`CK10`, `CINV11`).
+    /// minimum-budget request still leaves room for that envelope (`CK10`, `CINV11`). A reserve
+    /// above [`MAX_ENVELOPE_RESERVE`] is refused with
+    /// [`ViewError::EnvelopeReserveTooLarge`].
     BytesWithEnvelope {
         bytes: usize,
         envelope_reserve: usize,
@@ -241,6 +248,9 @@ pub enum ViewError {
         bytes: usize,
         share: usize,
     },
+    /// A [`RenderBudget::BytesWithEnvelope`] reserve above [`MAX_ENVELOPE_RESERVE`], which
+    /// could leave too little room for mandatory output (`CK10`, `CINV11`).
+    EnvelopeReserveTooLarge { reserve: usize, max: usize },
 }
 
 impl fmt::Display for ViewError {
@@ -291,6 +301,9 @@ impl fmt::Display for ViewError {
                 f,
                 "view {index}: its {bytes}-byte stub exceeds its {share}-byte share of the budget"
             ),
+            Self::EnvelopeReserveTooLarge { reserve, max } => {
+                write!(f, "envelope reserve {reserve} exceeds maximum {max}")
+            }
         }
     }
 }
@@ -309,7 +322,8 @@ impl ViewError {
             Self::UnknownHandle { .. } => "unknown_item",
             Self::TooManyViews { .. }
             | Self::BudgetExceeded { .. }
-            | Self::FixedViewTooLarge { .. } => "limit_exceeded",
+            | Self::FixedViewTooLarge { .. }
+            | Self::EnvelopeReserveTooLarge { .. } => "limit_exceeded",
             Self::InvalidDepth { .. } => "schema_violation",
         }
     }
