@@ -463,9 +463,11 @@ label is never merged away.
   highlight leaves a gap over each bridge, and the bridge keeps the wire colour (owner
   decision 2026-12-15), so no highlight runs straight back through a crossing at any zoom.
   Every highlight rectangle (strokes, square caps, a spur ending at a junction beside the
-  hop, and selection endpoint handles) has each nearby bridge's box, the hop's square snapped
-  outward to device pixels, cut out of it along its long axis. So no highlight paints over a
-  bridge at any zoom, display scale or fractional pan.
+  hop, and selection endpoint handles) has each nearby bridge's ink box cut out of it along
+  its long axis. That box runs from half a wire stroke left of the line to the arc's outer
+  edge, over the hop's height, snapped outward to device pixels. So no highlight paints over a
+  bridge at any zoom, display scale or fractional pan, while a wire beside the hop's empty left
+  side keeps its highlight.
 - `Prefs.wire_hops` defaults to false, including when absent from older `prefs.ron` files
   (`serde(default)`; UD14). Preferences > Rendering has a "Wire hops at crossings" toggle;
   changing it applies at once and repaints the sheet once, and unrelated preference changes

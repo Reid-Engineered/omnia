@@ -2967,22 +2967,31 @@ pub(super) fn paint_wire_highlight(window: &mut Window, wire: Wire, style: &Wire
     paint_outside_bridges(window, rect, style);
 }
 
-/// A bridge's box in device pixels: the hop's square around its crossing, snapped outward.
+/// A bridge's box in device pixels: where the bridge draws ink, snapped outward. It runs from
+/// half a wire stroke left of the line to the arc's outer edge (radius plus half a stroke) on
+/// the right, over the hop's height. The empty left half of the hop's square is not part of it,
+/// so an unrelated wire just left of a crossing keeps its whole highlight.
 fn bridge_box_dev(
     hop: &crate::sheet::wires::DrawnHop,
     camera: &Camera,
     sf: f32,
+    half_stroke_dev: f64,
 ) -> (f64, f64, f64, f64) {
-    let corner = |d: i32| {
+    let at = |dx: i32, dy: i32| {
         let p = camera.world_to_screen(Pt {
-            x: hop.x.saturating_add(d),
-            y: hop.y.saturating_add(d),
+            x: hop.x.saturating_add(dx),
+            y: hop.y.saturating_add(dy),
         });
         (to_device(p.x, sf), to_device(p.y, sf))
     };
-    let (l, t) = corner(-hop.radius);
-    let (r, b) = corner(hop.radius);
-    (l.floor(), t.floor(), r.ceil(), b.ceil())
+    let (line, t) = at(0, -hop.radius);
+    let (outer, b) = at(hop.radius, hop.radius);
+    (
+        (line - half_stroke_dev).floor(),
+        t.floor(),
+        (outer + half_stroke_dev).ceil(),
+        b.ceil(),
+    )
 }
 
 /// Paints the parts of `rect` (device pixels) outside every bridge box in `style.color`,
@@ -3022,9 +3031,10 @@ fn paint_outside_bridges(window: &mut Window, rect: DevRect, style: &WireHighlig
     } else {
         (left, right)
     };
+    let half_stroke_dev = f64::from(crate::sheet::wires::width(camera, sf)) / 2.0;
     // Along-axis extent of a bridge box that overlaps the rectangle.
     let overlap = |hop: &crate::sheet::wires::DrawnHop| {
-        let (bl, bt, br, bb) = bridge_box_dev(hop, camera, sf);
+        let (bl, bt, br, bb) = bridge_box_dev(hop, camera, sf, half_stroke_dev);
         (bl < right && br > left && bt < bottom && bb > top).then_some(if vertical {
             (bt, bb)
         } else {
@@ -5117,6 +5127,73 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// WK11, WD13: cutting bridges out of highlights only removes paint where the bridge draws
+    /// ink. A short wire 10 px left of a bridged crossing (its under-wire starting 5 px left)
+    /// keeps every selection quad with hops on, exactly as with hops off.
+    #[gpui::test]
+    fn wk11_bridge_cut_spares_an_unrelated_wire_beside_the_hop(cx: &mut TestAppContext) {
+        let g = GRID_NM;
+        let px_nm = g / 20; // 1 logical px at 100%.
+        let doc = cx.new(|_| {
+            Doc::from_items(
+                [],
+                [
+                    Wire {
+                        a: Pt {
+                            x: -5 * px_nm,
+                            y: 0,
+                        },
+                        b: Pt { x: 60 * g, y: 0 },
+                    },
+                    Wire {
+                        a: Pt { x: 0, y: -60 * g },
+                        b: Pt { x: 0, y: 60 * g },
+                    },
+                    Wire {
+                        a: Pt {
+                            x: -10 * px_nm,
+                            y: -5 * px_nm,
+                        },
+                        b: Pt {
+                            x: -10 * px_nm,
+                            y: 5 * px_nm,
+                        },
+                    },
+                ],
+                [],
+            )
+            .unwrap()
+        });
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::with_prefs(doc, camera, &GRAPHITE, &WiringPrefs::default(), cx);
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        let mut painted = Vec::new();
+        for hops in [false, true] {
+            cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_wire_hops(hops, cx)));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let quads = painted_part_frame_order(cx, &overlay, None, vec![ItemId::Wire(WireId(2))]);
+            let at = cx.update(|_, cx| overlay.read(cx).camera().world_to_screen(Pt::ZERO));
+            // Selection paint left of the crossing belongs to the short wire.
+            let mut left: Vec<_> = quads
+                .iter()
+                .filter(|q| q.border_width == 0.0 && q.background_alpha > 0.0)
+                .filter(|q| f64::from(q.bounds.origin.x + q.bounds.size.width) < at.x - 2.0)
+                .map(|q| format!("{:?}", q.bounds))
+                .collect();
+            left.sort();
+            painted.push(left);
+        }
+        assert!(!painted[0].is_empty(), "the short wire is selected");
+        assert_eq!(
+            painted[0], painted[1],
+            "hops do not cut the unrelated wire's highlight"
+        );
     }
 
     #[gpui::test]
