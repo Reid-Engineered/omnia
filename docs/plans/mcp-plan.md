@@ -480,6 +480,23 @@ As built at A1.3: `before` and `after` of a modified item carry all of its field
 `text`); the example above abbreviates them. `change.dirty` is omitted for a validated no-op.
 `validate` returns `{base_revision, change}`; `undo` and `redo` return `{change}`.
 
+As built at context C2.2 (2026-12-15, `crates/omnia-agent/src/edit_delta.rs`): `circuit` is one
+`RenderedView` (`view: "since"`, its `lines` or `rows` by the resolved format, and optional
+`elided.next`). Each edit result is frozen per session under a deterministic identity
+(`preview_id`, resolved format, effective budget); preview and matching apply share the frozen
+pages and opaque page cursors (`e1_`), text handles (`t1_`) and text cursors (`tc1_`) that
+`context` resolves from the retained result independently of live revisions. Results stay while
+an AK5 idempotency entry replays them, otherwise the newest 256 per session; eviction, session
+end or document close returns `stale_cursor`. `validate` and `apply_job` schemas do not accept
+`circuit`. Preview and apply reserve the larger of their two envelopes, so an uncached apply pages
+like its preview (AINV2). `context` enforces its own effective budget on frozen pages (CINV11):
+an over-budget lone page is `limit_exceeded {context_budget}`, and in a composite request
+frozen and live views share one CK10 allocation in request order, so a frozen page larger than
+its share (or any view below the share minimum) returns as an elision whose cursor runs it
+alone. `tc1_`
+text cursors are also accepted as top-level cursor views. Malformed frozen tokens are
+`schema_violation` before any `stale_cursor` check.
+
 Read results as built at A1.4 (`src/read.rs`, 2026-11-22):
 
 - Paging (AK4) is keyset paging. `next_cursor` is the id of the last item on the page (for

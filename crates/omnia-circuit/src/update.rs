@@ -48,18 +48,47 @@ impl Circuit {
         let _ = self.update_inner(doc, symbols, change);
     }
 
+    /// Updates this circuit across one preview fork transition, preserving its lineage
+    /// (`AD3`, `CD14`). The fork carries the same document content and ids as the commit at the
+    /// next revision, but a different lineage. Returns `true` only when the transition applied
+    /// incrementally; otherwise the circuit was rebuilt from `doc` and the caller must not use
+    /// it as a pre-edit-lineage state.
+    pub fn update_preview(&mut self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool {
+        if change.lineage != doc.lineage() {
+            return false;
+        }
+        let lineage = self.lineage;
+        let revision = self.revision;
+        let outcome = self.update_inner_impl(doc, symbols, change, true);
+        outcome == UpdateOutcome::Incremental
+            && self.lineage == lineage
+            && Some(self.revision) == revision.checked_add(1)
+            && self.revision == doc.revision()
+            && change.revision == doc.revision()
+    }
+
     pub(crate) fn update_inner(
         &mut self,
         doc: &Doc,
         symbols: &SymbolLibrary,
         change: &Change,
     ) -> UpdateOutcome {
+        self.update_inner_impl(doc, symbols, change, false)
+    }
+
+    fn update_inner_impl(
+        &mut self,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        change: &Change,
+        preview_fork: bool,
+    ) -> UpdateOutcome {
         let doc_lineage = doc.lineage();
         let doc_revision = doc.revision();
 
         // CD18: any lineage mismatch between circuit, change, and document triggers a full rebuild,
         // even on a validated no-op or equal-revision cross-fork change.
-        if self.lineage != doc_lineage || change.lineage != doc_lineage {
+        if !preview_fork && (self.lineage != doc_lineage || change.lineage != doc_lineage) {
             *self = Self::build(doc, symbols);
             return UpdateOutcome::Rebuilt;
         }

@@ -22,7 +22,7 @@ use super::codec::{
     Bounds, DocId, FiniteNum, ItemRef, JobId, OrientName, PartRef, Point, PreviewId, TextFieldName,
     WireRef,
 };
-use super::context::ContextArgs;
+use super::context::{ContextArgs, ContextFormat};
 use super::{
     json::schema_value,
     response::NetKey,
@@ -198,6 +198,9 @@ pub struct EditArgs {
     pub expected_revision: u64,
     /// 1 to AK3 operations.
     pub operations: Vec<EditOp>,
+    /// Optional circuit delta request (`CD14`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<CircuitArgs>,
 }
 
 /// `apply {doc_id, expected_revision, operations, preview_id?}`.
@@ -209,6 +212,19 @@ pub struct ApplyArgs {
     pub operations: Vec<EditOp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_id: Option<PreviewId>,
+    /// Optional circuit delta request (`CD14`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<CircuitArgs>,
+}
+
+/// Optional `circuit` request field on `preview` and `apply` (`CD14`): `{format?, budget?}`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CircuitArgs {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<ContextFormat>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<u32>,
 }
 
 /// `undo` and `redo {doc_id, expected_revision}` (section 11.4).
@@ -642,6 +658,17 @@ fn check_limits(op: OpName, params: &Value) -> Result<(), AgentError> {
             if budget > max_budget {
                 return exceeded(Limit::ContextBudget, budget);
             }
+        }
+    }
+    if matches!(op, OpName::Preview | OpName::Apply)
+        && let Some(budget) = params
+            .get("circuit")
+            .and_then(|c| c.get("budget"))
+            .and_then(Value::as_u64)
+    {
+        let max_budget = u64::try_from(omnia_circuit::MAX_BUDGET_BYTES).unwrap_or(u64::MAX);
+        if budget > max_budget {
+            return exceeded(Limit::ContextBudget, budget);
         }
     }
     Ok(())

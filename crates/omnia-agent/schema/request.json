@@ -3,6 +3,9 @@
     "ApplyArgs": {
       "additionalProperties": false,
       "properties": {
+        "circuit": {
+          "$ref": "#/$defs/CircuitArgs"
+        },
         "doc_id": {
           "$ref": "#/$defs/DocId"
         },
@@ -106,6 +109,24 @@
           "type": "object"
         }
       ]
+    },
+    "CircuitArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "maximum": 32768,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "format": {
+          "enum": [
+            "lines",
+            "json"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "CloseArgs": {
       "additionalProperties": false,
@@ -356,6 +377,9 @@
     "EditArgs": {
       "additionalProperties": false,
       "properties": {
+        "circuit": {
+          "$ref": "#/$defs/CircuitArgs"
+        },
         "doc_id": {
           "$ref": "#/$defs/DocId"
         },
@@ -1304,6 +1328,33 @@
       ],
       "type": "string"
     },
+    "ValidateArgs": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_id": {
+          "$ref": "#/$defs/DocId"
+        },
+        "expected_revision": {
+          "maximum": 18446744073709551615,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "operations": {
+          "items": {
+            "$ref": "#/$defs/EditOp"
+          },
+          "maxItems": 4096,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "doc_id",
+        "expected_revision",
+        "operations"
+      ],
+      "type": "object"
+    },
     "WireRef": {
       "description": "A wire id, 0-based (AQ5).",
       "pattern": "^wire:(0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|4[0-1][0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[0-1][0-9]{2}|42949672[0-8][0-9]|429496729[0-4]|4294967295)$",
@@ -1431,7 +1482,7 @@
           "const": "validate"
         },
         "params": {
-          "$ref": "#/$defs/EditArgs"
+          "$ref": "#/$defs/ValidateArgs"
         }
       },
       "required": [
@@ -1485,7 +1536,7 @@
           "const": "apply_job"
         },
         "params": {
-          "$ref": "#/$defs/EditArgs"
+          "$ref": "#/$defs/ValidateArgs"
         }
       },
       "required": [

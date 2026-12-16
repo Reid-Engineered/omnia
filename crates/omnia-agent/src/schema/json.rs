@@ -409,6 +409,18 @@ fn edit_args(g: &mut Gen) -> Value {
             ("doc_id", g.r("DocId", doc_id)),
             ("expected_revision", u64_()),
             ("operations", operations(g)),
+            ("circuit", g.r("CircuitArgs", circuit_args)),
+        ],
+        &["doc_id", "expected_revision", "operations"],
+    )
+}
+
+fn validate_args(g: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("doc_id", g.r("DocId", doc_id)),
+            ("expected_revision", u64_()),
+            ("operations", operations(g)),
         ],
         &["doc_id", "expected_revision", "operations"],
     )
@@ -421,8 +433,22 @@ fn apply_args(g: &mut Gen) -> Value {
             ("expected_revision", u64_()),
             ("operations", operations(g)),
             ("preview_id", g.r("PreviewId", preview_id)),
+            ("circuit", g.r("CircuitArgs", circuit_args)),
         ],
         &["doc_id", "expected_revision", "operations"],
+    )
+}
+
+fn circuit_args(_: &mut Gen) -> Value {
+    obj(
+        vec![
+            ("format", enum_of(["lines", "json"])),
+            (
+                "budget",
+                uint(u64::try_from(omnia_circuit::MAX_BUDGET_BYTES).unwrap_or(u64::MAX)),
+            ),
+        ],
+        &[],
     )
 }
 
@@ -1453,7 +1479,8 @@ const fn params_def(op: OpName) -> (&'static str, Build) {
         OpName::Inspect => ("InspectArgs", inspect_args),
         OpName::Query => ("QueryArgs", query_args),
         OpName::Nets => ("NetsArgs", nets_args),
-        OpName::Validate | OpName::Preview | OpName::ApplyJob => ("EditArgs", edit_args),
+        OpName::Preview => ("EditArgs", edit_args),
+        OpName::Validate | OpName::ApplyJob => ("ValidateArgs", validate_args),
         OpName::Apply => ("ApplyArgs", apply_args),
         OpName::Undo | OpName::Redo => ("RevArgs", rev_args),
         OpName::Save => ("SaveArgs", save_args),
@@ -1881,6 +1908,7 @@ fn preview_result(g: &mut Gen) -> Value {
             ("base_revision", u64_()),
             ("change", g.r("Change", change)),
             ("diff", g.r("Diff", diff)),
+            ("circuit", g.r("ContextRenderedView", context_rendered_view)),
         ],
         &["preview_id", "base_revision", "change", "diff"],
     )
@@ -1891,6 +1919,7 @@ fn edit_result(g: &mut Gen) -> Value {
         vec![
             ("change", g.r("Change", change)),
             ("diff", g.r("Diff", diff)),
+            ("circuit", g.r("ContextRenderedView", context_rendered_view)),
         ],
         &["change", "diff"],
     )

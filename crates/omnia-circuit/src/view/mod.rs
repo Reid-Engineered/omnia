@@ -24,8 +24,9 @@ use crate::{
     graph::{Circuit, NetRow},
     journal::Journal,
     render::{
-        RenderedDocument, render_since_standalone_inner, render_since_with_inner,
-        render_views_inner, render_views_structured_inner,
+        RenderedDocument, RenderedView, render_since_standalone_inner,
+        render_since_structured_with_inner, render_since_with_inner, render_views_inner,
+        render_views_structured_inner,
     },
 };
 
@@ -77,6 +78,11 @@ pub const MAX_BUDGET_BYTES: usize = 32_768;
 /// `CK15`: minimum effective per-request byte budget (4 KB).
 pub const MIN_BUDGET_BYTES: usize = 4_096;
 
+/// Largest `envelope_reserve` a [`RenderBudget::BytesWithEnvelope`] may hold back, so at
+/// least `MIN_BUDGET_BYTES - MAX_ENVELOPE_RESERVE` bytes always remain for views and their
+/// mandatory metadata (`CK10`, `CINV11`). An agent response envelope needs a few dozen bytes.
+pub const MAX_ENVELOPE_RESERVE: usize = 256;
+
 /// `CK10`, `CK15`: minimum per-view share required to run a view instead of eliding it (2 KB).
 pub const MIN_VIEW_SHARE_BYTES: usize = 2_048;
 
@@ -111,6 +117,15 @@ pub enum RenderBudget {
     Bytes(usize),
     /// Unbudgeted full output (for `CB6` whole-sheet outline and `CINV7` reconstruction oracle).
     Unlimited,
+    /// Like [`RenderBudget::Bytes`], with `envelope_reserve` further bytes kept back for a
+    /// caller's wider response envelope. The reserve applies after the request floor, so a
+    /// minimum-budget request still leaves room for that envelope (`CK10`, `CINV11`). A reserve
+    /// above [`MAX_ENVELOPE_RESERVE`] is refused with
+    /// [`ViewError::EnvelopeReserveTooLarge`].
+    BytesWithEnvelope {
+        bytes: usize,
+        envelope_reserve: usize,
+    },
 }
 
 impl Default for RenderBudget {
@@ -150,6 +165,15 @@ pub enum ViewSpec {
     },
     Cursor {
         cursor: String,
+    },
+    /// A view already rendered elsewhere, such as a frozen edit-delta page (`CD14`). It takes
+    /// part in the `CK10` share allocation in request order like any other view: it returns
+    /// `page` when its share is at least `CK15`'s minimum and holds the page, and otherwise its
+    /// `stub`, an elision whose cursor runs it alone. Either way its actual size is what
+    /// carries forward to the next view.
+    Fixed {
+        page: Box<RenderedView>,
+        stub: Box<RenderedView>,
     },
 }
 
@@ -217,6 +241,16 @@ pub enum ViewError {
     BudgetExceeded { requested: usize, max: usize },
     /// `focus` depth was outside `1..=3` (section 9.1).
     InvalidDepth { depth: u8, max: u8 },
+    /// A [`ViewSpec::Fixed`] view's stub (`bytes`) does not fit even the share its page was
+    /// refused (`share`), so the request cannot be answered within its budget (`CK10`).
+    FixedViewTooLarge {
+        index: usize,
+        bytes: usize,
+        share: usize,
+    },
+    /// A [`RenderBudget::BytesWithEnvelope`] reserve above [`MAX_ENVELOPE_RESERVE`], which
+    /// could leave too little room for mandatory output (`CK10`, `CINV11`).
+    EnvelopeReserveTooLarge { reserve: usize, max: usize },
 }
 
 impl fmt::Display for ViewError {
@@ -259,6 +293,17 @@ impl fmt::Display for ViewError {
             Self::InvalidDepth { depth, max } => {
                 write!(f, "invalid focus depth {depth} (expected 1..={max})")
             }
+            Self::FixedViewTooLarge {
+                index,
+                bytes,
+                share,
+            } => write!(
+                f,
+                "view {index}: its {bytes}-byte stub exceeds its {share}-byte share of the budget"
+            ),
+            Self::EnvelopeReserveTooLarge { reserve, max } => {
+                write!(f, "envelope reserve {reserve} exceeds maximum {max}")
+            }
         }
     }
 }
@@ -275,7 +320,10 @@ impl ViewError {
             Self::UnknownRevision { .. } => "unknown_revision",
             Self::AmbiguousHandle { .. } => "ambiguous_handle",
             Self::UnknownHandle { .. } => "unknown_item",
-            Self::TooManyViews { .. } | Self::BudgetExceeded { .. } => "limit_exceeded",
+            Self::TooManyViews { .. }
+            | Self::BudgetExceeded { .. }
+            | Self::FixedViewTooLarge { .. }
+            | Self::EnvelopeReserveTooLarge { .. } => "limit_exceeded",
             Self::InvalidDepth { .. } => "schema_violation",
         }
     }
@@ -533,6 +581,30 @@ impl Circuit {
         req: &ViewRequest,
     ) -> Result<RenderedDocument, ViewError> {
         render_views_structured_inner(ctx, req)
+    }
+
+    /// Renders one `since` page as a structured [`RenderedView`] directly from
+    /// `(&Circuit, &Journal)` at an explicit serialized-view budget (`CD14`, `CINV7`). Used by
+    /// frozen edit-delta paging, where the view shares an edit response envelope instead of the
+    /// context operation's own minimum request budget.
+    pub fn render_since_structured(
+        &self,
+        journal: &Journal,
+        revision: u64,
+        format: Format,
+        cursor: Option<&str>,
+        view_budget: usize,
+        scratch: &mut RenderScratch,
+    ) -> Result<Option<RenderedView>, ViewError> {
+        render_since_structured_with_inner(
+            self,
+            journal,
+            revision,
+            format,
+            cursor,
+            view_budget,
+            scratch,
+        )
     }
 
     /// Renders the `since` view directly over `(&Circuit, &Journal)` without requiring `&Doc`,

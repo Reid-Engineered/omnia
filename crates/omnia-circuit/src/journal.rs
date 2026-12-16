@@ -1473,6 +1473,37 @@ impl Journal {
         self.record_with_outcome(circuit, doc, change, outcome);
     }
 
+    /// Updates `circuit` and records one preview fork transition, keeping the circuit and
+    /// journal lineage of the pre-edit document (`AD3`, `CD14`). Returns `false` when the
+    /// transition is not a valid one-step incremental update; on failure the caller must not use
+    /// the mutated circuit for a delta.
+    pub fn update_preview(
+        &mut self,
+        circuit: &mut Circuit,
+        doc: &Doc,
+        symbols: &SymbolLibrary,
+        change: &Change,
+    ) -> bool {
+        if self.lineage != circuit.lineage()
+            || self.revision != circuit.revision()
+            || Some(doc.revision()) != self.revision.checked_add(1)
+            || change.revision != doc.revision()
+        {
+            return false;
+        }
+        if !circuit.update_preview(doc, symbols, change) {
+            return false;
+        }
+        if self.lineage != circuit.lineage()
+            || Some(circuit.revision()) != self.revision.checked_add(1)
+            || circuit.revision() != doc.revision()
+        {
+            return false;
+        }
+        self.record_incremental(circuit, doc, change, circuit.revision());
+        true
+    }
+
     /// Records a transition after `circuit` has already been updated for `change`.
     pub fn record(&mut self, circuit: &Circuit, doc: &Doc, change: &Change) {
         let doc_lineage = doc.lineage();
@@ -7407,5 +7438,146 @@ mod tests {
         );
         assert!(res_eq.is_none());
         assert!(packed_out.is_empty());
+    }
+
+    /// C2.2, CD14: a preview-fork transition keeps the pre-edit lineage and journals the edit.
+    #[test]
+    fn c2_2_update_preview_keeps_pre_edit_lineage_and_records_the_edit() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        add_label(&mut doc, lpt(0, 0), "A");
+        let before_lineage = doc.lineage();
+        let before_revision = doc.revision();
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let mut fork = doc.fork();
+        let change = fork
+            .apply(Command::AddLabel(Label {
+                at: lpt(4, 0),
+                text: Arc::from("B"),
+            }))
+            .expect("add label succeeds");
+        assert_ne!(fork.lineage(), before_lineage, "a fork has its own lineage");
+
+        assert!(journal.update_preview(&mut circuit, &fork, &symbols, &change));
+        assert_eq!(
+            circuit.lineage(),
+            before_lineage,
+            "CD14: pre-edit lineage kept"
+        );
+        assert_eq!(journal.lineage(), before_lineage);
+        assert_eq!(circuit.revision(), before_revision + 1);
+        assert_eq!(journal.revision(), before_revision + 1);
+        assert!(
+            matches!(journal.since(before_revision), Since::Delta { from, to, .. }
+                if from == before_revision && to == before_revision + 1),
+            "the previewed edit is in the journal"
+        );
+    }
+
+    /// C2.2: a transition that is not exactly one step is refused, so a caller never builds a
+    /// delta from a rebuilt circuit.
+    #[test]
+    fn c2_2_update_preview_refuses_a_non_incremental_transition() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        add_label(&mut doc, lpt(0, 0), "A");
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let mut fork = doc.fork();
+        add_label(&mut fork, lpt(2, 0), "B");
+        let second = fork
+            .apply(Command::AddLabel(Label {
+                at: lpt(4, 0),
+                text: Arc::from("C"),
+            }))
+            .expect("add label succeeds");
+        assert!(!journal.update_preview(&mut circuit, &fork, &symbols, &second));
+
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut fork = doc.fork();
+        add_label(&mut fork, lpt(2, 0), "B");
+        let skip = fork
+            .apply(Command::AddLabel(Label {
+                at: lpt(4, 0),
+                text: Arc::from("C"),
+            }))
+            .expect("add label succeeds");
+        assert!(!circuit.update_preview(&fork, &symbols, &skip));
+    }
+
+    /// C2.2, CINV7: frozen since-pages rendered at a small budget concatenate to the rows of
+    /// one unpaged render of the same delta.
+    #[test]
+    fn c2_2_render_since_structured_pages_reassemble_the_delta() {
+        let symbols = SymbolLibrary::builtin();
+        let doc = Doc::new();
+        let mut circuit = Circuit::build(&doc, &symbols);
+        let mut journal = Journal::open(&circuit, &doc);
+        let mut fork = doc.fork();
+        let labels: Vec<Command> = (0..120)
+            .map(|i| {
+                Command::AddLabel(Label {
+                    at: lpt(i % 20, i / 20),
+                    text: Arc::from(format!("N{i}\"\\→").as_str()),
+                })
+            })
+            .collect();
+        let change = fork
+            .apply(Command::Batch(labels))
+            .expect("add labels succeeds");
+        assert!(journal.update_preview(&mut circuit, &fork, &symbols, &change));
+
+        let mut scratch = crate::RenderScratch::new();
+        let whole = circuit
+            .render_since_structured(
+                &journal,
+                doc.revision(),
+                crate::Format::Json,
+                None,
+                crate::MAX_BUDGET_BYTES * 64,
+                &mut scratch,
+            )
+            .expect("renders")
+            .expect("a delta");
+        assert!(
+            whole.elided.is_none(),
+            "the large budget holds the whole delta"
+        );
+
+        let mut rows = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let page = circuit
+                .render_since_structured(
+                    &journal,
+                    doc.revision(),
+                    crate::Format::Json,
+                    cursor.as_deref(),
+                    2_048,
+                    &mut scratch,
+                )
+                .expect("renders")
+                .expect("a page");
+            assert!(
+                serde_json::to_vec(&page).unwrap().len() <= 2_048,
+                "page within budget"
+            );
+            rows.extend(page.rows.clone().unwrap_or_default());
+            pages += 1;
+            assert!(pages < 500, "paging terminates");
+            match page.elided {
+                Some(e) => cursor = Some(e.next),
+                None => break,
+            }
+        }
+        assert!(pages > 1, "the small budget pages the delta");
+        assert_eq!(
+            rows,
+            whole.rows.unwrap(),
+            "CINV7: pages reassemble the delta"
+        );
     }
 }

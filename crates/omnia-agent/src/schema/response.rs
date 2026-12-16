@@ -8,6 +8,7 @@
 //! it parses strictly and validates against the published `<op>.response` schema before typed
 //! decoding, so both refuse the same documents.
 
+use omnia_circuit::RenderedView;
 use omnia_doc::Change;
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
@@ -284,6 +285,8 @@ pub struct PreviewResult {
     pub base_revision: u64,
     pub change: ChangeDto,
     pub diff: Diff,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<RenderedView>,
 }
 
 /// The result of `apply`: the preview's shape without `preview_id` and `base_revision`.
@@ -292,6 +295,8 @@ pub struct PreviewResult {
 pub struct EditResult {
     pub change: ChangeDto,
     pub diff: Diff,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<RenderedView>,
 }
 
 /// The result of `undo` and `redo`.

@@ -2487,6 +2487,9 @@
         "change": {
           "$ref": "#/$defs/Change"
         },
+        "circuit": {
+          "$ref": "#/$defs/ContextRenderedView"
+        },
         "diff": {
           "$ref": "#/$defs/Diff"
         }
@@ -4020,6 +4023,9 @@
         },
         "change": {
           "$ref": "#/$defs/Change"
+        },
+        "circuit": {
+          "$ref": "#/$defs/ContextRenderedView"
         },
         "diff": {
           "$ref": "#/$defs/Diff"

@@ -20,6 +20,7 @@ mod batch;
 pub mod catalog;
 pub mod context;
 pub mod diff;
+mod edit_delta;
 pub mod error;
 pub mod files;
 pub mod host;
