@@ -1094,27 +1094,29 @@ fn stamp_from(old: &[Structure], found: &mut [Structure], revision: u64) {
     }
 }
 
-/// Moves the sorted `a` and `b` into `out` in order, leaving both empty with their capacity
-/// (no clones: structures hold `Arc` keys, CB8).
-fn merge_sorted<T>(
+/// Merges the sorted `a` and `b` into `out` (warm capacity, no allocation once warm), then
+/// empties both inputs, keeping their capacity.
+fn merge_sorted<T: Copy>(
     a: &mut Vec<T>,
     b: &mut Vec<T>,
     out: &mut Vec<T>,
     mut cmp: impl FnMut(&T, &T) -> Ordering,
 ) {
     out.reserve(a.len() + b.len());
-    let mut a = a.drain(..).peekable();
-    let mut b = b.drain(..).peekable();
-    loop {
-        let take_b = match (a.peek(), b.peek()) {
-            (Some(x), Some(y)) => cmp(x, y) == Ordering::Greater,
-            (Some(_), None) => false,
-            (None, Some(_)) => true,
-            (None, None) => break,
-        };
-        let next = if take_b { b.next() } else { a.next() };
-        out.extend(next);
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if cmp(&a[i], &b[j]) == Ordering::Greater {
+            out.push(b[j]);
+            j += 1;
+        } else {
+            out.push(a[i]);
+            i += 1;
+        }
     }
+    out.extend_from_slice(&a[i..]);
+    out.extend_from_slice(&b[j..]);
+    a.clear();
+    b.clear();
 }
 
 fn evidence_str(e: EvidenceTier) -> &'static str {

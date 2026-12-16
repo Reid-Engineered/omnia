@@ -1396,7 +1396,7 @@ fn cd5_hub_rekey_restamps() {
         rec.structures()
             .iter()
             .find(|s| s.kind() == StructureKind::Decoupling)
-            .cloned()
+            .copied()
             .expect("decoupling structure")
     };
     let vcc_row = decoupling(&rec).nets()[0];
@@ -1459,7 +1459,7 @@ fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
     let mut circuit = Circuit::build(&doc, &symbols);
     let mut rec = Recognition::build(&circuit, &doc, &symbols);
     let built_at = circuit.revision();
-    let follower = |rec: &Recognition| rec.structures()[0].clone();
+    let follower = |rec: &Recognition| rec.structures()[0];
     assert_eq!(
         circuit.net_key(follower(&rec).nets()[1]).to_string(),
         format!("net:pin:{}.0", u1.0)
