@@ -82,6 +82,20 @@ pub(crate) fn run(
     symbols: &SymbolLibrary,
     state: &mut CircuitState,
 ) -> Result<ContextResult, AgentError> {
+    run_reserved(doc_id, args, doc, symbols, state, 0)
+}
+
+/// [`run`] with `reserved` bytes of the effective budget left free for frozen edit-delta views
+/// that share the request (`CD14`, `CK10`). The caller enforces `CINV11` on the merged response
+/// when `reserved` is non-zero.
+pub(crate) fn run_reserved(
+    doc_id: DocId,
+    args: &ContextArgs,
+    doc: &Doc,
+    symbols: &SymbolLibrary,
+    state: &mut CircuitState,
+    reserved: usize,
+) -> Result<ContextResult, AgentError> {
     if args.views.len() > MAX_VIEWS_PER_REQUEST {
         return Err(AgentError::new(ErrorKind::LimitExceeded {
             limit: Limit::ContextViews,
@@ -107,8 +121,9 @@ pub(crate) fn run(
 
     let views: Vec<ViewSpec> = args.views.iter().map(ContextViewSpec::to_circuit).collect();
     let revision = doc.revision();
-    let render_budget =
-        budget_for_agent_envelope(doc_id, revision, effective_budget).max(MIN_BUDGET_BYTES);
+    let render_budget = budget_for_agent_envelope(doc_id, revision, effective_budget)
+        .saturating_sub(reserved)
+        .max(MIN_BUDGET_BYTES);
 
     let req = ViewRequest {
         views,
@@ -130,15 +145,16 @@ pub(crate) fn run(
                 views: rendered.views,
             };
             debug_assert!(
-                Response::new(
-                    Some(doc_id),
-                    Some(revision),
-                    Ok(Output::Context(out.clone()))
-                )
-                .expect("context response is valid")
-                .to_json()
-                .len()
-                    <= effective_budget,
+                reserved > 0
+                    || Response::new(
+                        Some(doc_id),
+                        Some(revision),
+                        Ok(Output::Context(out.clone()))
+                    )
+                    .expect("context response is valid")
+                    .to_json()
+                    .len()
+                        <= effective_budget,
                 "CINV11: serialized ContextResult must stay within effective budget"
             );
             Ok(out)
@@ -2010,57 +2026,109 @@ mod tests {
             ErrorCode::StaleCursor
         );
 
-        // Document close invalidates a fresh result's cursor with stale_cursor even though the
-        // replay bytes remain in the idempotency cache.
-        let preview2 = call_json(
-            &mut svc,
-            s,
-            json!({
-                "op": "preview",
-                "params": {
-                    "doc_id": doc_id,
-                    "expected_revision": 0,
-                    "operations": [{"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": "X"}],
-                    "circuit": {}
-                }
-            }),
-        );
-        let Output::Preview(pv2) = preview2.outcome().as_ref().unwrap() else {
-            panic!("expected preview");
+        // CD14: closing the document invalidates a fresh result's real cursor and text handle
+        // with stale_cursor, while the apply's replay bytes stay in the idempotency cache.
+        let long_text = "\"\\→\n\t".repeat(200);
+        let apply_req = json!({
+            "op": "apply",
+            "params": {
+                "doc_id": doc_id,
+                "expected_revision": 0,
+                "operations": [{"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": long_text}],
+                "circuit": {"format": "lines", "budget": MIN_BUDGET_BYTES}
+            },
+            "idempotency_key": "close-key"
+        });
+        let apply = call_json(&mut svc, s, apply_req.clone());
+        let Output::Applied(applied) = apply.outcome().as_ref().unwrap() else {
+            panic!("expected apply: {apply:?}");
         };
-        let apply = call_json(
+        let delta = applied.circuit.as_ref().expect("circuit delta");
+        let text_handle = frozen_text_handle(delta, "lines");
+        assert!(text_handle.starts_with("t1_"), "{text_handle}");
+        let live = call_json(
             &mut svc,
             s,
-            json!({
-                "op": "apply",
-                "params": {
-                    "doc_id": doc_id,
-                    "expected_revision": 0,
-                    "operations": [{"op": "add_label", "at": [12 * omnia_doc::GRID_NM, 0], "text": "X"}],
-                    "preview_id": pv2.preview_id.to_string(),
-                    "circuit": {}
-                },
-                "idempotency_key": "close-key"
-            }),
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"text": {"of": text_handle}}]}}),
         );
-        assert!(apply.outcome().is_ok(), "{apply:?}");
-        let handle = svc.session_docs(s)[0].handle;
-        assert_eq!(svc.unbind_handle(s, handle), Some(doc_id));
-        let probe = call_json(
+        assert!(
+            live.outcome().is_ok(),
+            "the handle resolves before close: {live:?}"
+        );
+
+        let challenge = call_json(
+            &mut svc,
+            s,
+            json!({"op": "close", "params": {"doc_id": doc_id, "discard_unsaved": true}}),
+        );
+        let Err(AgentError {
+            kind:
+                ErrorKind::ApprovalRequired {
+                    approval_id,
+                    effect_digest,
+                    ..
+                },
+            ..
+        }) = challenge.outcome()
+        else {
+            panic!("expected an approval challenge: {challenge:?}");
+        };
+        let close = call_json(
             &mut svc,
             s,
             json!({
-                "op": "context",
+                "op": "close",
                 "params": {
                     "doc_id": doc_id,
-                    "views": [{"text": {"of": "t1_AAAA"}}]
+                    "discard_unsaved": true,
+                    "approval": {"approval_id": approval_id, "effect_digest": effect_digest}
                 }
             }),
+        );
+        assert!(close.outcome().is_ok(), "{close:?}");
+        let after_close = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"text": {"of": text_handle}}]}}),
         );
         assert_eq!(
-            probe.outcome().as_ref().unwrap_err().code(),
+            after_close.outcome().as_ref().unwrap_err().code(),
             ErrorCode::StaleCursor
         );
+        if let Some(next) = delta.elided.as_ref().map(|e| e.next.clone()) {
+            let page = call_json(
+                &mut svc,
+                s,
+                json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}]}}),
+            );
+            assert_eq!(
+                page.outcome().as_ref().unwrap_err().code(),
+                ErrorCode::StaleCursor
+            );
+        }
+        // A malformed token on the closed document is a schema violation, not stale_cursor.
+        let malformed = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"text": {"of": "t1_AAAA"}}]}}),
+        );
+        assert_eq!(
+            malformed.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::SchemaViolation
+        );
+        // A document id this session never opened is document_not_found.
+        let never = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": "d99", "views": [{"text": {"of": text_handle}}]}}),
+        );
+        assert_eq!(
+            never.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::DocumentNotFound
+        );
+        // The idempotent replay returns the stored bytes, circuit included.
+        let replay = call_json(&mut svc, s, apply_req);
+        assert_eq!(replay.to_json(), apply.to_json());
     }
 
     #[test]
@@ -2187,6 +2255,486 @@ mod tests {
                     unreachable!()
                 };
                 assert_eq!(preview.circuit.as_ref().unwrap().revision, 3);
+            }
+        }
+    }
+
+    // ---- C2.2 review follow-ups (CINV7, CINV11, AINV2, CD14, CK10) ----
+
+    fn label_ops(n: usize, tag: &str) -> Vec<Value> {
+        (0..n)
+            .map(|i| {
+                json!({
+                    "op": "add_label",
+                    "at": [(i % 20) as i32 * omnia_doc::GRID_NM, (i / 20) as i32 * omnia_doc::GRID_NM],
+                    "text": format!("{tag}{i}\"\\→")
+                })
+            })
+            .collect()
+    }
+
+    fn fresh_doc() -> (
+        AgentService<HeadlessHost>,
+        crate::service::SessionId,
+        String,
+    ) {
+        let mut svc = AgentService::headless();
+        let s = svc.open_session();
+        let new = call_json(&mut svc, s, json!({"op": "new", "params": {}}));
+        let doc_id = new.doc_id().expect("doc_id").to_string();
+        (svc, s, doc_id)
+    }
+
+    fn edit_circuit(resp: &Response) -> RenderedView {
+        match resp
+            .outcome()
+            .as_ref()
+            .unwrap_or_else(|e| panic!("edit failed: {e:?}"))
+        {
+            Output::Preview(p) => p.circuit.clone().expect("circuit delta"),
+            Output::Applied(a) => a.circuit.clone().expect("circuit delta"),
+            other => panic!("expected an edit result, got {other:?}"),
+        }
+    }
+
+    /// Follows every frozen cursor from `first` with `context` at `budget`, returning all pages.
+    fn page_frozen(
+        svc: &mut AgentService<HeadlessHost>,
+        s: crate::service::SessionId,
+        doc_id: &str,
+        first: &RenderedView,
+        budget: usize,
+    ) -> Vec<RenderedView> {
+        let mut pages = vec![first.clone()];
+        let mut cursor = first.elided.as_ref().map(|e| e.next.clone());
+        while let Some(next) = cursor.take() {
+            let resp = call_json(
+                svc,
+                s,
+                json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}], "budget": budget}}),
+            );
+            assert!(
+                resp.to_json().len() <= budget,
+                "CINV11: continuation fits its budget"
+            );
+            let page = ok_context(&resp).views.remove(0);
+            cursor = page.elided.as_ref().map(|e| e.next.clone());
+            pages.push(page);
+            assert!(pages.len() < 200, "paging terminates");
+        }
+        pages
+    }
+
+    fn strings_in(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(a) => a.iter().for_each(|x| strings_in(x, out)),
+            Value::Object(m) => m.values().for_each(|x| strings_in(x, out)),
+            _ => {}
+        }
+    }
+
+    fn view_bytes(view: &RenderedView) -> usize {
+        serde_json::to_vec(view).unwrap().len()
+    }
+
+    /// Searches edit sizes for a paged frozen delta whose pages (followed at the maximum budget)
+    /// satisfy `want`. The edit envelope grows with the edit, so the page size depends on it.
+    fn paged_delta(
+        format: &str,
+        budget: usize,
+        want: impl Fn(&[RenderedView]) -> bool,
+    ) -> (
+        AgentService<HeadlessHost>,
+        crate::service::SessionId,
+        String,
+        Vec<RenderedView>,
+    ) {
+        for labels in (20..=400).step_by(10) {
+            let (mut svc, s, doc_id) = fresh_doc();
+            let preview = call_json(
+                &mut svc,
+                s,
+                json!({"op": "preview", "params": {
+                    "doc_id": doc_id, "expected_revision": 0, "operations": label_ops(labels, "N"),
+                    "circuit": {"format": format, "budget": budget}
+                }}),
+            );
+            if preview.outcome().is_err() {
+                continue;
+            }
+            let first = edit_circuit(&preview);
+            if first.elided.is_none() {
+                continue;
+            }
+            let pages = page_frozen(&mut svc, s, &doc_id, &first, MAX_BUDGET_BYTES);
+            if want(&pages) {
+                return (svc, s, doc_id, pages);
+            }
+        }
+        panic!("no edit size gives the requested {format} pages at budget {budget}");
+    }
+
+    /// CINV11, CB11: a frozen page is never returned in a `context` response larger than the
+    /// request's effective budget; an over-budget page is a bounded `limit_exceeded`.
+    #[test]
+    fn c2_2_cinv11_frozen_continuation_respects_the_context_budget() {
+        let (mut svc, s, doc_id, pages) = paged_delta("json", MAX_BUDGET_BYTES, |pages| {
+            pages[1..]
+                .iter()
+                .any(|p| view_bytes(p) > DEFAULT_BUDGET_BYTES)
+        });
+        let k = (1..pages.len())
+            .find(|&k| view_bytes(&pages[k]) > DEFAULT_BUDGET_BYTES)
+            .unwrap();
+        let next = pages[k - 1].elided.as_ref().unwrap().next.clone();
+        for budget in [None, Some(MIN_BUDGET_BYTES), Some(DEFAULT_BUDGET_BYTES)] {
+            let mut params = json!({"doc_id": doc_id, "views": [{"cursor": next}]});
+            if let Some(b) = budget {
+                params["budget"] = json!(b);
+            }
+            let resp = call_json(&mut svc, s, json!({"op": "context", "params": params}));
+            let effective = budget.unwrap_or(DEFAULT_BUDGET_BYTES);
+            assert!(resp.to_json().len() <= effective, "CINV11 at {budget:?}");
+            let err = resp
+                .outcome()
+                .as_ref()
+                .expect_err("the page is larger than the budget");
+            assert!(
+                matches!(
+                    err.kind,
+                    ErrorKind::LimitExceeded { limit: Limit::ContextBudget, value }
+                        if value > effective as u64
+                ),
+                "{err:?}"
+            );
+        }
+        let ok = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}], "budget": MAX_BUDGET_BYTES}}),
+        );
+        assert!(ok.to_json().len() <= MAX_BUDGET_BYTES);
+        assert_eq!(ok_context(&ok).views[0], pages[k]);
+    }
+
+    /// CD14, CK10, CD9: frozen cursors work inside composite requests; a frozen page that does
+    /// not fit its share becomes a stub whose cursor runs it alone.
+    #[test]
+    fn c2_2_frozen_views_compose_with_live_views_and_stub_when_short_of_share() {
+        let (mut svc, s, doc_id, pages) = paged_delta("lines", 8_192, |pages| {
+            pages.len() >= 2 && view_bytes(&pages[1]) > 2_100
+        });
+        let next = pages[0].elided.as_ref().unwrap().next.clone();
+        let page2 = pages[1].clone();
+
+        // A frozen cursor next to a live view.
+        let mixed = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}, {"outline": {}}], "budget": MAX_BUDGET_BYTES}}),
+        );
+        assert!(mixed.to_json().len() <= MAX_BUDGET_BYTES);
+        let mixed = ok_context(&mixed);
+        assert_eq!(mixed.views.len(), 2);
+        assert_eq!(
+            mixed.views[0], page2,
+            "the frozen page is returned unchanged"
+        );
+        assert_eq!(mixed.views[1].view, "outline");
+
+        // Two frozen pages at the minimum budget. The first share is below a page, so the first
+        // view is a stub whose cursor runs it alone; the share it leaves passes to the second,
+        // which then fits whole (CK10).
+        let tight = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}, {"cursor": next}], "budget": MIN_BUDGET_BYTES}}),
+        );
+        assert!(tight.to_json().len() <= MIN_BUDGET_BYTES, "CINV11");
+        let tight = ok_context(&tight);
+        assert_eq!(tight.views.len(), 2);
+        let stub = tight.views[0].elided.as_ref().expect("stub");
+        assert_eq!(stub.count, 1);
+        assert_eq!(stub.next, next, "the stub's cursor runs the page alone");
+        assert_eq!(tight.views[0].counts.shown, Some(0));
+        assert_eq!(
+            tight.views[1], page2,
+            "the unused share passes to the next view"
+        );
+
+        // Three copies cannot all fit: the response still fits, with at least two stubs.
+        let three = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}, {"cursor": next}, {"cursor": next}], "budget": MIN_BUDGET_BYTES}}),
+        );
+        assert!(three.to_json().len() <= MIN_BUDGET_BYTES, "CINV11");
+        let stubs = ok_context(&three)
+            .views
+            .iter()
+            .filter(|v| v.counts.shown == Some(0))
+            .count();
+        assert!(stubs >= 2, "{stubs} stubs");
+
+        // Error paths name the view's index in the original request.
+        let bad_frozen = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"outline": {}}, {"cursor": "e1_junk"}]}}),
+        );
+        assert!(
+            matches!(
+                &bad_frozen.outcome().as_ref().unwrap_err().kind,
+                ErrorKind::SchemaViolation { path } if path == "/params/views/1/cursor"
+            ),
+            "{bad_frozen:?}"
+        );
+        let bad_live = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}, {"cursor": "c1_junk"}], "budget": MAX_BUDGET_BYTES}}),
+        );
+        assert!(
+            matches!(
+                &bad_live.outcome().as_ref().unwrap_err().kind,
+                ErrorKind::SchemaViolation { path } if path == "/params/views/1/cursor"
+            ),
+            "{bad_live:?}"
+        );
+    }
+
+    /// CK15, CD14: a frozen text cursor also resolves as a top-level `{"cursor"}` view, which is
+    /// how a stubbed text page runs alone.
+    #[test]
+    fn c2_2_frozen_text_cursor_resolves_as_a_top_level_cursor() {
+        let (mut svc, s, doc_id) = fresh_doc();
+        let long_text = "\"\\→\n\t".repeat(200);
+        let apply = call_json(
+            &mut svc,
+            s,
+            json!({"op": "apply", "params": {
+                "doc_id": doc_id, "expected_revision": 0,
+                "operations": [{"op": "add_label", "at": [0, 0], "text": long_text}],
+                "circuit": {"format": "json", "budget": MIN_BUDGET_BYTES}
+            }}),
+        );
+        let handle = frozen_text_handle(&edit_circuit(&apply), "json");
+        let first = ok_context(&call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"text": {"of": handle}}], "budget": MIN_BUDGET_BYTES}}),
+        ))
+        .views
+        .remove(0);
+        let tc = first.elided.as_ref().expect("paged text").next.clone();
+        assert!(tc.starts_with("tc1_"), "{tc}");
+        let via_text = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"text": {"of": handle, "cursor": tc}}], "budget": MIN_BUDGET_BYTES}}),
+        );
+        let via_cursor = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": tc}], "budget": MIN_BUDGET_BYTES}}),
+        );
+        assert_eq!(ok_context(&via_text), ok_context(&via_cursor));
+    }
+
+    /// CTC-apply-01, AINV2, CD14: from one starting revision on two forks with no shared cache,
+    /// `preview` and `apply` give byte-identical `circuit` fields at every budget, and an apply
+    /// without `circuit` returns exactly the bytes of one with it, minus the field.
+    #[test]
+    fn c2_2_ctc_apply_01_forks_page_identically_without_a_shared_cache() {
+        let ops = label_ops(120, "N");
+        for format in ["lines", "json"] {
+            let mut fitted = 0;
+            for budget in [
+                MIN_BUDGET_BYTES,
+                8_192,
+                DEFAULT_BUDGET_BYTES,
+                20_000,
+                MAX_BUDGET_BYTES,
+            ] {
+                let circuit = json!({"format": format, "budget": budget});
+                let (mut a, sa, da) = fresh_doc();
+                let preview = call_json(
+                    &mut a,
+                    sa,
+                    json!({"op": "preview", "params": {"doc_id": da, "expected_revision": 0, "operations": ops, "circuit": circuit}}),
+                );
+                assert!(preview.to_json().len() <= budget, "CINV11 preview");
+                let (mut b, sb, db) = fresh_doc();
+                let apply = call_json(
+                    &mut b,
+                    sb,
+                    json!({"op": "apply", "params": {"doc_id": db, "expected_revision": 0, "operations": ops, "circuit": circuit}}),
+                );
+                assert!(apply.to_json().len() <= budget, "CINV11 apply");
+                match (preview.outcome(), apply.outcome()) {
+                    (Err(pe), Err(ae)) => {
+                        assert_eq!(pe.code(), ae.code(), "both refuse alike at {budget}");
+                        continue;
+                    }
+                    (Ok(_), Ok(_)) => fitted += 1,
+                    (p, a) => panic!("preview {p:?} and apply {a:?} disagree at {budget}"),
+                }
+                assert_eq!(
+                    serde_json::to_string(&edit_circuit(&preview)).unwrap(),
+                    serde_json::to_string(&edit_circuit(&apply)).unwrap(),
+                    "AINV2 at {format} {budget}"
+                );
+
+                let (mut c, sc, dc) = fresh_doc();
+                let plain = call_json(
+                    &mut c,
+                    sc,
+                    json!({"op": "apply", "params": {"doc_id": dc, "expected_revision": 0, "operations": ops}}),
+                );
+                let mut with: Value = serde_json::from_str(&apply.to_json()).unwrap();
+                let removed = with.as_object_mut().and_then(|o| {
+                    o.values_mut()
+                        .find_map(|v| v.as_object_mut()?.remove("circuit"))
+                });
+                assert!(removed.is_some(), "the apply carried a circuit field");
+                let plain: Value = serde_json::from_str(&plain.to_json()).unwrap();
+                assert_eq!(plain, with, "CD14: no circuit means today's bytes");
+            }
+            assert!(fitted >= 2, "{format}: the edit fits at several budgets");
+        }
+    }
+
+    /// CINV7, CTC-apply-02: every path pages the same frozen delta, and the pages carry every
+    /// escaped label exactly.
+    #[test]
+    fn c2_2_cinv7_frozen_pages_are_identical_on_every_path_and_lossless() {
+        let ops = label_ops(260, "N");
+        let circuit = json!({"format": "json", "budget": MAX_BUDGET_BYTES});
+        let (mut svc, s, doc_id) = fresh_doc();
+        let preview = call_json(
+            &mut svc,
+            s,
+            json!({"op": "preview", "params": {"doc_id": doc_id, "expected_revision": 0, "operations": ops, "circuit": circuit}}),
+        );
+        let from_preview = page_frozen(
+            &mut svc,
+            s,
+            &doc_id,
+            &edit_circuit(&preview),
+            MAX_BUDGET_BYTES,
+        );
+        assert!(from_preview.len() > 1);
+        let apply = call_json(
+            &mut svc,
+            s,
+            json!({"op": "apply", "params": {"doc_id": doc_id, "expected_revision": 0, "operations": ops, "circuit": circuit}}),
+        );
+        let later = call_json(
+            &mut svc,
+            s,
+            json!({"op": "apply", "params": {"doc_id": doc_id, "expected_revision": 1, "operations": [{"op": "add_label", "at": [0, 40 * omnia_doc::GRID_NM], "text": "AFTER"}]}}),
+        );
+        assert!(later.outcome().is_ok(), "{later:?}");
+        let from_apply = page_frozen(
+            &mut svc,
+            s,
+            &doc_id,
+            &edit_circuit(&apply),
+            MAX_BUDGET_BYTES,
+        );
+        assert_eq!(
+            from_preview, from_apply,
+            "the same frozen pages after apply and a later edit"
+        );
+
+        let mut strings = Vec::new();
+        for page in &from_preview {
+            strings_in(
+                &serde_json::to_value(page.rows.as_ref().unwrap()).unwrap(),
+                &mut strings,
+            );
+        }
+        for i in 0..260 {
+            let label = format!("N{i}\"\\→");
+            assert!(
+                strings.iter().any(|s| s.contains(&label)),
+                "label {label:?} is recovered from the pages"
+            );
+        }
+    }
+
+    /// AINV2, CD14: sweeping the budget across page boundaries, `preview` and an uncached
+    /// `apply` always split the delta at the same places. Their envelopes differ in size, so
+    /// a reserve computed from each one alone splits differently near a boundary.
+    #[test]
+    fn c2_2_ainv2_preview_and_uncached_apply_agree_across_page_boundaries() {
+        for labels in [24usize, 48] {
+            let ops = label_ops(labels, "B");
+            let mut compared = 0;
+            for budget in (MIN_BUDGET_BYTES..=12_288).step_by(12) {
+                let circuit = json!({"format": "lines", "budget": budget});
+                let (mut a, sa, da) = fresh_doc();
+                let preview = call_json(
+                    &mut a,
+                    sa,
+                    json!({"op": "preview", "params": {"doc_id": da, "expected_revision": 0, "operations": ops, "circuit": circuit}}),
+                );
+                let (mut b, sb, db) = fresh_doc();
+                let apply = call_json(
+                    &mut b,
+                    sb,
+                    json!({"op": "apply", "params": {"doc_id": db, "expected_revision": 0, "operations": ops, "circuit": circuit}}),
+                );
+                match (preview.outcome(), apply.outcome()) {
+                    (Ok(_), Ok(_)) => {
+                        compared += 1;
+                        assert_eq!(
+                            edit_circuit(&preview),
+                            edit_circuit(&apply),
+                            "AINV2 at {labels} labels, budget {budget}"
+                        );
+                    }
+                    (Err(pe), Err(ae)) => assert_eq!(pe.code(), ae.code(), "budget {budget}"),
+                    (p, a) => panic!("budget {budget}: preview {p:?}, apply {a:?}"),
+                }
+            }
+            assert!(
+                compared > 100,
+                "{labels} labels: {compared} budgets compared"
+            );
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(12))]
+
+        /// AINV2, CINV11: for any budget and edit size, preview and apply on separate forks agree
+        /// byte for byte, both fit the budget, and every continuation at that budget fits too.
+        #[test]
+        fn c2_2_prop_preview_apply_agree_and_pages_fit(
+            budget in MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES,
+            labels in 1usize..180,
+            json_format in proptest::bool::ANY,
+        ) {
+            let format = if json_format { "json" } else { "lines" };
+            let ops = label_ops(labels, "P");
+            let circuit = json!({"format": format, "budget": budget});
+            let (mut a, sa, da) = fresh_doc();
+            let preview = call_json(&mut a, sa, json!({"op": "preview", "params": {"doc_id": da, "expected_revision": 0, "operations": ops, "circuit": circuit}}));
+            let (mut b, sb, db) = fresh_doc();
+            let apply = call_json(&mut b, sb, json!({"op": "apply", "params": {"doc_id": db, "expected_revision": 0, "operations": ops, "circuit": circuit}}));
+            match (preview.outcome(), apply.outcome()) {
+                (Ok(_), Ok(_)) => {
+                    proptest::prop_assert!(preview.to_json().len() <= budget);
+                    proptest::prop_assert!(apply.to_json().len() <= budget);
+                    let p = edit_circuit(&preview);
+                    proptest::prop_assert_eq!(&p, &edit_circuit(&apply));
+                    let pages = page_frozen(&mut a, sa, &da, &p, budget);
+                    proptest::prop_assert!(!pages.is_empty());
+                }
+                (Err(pe), Err(ae)) => proptest::prop_assert_eq!(pe.code(), ae.code()),
+                (p, a) => proptest::prop_assert!(false, "preview {:?} and apply {:?} disagree", p, a),
             }
         }
     }

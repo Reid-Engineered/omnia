@@ -15,6 +15,12 @@ a new schema version string.
   `crates/omnia-circuit` adds the doc-free structured `since` renderer and preview-fork update
   helper. Updated the committed `preview`/`apply`/`request`/`response` JSON Schemas and the
   contract; `validate` and `apply_job` schemas remain unchanged without `circuit`.
+- **2026-12-15 (`C2.2` review follow-up):** `context` enforces its effective budget on frozen
+  pages (`CINV11`), resolves frozen cursors and text handles inside composite requests with
+  `CK10` shares and run-alone elisions, and accepts `tc1_` text cursors as top-level cursor views
+  (an optional addition). Malformed frozen tokens are `schema_violation`, and a `doc_id` the
+  session never opened is `document_not_found`. `preview` and `apply` reserve the same envelope,
+  so their `circuit` bytes match without a shared cache (`AINV2`). No schema files change.
 
 ## `omnia.agent/1` — Milestone A2 (planner-backed tools and parity)
 

@@ -228,50 +228,325 @@ impl EditDeltaStore {
     }
 }
 
-/// Whether `args` addresses a frozen edit-delta cursor or text handle.
+/// Whether `args` addresses a frozen edit-delta cursor, frozen text cursor or text handle.
 pub(crate) fn is_frozen_context_args(args: &ContextArgs) -> bool {
-    args.views.iter().any(|view| match view {
-        ContextViewSpec::Cursor(token) => token.starts_with(EDIT_CURSOR_PREFIX),
-        ContextViewSpec::Text(t) => t.of.starts_with(TEXT_HANDLE_PREFIX),
-        _ => false,
-    })
+    args.views.iter().any(is_frozen_view)
 }
 
-/// Resolves a `context` request that addresses a frozen edit-delta result. Returns `None` when
-/// none of the requested views uses the frozen namespace.
-pub(crate) fn resolve_context(
+fn is_frozen_view(view: &ContextViewSpec) -> bool {
+    match view {
+        ContextViewSpec::Cursor(token) => {
+            token.starts_with(EDIT_CURSOR_PREFIX) || token.starts_with(TEXT_CURSOR_PREFIX)
+        }
+        ContextViewSpec::Text(t) => t.of.starts_with(TEXT_HANDLE_PREFIX),
+        _ => false,
+    }
+}
+
+/// Checks the syntax and MAC of every frozen token in `args` without consulting a store, so a
+/// malformed token is a `schema_violation` even when its document is closed (`CK12`, `CD14`).
+pub(crate) fn validate_frozen_tokens(args: &ContextArgs) -> Result<(), AgentError> {
+    for (i, view) in args.views.iter().enumerate() {
+        match view {
+            ContextViewSpec::Cursor(token) if token.starts_with(EDIT_CURSOR_PREFIX) => {
+                if decode_edit_cursor(token).is_none() {
+                    return Err(invalid_edit_cursor(i));
+                }
+            }
+            ContextViewSpec::Cursor(token) if token.starts_with(TEXT_CURSOR_PREFIX) => {
+                if decode_text_cursor(token).is_none() {
+                    return Err(invalid_text_cursor(&format!("/params/views/{i}/cursor")));
+                }
+            }
+            ContextViewSpec::Text(t) if t.of.starts_with(TEXT_HANDLE_PREFIX) => {
+                if decode_text_handle(&t.of).is_none() {
+                    return Err(invalid_text_handle(i));
+                }
+                if let Some(cursor) = &t.cursor
+                    && decode_text_cursor(cursor).is_none()
+                {
+                    return Err(invalid_text_cursor(&format!(
+                        "/params/views/{i}/text/cursor"
+                    )));
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The effective `context` budget (`CK10`, `CK15`): the request's, or the default, raised to the
+/// minimum.
+fn effective_context_budget(args: &ContextArgs) -> usize {
+    args.budget
+        .map_or(DEFAULT_BUDGET_BYTES, |b| b as usize)
+        .max(omnia_circuit::MIN_BUDGET_BYTES)
+}
+
+/// One requested view of a `context` call that addresses frozen edit-delta results.
+enum Slot {
+    /// A frozen page, and the stub that replaces it when it does not fit its share (`CK10`).
+    Frozen {
+        page: Box<RenderedView>,
+        stub: Box<RenderedView>,
+        stubbed: bool,
+    },
+    /// A live view, rendered by `context::run` in the budget the frozen views leave.
+    Live,
+}
+
+/// A `context` request with at least one frozen view, resolved except for its live views
+/// (`CD14`, `CK10`, `CINV11`).
+pub(crate) struct FrozenContext {
+    slots: Vec<Slot>,
+    effective_budget: usize,
+}
+
+impl FrozenContext {
+    /// Indices of the live views, in request order.
+    pub(crate) fn live_indices(&self) -> Vec<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| matches!(s, Slot::Live).then_some(i))
+            .collect()
+    }
+
+    /// `args` restricted to its live views, in order.
+    pub(crate) fn live_args(&self, args: &ContextArgs) -> ContextArgs {
+        let mut live = args.clone();
+        live.views = self
+            .live_indices()
+            .into_iter()
+            .map(|i| args.views[i].clone())
+            .collect();
+        live
+    }
+
+    /// Chooses which frozen pages fit their equal share (`CK10`): views run in request order,
+    /// each gets an equal share of what is left, and a share a view does not use passes on. A
+    /// live view reserves its share. A frozen page larger than its share is replaced by a stub
+    /// whose cursor runs it alone; a lone frozen view is never stubbed. Returns the bytes the
+    /// chosen frozen views take, which the live views must leave free.
+    pub(crate) fn plan(&mut self, doc_id: DocId) -> usize {
+        let n = self.slots.len();
+        let mut remaining = self
+            .effective_budget
+            .saturating_sub(empty_context_len(doc_id));
+        let mut reserved = 0usize;
+        for i in 0..n {
+            let share = remaining / (n - i);
+            let used = match &mut self.slots[i] {
+                Slot::Frozen {
+                    page,
+                    stub,
+                    stubbed,
+                } => {
+                    let full = view_len(page) + 1;
+                    *stubbed = n > 1 && full > share;
+                    let used = if *stubbed { view_len(stub) + 1 } else { full };
+                    reserved = reserved.saturating_add(used);
+                    used
+                }
+                Slot::Live => share,
+            };
+            remaining = remaining.saturating_sub(used);
+        }
+        reserved
+    }
+
+    /// Merges the frozen views with `live` (the live views in order) and enforces `CINV11` on
+    /// the fully serialized response. Frozen pages are stubbed from the last one back until the
+    /// response fits; if it still does not, the request is refused with the budget it needs.
+    pub(crate) fn assemble(
+        mut self,
+        doc_id: DocId,
+        revision: u64,
+        live: Vec<RenderedView>,
+    ) -> Result<ContextResult, AgentError> {
+        let n = self.slots.len();
+        loop {
+            let mut live_iter = live.iter();
+            let views: Vec<RenderedView> = self
+                .slots
+                .iter()
+                .map(|slot| match slot {
+                    Slot::Frozen {
+                        page,
+                        stub,
+                        stubbed,
+                    } => {
+                        if *stubbed {
+                            (**stub).clone()
+                        } else {
+                            (**page).clone()
+                        }
+                    }
+                    Slot::Live => live_iter
+                        .next()
+                        .cloned()
+                        .expect("one rendered view per live slot"),
+                })
+                .collect();
+            let result = ContextResult { views };
+            let len = Response::new(
+                Some(doc_id),
+                Some(revision),
+                Ok(Output::Context(result.clone())),
+            )
+            .expect("context response is document-scoped")
+            .to_json()
+            .len();
+            if len <= self.effective_budget {
+                return Ok(result);
+            }
+            let next = (n > 1)
+                .then(|| {
+                    self.slots.iter_mut().rev().find_map(|slot| match slot {
+                        Slot::Frozen { stubbed, .. } if !*stubbed => Some(stubbed),
+                        _ => None,
+                    })
+                })
+                .flatten();
+            match next {
+                Some(stubbed) => *stubbed = true,
+                None => return Err(limit_error(self.effective_budget, len)),
+            }
+        }
+    }
+}
+
+/// Resolves the frozen views of a `context` request. Returns `None` when no view uses the
+/// frozen namespaces; the caller then renders the request as live views only.
+pub(crate) fn prepare_context(
     store: &EditDeltaStore,
     doc_id: DocId,
     args: &ContextArgs,
-) -> Option<Result<ContextResult, AgentError>> {
+) -> Option<Result<FrozenContext, AgentError>> {
     if !is_frozen_context_args(args) {
         return None;
     }
+    Some(prepare_frozen(store, doc_id, args))
+}
+
+fn prepare_frozen(
+    store: &EditDeltaStore,
+    doc_id: DocId,
+    args: &ContextArgs,
+) -> Result<FrozenContext, AgentError> {
     if args.views.len() > MAX_VIEWS_PER_REQUEST {
-        return Some(Err(AgentError::new(ErrorKind::LimitExceeded {
+        return Err(AgentError::new(ErrorKind::LimitExceeded {
             limit: Limit::ContextViews,
             value: u64::try_from(args.views.len()).unwrap_or(u64::MAX),
-        })));
+        }));
     }
     if let Some(budget) = args.budget
         && budget as usize > omnia_circuit::MAX_BUDGET_BYTES
     {
-        return Some(Err(AgentError::new(ErrorKind::LimitExceeded {
+        return Err(AgentError::new(ErrorKind::LimitExceeded {
             limit: Limit::ContextBudget,
             value: u64::from(budget),
-        })));
+        }));
     }
-    if args.views.len() != 1 {
-        return None;
+    validate_frozen_tokens(args)?;
+    let mut slots = Vec::with_capacity(args.views.len());
+    for (i, view) in args.views.iter().enumerate() {
+        let slot = match view {
+            ContextViewSpec::Cursor(token) if token.starts_with(EDIT_CURSOR_PREFIX) => {
+                let page = resolve_page(store, doc_id, token, i)?;
+                let stub = stub_view(&page, token.clone());
+                Slot::Frozen {
+                    page: Box::new(page),
+                    stub: Box::new(stub),
+                    stubbed: false,
+                }
+            }
+            ContextViewSpec::Cursor(token) if token.starts_with(TEXT_CURSOR_PREFIX) => {
+                let (result_id, target, offset) = decode_text_cursor(token)
+                    .ok_or_else(|| invalid_text_cursor(&format!("/params/views/{i}/cursor")))?;
+                let page = resolve_text_page(store, doc_id, result_id, target, offset as usize)?;
+                let stub = stub_view(&page, token.clone());
+                Slot::Frozen {
+                    page: Box::new(page),
+                    stub: Box::new(stub),
+                    stubbed: false,
+                }
+            }
+            ContextViewSpec::Text(t) if t.of.starts_with(TEXT_HANDLE_PREFIX) => {
+                let (page, result_id, target, offset) = resolve_text(store, doc_id, t, i)?;
+                let next = encode_text_cursor(
+                    result_id,
+                    target,
+                    u32::try_from(offset).unwrap_or(u32::MAX),
+                );
+                let stub = stub_view(&page, next);
+                Slot::Frozen {
+                    page: Box::new(page),
+                    stub: Box::new(stub),
+                    stubbed: false,
+                }
+            }
+            _ => Slot::Live,
+        };
+        slots.push(slot);
     }
-    match &args.views[0] {
-        ContextViewSpec::Cursor(token) if token.starts_with(EDIT_CURSOR_PREFIX) => {
-            Some(resolve_page(store, doc_id, token))
+    Ok(FrozenContext {
+        slots,
+        effective_budget: effective_context_budget(args),
+    })
+}
+
+/// Serialized length of an empty `context` response, with the widest revision (`CINV11`).
+fn empty_context_len(doc_id: DocId) -> usize {
+    Response::new(
+        Some(doc_id),
+        Some(u64::MAX),
+        Ok(Output::Context(ContextResult { views: Vec::new() })),
+    )
+    .expect("context response is document-scoped")
+    .to_json()
+    .len()
+}
+
+fn view_len(view: &RenderedView) -> usize {
+    serde_json::to_vec(view).map_or(usize::MAX, |v| v.len())
+}
+
+/// The `CK10` "not run" stub for a frozen page: one elision whose cursor runs the page alone,
+/// in the page's own format, matching the stub `omnia-circuit` draws for a live view.
+fn stub_view(page: &RenderedView, next: String) -> RenderedView {
+    let name = page.view.clone();
+    let counts = ViewCountsJson {
+        shown: Some(0),
+        ..ViewCountsJson::default()
+    };
+    let elided = Some(ElidedInfo {
+        count: 1,
+        next: next.clone(),
+    });
+    if page.lines.is_some() {
+        RenderedView {
+            view: name.clone(),
+            revision: page.revision,
+            counts,
+            elided,
+            lines: Some(vec![
+                format!("# lines/1 {name}: . elided ; tokens after the tag are data"),
+                format!("= {name} rev={} elided=1", page.revision),
+                format!(". 1 view elided; next {name} cursor={next}"),
+            ]),
+            rows: None,
         }
-        ContextViewSpec::Text(t) if t.of.starts_with(TEXT_HANDLE_PREFIX) => {
-            Some(resolve_text(store, doc_id, t))
+    } else {
+        RenderedView {
+            view: name,
+            revision: page.revision,
+            counts,
+            elided,
+            lines: None,
+            rows: Some(Vec::new()),
         }
-        _ => None,
     }
 }
 
@@ -279,64 +554,71 @@ fn resolve_page(
     store: &EditDeltaStore,
     doc_id: DocId,
     token: &str,
-) -> Result<ContextResult, AgentError> {
+    index: usize,
+) -> Result<RenderedView, AgentError> {
     let Some((result_id, base_revision, page_index)) = decode_edit_cursor(token) else {
-        return Err(schema_violation(
-            "/params/views/0/cursor",
-            "invalid edit-delta cursor",
-        ));
+        return Err(invalid_edit_cursor(index));
     };
+    let Some(result) = store.get(result_id) else {
+        return Err(stale_cursor());
+    };
+    if result.doc_id != doc_id || result.base_revision != base_revision {
+        return Err(stale_cursor());
+    }
+    result
+        .pages
+        .get(page_index as usize)
+        .cloned()
+        .ok_or_else(stale_cursor)
+}
+
+fn resolve_text_page(
+    store: &EditDeltaStore,
+    doc_id: DocId,
+    result_id: u64,
+    target: TextTarget,
+    offset: usize,
+) -> Result<RenderedView, AgentError> {
     let Some(result) = store.get(result_id) else {
         return Err(stale_cursor());
     };
     if result.doc_id != doc_id {
         return Err(stale_cursor());
     }
-    if result.base_revision != base_revision {
-        return Err(stale_cursor());
-    }
-    let Some(page) = result.pages.get(page_index as usize) else {
+    let Some(frozen) = result.texts.get(&target.format_handle()) else {
         return Err(stale_cursor());
     };
-    Ok(ContextResult {
-        views: vec![page.clone()],
-    })
+    frozen
+        .pages
+        .iter()
+        .find(|p| p.offset == offset)
+        .map(|p| p.view.clone())
+        .ok_or_else(stale_cursor)
 }
 
 fn resolve_text(
     store: &EditDeltaStore,
     doc_id: DocId,
     args: &TextViewArgs,
-) -> Result<ContextResult, AgentError> {
+    index: usize,
+) -> Result<(RenderedView, u64, TextTarget, usize), AgentError> {
     let Some((result_id, target)) = decode_text_handle(&args.of) else {
-        return Err(schema_violation(
-            "/params/views/0/text/of",
-            "invalid frozen text handle",
-        ));
+        return Err(invalid_text_handle(index));
     };
-    let Some(result) = store.get(result_id) else {
-        return Err(stale_cursor());
-    };
-    if result.doc_id != doc_id {
+    if store.get(result_id).is_none() {
         return Err(stale_cursor());
     }
-    let original = target.format_handle();
-    let Some(frozen) = result.texts.get(&original) else {
-        return Err(stale_cursor());
-    };
     let offset = if let Some(cursor) = &args.cursor {
+        let path = format!("/params/views/{index}/text/cursor");
         let Some((cursor_result, cursor_target, offset)) = decode_text_cursor(cursor) else {
-            return Err(schema_violation(
-                "/params/views/0/text/cursor",
-                "invalid frozen text cursor",
-            ));
+            return Err(invalid_text_cursor(&path));
         };
         if cursor_result != result_id || cursor_target != target {
             if store.get(cursor_result).is_none() {
                 return Err(stale_cursor());
             }
             return Err(schema_violation(
-                "/params/views/0/text/cursor",
+                &path,
                 "text cursor does not match requested handle",
             ));
         }
@@ -344,12 +626,26 @@ fn resolve_text(
     } else {
         0
     };
-    let Some(page) = frozen.pages.iter().find(|p| p.offset == offset) else {
-        return Err(stale_cursor());
-    };
-    Ok(ContextResult {
-        views: vec![page.view.clone()],
-    })
+    let page = resolve_text_page(store, doc_id, result_id, target, offset)?;
+    Ok((page, result_id, target, offset))
+}
+
+fn invalid_edit_cursor(index: usize) -> AgentError {
+    schema_violation(
+        &format!("/params/views/{index}/cursor"),
+        "invalid edit-delta cursor",
+    )
+}
+
+fn invalid_text_handle(index: usize) -> AgentError {
+    schema_violation(
+        &format!("/params/views/{index}/text/of"),
+        "invalid frozen text handle",
+    )
+}
+
+fn invalid_text_cursor(path: &str) -> AgentError {
+    schema_violation(path, "invalid frozen text cursor")
 }
 
 /// A preview/apply request for one frozen circuit delta.
@@ -644,7 +940,7 @@ fn find_line_text_handles(line: &str) -> Vec<(usize, usize)> {
             i += 1;
             continue;
         }
-        if line[i..].starts_with("(text:") {
+        if bytes[i..].starts_with(b"(text:") {
             let start = i + "(text:".len();
             if let Some(end_rel) = line[start..].find(')') {
                 let end = start + end_rel;

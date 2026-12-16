@@ -58,10 +58,10 @@ use crate::{
     jobs::{CallContext, CancelReason, CancelToken, JobRegistry, NoopProgress},
     ops, plan_tools, preview, read, render,
     schema::{
-        ApplyArgs, ChangeDto, ChangeResult, CloseArgs, CloseResult, ContextArgs, DocId, DocInfo,
-        EditArgs, EditResult, JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewResult,
-        Progress, RequestStatus, RevArgs, SaveArgs, SaveResult, SimMeasureArgs, SimResultsArgs,
-        SimRunArgs, StoredResponse, ValidateResult,
+        ApplyArgs, ChangeDto, ChangeResult, CloseArgs, CloseResult, ContextArgs, Diff, DocId,
+        DocInfo, EditArgs, EditResult, JobId, JobPhase, JobState, KeyArgs, OpenArgs, PreviewId,
+        PreviewResult, Progress, RequestStatus, RevArgs, SaveArgs, SaveResult, SimMeasureArgs,
+        SimResultsArgs, SimRunArgs, StoredResponse, ValidateResult,
     },
     sim::{self, NgspiceStartupTracker, SimRunJob, SimRunRecord},
 };
@@ -703,9 +703,17 @@ impl<H: DocHost> AgentService<H> {
                 self.on_doc(session, a.doc_id, |svc, t| svc.sim_measure(session, t, a))
             }
             Operation::Context(a) => {
-                if edit_delta::is_frozen_context_args(a) && self.target(session, a.doc_id).is_err()
+                // CD14: a well-formed frozen token for a document this session closed is
+                // `stale_cursor`; a malformed one is `schema_violation`; a document id the
+                // session never opened is `document_not_found`.
+                if edit_delta::is_frozen_context_args(a)
+                    && self.target(session, a.doc_id).is_err()
+                    && a.doc_id.0 < self.session(session).next_doc
                 {
-                    return failure(Some(a.doc_id), None, edit_delta::stale_cursor_error());
+                    let err = edit_delta::validate_frozen_tokens(a)
+                        .err()
+                        .unwrap_or_else(edit_delta::stale_cursor_error);
+                    return failure(Some(a.doc_id), None, err);
                 }
                 self.on_doc(session, a.doc_id, |svc, t| svc.context(session, t, a))
             }
@@ -811,19 +819,10 @@ impl<H: DocHost> AgentService<H> {
                 budget,
                 result_id,
             } => {
-                let probe = Response::new(
-                    Some(t.doc_id),
-                    Some(t.revision),
-                    Ok(Output::Preview(PreviewResult {
-                        preview_id,
-                        base_revision: t.revision,
-                        change: change_dto.clone(),
-                        diff: diff.clone(),
-                        circuit: None,
-                    })),
-                )
-                .expect("preview response is document-scoped");
-                let available = edit_delta::available_for_envelope(budget, probe.to_json().len())?;
+                let available = edit_delta::available_for_envelope(
+                    budget,
+                    delta_envelope_len(t, preview_id, &change_dto, &diff, change.revision),
+                )?;
                 let built = edit_delta::build(&DeltaBuild {
                     doc_before: doc,
                     doc_after: &after,
@@ -918,17 +917,10 @@ impl<H: DocHost> AgentService<H> {
                 budget,
                 result_id,
             } => {
-                let probe = Response::new(
-                    Some(t.doc_id),
-                    Some(forecast.revision),
-                    Ok(Output::Applied(EditResult {
-                        change: forecast_dto.clone(),
-                        diff: diff.clone(),
-                        circuit: None,
-                    })),
-                )
-                .expect("apply response is document-scoped");
-                let available = edit_delta::available_for_envelope(budget, probe.to_json().len())?;
+                let available = edit_delta::available_for_envelope(
+                    budget,
+                    delta_envelope_len(t, preview_id, &forecast_dto, &diff, forecast.revision),
+                )?;
                 let built = edit_delta::build(&DeltaBuild {
                     doc_before: doc,
                     doc_after: &after,
@@ -959,10 +951,9 @@ impl<H: DocHost> AgentService<H> {
         self.update_circuits_for_handle(t.handle, &change);
         let circuit = if let Some(built) = pending {
             let id = built.id;
-            let page = built.pages[0].clone();
             self.session_mut(session).edit_deltas.insert(built);
             self.session_mut(session).last_edit_result_id = Some(id);
-            Some(page)
+            circuit
         } else if let Some(id) = existing_id {
             self.session_mut(session).last_edit_result_id = Some(id);
             circuit
@@ -1024,18 +1015,39 @@ impl<H: DocHost> AgentService<H> {
             .sessions
             .get_mut(&session)
             .expect("target checked session");
-        if let Some(result) = edit_delta::resolve_context(&session_state.edit_deltas, t.doc_id, a) {
-            return result.map(Output::Context);
-        }
+        let frozen = match edit_delta::prepare_context(&session_state.edit_deltas, t.doc_id, a) {
+            None => None,
+            Some(prepared) => Some(prepared?),
+        };
         let entry = session_state
             .docs
             .get_mut(&t.doc_id)
             .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))?;
-        let state = entry
-            .circuit
-            .get_or_insert_with(|| CircuitState::new(doc, symbols));
-        state.ensure_current(doc, symbols);
-        context::run(t.doc_id, a, doc, symbols, state).map(Output::Context)
+        let Some(mut frozen) = frozen else {
+            let state = entry
+                .circuit
+                .get_or_insert_with(|| CircuitState::new(doc, symbols));
+            state.ensure_current(doc, symbols);
+            return context::run(t.doc_id, a, doc, symbols, state).map(Output::Context);
+        };
+        // CD14, CK10: frozen pages take their share first; live views render in the rest.
+        let reserved = frozen.plan(t.doc_id);
+        let live_indices = frozen.live_indices();
+        let live = if live_indices.is_empty() {
+            Vec::new()
+        } else {
+            let state = entry
+                .circuit
+                .get_or_insert_with(|| CircuitState::new(doc, symbols));
+            state.ensure_current(doc, symbols);
+            let live_args = frozen.live_args(a);
+            context::run_reserved(t.doc_id, &live_args, doc, symbols, state, reserved)
+                .map_err(|e| remap_view_index(e, &live_indices))?
+                .views
+        };
+        frozen
+            .assemble(t.doc_id, doc.revision(), live)
+            .map(Output::Context)
     }
 
     fn open(&mut self, session: SessionId, a: &OpenArgs) -> Response {
@@ -1323,6 +1335,61 @@ fn respond(
 ) -> Response {
     Response::new(doc_id, revision, outcome)
         .expect("a document's result is answered with its doc_id and revision")
+}
+
+/// The fixed bytes an edit response takes around its `circuit` field. `preview` and `apply`
+/// reserve the larger of their two envelopes, so the same edit pages identically whichever of
+/// them builds the frozen delta (`CD14`, `AINV2`).
+fn delta_envelope_len(
+    t: Target,
+    preview_id: PreviewId,
+    change: &ChangeDto,
+    diff: &Diff,
+    forecast_revision: u64,
+) -> usize {
+    let preview = Response::new(
+        Some(t.doc_id),
+        Some(t.revision),
+        Ok(Output::Preview(PreviewResult {
+            preview_id,
+            base_revision: t.revision,
+            change: change.clone(),
+            diff: diff.clone(),
+            circuit: None,
+        })),
+    )
+    .expect("preview response is document-scoped")
+    .to_json()
+    .len();
+    let apply = Response::new(
+        Some(t.doc_id),
+        Some(forecast_revision),
+        Ok(Output::Applied(EditResult {
+            change: change.clone(),
+            diff: diff.clone(),
+            circuit: None,
+        })),
+    )
+    .expect("apply response is document-scoped")
+    .to_json()
+    .len();
+    preview.max(apply)
+}
+
+/// Maps a `/params/views/<k>` error path from a live-only sub-request back to the view's index
+/// in the original request (`CD14` composites).
+fn remap_view_index(mut err: AgentError, live: &[usize]) -> AgentError {
+    if let ErrorKind::SchemaViolation { path } = &mut err.kind
+        && let Some(rest) = path.strip_prefix("/params/views/")
+    {
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        if let Ok(k) = rest[..digits].parse::<usize>()
+            && let Some(&original) = live.get(k)
+        {
+            *path = format!("/params/views/{original}{}", &rest[digits..]);
+        }
+    }
+    err
 }
 
 fn success(doc_id: Option<DocId>, revision: Option<u64>, output: Output) -> Response {

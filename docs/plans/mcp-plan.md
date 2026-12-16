@@ -484,11 +484,16 @@ As built at context C2.2 (2026-12-15, `crates/omnia-agent/src/edit_delta.rs`): `
 `RenderedView` (`view: "since"`, its `lines` or `rows` by the resolved format, and optional
 `elided.next`). Each edit result is frozen per session under a deterministic identity
 (`preview_id`, resolved format, effective budget); preview and matching apply share the frozen
-pages and opaque pages cursors (`e1_`), text handles (`t1_`) and text cursors (`tc1_`) that
+pages and opaque page cursors (`e1_`), text handles (`t1_`) and text cursors (`tc1_`) that
 `context` resolves from the retained result independently of live revisions. Results stay while
 an AK5 idempotency entry replays them, otherwise the newest 256 per session; eviction, session
 end or document close returns `stale_cursor`. `validate` and `apply_job` schemas do not accept
-`circuit`.
+`circuit`. Preview and apply reserve the larger of their two envelopes, so an uncached apply pages
+like its preview (AINV2). `context` enforces its own effective budget on frozen pages (CINV11):
+an over-budget lone page is `limit_exceeded {context_budget}`, and in a composite request a
+frozen page larger than its CK10 share returns as an elision whose cursor runs it alone. `tc1_`
+text cursors are also accepted as top-level cursor views. Malformed frozen tokens are
+`schema_violation` before any `stale_cursor` check.
 
 Read results as built at A1.4 (`src/read.rs`, 2026-11-22):
 

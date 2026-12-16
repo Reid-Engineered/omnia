@@ -129,7 +129,17 @@ fields are byte-identical including any cursor; paged edit-delta cursors and fro
 handles are resolved by `context` from the session's retained results, before apply and after
 later revisions move, until eviction, document close or session end makes them `stale_cursor`.
 An edit envelope too small to hold mandatory metadata and one fragment returns bounded
-`limit_exceeded` before committing.
+`limit_exceeded` before committing. `preview` and `apply` reserve the same envelope bytes, so an
+uncached `apply` splits the delta exactly where its `preview` did.
+
+Frozen pages keep the budget they were built with, and `context` enforces its own effective
+budget on them (`CINV11`). A lone frozen page larger than that budget is `limit_exceeded
+{context_budget}` naming the budget it needs. Frozen cursors (`e1_`), frozen text cursors
+(`tc1_`, also accepted as a top-level `{"cursor": …}` view) and frozen `text` handles may be
+combined with other views in one request: each view runs in its `CK10` share, and a frozen page
+larger than its share returns as a one-line elision whose cursor runs it alone. A malformed
+frozen token is `schema_violation`; a well-formed one for a closed document is `stale_cursor`;
+a `doc_id` the session never opened is `document_not_found`.
 
 ### Error codes
 

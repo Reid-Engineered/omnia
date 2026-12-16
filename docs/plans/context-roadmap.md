@@ -980,3 +980,27 @@ omnia-cli` (including CLI contract/transcripts), `python3 -m unittest discover -
 locally because `gpui_apple` needs the macOS Metal Toolchain (`xcrun: cannot execute tool
 'metal'`; same limitation as C1.7) and `cargo deny check` was blocked by the sandboxed
 advisory-db lock; all are left to CI. No dependency added.
+
+2026-12-15 C2.2 done — Review follow-up to the independent review of `#355` by Gemini 4 Neon
+(`CD14`, `CINV7`, `CINV11`, `AINV2`, `CK10`, `CK12`). `context` now enforces its effective
+budget on frozen pages: a lone over-budget page is `limit_exceeded {context_budget}` naming the
+budget it needs. Frozen `e1_` cursors, `tc1_` text cursors (now also accepted as top-level
+cursor views) and `t1_` handles resolve inside composite requests. Each takes its `CK10` share
+in order, and a page larger than its share becomes a one-line elision whose cursor runs it
+alone. Live views render in the bytes left, and the merged response is checked against the
+budget. Malformed frozen tokens are `schema_violation` before any `stale_cursor` check, and a
+`doc_id` the session never opened is `document_not_found`. `preview` and `apply` reserve the
+larger of their two envelopes, so an uncached `apply` pages exactly like its `preview`. Added
+`c2_2_cinv11_frozen_continuation_respects_the_context_budget`,
+`c2_2_frozen_views_compose_with_live_views_and_stub_when_short_of_share`,
+`c2_2_frozen_text_cursor_resolves_as_a_top_level_cursor`,
+`c2_2_ctc_apply_01_forks_page_identically_without_a_shared_cache`,
+`c2_2_cinv7_frozen_pages_are_identical_on_every_path_and_lossless`,
+`c2_2_ainv2_preview_and_uncached_apply_agree_across_page_boundaries` and the property test
+`c2_2_prop_preview_apply_agree_and_pages_fit`. The document-close test now closes through
+`close` with a real cursor and text handle and checks that replay bytes survive. The budget,
+composite, text-cursor, close and boundary tests fail on `07af9caf` and pass here. Added
+`omnia-circuit` unit tests for `Circuit::update_preview`, `Journal::update_preview` and
+`Circuit::render_since_structured`. No schema file or budget threshold changed. Not done in
+this change: the `CK8` journal preallocation per edit-delta build (a diagnostics item, budget
+unchanged).
