@@ -192,9 +192,17 @@ impl HopIndex {
     }
 
     /// The drawn hops strictly inside the vertical span `start..end` on line `x`, in order.
+    #[cfg(test)]
     pub(crate) fn on_vertical(&self, x: i32, start: i32, end: i32) -> &[DrawnHop] {
         let first = self.hops.partition_point(|h| (h.x, h.y) <= (x, start));
         let last = self.hops.partition_point(|h| (h.x, h.y) < (x, end));
+        &self.hops[first..last.max(first)]
+    }
+
+    /// The drawn hops on lines `x0..=x1`, sorted by line then position.
+    pub(crate) fn in_columns(&self, x0: i32, x1: i32) -> &[DrawnHop] {
+        let first = self.hops.partition_point(|h| h.x < x0);
+        let last = self.hops.partition_point(|h| h.x <= x1);
         &self.hops[first..last.max(first)]
     }
 }
