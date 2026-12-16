@@ -1,0 +1,5 @@
+avr8js max_rss_bytes=55099392
+simavr max_rss_bytes=2113536
+litz-avr max_rss_bytes=11075584
+avr8rs max_rss_bytes=2654208
+avr-emulator max_rss_bytes=2031616

@@ -1,0 +1,843 @@
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-assembler-x64-0.137.4/Cargo.toml:25:12
+   │
+25 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-assembler-x64 v0.137.4
+     └── cranelift-codegen v0.137.4
+         ├── cranelift-frontend v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4
+         │       └── wasmtime v50.0.4
+         │           └── litz-part-wasm v0.17.0
+         │               └── litz-board v0.17.0
+         │                   └── litz-avr v0.17.0
+         │                       └── omnia-mc02-probes v0.0.0
+         ├── cranelift-native v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4 (*)
+         ├── wasmtime-internal-cranelift v50.0.4 (*)
+         └── wasmtime-internal-unwinder v50.0.4
+             ├── wasmtime v50.0.4 (*)
+             └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-assembler-x64-meta-0.137.4/Cargo.toml:25:12
+   │
+25 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-assembler-x64-meta v0.137.4
+     ├── (build) cranelift-assembler-x64 v0.137.4
+     │   └── cranelift-codegen v0.137.4
+     │       ├── cranelift-frontend v0.137.4
+     │       │   └── wasmtime-internal-cranelift v50.0.4
+     │       │       └── wasmtime v50.0.4
+     │       │           └── litz-part-wasm v0.17.0
+     │       │               └── litz-board v0.17.0
+     │       │                   └── litz-avr v0.17.0
+     │       │                       └── omnia-mc02-probes v0.0.0
+     │       ├── cranelift-native v0.137.4
+     │       │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │       ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │       └── wasmtime-internal-unwinder v50.0.4
+     │           ├── wasmtime v50.0.4 (*)
+     │           └── wasmtime-internal-cranelift v50.0.4 (*)
+     └── cranelift-codegen-meta v0.137.4
+         └── (build) cranelift-codegen v0.137.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-bforest-0.137.4/Cargo.toml:34:12
+   │
+34 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-bforest v0.137.4
+     ├── cranelift-codegen v0.137.4
+     │   ├── cranelift-frontend v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       └── wasmtime v50.0.4
+     │   │           └── litz-part-wasm v0.17.0
+     │   │               └── litz-board v0.17.0
+     │   │                   └── litz-avr v0.17.0
+     │   │                       └── omnia-mc02-probes v0.0.0
+     │   ├── cranelift-native v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     └── wasmtime-environ v50.0.4
+         ├── wasmtime v50.0.4 (*)
+         ├── wasmtime-internal-cache v50.0.4
+         │   └── wasmtime v50.0.4 (*)
+         ├── wasmtime-internal-cranelift v50.0.4 (*)
+         ├── wasmtime-internal-fiber v50.0.4
+         │   └── wasmtime v50.0.4 (*)
+         └── wasmtime-internal-unwinder v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-bitset-0.137.4/Cargo.toml:27:12
+   │
+27 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-bitset v0.137.4
+     ├── cranelift-codegen v0.137.4
+     │   ├── cranelift-frontend v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       └── wasmtime v50.0.4
+     │   │           └── litz-part-wasm v0.17.0
+     │   │               └── litz-board v0.17.0
+     │   │                   └── litz-avr v0.17.0
+     │   │                       └── omnia-mc02-probes v0.0.0
+     │   ├── cranelift-native v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     ├── cranelift-entity v0.137.4
+     │   ├── cranelift-bforest v0.137.4
+     │   │   ├── cranelift-codegen v0.137.4 (*)
+     │   │   └── wasmtime-environ v50.0.4
+     │   │       ├── wasmtime v50.0.4 (*)
+     │   │       ├── wasmtime-internal-cache v50.0.4
+     │   │       │   └── wasmtime v50.0.4 (*)
+     │   │       ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │       ├── wasmtime-internal-fiber v50.0.4
+     │   │       │   └── wasmtime v50.0.4 (*)
+     │   │       └── wasmtime-internal-unwinder v50.0.4 (*)
+     │   ├── cranelift-codegen v0.137.4 (*)
+     │   ├── wasmtime-environ v50.0.4 (*)
+     │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     ├── pulley-interpreter v50.0.4
+     │   ├── cranelift-codegen v0.137.4 (*)
+     │   ├── cranelift-codegen-meta v0.137.4
+     │   │   └── (build) cranelift-codegen v0.137.4 (*)
+     │   ├── wasmtime v50.0.4 (*)
+     │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     └── wasmtime-environ v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-codegen-0.137.4/Cargo.toml:33:12
+   │
+33 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-codegen v0.137.4
+     ├── cranelift-frontend v0.137.4
+     │   └── wasmtime-internal-cranelift v50.0.4
+     │       └── wasmtime v50.0.4
+     │           └── litz-part-wasm v0.17.0
+     │               └── litz-board v0.17.0
+     │                   └── litz-avr v0.17.0
+     │                       └── omnia-mc02-probes v0.0.0
+     ├── cranelift-native v0.137.4
+     │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     ├── wasmtime-internal-cranelift v50.0.4 (*)
+     └── wasmtime-internal-unwinder v50.0.4
+         ├── wasmtime v50.0.4 (*)
+         └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-codegen-meta-0.137.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-codegen-meta v0.137.4
+     └── (build) cranelift-codegen v0.137.4
+         ├── cranelift-frontend v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4
+         │       └── wasmtime v50.0.4
+         │           └── litz-part-wasm v0.17.0
+         │               └── litz-board v0.17.0
+         │                   └── litz-avr v0.17.0
+         │                       └── omnia-mc02-probes v0.0.0
+         ├── cranelift-native v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4 (*)
+         ├── wasmtime-internal-cranelift v50.0.4 (*)
+         └── wasmtime-internal-unwinder v50.0.4
+             ├── wasmtime v50.0.4 (*)
+             └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-codegen-shared-0.137.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-codegen-shared v0.137.4
+     ├── cranelift-codegen v0.137.4
+     │   ├── cranelift-frontend v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       └── wasmtime v50.0.4
+     │   │           └── litz-part-wasm v0.17.0
+     │   │               └── litz-board v0.17.0
+     │   │                   └── litz-avr v0.17.0
+     │   │                       └── omnia-mc02-probes v0.0.0
+     │   ├── cranelift-native v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     └── cranelift-codegen-meta v0.137.4
+         └── (build) cranelift-codegen v0.137.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-control-0.137.4/Cargo.toml:30:12
+   │
+30 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-control v0.137.4
+     ├── cranelift-codegen v0.137.4
+     │   ├── cranelift-frontend v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       └── wasmtime v50.0.4
+     │   │           └── litz-part-wasm v0.17.0
+     │   │               └── litz-board v0.17.0
+     │   │                   └── litz-avr v0.17.0
+     │   │                       └── omnia-mc02-probes v0.0.0
+     │   ├── cranelift-native v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-entity-0.137.4/Cargo.toml:33:12
+   │
+33 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-entity v0.137.4
+     ├── cranelift-bforest v0.137.4
+     │   ├── cranelift-codegen v0.137.4
+     │   │   ├── cranelift-frontend v0.137.4
+     │   │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │   │       └── wasmtime v50.0.4
+     │   │   │           └── litz-part-wasm v0.17.0
+     │   │   │               └── litz-board v0.17.0
+     │   │   │                   └── litz-avr v0.17.0
+     │   │   │                       └── omnia-mc02-probes v0.0.0
+     │   │   ├── cranelift-native v0.137.4
+     │   │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │   └── wasmtime-internal-unwinder v50.0.4
+     │   │       ├── wasmtime v50.0.4 (*)
+     │   │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-environ v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       ├── wasmtime-internal-cache v50.0.4
+     │       │   └── wasmtime v50.0.4 (*)
+     │       ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │       ├── wasmtime-internal-fiber v50.0.4
+     │       │   └── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-unwinder v50.0.4 (*)
+     ├── cranelift-codegen v0.137.4 (*)
+     ├── wasmtime-environ v50.0.4 (*)
+     └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-frontend-0.137.4/Cargo.toml:28:12
+   │
+28 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-frontend v0.137.4
+     └── wasmtime-internal-cranelift v50.0.4
+         └── wasmtime v50.0.4
+             └── litz-part-wasm v0.17.0
+                 └── litz-board v0.17.0
+                     └── litz-avr v0.17.0
+                         └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-isle-0.137.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-isle v0.137.4
+     └── (build) cranelift-codegen v0.137.4
+         ├── cranelift-frontend v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4
+         │       └── wasmtime v50.0.4
+         │           └── litz-part-wasm v0.17.0
+         │               └── litz-board v0.17.0
+         │                   └── litz-avr v0.17.0
+         │                       └── omnia-mc02-probes v0.0.0
+         ├── cranelift-native v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4 (*)
+         ├── wasmtime-internal-cranelift v50.0.4 (*)
+         └── wasmtime-internal-unwinder v50.0.4
+             ├── wasmtime v50.0.4 (*)
+             └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-native-0.137.4/Cargo.toml:28:12
+   │
+28 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-native v0.137.4
+     └── wasmtime-internal-cranelift v50.0.4
+         └── wasmtime v50.0.4
+             └── litz-part-wasm v0.17.0
+                 └── litz-board v0.17.0
+                     └── litz-avr v0.17.0
+                         └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cranelift-srcgen-0.137.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ cranelift-srcgen v0.137.4
+     ├── cranelift-assembler-x64-meta v0.137.4
+     │   ├── (build) cranelift-assembler-x64 v0.137.4
+     │   │   └── cranelift-codegen v0.137.4
+     │   │       ├── cranelift-frontend v0.137.4
+     │   │       │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       │       └── wasmtime v50.0.4
+     │   │       │           └── litz-part-wasm v0.17.0
+     │   │       │               └── litz-board v0.17.0
+     │   │       │                   └── litz-avr v0.17.0
+     │   │       │                       └── omnia-mc02-probes v0.0.0
+     │   │       ├── cranelift-native v0.137.4
+     │   │       │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │       ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │       └── wasmtime-internal-unwinder v50.0.4
+     │   │           ├── wasmtime v50.0.4 (*)
+     │   │           └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── cranelift-codegen-meta v0.137.4
+     │       └── (build) cranelift-codegen v0.137.4 (*)
+     └── cranelift-codegen-meta v0.137.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/dune-core-0.8.3/Cargo.toml:37:29
+   │
+37 │ license = "BSD-3-Clause AND ECL-2.0"
+   │            ─────────────────━━━━━━━
+   │                             │
+   │                             rejected: license is not explicitly allowed
+   │
+   ├ ECL-2.0 - Educational Community License v2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ dune-core v0.8.3
+     └── litz-spice v0.17.0
+         └── litz-board v0.17.0
+             └── litz-avr v0.17.0
+                 └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pulley-interpreter-50.0.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ pulley-interpreter v50.0.4
+     ├── cranelift-codegen v0.137.4
+     │   ├── cranelift-frontend v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       └── wasmtime v50.0.4
+     │   │           └── litz-part-wasm v0.17.0
+     │   │               └── litz-board v0.17.0
+     │   │                   └── litz-avr v0.17.0
+     │   │                       └── omnia-mc02-probes v0.0.0
+     │   ├── cranelift-native v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     ├── cranelift-codegen-meta v0.137.4
+     │   └── (build) cranelift-codegen v0.137.4 (*)
+     ├── wasmtime v50.0.4 (*)
+     └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pulley-macros-50.0.4/Cargo.toml:25:12
+   │
+25 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ pulley-macros v50.0.4
+     └── pulley-interpreter v50.0.4
+         ├── cranelift-codegen v0.137.4
+         │   ├── cranelift-frontend v0.137.4
+         │   │   └── wasmtime-internal-cranelift v50.0.4
+         │   │       └── wasmtime v50.0.4
+         │   │           └── litz-part-wasm v0.17.0
+         │   │               └── litz-board v0.17.0
+         │   │                   └── litz-avr v0.17.0
+         │   │                       └── omnia-mc02-probes v0.0.0
+         │   ├── cranelift-native v0.137.4
+         │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+         │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+         │   └── wasmtime-internal-unwinder v50.0.4
+         │       ├── wasmtime v50.0.4 (*)
+         │       └── wasmtime-internal-cranelift v50.0.4 (*)
+         ├── cranelift-codegen-meta v0.137.4
+         │   └── (build) cranelift-codegen v0.137.4 (*)
+         ├── wasmtime v50.0.4 (*)
+         └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/regalloc2-0.15.4/Cargo.toml:28:12
+   │
+28 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ regalloc2 v0.15.4
+     └── cranelift-codegen v0.137.4
+         ├── cranelift-frontend v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4
+         │       └── wasmtime v50.0.4
+         │           └── litz-part-wasm v0.17.0
+         │               └── litz-board v0.17.0
+         │                   └── litz-avr v0.17.0
+         │                       └── omnia-mc02-probes v0.0.0
+         ├── cranelift-native v0.137.4
+         │   └── wasmtime-internal-cranelift v50.0.4 (*)
+         ├── wasmtime-internal-cranelift v50.0.4 (*)
+         └── wasmtime-internal-unwinder v50.0.4
+             ├── wasmtime v50.0.4 (*)
+             └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/target-lexicon-0.13.6/Cargo.toml:41:12
+   │
+41 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ target-lexicon v0.13.6
+     ├── cranelift-codegen v0.137.4
+     │   ├── cranelift-frontend v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │       └── wasmtime v50.0.4
+     │   │           └── litz-part-wasm v0.17.0
+     │   │               └── litz-board v0.17.0
+     │   │                   └── litz-avr v0.17.0
+     │   │                       └── omnia-mc02-probes v0.0.0
+     │   ├── cranelift-native v0.137.4
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     ├── cranelift-frontend v0.137.4 (*)
+     ├── cranelift-native v0.137.4 (*)
+     ├── wasmtime v50.0.4 (*)
+     ├── wasmtime-environ v50.0.4
+     │   ├── wasmtime v50.0.4 (*)
+     │   ├── wasmtime-internal-cache v50.0.4
+     │   │   └── wasmtime v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── wasmtime-internal-fiber v50.0.4
+     │   │   └── wasmtime v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4 (*)
+     └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-50.0.4/Cargo.toml:27:12
+   │
+27 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime v50.0.4
+     └── litz-part-wasm v0.17.0
+         └── litz-board v0.17.0
+             └── litz-avr v0.17.0
+                 └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-environ-50.0.4/Cargo.toml:32:12
+   │
+32 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-environ v50.0.4
+     ├── wasmtime v50.0.4
+     │   └── litz-part-wasm v0.17.0
+     │       └── litz-board v0.17.0
+     │           └── litz-avr v0.17.0
+     │               └── omnia-mc02-probes v0.0.0
+     ├── wasmtime-internal-cache v50.0.4
+     │   └── wasmtime v50.0.4 (*)
+     ├── wasmtime-internal-cranelift v50.0.4
+     │   └── wasmtime v50.0.4 (*)
+     ├── wasmtime-internal-fiber v50.0.4
+     │   └── wasmtime v50.0.4 (*)
+     └── wasmtime-internal-unwinder v50.0.4
+         ├── wasmtime v50.0.4 (*)
+         └── wasmtime-internal-cranelift v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-cache-50.0.4/Cargo.toml:27:12
+   │
+27 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-cache v50.0.4
+     └── wasmtime v50.0.4
+         └── litz-part-wasm v0.17.0
+             └── litz-board v0.17.0
+                 └── litz-avr v0.17.0
+                     └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-component-macro-50.0.4/Cargo.toml:32:12
+   │
+32 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-component-macro v50.0.4
+     └── wasmtime v50.0.4
+         └── litz-part-wasm v0.17.0
+             └── litz-board v0.17.0
+                 └── litz-avr v0.17.0
+                     └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-component-util-50.0.4/Cargo.toml:32:12
+   │
+32 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-component-util v50.0.4
+     ├── wasmtime v50.0.4
+     │   └── litz-part-wasm v0.17.0
+     │       └── litz-board v0.17.0
+     │           └── litz-avr v0.17.0
+     │               └── omnia-mc02-probes v0.0.0
+     ├── wasmtime-environ v50.0.4
+     │   ├── wasmtime v50.0.4 (*)
+     │   ├── wasmtime-internal-cache v50.0.4
+     │   │   └── wasmtime v50.0.4 (*)
+     │   ├── wasmtime-internal-cranelift v50.0.4
+     │   │   └── wasmtime v50.0.4 (*)
+     │   ├── wasmtime-internal-fiber v50.0.4
+     │   │   └── wasmtime v50.0.4 (*)
+     │   └── wasmtime-internal-unwinder v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     └── wasmtime-internal-component-macro v50.0.4
+         └── wasmtime v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-core-50.0.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-core v50.0.4
+     ├── cranelift-bforest v0.137.4
+     │   ├── cranelift-codegen v0.137.4
+     │   │   ├── cranelift-frontend v0.137.4
+     │   │   │   └── wasmtime-internal-cranelift v50.0.4
+     │   │   │       └── wasmtime v50.0.4
+     │   │   │           └── litz-part-wasm v0.17.0
+     │   │   │               └── litz-board v0.17.0
+     │   │   │                   └── litz-avr v0.17.0
+     │   │   │                       └── omnia-mc02-probes v0.0.0
+     │   │   ├── cranelift-native v0.137.4
+     │   │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │   ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │   │   └── wasmtime-internal-unwinder v50.0.4
+     │   │       ├── wasmtime v50.0.4 (*)
+     │   │       └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-environ v50.0.4
+     │       ├── wasmtime v50.0.4 (*)
+     │       ├── wasmtime-internal-cache v50.0.4
+     │       │   └── wasmtime v50.0.4 (*)
+     │       ├── wasmtime-internal-cranelift v50.0.4 (*)
+     │       ├── wasmtime-internal-fiber v50.0.4
+     │       │   └── wasmtime v50.0.4 (*)
+     │       └── wasmtime-internal-unwinder v50.0.4 (*)
+     ├── cranelift-bitset v0.137.4
+     │   ├── cranelift-codegen v0.137.4 (*)
+     │   ├── cranelift-entity v0.137.4
+     │   │   ├── cranelift-bforest v0.137.4 (*)
+     │   │   ├── cranelift-codegen v0.137.4 (*)
+     │   │   ├── wasmtime-environ v50.0.4 (*)
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   ├── pulley-interpreter v50.0.4
+     │   │   ├── cranelift-codegen v0.137.4 (*)
+     │   │   ├── cranelift-codegen-meta v0.137.4
+     │   │   │   └── (build) cranelift-codegen v0.137.4 (*)
+     │   │   ├── wasmtime v50.0.4 (*)
+     │   │   └── wasmtime-internal-cranelift v50.0.4 (*)
+     │   └── wasmtime-environ v50.0.4 (*)
+     ├── cranelift-codegen v0.137.4 (*)
+     ├── cranelift-entity v0.137.4 (*)
+     ├── pulley-interpreter v50.0.4 (*)
+     ├── wasmtime v50.0.4 (*)
+     ├── wasmtime-environ v50.0.4 (*)
+     ├── wasmtime-internal-cranelift v50.0.4 (*)
+     └── wasmtime-internal-jit-icache-coherence v50.0.4
+         └── wasmtime v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-cranelift-50.0.4/Cargo.toml:32:12
+   │
+32 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-cranelift v50.0.4
+     └── wasmtime v50.0.4
+         └── litz-part-wasm v0.17.0
+             └── litz-board v0.17.0
+                 └── litz-avr v0.17.0
+                     └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-fiber-50.0.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-fiber v50.0.4
+     └── wasmtime v50.0.4
+         └── litz-part-wasm v0.17.0
+             └── litz-board v0.17.0
+                 └── litz-avr v0.17.0
+                     └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-jit-debug-50.0.4/Cargo.toml:31:12
+   │
+31 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-jit-debug v50.0.4
+     └── wasmtime v50.0.4
+         └── litz-part-wasm v0.17.0
+             └── litz-board v0.17.0
+                 └── litz-avr v0.17.0
+                     └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-jit-icache-coherence-50.0.4/Cargo.toml:27:12
+   │
+27 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-jit-icache-coherence v50.0.4
+     └── wasmtime v50.0.4
+         └── litz-part-wasm v0.17.0
+             └── litz-board v0.17.0
+                 └── litz-avr v0.17.0
+                     └── omnia-mc02-probes v0.0.0
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-unwinder-50.0.4/Cargo.toml:32:12
+   │
+32 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-unwinder v50.0.4
+     ├── wasmtime v50.0.4
+     │   └── litz-part-wasm v0.17.0
+     │       └── litz-board v0.17.0
+     │           └── litz-avr v0.17.0
+     │               └── omnia-mc02-probes v0.0.0
+     └── wasmtime-internal-cranelift v50.0.4
+         └── wasmtime v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-versioned-export-macros-50.0.4/Cargo.toml:26:12
+   │
+26 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-versioned-export-macros v50.0.4
+     ├── (build) wasmtime v50.0.4
+     │   └── litz-part-wasm v0.17.0
+     │       └── litz-board v0.17.0
+     │           └── litz-avr v0.17.0
+     │               └── omnia-mc02-probes v0.0.0
+     ├── wasmtime-internal-cranelift v50.0.4
+     │   └── wasmtime v50.0.4 (*)
+     ├── (build) wasmtime-internal-fiber v50.0.4
+     │   └── wasmtime v50.0.4 (*)
+     └── (build) wasmtime-internal-jit-debug v50.0.4
+         └── wasmtime v50.0.4 (*)
+
+error[rejected]: failed to satisfy license requirements
+   ┌─ ~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-internal-wit-bindgen-50.0.4/Cargo.toml:27:12
+   │
+27 │ license = "Apache-2.0 WITH LLVM-exception"
+   │            ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+   │            │
+   │            rejected: license is not explicitly allowed
+   │
+   ├ Apache-2.0 - Apache License 2.0:
+   ├   - OSI approved
+   ├   - FSF Free/Libre
+   ├ wasmtime-internal-wit-bindgen v50.0.4
+     └── wasmtime-internal-component-macro v50.0.4
+         └── wasmtime v50.0.4
+             └── litz-part-wasm v0.17.0
+                 └── litz-board v0.17.0
+                     └── litz-avr v0.17.0
+                         └── omnia-mc02-probes v0.0.0
+
+warning[license-not-encountered]: license was not encountered
+   ┌─ ~/.t3/worktrees/omnia/t3-4836f58a-8c76758478a18c75/docs/measurements/MC0.2/harness/rust/../../../../../deny.toml:21:6
+   │
+21 │     "MPL-2.0",
+   │      ━━━━━━━ unmatched license allowance
+
+licenses FAILED

@@ -76,7 +76,7 @@ work into testable steps and identify which decisions need the owner's approval.
 - Owns: mcu-plan.md, mcu-roadmap.md, ROADMAP.md, AGENTS.md, .github/wiki/build_wiki.py source lists
 - Done when: the target, defaults, evidence and independent delivery boundaries are recorded and the roadmap parses.
 
-### MC0.2 Compare AVR implementations and review the scope · todo → HF1
+### MC0.2 Compare AVR implementations and review the scope · needs-human → HF1
 
 Run the same short programs on several chip simulators and check when each pin changes.
 Compare timing, licences, maintenance needs and operating system support so the owner
@@ -234,3 +234,5 @@ any obstacles so the owner can decide whether to pursue two-way simulation.
 2026-12-15 MC0.1 done — Moved MCU ids to MC, added the dispatch graph and split MC1.0, MC1.3 and MC2.0 from existing tasks. MC2.2 joins four inputs. HF1–HF3 remain open.
 
 2026-12-15 MC0.1 done — Added plain-language descriptions for all 15 tasks and three owner decisions, based on a draft by Gemini 4 Neon. Dependencies and approval requirements are unchanged.
+
+2026-12-15 MC0.2 needs-human — Ran the same hand-assembled MCTC3, input-phase, reset and unsupported-operation probes on AVR8js 0.21.1, simavr 13d4ed3, litz-avr 0.17.0, avr8rs 0.1.1 and avr-emulator 0.1.2, outside the workspace (docs/measurements/MC0.2/). MCTC3 matches the hand count on simavr, litz-avr and avr-emulator; AVR8js and avr8rs charge CBI one cycle (period 5). No core models the input synchronizer and none traps every unsupported operation, so MCINV2 and the MCD3 traps belong to the adapter. litz-avr fails deny.toml. Diagnostic timing on a non-reference M1 Max, on battery under load, certifies nothing. Recommends avr-emulator plus an Omnia device layer; HF1 open.
