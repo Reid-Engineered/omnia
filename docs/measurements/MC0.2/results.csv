@@ -1,0 +1,62 @@
+candidate,probe,exit,verdict,detail
+avr8js,mctc3,0,differs,"period 5 high 1; first divergence row 3: got (5, '0') want (6, '0')"
+avr8js,loopback,0,differs,r16 got 4 want 0
+avr8js,inject,0,differs,r19 got 4 want 0
+avr8js,reset,0,match,registers equal hand count
+avr8js,u-reserved-0001,0,silent,pc=1 cycle=13 clkpr=0
+avr8js,u-reserved-ffff,0,silent,pc=1 cycle=13 clkpr=0
+avr8js,u-eijmp,0,silent,pc=0 cycle=12 clkpr=0
+avr8js,u-des,0,silent,pc=1 cycle=13 clkpr=0
+avr8js,u-elpm,0,silent,pc=1 cycle=13 clkpr=0
+avr8js,u-spm-zplus,0,silent,pc=1 cycle=13 clkpr=0
+avr8js,u-sts-unmapped,0,silent,pc=3 cycle=13 clkpr=0
+avr8js,u-clkpr,0,silent,pc=6 cycle=12 clkpr=1
+simavr,mctc3,0,match,edges identical to hand count through cycle 100
+simavr,loopback,0,differs,r16 got 4 want 0
+simavr,inject,0,differs,r19 got 4 want 0
+simavr,reset,0,match,registers equal hand count
+simavr,u-reserved-0001,0,trap,AVR_CORE_BAD_OPCODE 0x0001
+simavr,u-reserved-ffff,0,silent,pc=1 cycle=1 clkpr=0
+simavr,u-eijmp,0,trap,AVR_CORE_BAD_OPCODE 0x9419
+simavr,u-des,0,trap,AVR_CORE_BAD_OPCODE 0x940b
+simavr,u-elpm,0,trap,AVR_CORE_BAD_OPCODE 0x95d8
+simavr,u-spm-zplus,0,trap,AVR_CORE_BAD_OPCODE 0x95f8
+simavr,u-sts-unmapped,0,silent,pc=3 cycle=3 clkpr=0
+simavr,u-clkpr,0,silent,pc=6 cycle=6 clkpr=1
+litz-avr,mctc3,0,match,edges identical to hand count through cycle 100
+litz-avr,loopback,0,differs,r16 got 4 want 0
+litz-avr,inject,0,differs,r19 got 4 want 0
+litz-avr,reset,0,match,registers equal hand count
+litz-avr,u-reserved-0001,0,trap,unknown opcode 0x0001 at byte address 0x0000
+litz-avr,u-reserved-ffff,0,trap,unknown opcode 0xffff at byte address 0x0000
+litz-avr,u-eijmp,0,silent,pc=0 cycle=12 clkpr=0
+litz-avr,u-des,0,trap,unknown opcode 0x940b at byte address 0x0000
+litz-avr,u-elpm,0,trap,unknown opcode 0x95d8 at byte address 0x0000
+litz-avr,u-spm-zplus,0,silent,pc=1 cycle=12 clkpr=0
+litz-avr,u-sts-unmapped,0,trap,data access out of range at address 0x0900
+litz-avr,u-clkpr,0,silent,pc=6 cycle=14 clkpr=1
+avr8rs,mctc3,0,differs,"period 5 high 1; first divergence row 3: got (5, '0') want (6, '0')"
+avr8rs,loopback,0,differs,r16 got 4 want 0
+avr8rs,inject,0,differs,r19 got 4 want 0
+avr8rs,reset,0,match,registers equal hand count
+avr8rs,u-reserved-0001,0,silent,pc=1 cycle=13 clkpr=0
+avr8rs,u-reserved-ffff,0,silent,pc=1 cycle=13 clkpr=0
+avr8rs,u-eijmp,0,silent,pc=0 cycle=12 clkpr=0
+avr8rs,u-des,0,silent,pc=1 cycle=13 clkpr=0
+avr8rs,u-elpm,0,silent,pc=1 cycle=13 clkpr=0
+avr8rs,u-spm-zplus,0,silent,pc=1 cycle=13 clkpr=0
+avr8rs,u-sts-unmapped,0,silent,pc=3 cycle=13 clkpr=0
+avr8rs,u-clkpr,0,silent,pc=6 cycle=12 clkpr=1
+avr-emulator,mctc3,0,match,edges identical to hand count through cycle 100
+avr-emulator,loopback,0,differs,r16 got 4 want 0
+avr-emulator,inject,0,differs,r19 got 4 want 0
+avr-emulator,reset,0,differs,r16 got 0 want 255; r17 got 0 want 8
+avr-emulator,u-reserved-0001,0,trap,Decode(Reserved { word: 1 })
+avr-emulator,u-reserved-ffff,0,trap,Decode(Reserved { word: 65535 })
+avr-emulator,u-eijmp,0,silent,pc=0 cycle=12 clkpr=0
+avr-emulator,u-des,0,trap,"Decode(Unsupported { word: 37899, kind: Des, profile: AvrePlus })"
+avr-emulator,u-elpm,0,silent,pc=1 cycle=13 clkpr=0
+avr-emulator,u-spm-zplus,0,trap,"Decode(Unsupported { word: 38392, kind: Spm, profile: AvrePlus })"
+avr-emulator,u-sts-unmapped,0,silent,pc=3 cycle=13 clkpr=0
+avr-emulator,u-clkpr,0,silent,pc=6 cycle=12 clkpr=1
+avr8js,reset-default-sram,0,differs,r17 got 32 want 8

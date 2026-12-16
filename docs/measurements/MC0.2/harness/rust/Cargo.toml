@@ -1,0 +1,20 @@
+# MC0.2 probe harnesses for the Rust AVR candidates: research only, not a workspace member.
+#
+# The empty [workspace] table keeps this package out of the Omnia workspace, so the standard
+# checks never build it and none of these crates enter the shipping Cargo graph or `cargo deny`.
+# Versions are pinned exactly; Cargo.lock records the resolved tree.
+[package]
+name = "omnia-mc02-probes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+avr-emulator = "=0.1.2"
+avr8rs = "=0.1.1"
+litz-avr = "=0.17.0"
+
+[profile.release]
+debug = false
