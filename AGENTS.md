@@ -53,7 +53,7 @@ Those are this repository's `omnia-doc`, `omnia-canvas` and `omnia-bench`.
 3. **Only the reference machine certifies a budget.** That is the Orion laptop (Linux,
    Wayland, wgpu/Vulkan), run under canvas plan section 2.1. Numbers from any other machine
    are recorded and labelled, and never mark a budget met.
-4. **Stop at human checkpoints** (`H*`, `HW*`, `HA*`, `UH*`, `HS*`, `HP*`, `HC*`, `HE*`). Do not work
+4. **Stop at human checkpoints** (`H*`, `HW*`, `HA*`, `UH*`, `HS*`, `HP*`, `HC*`, `HE*`, `HF*`). Do not work
    past one or answer it yourself.
 5. **Open questions have defaults.** Build to the default in the plan's open-questions
    section until the owner's dated answer replaces it. Do not pick a different answer.
