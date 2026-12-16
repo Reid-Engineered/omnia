@@ -366,11 +366,21 @@ impl FrozenContext {
                     _ => None,
                 });
             match next {
-                Some((i, stub)) => result.views[i] = (**stub).clone(),
+                Some((i, stub)) => {
+                    #[cfg(test)]
+                    ENFORCE_REPLACEMENTS.with(|c| c.set(c.get() + 1));
+                    result.views[i] = (**stub).clone();
+                }
                 None => return Err(limit_error(self.effective_budget, len)),
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Times the `CINV11` guard replaced a page the share loop kept (tests expect zero).
+    pub(crate) static ENFORCE_REPLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn context_response_len(doc_id: DocId, revision: u64, result: &ContextResult) -> usize {

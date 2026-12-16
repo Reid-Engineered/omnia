@@ -247,6 +247,14 @@ fn map_view_error(
             let path = find_invalid_depth_path(views);
             AgentError::with_message(ErrorKind::SchemaViolation { path }, err.to_string())
         }
+        // CD14, CK10: a frozen view's stub did not fit its share; the request needs more budget.
+        ViewError::FixedViewTooLarge { bytes, share, .. } => {
+            AgentError::new(ErrorKind::LimitExceeded {
+                limit: Limit::ContextBudget,
+                value: u64::try_from(effective_budget.saturating_add(bytes.saturating_sub(share)))
+                    .unwrap_or(u64::MAX),
+            })
+        }
     }
 }
 
@@ -2566,6 +2574,36 @@ mod tests {
         let roomy = context(json!([{"outline": {}}, {"cursor": next}]), 8_192);
         assert!(roomy.views[0].elided.is_none(), "the empty outline runs");
         assert_eq!(roomy.views[1], pages[1]);
+    }
+
+    /// CK10, CINV11: across every budget from the minimum up, the share loop alone keeps mixed
+    /// live and frozen responses within budget. The final guard never has to replace a page
+    /// the loop kept, so the envelope and separators are fully reserved.
+    #[test]
+    fn c2_2_ck10_share_loop_needs_no_guard_at_any_budget() {
+        let (mut svc, s, doc_id, pages) = paged_delta("json", 12_288, |pages| {
+            pages.len() >= 2 && (2_100..6_000).contains(&view_bytes(&pages[1]))
+        });
+        let next = pages[0].elided.as_ref().unwrap().next.clone();
+        crate::edit_delta::ENFORCE_REPLACEMENTS.with(|c| c.set(0));
+        for budget in (MIN_BUDGET_BYTES..=9_000).step_by(1) {
+            for views in [
+                json!([{"outline": {}}, {"cursor": next}]),
+                json!([{"cursor": next}, {"outline": {}}]),
+            ] {
+                let resp = call_json(
+                    &mut svc,
+                    s,
+                    json!({"op": "context", "params": {"doc_id": doc_id, "views": views, "budget": budget}}),
+                );
+                assert!(resp.to_json().len() <= budget, "CINV11 at {budget}");
+            }
+        }
+        assert_eq!(
+            crate::edit_delta::ENFORCE_REPLACEMENTS.with(std::cell::Cell::get),
+            0,
+            "the CINV11 guard replaced a page the share loop kept"
+        );
     }
 
     /// CK10: a large live view ahead of a frozen page is stubbed at the minimum budget rather

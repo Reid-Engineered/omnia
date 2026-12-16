@@ -516,7 +516,9 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   {context_budget}` naming the budget it needs. In a composite, frozen and live views share one
   CK10 allocation in request order: a view whose share is below CK15's minimum, or a frozen page
   larger than its share, returns as an elision whose cursor runs it alone, and actual sizes
-  carry forward.
+  carry forward. Shares are computed after reserving the envelope, every view's stub and the
+  separators between views; a supplied stub larger than its share is `FixedViewTooLarge`
+  (`limit_exceeded`), never an over-budget success.
 - The parts plan's `set_param` and `update_part_def` operations are edits on the same path, so
   they take the same `circuit` option and report `param` and `def` events (XD8).
 
@@ -1046,6 +1048,7 @@ pub enum ViewError {
     TooManyViews { count: usize, max: usize },
     BudgetExceeded { requested: usize, max: usize },
     InvalidDepth { depth: u8, max: u8 },
+    FixedViewTooLarge { index: usize, bytes: usize, share: usize }, // C2.2, CK10: a Fixed view's stub exceeds its share; code limit_exceeded
 }
 impl ViewError {
     pub fn code(&self) -> &'static str;                                          // CK12 / CK14 / CINV5

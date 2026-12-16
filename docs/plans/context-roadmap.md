@@ -1018,3 +1018,16 @@ and `c2_2_ck10_large_live_view_before_a_frozen_page_is_stubbed_not_refused`. The
 requires a real paged `e1_` cursor and checks `d0`. All three fail on `9abe076e` and pass here.
 Recorded the frozen format and lone-page rules under CD14 and `ViewSpec::Fixed` in section 12.
 The exact-legacy-bytes baseline for CTC-apply-01 remains a non-blocking follow-up.
+
+2026-12-15 C2.2 done — Third review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+The `omnia-circuit` share loop now reserves the separators between views before it computes
+shares, so a share is exactly what its view may spend. A caller-supplied `ViewSpec::Fixed` stub
+larger than its share is the new `ViewError::FixedViewTooLarge` (`limit_exceeded`, mapped by the
+agent to `context_budget`), never an over-budget success.
+- `c2_2_ck10_shares_reserve_view_separators` places a fixed page exactly on the old share. It
+  fails without the reservation.
+- `c2_2_ck10_oversized_fixed_stub_is_refused` covers the oversized stub.
+- `c2_2_ck10_share_loop_needs_no_guard_at_any_budget` sweeps mixed requests byte by byte from
+  4,096 to 9,000 bytes. It shows the CINV11 guard never replaces a kept page. Its document
+  revision leaves the envelope shorter than the reserve, so the circuit test, not this sweep,
+  pins the separator.

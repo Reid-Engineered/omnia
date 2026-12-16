@@ -1396,9 +1396,12 @@ fn render_views_into_scratch(
     let mut remaining_pool = if is_unlimited {
         usize::MAX
     } else {
+        // CK10: reserve the envelope, every view's stub and the separators between views
+        // before computing shares, so a share is exactly what that view may spend.
         total_budget
             .saturating_sub(OUTER_ENVELOPE_RESERVE)
             .saturating_sub(n * PER_VIEW_ELISION_RESERVE)
+            .saturating_sub(n.saturating_sub(1))
     };
 
     scratch.pool.recycle_doc(&mut scratch.doc);
@@ -1420,6 +1423,14 @@ fn render_views_into_scratch(
             if fits {
                 (**page).clone()
             } else {
+                let bytes = view_channel_cost(stub, req.format);
+                if !is_unlimited && bytes > view_budget {
+                    return Err(ViewError::FixedViewTooLarge {
+                        index: idx,
+                        bytes,
+                        share: view_budget,
+                    });
+                }
                 (**stub).clone()
             }
         } else if !is_unlimited && view_budget < MIN_VIEW_SHARE_BYTES {
@@ -7596,5 +7607,88 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A lines view whose channel cost is exactly `cost` bytes, for share-boundary tests.
+    fn sized_view(cost: usize, next: &str) -> RenderedView {
+        let mut view = RenderedView {
+            view: "since".into(),
+            revision: 1,
+            counts: ViewCountsJson::default(),
+            elided: (!next.is_empty()).then(|| ElidedInfo {
+                count: 1,
+                next: next.to_owned(),
+            }),
+            lines: Some(vec![String::new()]),
+            rows: None,
+        };
+        let base = view_channel_cost(&view, Format::Lines);
+        assert!(base <= cost, "{base} > {cost}");
+        view.lines = Some(vec!["x".repeat(cost - base)]);
+        assert_eq!(view_channel_cost(&view, Format::Lines), cost);
+        view
+    }
+
+    fn render_fixed(views: Vec<ViewSpec>, budget: usize) -> Result<RenderedDocument, ViewError> {
+        let symbols = SymbolLibrary::builtin();
+        let doc = Doc::new();
+        let circuit = Circuit::build(&doc, &symbols);
+        let mut ctx = crate::view::ViewContext::new(&circuit, &doc, &symbols);
+        Circuit::render_structured(
+            &mut ctx,
+            &ViewRequest {
+                views,
+                budget: RenderBudget::Bytes(budget),
+                format: Format::Lines,
+            },
+        )
+    }
+
+    /// CK10: the separators between views are reserved before shares are computed. Two fixed
+    /// views whose first page costs exactly the share computed without the separator must be
+    /// stubbed, and the whole result stays within the budget.
+    #[test]
+    fn c2_2_ck10_shares_reserve_view_separators() {
+        let budget = 8_192usize;
+        let n = 2;
+        let pool_without = budget - OUTER_ENVELOPE_RESERVE - n * PER_VIEW_ELISION_RESERVE;
+        let share_without = PER_VIEW_ELISION_RESERVE + pool_without / n;
+        let share_with = PER_VIEW_ELISION_RESERVE + (pool_without - (n - 1)) / n;
+        assert!(
+            share_with < share_without,
+            "the fixture sits on the boundary"
+        );
+        let stub = sized_view(200, "e1_stub");
+        let fixed = |cost: usize| ViewSpec::Fixed {
+            page: Box::new(sized_view(cost, "")),
+            stub: Box::new(stub.clone()),
+        };
+        let doc = render_fixed(vec![fixed(share_without), fixed(300)], budget).unwrap();
+        assert_eq!(
+            doc.views[0], stub,
+            "the separator leaves the first page one byte short"
+        );
+        let at_share = render_fixed(vec![fixed(share_with), fixed(300)], budget).unwrap();
+        assert_ne!(at_share.views[0], stub, "a page of exactly its share runs");
+        let total = serde_json::to_vec(&at_share).unwrap().len();
+        assert!(total <= budget, "{total} > {budget}");
+    }
+
+    /// CK10: a caller-supplied stub larger than its share is an error, never an over-budget
+    /// success.
+    #[test]
+    fn c2_2_ck10_oversized_fixed_stub_is_refused() {
+        let budget = MIN_BUDGET_BYTES;
+        let cursor = "c".repeat(250);
+        let views: Vec<ViewSpec> = (0..MAX_VIEWS_PER_REQUEST)
+            .map(|_| ViewSpec::Fixed {
+                page: Box::new(sized_view(3_000, "")),
+                stub: Box::new(sized_view(600, &cursor)),
+            })
+            .collect();
+        assert!(matches!(
+            render_fixed(views, budget),
+            Err(ViewError::FixedViewTooLarge { index: 0, .. })
+        ));
     }
 }

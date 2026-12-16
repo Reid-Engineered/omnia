@@ -227,6 +227,13 @@ pub enum ViewError {
     BudgetExceeded { requested: usize, max: usize },
     /// `focus` depth was outside `1..=3` (section 9.1).
     InvalidDepth { depth: u8, max: u8 },
+    /// A [`ViewSpec::Fixed`] view's stub (`bytes`) does not fit even the share its page was
+    /// refused (`share`), so the request cannot be answered within its budget (`CK10`).
+    FixedViewTooLarge {
+        index: usize,
+        bytes: usize,
+        share: usize,
+    },
 }
 
 impl fmt::Display for ViewError {
@@ -269,6 +276,14 @@ impl fmt::Display for ViewError {
             Self::InvalidDepth { depth, max } => {
                 write!(f, "invalid focus depth {depth} (expected 1..={max})")
             }
+            Self::FixedViewTooLarge {
+                index,
+                bytes,
+                share,
+            } => write!(
+                f,
+                "view {index}: its {bytes}-byte stub exceeds its {share}-byte share of the budget"
+            ),
         }
     }
 }
@@ -285,7 +300,9 @@ impl ViewError {
             Self::UnknownRevision { .. } => "unknown_revision",
             Self::AmbiguousHandle { .. } => "ambiguous_handle",
             Self::UnknownHandle { .. } => "unknown_item",
-            Self::TooManyViews { .. } | Self::BudgetExceeded { .. } => "limit_exceeded",
+            Self::TooManyViews { .. }
+            | Self::BudgetExceeded { .. }
+            | Self::FixedViewTooLarge { .. } => "limit_exceeded",
             Self::InvalidDepth { .. } => "schema_violation",
         }
     }
