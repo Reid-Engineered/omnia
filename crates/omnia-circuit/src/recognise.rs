@@ -25,9 +25,13 @@
 //! rematched (`CD12`).
 //!
 //! Stamps (`CD5`): every structure stores `changed_at`, the revision at which it was last found
-//! different, and the [`CircuitKey`] of each of its nets as of that stamp. Equality for
-//! backdating compares kind, evidence, parts, those keys and the derived value, never net rows
-//! (rows are revision-local and are reused). A structure found again equal to the one it replaces,
+//! different, and a fingerprint of the [`CircuitKey`]s of its nets as of that stamp (a
+//! deterministic 64-bit FxHash of the keys in net-variable order; no random seed, so the same
+//! keys give the same fingerprint in every process). Equality for backdating compares kind,
+//! evidence, parts, that fingerprint and the derived value, never net rows (rows are
+//! revision-local and are reused). The fingerprint keeps `Structure` small and `Copy`, which
+//! the CB8 merge relies on; two different key lists share a fingerprint with probability about
+//! 2^-64, and the only effect would be a kept stamp. A structure found again equal to the one it replaces,
 //! by a local rematch or by a full pass on the same lineage, keeps its stamp; a surviving structure
 //! whose hub net was re-derived to a new key is restamped. A full pass on a new lineage stamps
 //! the circuit's revision.
@@ -64,19 +68,30 @@ pub(crate) const MAX_STRUCTURE_PARTS: usize = 3;
 /// Most net variables in any pattern.
 pub(crate) const MAX_STRUCTURE_NETS: usize = 4;
 
-/// Placeholder key for unused net slots (never read: `net_len` bounds every access).
+/// Placeholder key for rows not seen yet (never equal to a live net's key).
 const NO_KEY: CircuitKey = CircuitKey::Wire(WireId(u32::MAX));
 
+/// Deterministic fingerprint of a structure's net keys in order (`CD5`).
+fn key_print<'a>(keys: impl Iterator<Item = &'a CircuitKey>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = rustc_hash::FxHasher::default();
+    for key in keys {
+        key.hash(&mut h);
+    }
+    h.finish()
+}
+
 /// One recognised structure (`CD12`, `CINV8`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Structure {
     kind: StructureKind,
     evidence: EvidenceTier,
     parts: [PartId; MAX_STRUCTURE_PARTS],
     part_len: u8,
     nets: [NetRow; MAX_STRUCTURE_NETS],
-    /// Each net's `CK1` key as of `changed_at`: the cross-revision net identity for `CD5`.
-    keys: [CircuitKey; MAX_STRUCTURE_NETS],
+    /// Fingerprint of the nets' `CK1` keys as of `changed_at`: the cross-revision net identity
+    /// for `CD5`.
+    key_print: u64,
     net_len: u8,
     derived: Option<Derived>,
     changed_at: u64,
@@ -89,18 +104,13 @@ impl Structure {
     }
 
     /// Equal in everything but the stamp and the revision-local net rows: kind, evidence,
-    /// parts, net keys and derived value (`CD5`).
+    /// parts, net keys (by fingerprint) and derived value (`CD5`).
     pub fn same_content(&self, other: &Self) -> bool {
         self.kind == other.kind
             && self.evidence == other.evidence
             && self.parts() == other.parts()
-            && self.net_keys() == other.net_keys()
+            && self.key_print == other.key_print
             && self.derived == other.derived
-    }
-
-    /// Each net's `CK1` key as of [`Structure::changed_at`], in net-variable order.
-    pub fn net_keys(&self) -> &[CircuitKey] {
-        &self.keys[..usize::from(self.net_len)]
     }
 
     /// The structure's kind.
@@ -551,7 +561,7 @@ impl Recognition {
         self.structures.retain(|s| {
             let gone = stale(s.anchor(), s.parts());
             if gone {
-                dropped.push(s.clone());
+                dropped.push(*s);
             }
             !gone
         });
@@ -577,14 +587,12 @@ impl Recognition {
         if !self.scratch.quiet_hubs.is_empty() {
             let quiet = &self.scratch.quiet_hubs;
             for s in &mut self.structures {
-                let mut changed = false;
-                for i in 0..usize::from(s.net_len) {
-                    if quiet.contains(&s.nets[i]) && *circuit.net_key(s.nets[i]) != s.keys[i] {
-                        s.keys[i] = circuit.net_key(s.nets[i]).clone();
-                        changed = true;
-                    }
+                if !s.nets().iter().any(|n| quiet.contains(n)) {
+                    continue;
                 }
-                if changed {
+                let print = key_print(s.nets().iter().map(|&n| circuit.net_key(n)));
+                if print != s.key_print {
+                    s.key_print = print;
                     s.changed_at = circuit.revision();
                 }
             }
@@ -801,7 +809,7 @@ impl Search<'_> {
             parts: [PartId(0); MAX_STRUCTURE_PARTS],
             part_len: self.pattern.slots.len() as u8,
             nets: [NetRow(0); MAX_STRUCTURE_NETS],
-            keys: [NO_KEY; MAX_STRUCTURE_NETS],
+            key_print: 0,
             net_len: self.pattern.nets.len() as u8,
             derived: None,
             changed_at: 0,
@@ -815,11 +823,11 @@ impl Search<'_> {
         for (i, rule) in self.pattern.nets.iter().enumerate() {
             let Some(net) = self.nets[i] else { return };
             s.nets[i] = net;
-            s.keys[i] = c.net_key(net).clone();
             if rule.reads_kind() && c.net_kind_evidence(net) == EvidenceTier::Heuristic {
                 s.evidence = EvidenceTier::Heuristic;
             }
         }
+        s.key_print = key_print(s.nets().iter().map(|&n| c.net_key(n)));
         if let Some((name, value)) = self.pattern.formula.eval(&values) {
             s.derived = Some(Derived {
                 name,

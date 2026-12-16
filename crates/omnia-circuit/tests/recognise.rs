@@ -1417,7 +1417,7 @@ fn cd5_hub_rekey_restamps() {
     ));
     let d = decoupling(&rec);
     assert_eq!(d.nets()[0], vcc_row, "same row");
-    assert_eq!(d.net_keys()[0].to_string(), "net:\"AAA\"");
+    assert_eq!(circuit.net_key(d.nets()[0]).to_string(), "net:\"AAA\"");
     assert_eq!(d.changed_at(), doc.revision());
     assert!(d.changed_at() > built_at);
     let fresh = Recognition::build(&circuit, &doc, &symbols);
@@ -1435,12 +1435,12 @@ fn cd5_hub_rekey_restamps() {
     circuit.update(&doc, &symbols, &remove);
     rec.update(&circuit, &doc, &symbols, &remove);
     let d = decoupling(&rec);
-    assert_eq!(d.net_keys()[0].to_string(), "net:\"VCC\"");
+    assert_eq!(circuit.net_key(d.nets()[0]).to_string(), "net:\"VCC\"");
     assert_eq!(d.changed_at(), doc.revision());
-    for s in rec.structures() {
-        for (row, key) in s.nets().iter().zip(s.net_keys()) {
-            assert_eq!(circuit.net_key(*row), key, "stored key matches the row");
-        }
+    // Every structure equals a fresh pass, stamp aside (the fingerprint follows the keys).
+    let fresh = Recognition::build(&circuit, &doc, &symbols);
+    for (a, b) in rec.structures().iter().zip(fresh.structures()) {
+        assert!(a.same_content(b), "{a:?} != {b:?}");
     }
 }
 
@@ -1461,7 +1461,7 @@ fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
     let built_at = circuit.revision();
     let follower = |rec: &Recognition| rec.structures()[0].clone();
     assert_eq!(
-        follower(&rec).net_keys()[1].to_string(),
+        circuit.net_key(follower(&rec).nets()[1]).to_string(),
         format!("net:pin:{}.0", u1.0)
     );
 
@@ -1492,7 +1492,7 @@ fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
     rec.update(&circuit, &doc, &symbols, &change);
     let f = follower(&rec);
     assert_ne!(
-        f.net_keys()[1].to_string(),
+        circuit.net_key(f.nets()[1]).to_string(),
         format!("net:pin:{}.0", u1.0),
         "a lower pin re-keys the net"
     );
@@ -1510,12 +1510,15 @@ fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
     circuit.update(&doc, &symbols, &undo);
     rec.update(&circuit, &doc, &symbols, &undo);
     let f = follower(&rec);
-    assert_eq!(f.net_keys()[1].to_string(), format!("net:pin:{}.0", u1.0));
+    assert_eq!(
+        circuit.net_key(f.nets()[1]).to_string(),
+        format!("net:pin:{}.0", u1.0)
+    );
     assert_eq!(f.changed_at(), doc.revision());
-    for s in rec.structures() {
-        for (row, key) in s.nets().iter().zip(s.net_keys()) {
-            assert_eq!(circuit.net_key(*row), key, "stored key matches the row");
-        }
+    // Every structure equals a fresh pass, stamp aside (the fingerprint follows the keys).
+    let fresh = Recognition::build(&circuit, &doc, &symbols);
+    for (a, b) in rec.structures().iter().zip(fresh.structures()) {
+        assert!(a.same_content(b), "{a:?} != {b:?}");
     }
 }
 
