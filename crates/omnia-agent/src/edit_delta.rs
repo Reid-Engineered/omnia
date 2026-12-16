@@ -233,7 +233,7 @@ pub(crate) fn is_frozen_context_args(args: &ContextArgs) -> bool {
     args.views.iter().any(is_frozen_view)
 }
 
-fn is_frozen_view(view: &ContextViewSpec) -> bool {
+pub(crate) fn is_frozen_view(view: &ContextViewSpec) -> bool {
     match view {
         ContextViewSpec::Cursor(token) => {
             token.starts_with(EDIT_CURSOR_PREFIX) || token.starts_with(TEXT_CURSOR_PREFIX)
@@ -290,131 +290,98 @@ enum Slot {
     Frozen {
         page: Box<RenderedView>,
         stub: Box<RenderedView>,
-        stubbed: bool,
     },
-    /// A live view, rendered by `context::run` in the budget the frozen views leave.
+    /// A live view, rendered by `omnia-circuit` in the same share loop.
     Live,
 }
 
-/// A `context` request with at least one frozen view, resolved except for its live views
-/// (`CD14`, `CK10`, `CINV11`).
+/// A `context` request with at least one frozen view (`CD14`, `CK10`, `CINV11`).
 pub(crate) struct FrozenContext {
     slots: Vec<Slot>,
     effective_budget: usize,
 }
 
 impl FrozenContext {
-    /// Indices of the live views, in request order.
-    pub(crate) fn live_indices(&self) -> Vec<usize> {
+    /// Whether the request is one frozen view and nothing else.
+    pub(crate) fn is_lone(&self) -> bool {
+        self.slots.len() == 1
+    }
+
+    /// Answers a lone frozen view. It is never replaced by its stub, whose cursor would only
+    /// ask for it alone again: a page larger than the budget is `limit_exceeded
+    /// {context_budget}` naming the budget it needs (`CINV11`).
+    pub(crate) fn lone(self, doc_id: DocId, revision: u64) -> Result<ContextResult, AgentError> {
+        let Some(Slot::Frozen { page, .. }) = self.slots.into_iter().next() else {
+            unreachable!("a lone frozen context holds one frozen slot");
+        };
+        let result = ContextResult { views: vec![*page] };
+        let len = context_response_len(doc_id, revision, &result);
+        if len <= self.effective_budget {
+            Ok(result)
+        } else {
+            Err(limit_error(self.effective_budget, len))
+        }
+    }
+
+    /// The request as `omnia-circuit` views, in order: frozen views become
+    /// [`omnia_circuit::ViewSpec::Fixed`], so they share `CK10`'s request-order allocation
+    /// with the live views.
+    pub(crate) fn circuit_views(&self, args: &ContextArgs) -> Vec<omnia_circuit::ViewSpec> {
         self.slots
             .iter()
-            .enumerate()
-            .filter_map(|(i, s)| matches!(s, Slot::Live).then_some(i))
+            .zip(&args.views)
+            .map(|(slot, view)| match slot {
+                Slot::Frozen { page, stub } => omnia_circuit::ViewSpec::Fixed {
+                    page: page.clone(),
+                    stub: stub.clone(),
+                },
+                Slot::Live => view.to_circuit(),
+            })
             .collect()
     }
 
-    /// `args` restricted to its live views, in order.
-    pub(crate) fn live_args(&self, args: &ContextArgs) -> ContextArgs {
-        let mut live = args.clone();
-        live.views = self
-            .live_indices()
-            .into_iter()
-            .map(|i| args.views[i].clone())
-            .collect();
-        live
-    }
-
-    /// Chooses which frozen pages fit their equal share (`CK10`): views run in request order,
-    /// each gets an equal share of what is left, and a share a view does not use passes on. A
-    /// live view reserves its share. A frozen page larger than its share is replaced by a stub
-    /// whose cursor runs it alone; a lone frozen view is never stubbed. Returns the bytes the
-    /// chosen frozen views take, which the live views must leave free.
-    pub(crate) fn plan(&mut self, doc_id: DocId) -> usize {
-        let n = self.slots.len();
-        let mut remaining = self
-            .effective_budget
-            .saturating_sub(empty_context_len(doc_id));
-        let mut reserved = 0usize;
-        for i in 0..n {
-            let share = remaining / (n - i);
-            let used = match &mut self.slots[i] {
-                Slot::Frozen {
-                    page,
-                    stub,
-                    stubbed,
-                } => {
-                    let full = view_len(page) + 1;
-                    *stubbed = n > 1 && full > share;
-                    let used = if *stubbed { view_len(stub) + 1 } else { full };
-                    reserved = reserved.saturating_add(used);
-                    used
-                }
-                Slot::Live => share,
-            };
-            remaining = remaining.saturating_sub(used);
-        }
-        reserved
-    }
-
-    /// Merges the frozen views with `live` (the live views in order) and enforces `CINV11` on
-    /// the fully serialized response. Frozen pages are stubbed from the last one back until the
-    /// response fits; if it still does not, the request is refused with the budget it needs.
-    pub(crate) fn assemble(
-        mut self,
+    /// Enforces `CINV11` on the fully serialized response. The share loop already keeps the
+    /// views within the render budget; if the envelope still overflows, frozen pages are
+    /// replaced by their stubs from the last one back, and only then is the request refused.
+    pub(crate) fn enforce(
+        &self,
         doc_id: DocId,
         revision: u64,
-        live: Vec<RenderedView>,
+        mut result: ContextResult,
     ) -> Result<ContextResult, AgentError> {
-        let n = self.slots.len();
         loop {
-            let mut live_iter = live.iter();
-            let views: Vec<RenderedView> = self
-                .slots
-                .iter()
-                .map(|slot| match slot {
-                    Slot::Frozen {
-                        page,
-                        stub,
-                        stubbed,
-                    } => {
-                        if *stubbed {
-                            (**stub).clone()
-                        } else {
-                            (**page).clone()
-                        }
-                    }
-                    Slot::Live => live_iter
-                        .next()
-                        .cloned()
-                        .expect("one rendered view per live slot"),
-                })
-                .collect();
-            let result = ContextResult { views };
-            let len = Response::new(
-                Some(doc_id),
-                Some(revision),
-                Ok(Output::Context(result.clone())),
-            )
-            .expect("context response is document-scoped")
-            .to_json()
-            .len();
+            let len = context_response_len(doc_id, revision, &result);
             if len <= self.effective_budget {
                 return Ok(result);
             }
-            let next = (n > 1)
-                .then(|| {
-                    self.slots.iter_mut().rev().find_map(|slot| match slot {
-                        Slot::Frozen { stubbed, .. } if !*stubbed => Some(stubbed),
-                        _ => None,
-                    })
-                })
-                .flatten();
+            let next = self
+                .slots
+                .iter()
+                .enumerate()
+                .rev()
+                .find_map(|(i, slot)| match slot {
+                    Slot::Frozen { stub, .. } if result.views.get(i) != Some(stub.as_ref()) => {
+                        Some((i, stub))
+                    }
+                    _ => None,
+                });
             match next {
-                Some(stubbed) => *stubbed = true,
+                Some((i, stub)) => result.views[i] = (**stub).clone(),
                 None => return Err(limit_error(self.effective_budget, len)),
             }
         }
     }
+}
+
+fn context_response_len(doc_id: DocId, revision: u64, result: &ContextResult) -> usize {
+    Response::new(
+        Some(doc_id),
+        Some(revision),
+        Ok(Output::Context(result.clone())),
+    )
+    .expect("context response is document-scoped")
+    .to_json()
+    .len()
 }
 
 /// Resolves the frozen views of a `context` request. Returns `None` when no view uses the
@@ -459,7 +426,6 @@ fn prepare_frozen(
                 Slot::Frozen {
                     page: Box::new(page),
                     stub: Box::new(stub),
-                    stubbed: false,
                 }
             }
             ContextViewSpec::Cursor(token) if token.starts_with(TEXT_CURSOR_PREFIX) => {
@@ -470,7 +436,6 @@ fn prepare_frozen(
                 Slot::Frozen {
                     page: Box::new(page),
                     stub: Box::new(stub),
-                    stubbed: false,
                 }
             }
             ContextViewSpec::Text(t) if t.of.starts_with(TEXT_HANDLE_PREFIX) => {
@@ -484,7 +449,6 @@ fn prepare_frozen(
                 Slot::Frozen {
                     page: Box::new(page),
                     stub: Box::new(stub),
-                    stubbed: false,
                 }
             }
             _ => Slot::Live,
@@ -495,22 +459,6 @@ fn prepare_frozen(
         slots,
         effective_budget: effective_context_budget(args),
     })
-}
-
-/// Serialized length of an empty `context` response, with the widest revision (`CINV11`).
-fn empty_context_len(doc_id: DocId) -> usize {
-    Response::new(
-        Some(doc_id),
-        Some(u64::MAX),
-        Ok(Output::Context(ContextResult { views: Vec::new() })),
-    )
-    .expect("context response is document-scoped")
-    .to_json()
-    .len()
-}
-
-fn view_len(view: &RenderedView) -> usize {
-    serde_json::to_vec(view).map_or(usize::MAX, |v| v.len())
 }
 
 /// The `CK10` "not run" stub for a frozen page: one elision whose cursor runs the page alone,

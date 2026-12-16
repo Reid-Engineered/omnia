@@ -708,7 +708,7 @@ impl<H: DocHost> AgentService<H> {
                 // session never opened is `document_not_found`.
                 if edit_delta::is_frozen_context_args(a)
                     && self.target(session, a.doc_id).is_err()
-                    && a.doc_id.0 < self.session(session).next_doc
+                    && (1..self.session(session).next_doc).contains(&a.doc_id.0)
                 {
                     let err = edit_delta::validate_frozen_tokens(a)
                         .err()
@@ -1023,30 +1023,25 @@ impl<H: DocHost> AgentService<H> {
             .docs
             .get_mut(&t.doc_id)
             .ok_or_else(|| AgentError::new(ErrorKind::DocumentNotFound))?;
-        let Some(mut frozen) = frozen else {
+        let Some(frozen) = frozen else {
             let state = entry
                 .circuit
                 .get_or_insert_with(|| CircuitState::new(doc, symbols));
             state.ensure_current(doc, symbols);
             return context::run(t.doc_id, a, doc, symbols, state).map(Output::Context);
         };
-        // CD14, CK10: frozen pages take their share first; live views render in the rest.
-        let reserved = frozen.plan(t.doc_id);
-        let live_indices = frozen.live_indices();
-        let live = if live_indices.is_empty() {
-            Vec::new()
-        } else {
-            let state = entry
-                .circuit
-                .get_or_insert_with(|| CircuitState::new(doc, symbols));
-            state.ensure_current(doc, symbols);
-            let live_args = frozen.live_args(a);
-            context::run_reserved(t.doc_id, &live_args, doc, symbols, state, reserved)
-                .map_err(|e| remap_view_index(e, &live_indices))?
-                .views
-        };
+        if frozen.is_lone() {
+            return frozen.lone(t.doc_id, doc.revision()).map(Output::Context);
+        }
+        // CD14, CK10: frozen pages take part in the request-order share allocation with the
+        // live views, then CINV11 is enforced on the merged response.
+        let state = entry
+            .circuit
+            .get_or_insert_with(|| CircuitState::new(doc, symbols));
+        state.ensure_current(doc, symbols);
+        let result = context::run_views(t.doc_id, a, frozen.circuit_views(a), doc, symbols, state)?;
         frozen
-            .assemble(t.doc_id, doc.revision(), live)
+            .enforce(t.doc_id, doc.revision(), result)
             .map(Output::Context)
     }
 
@@ -1374,22 +1369,6 @@ fn delta_envelope_len(
     .to_json()
     .len();
     preview.max(apply)
-}
-
-/// Maps a `/params/views/<k>` error path from a live-only sub-request back to the view's index
-/// in the original request (`CD14` composites).
-fn remap_view_index(mut err: AgentError, live: &[usize]) -> AgentError {
-    if let ErrorKind::SchemaViolation { path } = &mut err.kind
-        && let Some(rest) = path.strip_prefix("/params/views/")
-    {
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        if let Ok(k) = rest[..digits].parse::<usize>()
-            && let Some(&original) = live.get(k)
-        {
-            *path = format!("/params/views/{original}{}", &rest[digits..]);
-        }
-    }
-    err
 }
 
 fn success(doc_id: Option<DocId>, revision: Option<u64>, output: Output) -> Response {

@@ -509,6 +509,14 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   cursor with `stale_cursor`. On close, keep replay bytes under the existing idempotency rules.
   Continuation ends at the final frozen fragment. Record retained memory and page preparation
   cost in C2.2 diagnostics without changing any budget threshold.
+- As built (C2.2): a frozen page keeps the format and budget it was frozen with, whatever the
+  `context` request's `format`, so a composite can return frozen `lines` next to live `rows`
+  (reconciled with CD10's MCP channels in C2.3). `context` enforces its own effective budget on
+  frozen pages (CINV11). A lone frozen page larger than the budget is `limit_exceeded
+  {context_budget}` naming the budget it needs. In a composite, frozen and live views share one
+  CK10 allocation in request order: a view whose share is below CK15's minimum, or a frozen page
+  larger than its share, returns as an elision whose cursor runs it alone, and actual sizes
+  carry forward.
 - The parts plan's `set_param` and `update_part_def` operations are edits on the same path, so
   they take the same `circuit` option and report `param` and `def` events (XD8).
 
@@ -980,6 +988,7 @@ pub enum ViewSpec {
     Check(CheckQuery),
     Text { of: String, cursor: Option<String> },
     Cursor { cursor: String },
+    Fixed { page: Box<RenderedView>, stub: Box<RenderedView> }, // C2.2, CD14: a frozen page in the CK10 share loop
 }
 pub enum RenderBudget { Bytes(usize), Unlimited } // CK10, CK15; Bytes(b) raises < 4_096 to 4_096, rejects > 32_768 with BudgetExceeded
 pub enum CheckQuery { PinOnNet { pin: String, net: String }, ShareNet { a: String, b: String } }

@@ -1004,3 +1004,17 @@ composite, text-cursor, close and boundary tests fail on `07af9caf` and pass her
 `Circuit::render_since_structured`. No schema file or budget threshold changed. Not done in
 this change: the `CK8` journal preallocation per edit-delta build (a diagnostics item, budget
 unchanged).
+
+2026-12-15 C2.2 done — Second review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CK15`,
+`CD14`, `CINV11`). Mixed requests now share one `CK10` allocation in request order:
+`omnia-circuit` gains `ViewSpec::Fixed {page, stub}`, which places a frozen page in the same
+share loop as live views. A view whose share is below CK15's 2,048-byte minimum, or a frozen
+page larger than its share, returns its run-alone stub, and actual sizes carry forward. The
+agent passes the whole request to that loop (so error paths keep their indices and the separate
+reserve and index remap are gone), keeps the lone-page path (`limit_exceeded {context_budget}`)
+and still enforces `CINV11` on the merged response. A `doc_id` below the first issued id (`d0`)
+is now `document_not_found`. Added `c2_2_ck10_mixed_live_and_frozen_views_share_one_allocation`
+and `c2_2_ck10_large_live_view_before_a_frozen_page_is_stubbed_not_refused`. The close test now
+requires a real paged `e1_` cursor and checks `d0`. All three fail on `9abe076e` and pass here.
+Recorded the frozen format and lone-page rules under CD14 and `ViewSpec::Fixed` in section 12.
+The exact-legacy-bytes baseline for CTC-apply-01 remains a non-blocking follow-up.

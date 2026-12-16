@@ -838,6 +838,8 @@ enum PreparedView {
         target: TextTarget,
         offset: usize,
     },
+    /// A view rendered outside the circuit (`ViewSpec::Fixed`), placed by the share loop.
+    Fixed,
 }
 
 impl PreparedView {
@@ -852,6 +854,7 @@ impl PreparedView {
             Self::Path { .. } => "path",
             Self::Check { .. } => "check",
             Self::Text { .. } => "text",
+            Self::Fixed => "fixed",
         }
     }
 
@@ -941,6 +944,8 @@ impl PreparedView {
                 target: *target,
                 byte_offset: *offset as u32,
             },
+            // A fixed view carries its own stub, so the share loop never asks it for a cursor.
+            Self::Fixed => return,
         };
         CursorPayload::new(circuit, target).encode_into(raw, out);
     }
@@ -1041,6 +1046,7 @@ fn prepare_view(
             let decoded = CursorPayload::decode_checked_with_buf(circuit, cursor, cursor_raw)?;
             prepared_from_cursor(circuit, decoded.target)
         }
+        ViewSpec::Fixed { .. } => Ok(PreparedView::Fixed),
     }
 }
 
@@ -1406,7 +1412,17 @@ fn render_views_into_scratch(
         };
 
         let pv = &scratch.prepared[idx];
-        let view = if !is_unlimited && view_budget < MIN_VIEW_SHARE_BYTES {
+        let view = if let Some(ViewSpec::Fixed { page, stub }) = req.views.get(idx) {
+            // CK10, CD14: a fixed page runs when its share meets CK15's minimum and holds it.
+            let fits = is_unlimited
+                || (view_budget >= MIN_VIEW_SHARE_BYTES
+                    && view_channel_cost(page, req.format) <= view_budget);
+            if fits {
+                (**page).clone()
+            } else {
+                (**stub).clone()
+            }
+        } else if !is_unlimited && view_budget < MIN_VIEW_SHARE_BYTES {
             render_elided_stub(
                 ctx.circuit,
                 pv,
@@ -1751,6 +1767,7 @@ fn render_single_view(
             format,
             scratch,
         ),
+        PreparedView::Fixed => unreachable!("fixed views are placed by the share loop"),
     }
 }
 

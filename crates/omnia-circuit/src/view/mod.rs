@@ -152,6 +152,15 @@ pub enum ViewSpec {
     Cursor {
         cursor: String,
     },
+    /// A view already rendered elsewhere, such as a frozen edit-delta page (`CD14`). It takes
+    /// part in the `CK10` share allocation in request order like any other view: it returns
+    /// `page` when its share is at least `CK15`'s minimum and holds the page, and otherwise its
+    /// `stub`, an elision whose cursor runs it alone. Either way its actual size is what
+    /// carries forward to the next view.
+    Fixed {
+        page: Box<RenderedView>,
+        stub: Box<RenderedView>,
+    },
 }
 
 /// Composite context view request (`CD9`, section 9.1).

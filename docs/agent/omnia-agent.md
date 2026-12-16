@@ -136,10 +136,12 @@ Frozen pages keep the budget they were built with, and `context` enforces its ow
 budget on them (`CINV11`). A lone frozen page larger than that budget is `limit_exceeded
 {context_budget}` naming the budget it needs. Frozen cursors (`e1_`), frozen text cursors
 (`tc1_`, also accepted as a top-level `{"cursor": …}` view) and frozen `text` handles may be
-combined with other views in one request: each view runs in its `CK10` share, and a frozen page
-larger than its share returns as a one-line elision whose cursor runs it alone. A malformed
+combined with other views in one request: live and frozen views share one `CK10` allocation in
+request order, a view whose share is below the 2,048-byte minimum or a frozen page larger than
+its share returns as a one-line elision whose cursor runs it alone, and a frozen page keeps the
+format it was frozen with. A malformed
 frozen token is `schema_violation`; a well-formed one for a closed document is `stale_cursor`;
-a `doc_id` the session never opened is `document_not_found`.
+a `doc_id` the session never issued (including `d0`) is `document_not_found`.
 
 ### Error codes
 

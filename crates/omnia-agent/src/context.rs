@@ -82,19 +82,20 @@ pub(crate) fn run(
     symbols: &SymbolLibrary,
     state: &mut CircuitState,
 ) -> Result<ContextResult, AgentError> {
-    run_reserved(doc_id, args, doc, symbols, state, 0)
+    let views = args.views.iter().map(ContextViewSpec::to_circuit).collect();
+    run_views(doc_id, args, views, doc, symbols, state)
 }
 
-/// [`run`] with `reserved` bytes of the effective budget left free for frozen edit-delta views
-/// that share the request (`CD14`, `CK10`). The caller enforces `CINV11` on the merged response
-/// when `reserved` is non-zero.
-pub(crate) fn run_reserved(
+/// [`run`] over prepared `omnia-circuit` views, one per requested view in order. Frozen
+/// edit-delta views arrive as `ViewSpec::Fixed` and share the `CK10` allocation (`CD14`); the
+/// caller then enforces `CINV11` on the merged response.
+pub(crate) fn run_views(
     doc_id: DocId,
     args: &ContextArgs,
+    views: Vec<ViewSpec>,
     doc: &Doc,
     symbols: &SymbolLibrary,
     state: &mut CircuitState,
-    reserved: usize,
 ) -> Result<ContextResult, AgentError> {
     if args.views.len() > MAX_VIEWS_PER_REQUEST {
         return Err(AgentError::new(ErrorKind::LimitExceeded {
@@ -119,11 +120,10 @@ pub(crate) fn run_reserved(
     let effective_budget = requested_budget.max(MIN_BUDGET_BYTES);
     let format = args.format.map_or(Format::Lines, Format::from);
 
-    let views: Vec<ViewSpec> = args.views.iter().map(ContextViewSpec::to_circuit).collect();
+    let has_fixed = views.iter().any(|v| matches!(v, ViewSpec::Fixed { .. }));
     let revision = doc.revision();
-    let render_budget = budget_for_agent_envelope(doc_id, revision, effective_budget)
-        .saturating_sub(reserved)
-        .max(MIN_BUDGET_BYTES);
+    let render_budget =
+        budget_for_agent_envelope(doc_id, revision, effective_budget).max(MIN_BUDGET_BYTES);
 
     let req = ViewRequest {
         views,
@@ -145,7 +145,7 @@ pub(crate) fn run_reserved(
                 views: rendered.views,
             };
             debug_assert!(
-                reserved > 0
+                has_fixed
                     || Response::new(
                         Some(doc_id),
                         Some(revision),
@@ -300,6 +300,10 @@ fn find_invalid_cursor_path(
 ) -> String {
     let mut cursor_candidates = Vec::new();
     for (i, view) in views.iter().enumerate() {
+        // Frozen tokens were validated before rendering and are not circuit cursors.
+        if crate::edit_delta::is_frozen_view(view) {
+            continue;
+        }
         match view {
             ContextViewSpec::Cursor(_) => {
                 cursor_candidates.push((format!("/params/views/{i}/cursor"), view.to_circuit()));
@@ -2055,6 +2059,20 @@ mod tests {
             live.outcome().is_ok(),
             "the handle resolves before close: {live:?}"
         );
+        // A paged preview on the same document gives a real edit-delta cursor to expire.
+        let paged = call_json(
+            &mut svc,
+            s,
+            json!({"op": "preview", "params": {
+                "doc_id": doc_id, "expected_revision": 1, "operations": label_ops(70, "C"),
+                "circuit": {"format": "lines", "budget": 8_192}
+            }}),
+        );
+        let page_cursor = edit_circuit(&paged)
+            .elided
+            .expect("the 70-label delta pages at 8 KB")
+            .next;
+        assert!(page_cursor.starts_with("e1_"), "{page_cursor}");
 
         let challenge = call_json(
             &mut svc,
@@ -2095,17 +2113,15 @@ mod tests {
             after_close.outcome().as_ref().unwrap_err().code(),
             ErrorCode::StaleCursor
         );
-        if let Some(next) = delta.elided.as_ref().map(|e| e.next.clone()) {
-            let page = call_json(
-                &mut svc,
-                s,
-                json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": next}]}}),
-            );
-            assert_eq!(
-                page.outcome().as_ref().unwrap_err().code(),
-                ErrorCode::StaleCursor
-            );
-        }
+        let page = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"cursor": page_cursor}]}}),
+        );
+        assert_eq!(
+            page.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::StaleCursor
+        );
         // A malformed token on the closed document is a schema violation, not stale_cursor.
         let malformed = call_json(
             &mut svc,
@@ -2116,7 +2132,17 @@ mod tests {
             malformed.outcome().as_ref().unwrap_err().code(),
             ErrorCode::SchemaViolation
         );
-        // A document id this session never opened is document_not_found.
+        // A document id this session never issued is document_not_found, below the first
+        // issued id (d0) as well as above the last.
+        let below = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": "d0", "views": [{"cursor": page_cursor}]}}),
+        );
+        assert_eq!(
+            below.outcome().as_ref().unwrap_err().code(),
+            ErrorCode::DocumentNotFound
+        );
         let never = call_json(
             &mut svc,
             s,
@@ -2502,6 +2528,73 @@ mod tests {
             ),
             "{bad_live:?}"
         );
+    }
+
+    /// CK10, CK15, CD14: live and frozen views share one request-order allocation. A view whose
+    /// share is below the 2,048-byte minimum is a stub whatever its kind, the bytes a stub
+    /// leaves carry forward, and a frozen page runs when its share holds it.
+    #[test]
+    fn c2_2_ck10_mixed_live_and_frozen_views_share_one_allocation() {
+        let (mut svc, s, doc_id, pages) = paged_delta("lines", 8_192, |pages| {
+            pages.len() >= 2 && (2_100..3_300).contains(&view_bytes(&pages[1]))
+        });
+        let next = pages[0].elided.as_ref().unwrap().next.clone();
+        let mut context = |views: Value, budget: usize| {
+            let resp = call_json(
+                &mut svc,
+                s,
+                json!({"op": "context", "params": {"doc_id": doc_id, "views": views, "budget": budget}}),
+            );
+            assert!(resp.to_json().len() <= budget, "CINV11 at {budget}");
+            ok_context(&resp)
+        };
+
+        // At the minimum budget the first (live) share is below CK15's minimum, so the outline
+        // is a stub, and the bytes it leaves let the frozen page run whole.
+        let small = context(json!([{"outline": {}}, {"cursor": next}]), MIN_BUDGET_BYTES);
+        assert_eq!(small.views[0].view, "outline");
+        assert!(
+            small.views[0].elided.is_some(),
+            "the live outline is a stub"
+        );
+        assert_eq!(
+            small.views[1], pages[1],
+            "the frozen page uses the carried share"
+        );
+
+        // With room for both, both run.
+        let roomy = context(json!([{"outline": {}}, {"cursor": next}]), 8_192);
+        assert!(roomy.views[0].elided.is_none(), "the empty outline runs");
+        assert_eq!(roomy.views[1], pages[1]);
+    }
+
+    /// CK10: a large live view ahead of a frozen page is stubbed at the minimum budget rather
+    /// than the request being refused, and the frozen page still runs.
+    #[test]
+    fn c2_2_ck10_large_live_view_before_a_frozen_page_is_stubbed_not_refused() {
+        let (mut svc, s, doc_id, pages) = paged_delta("lines", 8_192, |pages| {
+            pages.len() >= 2 && (2_100..3_300).contains(&view_bytes(&pages[1]))
+        });
+        let next = pages[0].elided.as_ref().unwrap().next.clone();
+        let apply = call_json(
+            &mut svc,
+            s,
+            json!({"op": "apply", "params": {"doc_id": doc_id, "expected_revision": 0, "operations": label_ops(120, "L")}}),
+        );
+        assert!(apply.outcome().is_ok(), "{apply:?}");
+        let resp = call_json(
+            &mut svc,
+            s,
+            json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"since": {"revision": 0}}, {"cursor": next}], "budget": MIN_BUDGET_BYTES}}),
+        );
+        assert!(resp.to_json().len() <= MIN_BUDGET_BYTES, "CINV11");
+        let big = ok_context(&resp);
+        assert_eq!(big.views[0].view, "since");
+        assert!(
+            big.views[0].elided.is_some(),
+            "the large live view is a stub"
+        );
+        assert_eq!(big.views[1], pages[1]);
     }
 
     /// CK15, CD14: a frozen text cursor also resolves as a top-level `{"cursor"}` view, which is

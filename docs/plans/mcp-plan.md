@@ -490,8 +490,10 @@ an AK5 idempotency entry replays them, otherwise the newest 256 per session; evi
 end or document close returns `stale_cursor`. `validate` and `apply_job` schemas do not accept
 `circuit`. Preview and apply reserve the larger of their two envelopes, so an uncached apply pages
 like its preview (AINV2). `context` enforces its own effective budget on frozen pages (CINV11):
-an over-budget lone page is `limit_exceeded {context_budget}`, and in a composite request a
-frozen page larger than its CK10 share returns as an elision whose cursor runs it alone. `tc1_`
+an over-budget lone page is `limit_exceeded {context_budget}`, and in a composite request
+frozen and live views share one CK10 allocation in request order, so a frozen page larger than
+its share (or any view below the share minimum) returns as an elision whose cursor runs it
+alone. `tc1_`
 text cursors are also accepted as top-level cursor views. Malformed frozen tokens are
 `schema_violation` before any `stale_cursor` check.
 
