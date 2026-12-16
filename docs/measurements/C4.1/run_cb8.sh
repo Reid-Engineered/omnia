@@ -48,6 +48,17 @@ restore() {
 }
 trap restore EXIT INT TERM
 
+# The pinned toolchain (rust-toolchain.toml) through rustup's proxies, never another cargo on
+# PATH: refuse to run on any other rustc.
+if [ -d "$HOME/.cargo/bin" ]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+pinned="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+if ! rustc --version | grep -q "^rustc $pinned "; then
+    echo "refusing: rustc is '$(rustc --version)', rust-toolchain.toml pins $pinned" >&2
+    exit 2
+fi
+
 head_sha="$(git rev-parse HEAD)"
 command=(cargo bench -p omnia-bench --bench circuit)
 

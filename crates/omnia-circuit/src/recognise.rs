@@ -233,7 +233,8 @@ struct Scratch {
     dropped: Vec<Structure>,
     merged: Vec<Structure>,
     merged_truncated: Vec<TruncatedAnchor>,
-    /// Re-derived hub nets whose class did not change (their parts are not rematched).
+    /// Re-derived hub nets whose class did not change (so their parts are not rematched) but
+    /// whose key did: structures on them are restamped.
     quiet_hubs: Vec<NetRow>,
 }
 
@@ -251,6 +252,8 @@ pub struct Recognition {
     part_classes: Vec<PartClass>,
     /// Hub class per `NetRow` as last seen (0 = unknown), to detect a hub-status change.
     net_classes: Vec<u8>,
+    /// `CK1` key per `NetRow` as last seen, to detect a hub re-keyed in place (`CD5`).
+    net_keys_seen: Vec<CircuitKey>,
     scratch: Scratch,
 }
 
@@ -285,6 +288,7 @@ impl Recognition {
             truncated: Vec::new(),
             part_classes: Vec::new(),
             net_classes: Vec::new(),
+            net_keys_seen: Vec::new(),
             scratch: Scratch::default(),
         };
         rec.full_pass(circuit, doc, symbols, false);
@@ -399,6 +403,7 @@ impl Recognition {
         // Rows from another build mean nothing here: forget every row-indexed cache.
         self.part_classes.clear();
         self.net_classes.clear();
+        self.net_keys_seen.clear();
         self.scratch.core_mark.clear();
         self.scratch.anchor_mark.clear();
         self.ensure_capacity(circuit);
@@ -413,6 +418,7 @@ impl Recognition {
         }
         for net in circuit.net_rows() {
             self.net_classes[net.index()] = net_class(circuit, net);
+            self.net_keys_seen[net.index()] = circuit.net_key(net).clone();
         }
         let mut found = std::mem::take(&mut self.scratch.found);
         let mut found_truncated = std::mem::take(&mut self.scratch.found_truncated);
@@ -445,6 +451,9 @@ impl Recognition {
         let nets = circuit.net_ids.len();
         if self.net_classes.len() < nets {
             self.net_classes.resize(nets, 0);
+        }
+        if self.net_keys_seen.len() < nets {
+            self.net_keys_seen.resize(nets, NO_KEY);
         }
     }
 
@@ -498,8 +507,15 @@ impl Recognition {
             }
             let class = net_class(circuit, net);
             let old = std::mem::replace(&mut self.net_classes[net.index()], class);
+            let key = circuit.net_key(net);
+            let rekeyed = *key != self.net_keys_seen[net.index()];
+            if rekeyed {
+                self.net_keys_seen[net.index()] = key.clone();
+            }
             if circuit.net_is_hub(net) && old == class {
-                self.scratch.quiet_hubs.push(net);
+                if rekeyed {
+                    self.scratch.quiet_hubs.push(net);
+                }
                 continue;
             }
             for &pin in circuit.net_pin_rows(net) {
