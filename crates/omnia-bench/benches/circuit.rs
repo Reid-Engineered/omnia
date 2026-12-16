@@ -175,7 +175,7 @@ mod timing {
     };
     use omnia_doc::prefs::FollowPolicy;
     use omnia_doc::{
-        Command, GRID_NM, ItemId, Label, Orient, PIN_LATTICE_NM, PartId, Pt, TextField, WireId,
+        Command, Doc, GRID_NM, ItemId, Label, Orient, PIN_LATTICE_NM, PartId, Pt, TextField, WireId,
     };
     use omnia_parts::Catalog;
     use omnia_symbols::SymbolLibrary;
