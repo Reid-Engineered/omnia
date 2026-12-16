@@ -1257,3 +1257,35 @@ medium, 5 low).
   - L9: same-lineage full passes backdate (CD5 and CD12 agree).
   - L10: the first entry is annotated.
   - L11: §5 gives the channel hash to `channels.rs` (C4.2).
+
+2026-12-16 C4.1 done — Round-3 review follow-up to `#361` (1 medium, 9 low; every round-2 thread
+resolved).
+- **R3-M1.** `run_cb8.sh` cleans up exactly once, from its `EXIT` trap. It restores the manifest
+  and lock file only if it saved them and always removes its temporary directory. Exit statuses:
+  2 for a refusal, cargo's status for a failed run, 130 for SIGINT, 143 for SIGTERM. Checked by
+  hand (all paths in `docs/measurements/C4.1.md`): uncommitted input and existing `gpui_apple`
+  refusals, SIGINT and SIGTERM during the build, and a full run.
+- **R3-L1.** The script refuses uncommitted build inputs (`crates/`, `Cargo.toml`, `Cargo.lock`,
+  `rust-toolchain.toml`, `.cargo/`) and lists them in the header.
+- **R3-L5.** The header records memory, power mode and governor, and every row of the machine
+  table now comes from it. Re-run from `4a7a9fc9` (non-reference, M1 Max on battery; certifies
+  nothing): rematch p99 0.077 ms on apply and on undo, full pass p50 2.06 ms. The recognition
+  code is unchanged since `dcf195c5`.
+- **R3-L2.** `build_id` is documented as a build-lineage identity: clones and `update_preview`
+  keep it. A recognition must not be paired with a preview-derived or diverged clone (code doc
+  and CD12).
+- **R3-L3.** CINV2 counts only real edits per operation. It asserts that every in-sync real edit
+  is rematched locally and that every validated no-op is a `NoOp`.
+- **R3-L4.** New `cinv3_rank_orders_symbol_name_before_id`: an inductor and a resistor that tie
+  on designator and value, where name order and id order disagree. The `make_spec` comment is
+  corrected.
+- **R3-L6.** New `cd5_row_reuse_never_carries_a_stamp`, a genuine reuse case. A rename merges the
+  follower's `in+` into `B`, which survives in the follower's row; a second rename creates a net
+  in the row `B` retired. It fails if equality compares rows. The old test is renamed
+  `cd5_pin_anchor_key_change_restamps` and its reuse claims are removed; both CD5 tests now
+  assert equal lengths before comparing.
+- **R3-L7.** The skipped-revision fallback restamps the changed divider and keeps the unchanged
+  decoupling capacitor's stamp.
+- **R3-L8.** `with_step_limit` states the precondition (doc and §12).
+- **R3-L9.** §12 field summaries list `build_id`, `net_keys_seen` and `key_print`.
+

@@ -1,42 +1,45 @@
 # C4.1 CB8 raw output
-# date_utc: 2026-12-16T16:15:41Z
-# head: dcf195c55f980e111f819d7f9765d67afada4c64
+# date_utc: 2026-12-16T23:11:25Z
+# head: 4a7a9fc985127299d83c61510b6feaabfa510fd0
+# build inputs: committed (crates Cargo.toml Cargo.lock rust-toolchain.toml .cargo)
 # command: OMNIA_CIRCUIT_CASES=cb8 cargo bench -p omnia-bench --bench circuit
 # runtime_shaders_override: 1
 # machine: Darwin arm64 Apple M1 Max
+# memory_bytes: 34359738368
 # os: macOS 27.2.1 (26B131)
 # power: Now drawing from 'Battery Power'
+# power_mode:  powermode 1
+# governor: none (macOS has no CPU governor)
 # rustc: rustc 1.98.1 (48a229cea 2026-09-01)
 # criterion baseline: cleared before the run (no change lines expected)
    Compiling omnia-circuit v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-circuit)
    Compiling omnia-sim v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-sim)
-   Compiling omnia-sim-risc v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-sim-risc)
    Compiling omnia-sim-ngspice v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-sim-ngspice)
+   Compiling omnia-sim-risc v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-sim-risc)
    Compiling omnia-agent v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-agent)
    Compiling omnia-app v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-app)
    Compiling omnia-bench v0.1.0 (/Users/marcus/.t3/worktrees/omnia/t3-143bb4d5-dcb9761d0960dfbb/crates/omnia-bench)
-    Finished `bench` profile [optimized] target(s) in 36.14s
+    Finished `bench` profile [optimized] target(s) in 33.81s
      Running benches/circuit.rs (target/release/deps/circuit-c7bf4bcd3b25b71f)
 record cb8_recognition_rec10k: structures=5000 truncated=0 parts=10000 nets=5002
-observations cb8_rematch_one_part_rec10k_apply: budget=CB8 n=200 mean_ms=0.050429 p50_ms=0.045503 p95_ms=0.075263 p99_ms=0.081279 max_ms=0.218879
-observations cb8_rematch_one_part_rec10k_undo: budget=CB8 n=200 mean_ms=0.049179 p50_ms=0.045151 p95_ms=0.072959 p99_ms=0.079103 max_ms=0.132223
-observations cb8_full_pass_rec10k: budget=CB8 (record) n=20 mean_ms=2.224230 p50_ms=2.158591 p95_ms=2.387967 p99_ms=2.785279 max_ms=2.785279
+observations cb8_rematch_one_part_rec10k_apply: budget=CB8 n=200 mean_ms=0.047126 p50_ms=0.043807 p95_ms=0.070463 p99_ms=0.077055 max_ms=0.081407
+observations cb8_rematch_one_part_rec10k_undo: budget=CB8 n=200 mean_ms=0.047163 p50_ms=0.043487 p95_ms=0.070271 p99_ms=0.076927 max_ms=0.080767
+observations cb8_full_pass_rec10k: budget=CB8 (record) n=20 mean_ms=2.112742 p50_ms=2.062335 p95_ms=2.277375 p99_ms=2.394111 max_ms=2.394111
 Benchmarking cb8_rematch_one_part_rec10k
 Benchmarking cb8_rematch_one_part_rec10k: Warming up for 1.0000 s
-Benchmarking cb8_rematch_one_part_rec10k: Collecting 20 samples in estimated 2.0055 s (6720 iterations)
+Benchmarking cb8_rematch_one_part_rec10k: Collecting 20 samples in estimated 2.0059 s (7140 iterations)
 Benchmarking cb8_rematch_one_part_rec10k: Analyzing
 cb8_rematch_one_part_rec10k
-                        time:   [97.436 µs 97.658 µs 97.907 µs]
+                        time:   [93.611 µs 93.756 µs 93.929 µs]
 Found 1 outliers among 20 measurements (5.00%)
   1 (5.00%) low severe
 
 Benchmarking cb8_full_pass_rec10k
 Benchmarking cb8_full_pass_rec10k: Warming up for 1.0000 s
-Benchmarking cb8_full_pass_rec10k: Collecting 20 samples in estimated 2.2957 s (1050 iterations)
+Benchmarking cb8_full_pass_rec10k: Collecting 20 samples in estimated 2.1898 s (1050 iterations)
 Benchmarking cb8_full_pass_rec10k: Analyzing
-cb8_full_pass_rec10k    time:   [2.1746 ms 2.1801 ms 2.1870 ms]
-Found 3 outliers among 20 measurements (15.00%)
-  1 (5.00%) low mild
+cb8_full_pass_rec10k    time:   [2.0785 ms 2.0826 ms 2.0868 ms]
+Found 2 outliers among 20 measurements (10.00%)
   1 (5.00%) high mild
   1 (5.00%) high severe
 
