@@ -1055,6 +1055,7 @@ fn cd12_rejected_transitions_rebuild() {
         two(K::R, "R1", "10k", "VCC", "TAP"),
         two(K::R, "R2", "10k", "TAP", "0"),
         opamp("U1", "TAP", "FB", "OUT"),
+        two(K::C, "C1", "100n", "VCC", "0"),
     ];
     let (mut doc, ids) = build_doc(&defs, &specs);
     let mut circuit = Circuit::build(&doc, &symbols);
@@ -1069,6 +1070,15 @@ fn cd12_rejected_transitions_rebuild() {
     };
 
     // Skipped revision: two edits reach the circuit, only the second reaches the recognition.
+    let stamp_of = |rec: &Recognition, kind: StructureKind| {
+        rec.structures()
+            .iter()
+            .find(|s| s.kind() == kind)
+            .map(|s| s.changed_at())
+            .expect("structure of kind")
+    };
+    let built_at = rec.revision();
+    assert_eq!(stamp_of(&rec, StructureKind::Decoupling), built_at);
     let c1 = set(&mut doc, "20k");
     circuit.update(&doc, &symbols, &c1);
     let c2 = set(&mut doc, "30k");
@@ -1078,6 +1088,10 @@ fn cd12_rejected_transitions_rebuild() {
         RematchOutcome::Rebuilt
     );
     assert_eq!(rec.revision(), doc.revision());
+    // R3-L7: on the same-lineage fallback the changed divider (new ratio) is restamped and the
+    // unchanged decoupling capacitor keeps its stamp (CD5).
+    assert_eq!(stamp_of(&rec, StructureKind::Divider), doc.revision());
+    assert_eq!(stamp_of(&rec, StructureKind::Decoupling), built_at);
 
     // A circuit rebuilt from scratch has no `derived_*` lists for the edit.
     let c3 = set(&mut doc, "40k");
@@ -1439,6 +1453,7 @@ fn cd5_hub_rekey_restamps() {
     assert_eq!(d.changed_at(), doc.revision());
     // Every structure equals a fresh pass, stamp aside (the fingerprint follows the keys).
     let fresh = Recognition::build(&circuit, &doc, &symbols);
+    assert_eq!(rec.structures().len(), fresh.structures().len());
     for (a, b) in rec.structures().iter().zip(fresh.structures()) {
         assert!(a.same_content(b), "{a:?} != {b:?}");
     }
@@ -1446,9 +1461,9 @@ fn cd5_hub_rekey_restamps() {
 
 /// R2-M3: an unlabelled net keyed by its anchor pin (`net:pin:`) changes key when a lower pin
 /// joins it; a structure on it is restamped although its parts and evidence are unchanged.
-/// Also checks that a reused net row never carries an old stamp onto a different net.
+/// Undo re-keys it back and restamps again. (Genuine row reuse: `cd5_row_reuse_never_carries_a_stamp`.)
 #[test]
-fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
+fn cd5_pin_anchor_key_change_restamps() {
     let symbols = SymbolLibrary::builtin();
     let defs = Defs::new(&symbols);
     let mut doc = Doc::new();
@@ -1504,7 +1519,7 @@ fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
         canonical_lines(&fresh, &circuit, &doc)
     );
 
-    // Undo: the key returns to the op-amp pin. Rows of the retired net are reused; the stamp
+    // Undo: the key returns to the op-amp pin; the stamp follows the key change.
     // follows the key, never the row, so it is the new revision, not the stale one.
     let undo = doc.undo().unwrap();
     circuit.update(&doc, &symbols, &undo);
@@ -1517,9 +1532,81 @@ fn cd5_pin_anchor_key_change_and_row_reuse_restamp() {
     assert_eq!(f.changed_at(), doc.revision());
     // Every structure equals a fresh pass, stamp aside (the fingerprint follows the keys).
     let fresh = Recognition::build(&circuit, &doc, &symbols);
+    assert_eq!(rec.structures().len(), fresh.structures().len());
     for (a, b) in rec.structures().iter().zip(fresh.structures()) {
         assert!(a.same_content(b), "{a:?} != {b:?}");
     }
+}
+
+/// R2-M3, R3-L6: a net row that is retired and then handed to a different net never carries a
+/// stamp across. The follower's `in+` label is renamed `A` -> `B`: the pin joins the existing
+/// net `B`, which survives in the follower's old row while `B`'s own row is retired (same row,
+/// different net). Then `B` -> `C`: the pin leaves for a new net that takes the row `B`
+/// retired (a reused row). Each step restamps, and the output always equals a fresh pass.
+#[test]
+fn cd5_row_reuse_never_carries_a_stamp() {
+    let symbols = SymbolLibrary::builtin();
+    let defs = Defs::new(&symbols);
+    let mut doc = Doc::new();
+    let (_u1, u1_labels) = place(&mut doc, &defs, &opamp("U1", "A", "OUT", "OUT"), 5, None);
+    place(&mut doc, &defs, &two(K::R, "RZ", "1k", "B", "Z"), 0, None);
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let mut rec = Recognition::build(&circuit, &doc, &symbols);
+    let in_plus = |rec: &Recognition| rec.structures()[0].nets()[1];
+    let row_of = |c: &Circuit, key: &str| {
+        c.net_rows()
+            .find(|&r| c.net_key(r).to_string() == key)
+            .expect("net by key")
+    };
+    let a_row = in_plus(&rec);
+    let b_row = row_of(&circuit, "net:\"B\"");
+    assert_ne!(a_row, b_row);
+    let rename = |doc: &mut Doc, text: &str| {
+        doc.apply(Command::SetText {
+            item: ItemId::Label(u1_labels[0]),
+            field: TextField::Label,
+            text: Arc::from(text),
+        })
+        .unwrap()
+    };
+    let check_fresh = |rec: &Recognition, circuit: &Circuit, doc: &Doc| {
+        let fresh = Recognition::build(circuit, doc, &symbols);
+        assert_eq!(rec.structures().len(), fresh.structures().len());
+        for (a, b) in rec.structures().iter().zip(fresh.structures()) {
+            assert!(a.same_content(b), "{a:?} != {b:?}");
+        }
+    };
+
+    // A -> B: the merged net keeps the follower's row, which now holds a different net.
+    let ch = rename(&mut doc, "B");
+    assert!(
+        !ch.net_delta.retired.is_empty(),
+        "a net is retired by the merge"
+    );
+    circuit.update(&doc, &symbols, &ch);
+    rec.update(&circuit, &doc, &symbols, &ch);
+    assert_eq!(in_plus(&rec), a_row, "same row");
+    assert_eq!(circuit.net_key(in_plus(&rec)).to_string(), "net:\"B\"");
+    assert_eq!(
+        rec.structures()[0].changed_at(),
+        doc.revision(),
+        "restamped"
+    );
+    check_fresh(&rec, &circuit, &doc);
+
+    // B -> C: the pin leaves for a created net, which reuses the row `B` retired.
+    let ch = rename(&mut doc, "C");
+    assert!(!ch.net_delta.created.is_empty(), "a net is created");
+    circuit.update(&doc, &symbols, &ch);
+    rec.update(&circuit, &doc, &symbols, &ch);
+    assert_eq!(in_plus(&rec), b_row, "the retired row is reused for net C");
+    assert_eq!(circuit.net_key(in_plus(&rec)).to_string(), "net:\"C\"");
+    assert_eq!(
+        rec.structures()[0].changed_at(),
+        doc.revision(),
+        "restamped"
+    );
+    check_fresh(&rec, &circuit, &doc);
 }
 
 // ---- CINV2 / CINV3 property tests ---------------------------------------------------------
@@ -1625,7 +1712,7 @@ fn rank_lines(rec: &Recognition, circuit: &Circuit, doc: &Doc) -> Vec<String> {
 fn make_spec(i: usize, (kind, value, nets, des_mode, _, _): &RawSpec) -> Spec {
     let kind = [K::R, K::C, K::L, K::U][usize::from(*kind)];
     let net = |k: usize| -> Option<String> {
-        // 10 and 11 leave the pin on its own net.
+        // 11 and 12 are past the end of `NET_POOL`: they leave the pin on its own net.
         NET_POOL.get(usize::from(nets[k])).map(|s| (*s).to_string())
     };
     let values = match kind {
@@ -1774,7 +1861,10 @@ fn cinv2_recognition_incremental_equals_rebuild() {
     let seen_label_renames = Cell::new(0usize);
     let seen_duplicates = Cell::new(0usize);
     let seen_truncated = Cell::new(0usize);
+    // Per operation: real edits (`dirty` set or `ext_changed`; validated no-ops excluded) and,
+    // of those, local rematches.
     let applied: std::cell::RefCell<BTreeMap<&'static str, usize>> = Default::default();
+    let local_by_op: std::cell::RefCell<BTreeMap<&'static str, usize>> = Default::default();
     runner
         .run(&strat, |(raw, ops)| {
             let entries = build_entries(&raw);
@@ -1870,7 +1960,11 @@ fn cinv2_recognition_incremental_equals_rebuild() {
                             part: id,
                             to: to.clone(),
                         })
-                        .inspect(|_| seen_swaps.set(seen_swaps.get() + 1))
+                        .inspect(|c| {
+                            if c.dirty.is_some() {
+                                seen_swaps.set(seen_swaps.get() + 1);
+                            }
+                        })
                         .ok()
                     }
                     Op::RenameDesignator(i, d) => {
@@ -1978,13 +2072,25 @@ fn cinv2_recognition_incremental_equals_rebuild() {
                     Op::Redo => doc.redo(),
                 };
                 let Some(change) = change else { continue };
-                *applied.borrow_mut().entry(name).or_default() += 1;
+                let real = change.dirty.is_some() || change.ext_changed;
+                if real {
+                    *applied.borrow_mut().entry(name).or_default() += 1;
+                }
                 circuit.update(&doc, &symbols, &change);
-                if matches!(
-                    rec.update(&circuit, &doc, &symbols, &change),
-                    RematchOutcome::Local { .. }
-                ) {
+                let outcome = rec.update(&circuit, &doc, &symbols, &change);
+                // The recognition is in sync before every step, so every real edit must take the
+                // local path (CB8); a validated no-op is a `NoOp`.
+                if real {
+                    prop_assert!(
+                        matches!(outcome, RematchOutcome::Local { .. }),
+                        "{} took {:?}",
+                        name,
+                        outcome
+                    );
                     seen_local.set(seen_local.get() + 1);
+                    *local_by_op.borrow_mut().entry(name).or_default() += 1;
+                } else {
+                    prop_assert_eq!(outcome, RematchOutcome::NoOp);
                 }
                 seen_structures.set(seen_structures.get() + rec.structures().len());
                 assert_cinv8(&rec);
@@ -2026,7 +2132,7 @@ fn cinv2_recognition_incremental_equals_rebuild() {
     let counts = [
         ("structures over all steps", seen_structures.get()),
         ("local rematches", seen_local.get()),
-        ("definition swaps applied", seen_swaps.get()),
+        ("non-no-op definition swaps", seen_swaps.get()),
         ("non-no-op designator renames", seen_des_renames.get()),
         ("non-no-op label renames", seen_label_renames.get()),
         ("sheets with duplicate designators", seen_duplicates.get()),
@@ -2036,14 +2142,22 @@ fn cinv2_recognition_incremental_equals_rebuild() {
         ),
     ];
     let applied = applied.into_inner();
-    eprintln!("CINV2 coverage: {counts:?}; applied per operation: {applied:?}");
+    let local_by_op = local_by_op.into_inner();
+    eprintln!(
+        "CINV2 coverage: {counts:?}; real edits per operation: {applied:?}; \
+         local rematches per operation: {local_by_op:?}"
+    );
     for (what, n) in counts {
         assert!(n > 0, "CINV2 never exercised {what}");
     }
     for name in Op::ALL_NAMES {
         assert!(
             applied.get(name).copied().unwrap_or(0) > 0,
-            "CINV2 never applied {name}"
+            "CINV2 never applied a real {name}"
+        );
+        assert!(
+            local_by_op.get(name).copied().unwrap_or(0) > 0,
+            "CINV2 never rematched a {name} locally"
         );
     }
 }
@@ -2151,6 +2265,53 @@ fn cinv3_wired_tap_and_pin_keys_reversed_order() {
         "{forward:#?}"
     );
     assert_eq!(forward, render(&[2, 1, 0]));
+}
+
+/// `CINV3`, R3-L4: two parts tie on designator (`X1`) and value (`1k`) but differ in symbol. The
+/// outline order compares symbol *name* before symbol id; for these two the orders disagree
+/// (`Inductor-COM-Air` sorts before `Resistor-IEEE-Standard` by name, but the resistor's symbol
+/// id is lower), so the inductor must take the lower rank. Checked in both insertion orders.
+#[test]
+fn cinv3_rank_orders_symbol_name_before_id() {
+    let symbols = SymbolLibrary::builtin();
+    let defs = Defs::new(&symbols);
+    let (res, ind) = (defs.r.symbol, defs.l.symbol);
+    assert!(res.raw() < ind.raw(), "fixture: resistor id sorts first");
+    assert!(
+        symbols.get(ind).name < symbols.get(res).name,
+        "fixture: inductor name sorts first"
+    );
+    let specs = [
+        two(K::R, "X1", "1k", "IN1", "N1"),
+        two(K::C, "C1", "100n", "N1", "0"),
+        two(K::L, "X1", "1k", "IN2", "N2"),
+        two(K::C, "C2", "100n", "N2", "0"),
+        opamp("U1", "IN1", "IN2", "O1"),
+    ];
+    let render = |order: &[usize]| {
+        let mut doc = Doc::new();
+        for &i in order {
+            place(&mut doc, &defs, &specs[i], i, None);
+        }
+        let circuit = Circuit::build(&doc, &symbols);
+        let rec = Recognition::build(&circuit, &doc, &symbols);
+        rank_lines(&rec, &circuit, &doc)
+    };
+    let forward = render(&[0, 1, 2, 3, 4]);
+    // Ranks: C1 #0, C2 #1, U1 #2, X1 (inductor) #3, X1 (resistor) #4.
+    assert!(
+        forward
+            .iter()
+            .any(|l| l.starts_with("S rc_lowpass") && l.contains("part:#0 part:#4")),
+        "{forward:#?}"
+    );
+    assert!(
+        forward
+            .iter()
+            .any(|l| l.starts_with("S lc_lowpass") && l.contains("part:#3 part:#1")),
+        "{forward:#?}"
+    );
+    assert_eq!(forward, render(&[4, 3, 2, 1, 0]));
 }
 
 /// `CINV3` on a fixed sheet where every pattern appears once.

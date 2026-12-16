@@ -655,9 +655,14 @@ pub struct Circuit {
     // ---- Tier 0 findings store and incremental tracking (CD11, C1.6) ----
     pub(crate) tier0: Tier0State,
 
-    /// Process-unique id of the `Circuit::build` this state descends from; incremental updates
-    /// and clones keep it, every build (including a rebuild inside `update`) takes a new one.
-    /// Lets dependent caches keyed by row (recognition, C4.1) detect a changed row layout.
+    /// Process-unique id of the `Circuit::build` this state descends from (its build lineage):
+    /// every build, including a rebuild inside `update`, takes a new one; incremental updates,
+    /// `update_preview` and clones keep it. It is not a row-layout identity on its own: two
+    /// clones, or a preview-derived circuit and its committed sibling, share it while their rows
+    /// diverge. Together with lineage and revision it identifies the row layout only for a
+    /// circuit that has taken `Circuit::update` transitions of one document. Dependent caches
+    /// keyed by row (recognition, C4.1) use it to detect a rebuild, and must not be paired with a
+    /// preview-derived or diverged clone.
     pub(crate) build_id: u64,
 }
 

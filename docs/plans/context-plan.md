@@ -529,9 +529,12 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
   skipped revision, a validated no-op arriving while the recognition lags the circuit (the no-op
   leaves the circuit's lists of re-derived nets describing an earlier edit), or a circuit that
   descends from a different build, even at the same revision. Rows only mean the same thing
-  within one build and its incremental updates, so `Circuit` carries a process-unique
-  `build_id` (taken by every `Circuit::build`, kept by updates and clones) and the recognition
-  records it. A circuit that does not describe the document (lineage or revision differ) is
+  within one build and the `Circuit::update` transitions of one document, so `Circuit` carries a
+  process-unique `build_id` (taken by every `Circuit::build`, kept by updates, `update_preview`
+  and clones) and the recognition records it. `build_id` is a build-lineage identity, not a
+  row-layout identity on its own: two clones, or a preview-derived circuit and its committed
+  sibling, share it while their rows diverge, so a recognition must not be paired with a
+  preview-derived circuit or a diverged clone. A circuit that does not describe the document (lineage or revision differ) is
   refused as `Stale` and nothing changes. `build` expects a circuit that describes the document,
   and `write_lines` the state the recognition was brought to (both checked in debug builds).
 - Stamps (CD5): each structure stores `changed_at` and a fingerprint of its nets' CK1 keys (a
@@ -1266,10 +1269,10 @@ pub struct NetRef { /* row + revision; resolves key, name, kind, members */ }
 // Structure recognition beside the Circuit (C4.1, CD12, CK11, CB8).
 pub const RECOGNITION_STEPS_PER_ANCHOR: u32 = 10_000;                            // CK11
 pub const PATTERN_RADIUS_HOPS: u8 = 3;                                           // CK11
-pub struct Recognition { /* lineage, revision, step_limit, structures, truncated, part classes, net (hub) classes, scratch */ }
+pub struct Recognition { /* lineage, revision, build_id, step_limit, structures, truncated, part classes, net (hub) classes, net_keys_seen (per-row CK1 key snapshot), scratch */ }
 impl Recognition {
     pub fn build(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary) -> Self; // CB8 full pass; circuit must describe doc (debug-checked)
-    pub fn with_step_limit(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, step_limit: u32) -> Self;
+    pub fn with_step_limit(circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, step_limit: u32) -> Self; // circuit must describe doc (debug-checked)
     pub fn update(&mut self, circuit: &Circuit, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> RematchOutcome; // CB8, after Circuit::update
     pub const fn lineage(&self) -> DocLineage;
     pub const fn revision(&self) -> u64;
@@ -1279,8 +1282,8 @@ impl Recognition {
     pub fn write_lines(&self, circuit: &Circuit, out: &mut String);              // `S` records; circuit = the state last brought to (debug-checked)
 }
 pub enum RematchOutcome { NoOp, Local { anchors: usize }, Rebuilt, Stale } // Rebuilt also for a circuit from another build; Stale: circuit does not describe doc, nothing changed
-// Circuit gains `pub(crate) build_id: u64` (C4.1): process-unique per `Circuit::build`, kept by updates and clones.
-pub struct Structure { /* kind, evidence, parts (slot order), nets (variable order), derived, changed_at */ }
+// Circuit gains `pub(crate) build_id: u64` (C4.1): process-unique per `Circuit::build`, kept by updates, update_preview and clones (build-lineage identity, CD12).
+pub struct Structure { /* kind, evidence, parts (slot order), nets (variable order), key_print (net-key fingerprint), derived, changed_at */ }
 impl Structure {
     pub const fn changed_at(&self) -> u64;                                       // CD5
     pub fn same_content(&self, other: &Structure) -> bool;                       // kind, evidence, parts, net-key fingerprint, derived

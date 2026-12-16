@@ -37,9 +37,13 @@
 //! the circuit's revision.
 //!
 //! Row safety: part classes, hub classes and structure net rows are indexed by the circuit's
-//! rows, which only mean the same thing within one `Circuit::build` and the incremental updates
-//! that descend from it. The recognition records that build (`build_id`) and runs a full pass
-//! whenever the circuit descends from another one, even at the same revision.
+//! rows, which only mean the same thing within one `Circuit::build` and the `Circuit::update`
+//! transitions of one document that descend from it. The recognition records that build
+//! (`build_id`, a build-lineage identity) and runs a full pass whenever the circuit descends
+//! from another one, even at the same revision. `build_id` is shared by clones and kept by
+//! `Circuit::update_preview`, so a recognition must not be paired with a preview-derived
+//! circuit or a clone that diverged: those can match lineage, revision and `build_id` with
+//! different rows.
 //!
 //! Output order is deterministic (`CINV3`, `CINV10`): structures sort by kind, then their parts in
 //! slot order under the `outline` part order (designator, value, symbol, position, then id).
@@ -275,6 +279,8 @@ impl Recognition {
     }
 
     /// A full pass with a given per-anchor step cap (tests of the `truncated` path).
+    /// Precondition: `circuit` describes `doc` (same lineage and revision; checked in debug
+    /// builds), as for [`Recognition::build`].
     pub fn with_step_limit(
         circuit: &Circuit,
         doc: &Doc,
