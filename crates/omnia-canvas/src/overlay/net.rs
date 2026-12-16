@@ -10,9 +10,9 @@
 //! highlighted net happens solely inside [`crate::OverlayView`] and never notifies `SheetView`
 //! (D7, INV11).
 
-use super::{OverlayPaintScope, gpui_color, item_world_bounds, paint_quad_scoped, wire_rect_dev};
+use super::{OverlayPaintScope, gpui_color, item_world_bounds};
 use crate::camera::Camera;
-use gpui::{Window, fill};
+use gpui::{App, Window};
 use omnia_doc::{Doc, ItemId, NetId, Rect, WireId};
 use omnia_theme::Theme;
 
@@ -102,6 +102,9 @@ pub(super) struct WirePaintParams<'a> {
     pub width_dev: u32,
     pub clip: (f64, f64, f64, f64),
     pub theme: &'static Theme,
+    /// WK11: the sheet's drawn hops, which highlighted wires follow.
+    pub hops: Option<&'a std::cell::RefCell<crate::sheet::wires::HopIndex>>,
+    pub masks: Option<&'a crate::sheet::symbols::Masks>,
     pub scope: Option<&'a dyn OverlayPaintScope>,
 }
 
@@ -111,6 +114,7 @@ pub(super) fn paint_wires(
     wires: &[WireId],
     params: &WirePaintParams<'_>,
     window: &mut Window,
+    cx: &App,
 ) {
     if wires.is_empty() {
         return;
@@ -122,16 +126,22 @@ pub(super) fn paint_wires(
         {
             continue;
         }
-        if let Some(&wire) = doc.wire(id)
-            && let Some(rect) = wire_rect_dev(
+        if let Some(&wire) = doc.wire(id) {
+            super::paint_wire_highlight(
+                window,
+                cx,
                 wire,
-                params.camera,
-                params.sf,
-                params.width_dev,
-                params.clip,
-            )
-        {
-            paint_quad_scoped(window, fill(rect.bounds(params.sf), color), params.scope);
+                &super::WireHighlight {
+                    hops: params.hops,
+                    masks: params.masks,
+                    camera: params.camera,
+                    sf: params.sf,
+                    width_dev: params.width_dev,
+                    clip: params.clip,
+                    color,
+                    scope: params.scope,
+                },
+            );
         }
     }
 }

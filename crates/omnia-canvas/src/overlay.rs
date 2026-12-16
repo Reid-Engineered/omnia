@@ -183,6 +183,11 @@ impl CachedSheet {
         self.document.as_ref().map(SheetDocument::text_cache)
     }
 
+    /// The hops the cached sheet drew last, so highlights bridge where it did (WK11).
+    pub(crate) fn drawn_hops(&self) -> Option<&std::cell::RefCell<crate::sheet::wires::HopIndex>> {
+        self.document.as_ref().map(SheetDocument::drawn_hops)
+    }
+
     /// Currently hidden dragged items, if any (T5.3 tests).
     #[cfg(test)]
     pub(crate) fn hidden_items(&self) -> &[ItemId] {
@@ -354,6 +359,7 @@ pub(crate) mod test_quads {
         pub border_width: f32,
         pub background_alpha: f32,
         pub border_color: gpui::Hsla,
+        pub bounds: gpui::Bounds<gpui::Pixels>,
     }
 
     thread_local! {
@@ -373,6 +379,7 @@ pub(crate) mod test_quads {
                 border_width: f32::from(quad.border_widths.top),
                 background_alpha: background.a,
                 border_color: quad.border_color,
+                bounds: quad.bounds,
             });
         });
     }
@@ -2724,6 +2731,7 @@ impl Element for OverlayLayer {
                     theme: self.theme,
                     masks: sheet.masks(),
                     text_cache: sheet.text_cache(),
+                    hops: sheet.drawn_hops(),
                     scope,
                     always_draw_sprites: view.always_draw_sprites,
                 };
@@ -2934,6 +2942,88 @@ fn label_rect_dev(
 
 /// Computes the device-pixel quad covering an axis-aligned wire at `width_dev` device pixels,
 /// matching `sheet/wires.rs` alignment and clipped to `clip`.
+/// How to paint one highlighted wire (WK11): its stroke, colour and the sheet's drawn hops.
+#[derive(Clone, Copy)]
+pub(super) struct WireHighlight<'a> {
+    pub hops: Option<&'a std::cell::RefCell<crate::sheet::wires::HopIndex>>,
+    pub masks: Option<&'a crate::sheet::symbols::Masks>,
+    pub camera: &'a Camera,
+    pub sf: f32,
+    pub width_dev: u32,
+    pub clip: (f64, f64, f64, f64),
+    pub color: Hsla,
+    pub scope: Option<&'a dyn OverlayPaintScope>,
+}
+
+/// WK11, WD13: paints `wire` broken wherever the sheet bridged it, with each bridge's arc in the
+/// highlight colour, so hover, selection and net highlight never draw a straight wire back
+/// through a hop. Without hops this is the plain wire rectangle.
+pub(super) fn paint_wire_highlight(
+    window: &mut Window,
+    cx: &App,
+    wire: Wire,
+    style: &WireHighlight<'_>,
+) {
+    let WireHighlight {
+        hops,
+        masks,
+        camera,
+        sf,
+        width_dev,
+        clip,
+        color,
+        scope,
+    } = *style;
+    let paint_piece = |window: &mut Window, piece: Wire| {
+        if let Some(rect) = wire_rect_dev(piece, camera, sf, width_dev, clip) {
+            paint_quad_scoped(window, fill(rect.bounds(sf), color), scope);
+        }
+    };
+    let index = hops.map(std::cell::RefCell::borrow);
+    let (Some(index), Some(masks)) = (index.as_deref(), masks) else {
+        paint_piece(window, wire);
+        return;
+    };
+    let x = wire.a.x;
+    let (start, end) = (wire.a.y.min(wire.b.y), wire.a.y.max(wire.b.y));
+    let bridges = if wire.b.x == x {
+        index.on_vertical(x, start, end)
+    } else {
+        &[]
+    };
+    if bridges.is_empty() {
+        paint_piece(window, wire);
+        return;
+    }
+    let vertical = |a: i32, b: i32| Wire {
+        a: Pt { x, y: a },
+        b: Pt { x, y: b },
+    };
+    let mut cursor = start;
+    for hop in bridges {
+        let before = hop.y - hop.radius;
+        if before > cursor {
+            paint_piece(window, vertical(cursor, before));
+        }
+        let center = camera.world_to_screen(Pt { x, y: hop.y });
+        let diameter = f64::from(hop.radius) * 2.0 * camera.scale();
+        let shape = masks.hop(center.x, center.y, diameter, sf);
+        let (bounds, matrix) = shape.sprite(sf);
+        let key = shape.mask.key.clone();
+        run_gpui(scope, || {
+            if let Err(error) =
+                window.paint_svg(bounds, key, Some(&shape.mask.svg), matrix, color, cx)
+            {
+                eprintln!("wire highlight hop: {error}");
+            }
+        });
+        cursor = hop.y + hop.radius;
+    }
+    if end > cursor {
+        paint_piece(window, vertical(cursor, end));
+    }
+}
+
 fn wire_rect_dev(
     wire: Wire,
     camera: &Camera,
@@ -3200,6 +3290,8 @@ struct OverlayPaintContext<'a> {
     theme: &'static Theme,
     masks: Option<&'a crate::sheet::symbols::Masks>,
     text_cache: Option<&'a std::cell::RefCell<crate::sheet::text::TextCache>>,
+    /// WK11: the hops the sheet drew, which wire highlights follow.
+    hops: Option<&'a std::cell::RefCell<crate::sheet::wires::HopIndex>>,
     scope: Option<&'a dyn OverlayPaintScope>,
     always_draw_sprites: bool,
 }
@@ -3241,6 +3333,7 @@ fn paint_overlay(
         theme,
         masks,
         text_cache,
+        hops,
         scope,
         always_draw_sprites,
     } = *ctx;
@@ -3350,14 +3443,21 @@ fn paint_overlay(
                                 }
                             }
                             ItemId::Wire(id) => {
-                                if let Some(&wire) = doc.wire(id)
-                                    && let Some(rect) =
-                                        wire_rect_dev(wire, camera, sf, wire_halo_dev, clip)
-                                {
-                                    paint_quad_scoped(
+                                if let Some(&wire) = doc.wire(id) {
+                                    paint_wire_highlight(
                                         window,
-                                        fill(rect.bounds(sf), hover_color.opacity(0.55)),
-                                        scope,
+                                        cx,
+                                        wire,
+                                        &WireHighlight {
+                                            hops,
+                                            masks,
+                                            camera,
+                                            sf,
+                                            width_dev: wire_halo_dev,
+                                            clip,
+                                            color: hover_color.opacity(0.55),
+                                            scope,
+                                        },
                                     );
                                 }
                             }
@@ -3463,9 +3563,11 @@ fn paint_overlay(
                             width_dev: wire_select_dev,
                             clip,
                             theme,
+                            hops,
+                            masks,
                             scope,
                         };
-                        net::paint_wires(doc, net_highlight.wires(), &wire_paint, window);
+                        net::paint_wires(doc, net_highlight.wires(), &wire_paint, window, cx);
                     }
 
                     // Hovered item outline (hovered wires are painted by `net::paint_wires` above, with
@@ -3544,15 +3646,21 @@ fn paint_overlay(
                             }
                             ItemId::Wire(id) => {
                                 if let Some(&wire) = doc.wire(id) {
-                                    if let Some(rect) =
-                                        wire_rect_dev(wire, camera, sf, wire_select_dev, clip)
-                                    {
-                                        paint_quad_scoped(
-                                            window,
-                                            fill(rect.bounds(sf), select_color),
+                                    paint_wire_highlight(
+                                        window,
+                                        cx,
+                                        wire,
+                                        &WireHighlight {
+                                            hops,
+                                            masks,
+                                            camera,
+                                            sf,
+                                            width_dev: wire_select_dev,
+                                            clip,
+                                            color: select_color,
                                             scope,
-                                        );
-                                    }
+                                        },
+                                    );
                                     for end in [wire.a, wire.b] {
                                         let screen = camera.world_to_screen(end);
                                         paint_quad_scoped(
@@ -4823,6 +4931,70 @@ mod tests {
             })
             .map(|(i, _)| i)
             .collect()
+    }
+
+    /// WK11, WD13: with hops on, selecting the bridging (vertical) wire paints its highlight
+    /// broken at the hop, so no straight highlight runs back through the crossing. With hops
+    /// off the same selection is one straight rectangle across it.
+    #[gpui::test]
+    fn wk11_selected_wire_highlight_follows_the_hop(cx: &mut TestAppContext) {
+        let g = GRID_NM;
+        let doc = cx.new(|_| {
+            Doc::from_items(
+                [],
+                [
+                    Wire {
+                        a: Pt { x: -6 * g, y: 0 },
+                        b: Pt { x: 6 * g, y: 0 },
+                    },
+                    Wire {
+                        a: Pt { x: 0, y: -6 * g },
+                        b: Pt { x: 0, y: 6 * g },
+                    },
+                ],
+                [],
+            )
+            .unwrap()
+        });
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::with_prefs(doc, camera, &GRAPHITE, &WiringPrefs::default(), cx);
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        let vertical = ItemId::Wire(WireId(1));
+        let crossing = |cx: &mut VisualTestContext, overlay: &Entity<OverlayView>| {
+            cx.update(|_, cx| {
+                let camera = overlay.read(cx).camera().clone();
+                camera.world_to_screen(Pt::ZERO)
+            })
+        };
+        // A highlight rectangle on the vertical wire's line that spans the crossing point.
+        let spans_crossing = |quads: &[test_quads::Recorded], at: gpui::Point<f64>| {
+            quads.iter().any(|q| {
+                let b = q.bounds;
+                q.corner_radius == 0.0
+                    && q.border_width == 0.0
+                    && q.background_alpha >= 1.0
+                    && f64::from(b.origin.x) <= at.x
+                    && at.x <= f64::from(b.origin.x + b.size.width)
+                    && f64::from(b.origin.y) < at.y - 2.0
+                    && at.y + 2.0 < f64::from(b.origin.y + b.size.height)
+            })
+        };
+
+        for hops in [false, true] {
+            cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_wire_hops(hops, cx)));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let quads = painted_part_frame_order(cx, &overlay, None, vec![vertical]);
+            let at = crossing(cx, &overlay);
+            assert_eq!(
+                spans_crossing(&quads, at),
+                !hops,
+                "hops {hops}: selection highlight across the crossing"
+            );
+        }
     }
 
     #[gpui::test]

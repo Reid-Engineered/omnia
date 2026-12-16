@@ -4159,6 +4159,61 @@ mod tests {
         });
     }
 
+    /// UINV12, UD14: at the minimum window, keyboard focus on a Preferences control scrolls it
+    /// into the visible body before Enter can toggle it, and moving focus back up scrolls back.
+    #[gpui::test]
+    fn uinv12_prefs_keyboard_focus_scrolls_the_control_into_view(cx: &mut TestAppContext) {
+        use crate::{dialogs::PreferencesDialog, persist::Prefs, workspace::PrefsPath};
+
+        let dir = TempDir::new("uinv12_prefs_scroll");
+        let (h, cx) = open(cx);
+        cx.simulate_resize(gpui::size(gpui::px(960.0), gpui::px(600.0)));
+        cx.update(|_, cx| {
+            cx.set_global(PrefsPath(dir.file("prefs.ron")));
+            cx.set_global(crate::RecoveryDir(dir.file("recovery")));
+            cx.set_global(Prefs::default());
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-,");
+        let dialog = cx.update(|_, cx| {
+            h.shell
+                .read(cx)
+                .modal_layer()
+                .read(cx)
+                .active_dialog()
+                .expect("prefs dialog open")
+                .clone()
+                .downcast::<PreferencesDialog>()
+                .expect("PreferencesDialog")
+        });
+        let inside_body = |cx: &mut VisualTestContext, id: &str| {
+            let body = bounds(cx, "dialog-prefs-body");
+            let control = bounds(cx, id);
+            control.top() >= body.top() && control.bottom() <= body.bottom()
+        };
+        assert!(
+            !inside_body(cx, "dialog-prefs-wire-hops"),
+            "the fixture starts with the toggle scrolled out of view"
+        );
+
+        // The dialog opens on Close; Shift+Tab twice reaches the wire-hop toggle (Close, then
+        // part descriptions, then wire hops), the path that used to focus it while clipped.
+        keys(cx, "shift-tab shift-tab");
+        assert!(
+            inside_body(cx, "dialog-prefs-wire-hops"),
+            "keyboard focus scrolls the toggle into view"
+        );
+        keys(cx, "enter");
+        cx.update(|_, cx| assert!(dialog.read(cx).prefs().wire_hops));
+
+        // Tab wraps past Close to the first theme button, scrolling the body back to the top.
+        keys(cx, "tab tab tab");
+        assert!(
+            inside_body(cx, "dialog-prefs-theme-graphite"),
+            "focus moving up scrolls the body back up"
+        );
+    }
+
     #[gpui::test]
     fn wk11_wire_hops_pref_defaults_off_persists_and_repaints_sheet(cx: &mut TestAppContext) {
         use crate::{dialogs::PreferencesDialog, persist::Prefs, workspace::PrefsPath};

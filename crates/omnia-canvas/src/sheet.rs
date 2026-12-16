@@ -170,6 +170,11 @@ impl SheetDocument {
     pub(crate) fn text_cache(&self) -> &RefCell<text::TextCache> {
         &self.cache.text
     }
+
+    /// The hops drawn in the last sheet paint, so overlay highlights bridge identically (WK11).
+    pub(crate) fn drawn_hops(&self) -> &RefCell<wires::HopIndex> {
+        &self.cache.drawn_hops
+    }
 }
 
 /// Zero-allocation membership test against a canonically sorted slice of hidden items (T5.3, B10).
@@ -259,6 +264,8 @@ struct DocumentCache {
     text: RefCell<text::TextCache>,
     scratch: RefCell<Scratch>,
     probe_query: RefCell<Vec<ItemId>>,
+    /// WK11: the hops drawn in the last paint, for the overlay's highlights.
+    drawn_hops: RefCell<wires::HopIndex>,
 }
 
 impl DocumentCache {
@@ -268,6 +275,7 @@ impl DocumentCache {
             text: RefCell::new(text),
             scratch: RefCell::default(),
             probe_query: RefCell::default(),
+            drawn_hops: RefCell::default(),
         }
     }
 }
@@ -425,17 +433,33 @@ impl DocumentCache {
                 })
         };
 
+        // K9/WK11: the smallest hop a frame may draw. Below the wire-run floor a bump would be
+        // sub-pixel; when even a full-radius hop is below it, no hop can be drawn, so the
+        // crossing sweep is skipped and wires draw exactly as with hops off (B3-B5, B9, B10).
+        let min_radius_nm = (lod::MIN_WIRE_RUN_PX / 2.0 / camera.scale()).ceil();
+        let min_radius_nm = if min_radius_nm >= f64::from(i32::MAX) {
+            i32::MAX
+        } else {
+            min_radius_nm as i32
+        };
+        let draw_hops = prefs.wire_hops && min_radius_nm <= wires::HOP_RADIUS_NM;
+        let mut drawn_hops = self.drawn_hops.borrow_mut();
+        drawn_hops.clear();
+        // WD13: every wire end in view is a connection; crossings there are junctions.
+        let wire_ends = || {
+            items[parts_end..wires_end]
+                .iter()
+                .filter_map(|id| match *id {
+                    ItemId::Wire(id) => doc.wire(id).copied(),
+                    _ => None,
+                })
+                .flat_map(|wire| [wire.a, wire.b])
+        };
+
         layer(Layer::WiresAndBoxes, &mut |sink| {
-            if prefs.wire_hops {
-                // K9/WK11: keep hops out of far-zoom views where the bump would be sub-pixel.
-                let min_radius_nm = (lod::MIN_WIRE_RUN_PX / 2.0 / camera.scale()).ceil();
-                let min_radius_nm = if min_radius_nm >= f64::from(i32::MAX) {
-                    i32::MAX
-                } else {
-                    min_radius_nm as i32
-                };
+            if draw_hops {
                 if diameter.is_some() {
-                    hops.layout(wire_segments());
+                    hops.layout(wire_segments(), wire_ends());
                 } else {
                     let visible = segments.visible(wire_segments());
                     hops.layout(
@@ -443,6 +467,7 @@ impl DocumentCache {
                             .iter()
                             .copied()
                             .filter(|segment| lod::wire_run(segment.length_px(camera))),
+                        wire_ends(),
                     );
                 }
                 hops.visit(min_radius_nm, |mark| match mark {
@@ -453,11 +478,17 @@ impl DocumentCache {
                         at,
                         radius: radius_nm,
                     } => {
+                        drawn_hops.push(wires::DrawnHop {
+                            x: at.x,
+                            y: at.y,
+                            radius: radius_nm,
+                        });
                         let center = camera.world_to_screen(at);
                         let diameter = f64::from(radius_nm) * 2.0 * camera.scale();
                         sink(Mark::Sprite(masks.hop(center.x, center.y, diameter, sf)));
                     }
                 });
+                drawn_hops.finish();
             } else {
                 let mut draw = |segment: wires::Segment| {
                     sink(Mark::Quad(segment.bounds(camera, sf, wire_width)));
@@ -1247,6 +1278,149 @@ mod tests {
         // K9/WK11 LOD: at 5% zoom the 20 px hop would be 1 px, so the wire stays straight.
         let (quads, sprites, keys) = count(true, 0.05);
         assert_eq!((quads, sprites, keys.len()), (2, 0, 0));
+    }
+
+    /// A grid of `n` horizontal and `n` vertical wires that cross at every interior point.
+    fn dense_crossing_doc(n: i32) -> Doc {
+        let g = GRID_NM;
+        let mut wires = Vec::new();
+        for i in 0..n {
+            let at = (2 * i - n) * g;
+            wires.push(Wire {
+                a: Pt {
+                    x: -n * 2 * g,
+                    y: at + g,
+                },
+                b: Pt {
+                    x: n * 2 * g,
+                    y: at + g,
+                },
+            });
+            wires.push(Wire {
+                a: Pt {
+                    x: at,
+                    y: -n * 2 * g,
+                },
+                b: Pt {
+                    x: at,
+                    y: n * 2 * g,
+                },
+            });
+        }
+        let mut doc = Doc::new();
+        doc.apply(Command::AddWires(wires)).unwrap();
+        doc
+    }
+
+    fn marks(cache: &DocumentCache, doc: &Doc, camera: &Camera, hops: bool) -> (usize, usize) {
+        let (mut quads, mut sprites) = (0, 0);
+        cache.draw(
+            doc,
+            camera,
+            1.0,
+            DrawPrefs {
+                wire_hops: hops,
+                ..DrawPrefs::default()
+            },
+            &[],
+            |_, emit| {
+                emit(&mut |mark| match mark {
+                    Mark::Quad(_) => quads += 1,
+                    Mark::Sprite(_) => sprites += 1,
+                });
+            },
+        );
+        (quads, sprites)
+    }
+
+    /// WK11, K9: when even a full-radius hop is below the wire-run floor, no hop can be drawn,
+    /// so the crossing sweep never runs and the sheet draws exactly as with hops off.
+    #[test]
+    fn wk11_far_zoom_skips_the_crossing_sweep() {
+        let doc = dense_crossing_doc(40);
+        let cache = DocumentCache::default();
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let camera = Camera::new(Pt::ZERO, 0.05, bounds);
+        let off = marks(&cache, &doc, &camera, false);
+        let on = marks(&cache, &doc, &camera, true);
+        assert_eq!(on, off, "far zoom draws identically with hops on");
+        assert_eq!(
+            cache.scratch.borrow().hops.laid_out(),
+            0,
+            "the sweep was skipped"
+        );
+        assert!(
+            cache
+                .drawn_hops
+                .borrow()
+                .on_vertical(0, i32::MIN, i32::MAX)
+                .is_empty()
+        );
+
+        // At 100% the same sheet bridges crossings and publishes them for the overlay.
+        let near = Camera::new(Pt::ZERO, 1.0, bounds);
+        let (_, sprites) = marks(&cache, &doc, &near, true);
+        assert!(sprites > 0, "hops draw at 100%");
+        assert!(cache.scratch.borrow().hops.laid_out() > 0);
+    }
+
+    /// WD13: four legs meeting at one junction never draw a hop at any zoom, including the
+    /// intermediate zooms where merged runs hide the junction dot.
+    #[test]
+    fn wd13_junction_never_draws_a_hop_at_any_zoom() {
+        let g = GRID_NM;
+        let mut doc = Doc::new();
+        for (a, b) in [
+            (Pt { x: -10 * g, y: 0 }, Pt::ZERO),
+            (Pt::ZERO, Pt { x: 10 * g, y: 0 }),
+            (Pt { x: 0, y: -10 * g }, Pt::ZERO),
+            (Pt::ZERO, Pt { x: 0, y: 10 * g }),
+        ] {
+            doc.apply(Command::AddWires(vec![Wire { a, b }])).unwrap();
+        }
+        let cache = DocumentCache::default();
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        for zoom in [0.125, 0.2, 0.25, 0.5, 1.0, 4.0] {
+            let camera = Camera::new(Pt::ZERO, zoom, bounds);
+            marks(&cache, &doc, &camera, true);
+            assert!(
+                cache
+                    .drawn_hops
+                    .borrow()
+                    .on_vertical(0, i32::MIN, i32::MAX)
+                    .is_empty(),
+                "zoom {zoom}: a junction is not a hop"
+            );
+        }
+    }
+
+    /// B10, WK11: a dense crossing grid allocates nothing once warm, across pans and zoom
+    /// changes between levels that both draw hops.
+    #[test]
+    fn wk11_dense_hops_allocate_nothing_once_warm_across_pan_and_zoom() {
+        let doc = dense_crossing_doc(40);
+        let cache = DocumentCache::default();
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let schedule = |run: &mut dyn FnMut(&Camera)| {
+            for zoom in [1.0, 0.5, 0.25] {
+                let mut camera = Camera::new(Pt::ZERO, zoom, bounds);
+                for i in 0..12 {
+                    camera.pan_by(point(
+                        37.0 * f64::from(i % 3) - 30.0,
+                        23.0 - 9.0 * f64::from(i % 4),
+                    ));
+                    run(&camera);
+                }
+            }
+        };
+        let mut paint = |camera: &Camera| {
+            marks(&cache, &doc, camera, true);
+        };
+        // Warm every buffer on the same schedule the measured pass repeats.
+        schedule(&mut paint);
+        ALLOCS.set(Some(0));
+        schedule(&mut paint);
+        assert_eq!(ALLOCS.replace(None), Some(0));
     }
 
     #[test]

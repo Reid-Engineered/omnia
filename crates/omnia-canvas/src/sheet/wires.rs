@@ -162,6 +162,43 @@ struct HopSpan {
     radius: i32,
 }
 
+/// One hop as drawn this frame, in world coordinates (`WK11`). The overlay reads these so a
+/// highlighted wire bridges exactly where the sheet does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct DrawnHop {
+    pub(crate) x: i32,
+    pub(crate) y: i32,
+    pub(crate) radius: i32,
+}
+
+/// The hops the sheet drew in its last paint, sorted by line then position (`WK11`). Retained
+/// across frames, so publishing them allocates nothing once warm (B10).
+#[derive(Debug, Default)]
+pub(crate) struct HopIndex {
+    hops: Vec<DrawnHop>,
+}
+
+impl HopIndex {
+    pub(super) fn clear(&mut self) {
+        self.hops.clear();
+    }
+
+    pub(super) fn push(&mut self, hop: DrawnHop) {
+        self.hops.push(hop);
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.hops.sort_unstable();
+    }
+
+    /// The drawn hops strictly inside the vertical span `start..end` on line `x`, in order.
+    pub(crate) fn on_vertical(&self, x: i32, start: i32, end: i32) -> &[DrawnHop] {
+        let first = self.hops.partition_point(|h| (h.x, h.y) <= (x, start));
+        let last = self.hops.partition_point(|h| (h.x, h.y) < (x, end));
+        &self.hops[first..last.max(first)]
+    }
+}
+
 /// One visual output of the hop layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum HopMark {
@@ -177,6 +214,9 @@ pub(super) enum HopMark {
 #[derive(Debug, Default)]
 pub(super) struct Hops {
     drawn: Vec<Segment>,
+    /// Points where wires connect: every wire end in view (`WD13`). A crossing there is a
+    /// junction, never a hop, and no hop may reach one.
+    connections: Vec<(i32, i32)>,
     events: Vec<SweepEvent>,
     active: Vec<ActiveVertical>,
     crossings: Vec<Crossing>,
@@ -185,13 +225,28 @@ pub(super) struct Hops {
 
 impl Hops {
     /// Rebuilds the hop layout from the segments that will be drawn this frame.
-    pub(super) fn layout(&mut self, segments: impl Iterator<Item = Segment>) {
+    ///
+    /// `connections` are the points where wires connect (every wire end in view). Drawn
+    /// segments may be merged runs that pass through such a point, so a crossing at one is a
+    /// junction and is never bridged, and a hop's radius stops short of any on its line (WD13).
+    pub(super) fn layout(
+        &mut self,
+        segments: impl Iterator<Item = Segment>,
+        connections: impl Iterator<Item = Pt>,
+    ) {
         self.drawn.clear();
         self.drawn.extend(segments);
         self.spans.clear();
-        if self.drawn.len() < 2 {
+        if self.drawn.len() < 2
+            || !self.drawn.iter().any(|s| s.vertical)
+            || self.drawn.iter().all(|s| s.vertical)
+        {
             return;
         }
+        self.connections.clear();
+        self.connections.extend(connections.map(|p| (p.x, p.y)));
+        self.connections.sort_unstable();
+        self.connections.dedup();
 
         self.events.clear();
         for (index, segment) in self.drawn.iter().copied().enumerate() {
@@ -270,7 +325,11 @@ impl Hops {
             }
             for k in i..j {
                 let y = self.crossings[k].y;
+                if self.connections.binary_search(&(segment.line, y)).is_ok() {
+                    continue;
+                }
                 let mut available = (y - segment.start).min(segment.end - y);
+                available = available.min(self.clearance_to_connection(segment.line, y));
                 if k > i {
                     available = available.min((y - self.crossings[k - 1].y) / 2);
                 }
@@ -288,6 +347,29 @@ impl Hops {
             }
             i = j;
         }
+    }
+
+    /// Segments the last layout considered; zero when the sweep was skipped.
+    #[cfg(test)]
+    pub(super) fn laid_out(&self) -> usize {
+        self.drawn.len()
+    }
+
+    /// Distance from `(x, y)` to the nearest connection on vertical line `x`, or `i32::MAX`.
+    fn clearance_to_connection(&self, x: i32, y: i32) -> i32 {
+        let pos = self.connections.partition_point(|&c| c < (x, y));
+        let mut clearance = i32::MAX;
+        if let Some(&(cx, cy)) = self.connections.get(pos)
+            && cx == x
+        {
+            clearance = clearance.min(cy.saturating_sub(y));
+        }
+        if let Some(&(cx, cy)) = pos.checked_sub(1).and_then(|p| self.connections.get(p))
+            && cx == x
+        {
+            clearance = clearance.min(y.saturating_sub(cy));
+        }
+        clearance
     }
 
     /// Emits each drawable straight piece and each hop in deterministic visual order.
@@ -368,6 +450,33 @@ mod tests {
         Pt { x, y }
     }
 
+    fn ends(segments: &[Segment]) -> Vec<Pt> {
+        segments
+            .iter()
+            .flat_map(|s| {
+                let at = |along| {
+                    if s.vertical {
+                        Pt {
+                            x: s.line,
+                            y: along,
+                        }
+                    } else {
+                        Pt {
+                            x: along,
+                            y: s.line,
+                        }
+                    }
+                };
+                [at(s.start), at(s.end)]
+            })
+            .collect()
+    }
+
+    /// Lays out `segments` with their own ends as the connection points, as the sheet does.
+    fn lay(hops: &mut Hops, segments: &[Segment]) {
+        hops.layout(segments.iter().copied(), ends(segments).into_iter());
+    }
+
     #[test]
     fn k5_wire_stroke_matches_symbol_stroke() {
         assert_eq!(WIDTH_NM, super::super::symbols::SYMBOL_STROKE_NM);
@@ -413,7 +522,7 @@ mod tests {
         let bridged = vertical(10 * g, -20 * g, 30 * g);
         let touch_end = vertical(5 * g, 10 * g, 30 * g);
         let touch_start = vertical(15 * g, -20 * g, 10 * g);
-        hops.layout([crossing, bridged, touch_end, touch_start].into_iter());
+        lay(&mut hops, &[crossing, bridged, touch_end, touch_start]);
         let mut pieces = Vec::new();
         let mut arcs = Vec::new();
         hops.visit(0, |mark| match mark {
@@ -434,13 +543,13 @@ mod tests {
         let mut hops = Hops::default();
         let near = 1_500_000;
         let g = GRID_NM;
-        hops.layout(
-            [
+        lay(
+            &mut hops,
+            &[
                 horizontal(0, -10 * g, 10 * g),
                 horizontal(near, -10 * g, 10 * g),
                 vertical(0, -5 * g, 5 * g),
-            ]
-            .into_iter(),
+            ],
         );
         let mut arcs = Vec::new();
         hops.visit(0, |mark| {
@@ -454,7 +563,10 @@ mod tests {
 
         // A hop below the minimum radius stays straight.
         let mut crowded = Hops::default();
-        crowded.layout([horizontal(1, -10 * g, 10 * g), vertical(0, 0, 10 * g)].into_iter());
+        lay(
+            &mut crowded,
+            &[horizontal(1, -10 * g, 10 * g), vertical(0, 0, 10 * g)],
+        );
         let mut pieces = Vec::new();
         crowded.visit(0, |mark| match mark {
             HopMark::Segment(s) => pieces.push(s),
@@ -467,7 +579,10 @@ mod tests {
 
         // The LOD floor suppresses the hop without splitting the wire.
         let mut lod = Hops::default();
-        lod.layout([horizontal(0, -g, g), vertical(0, -2 * g, 2 * g)].into_iter());
+        lay(
+            &mut lod,
+            &[horizontal(0, -g, g), vertical(0, -2 * g, 2 * g)],
+        );
         let mut pieces = Vec::new();
         lod.visit(HOP_RADIUS_NM + 1, |mark| match mark {
             HopMark::Segment(s) => pieces.push(s),
@@ -487,7 +602,7 @@ mod tests {
         ];
         let collect = |segments: &[Segment]| {
             let mut hops = Hops::default();
-            hops.layout(segments.iter().copied());
+            lay(&mut hops, segments);
             let mut arcs = Vec::new();
             hops.visit(0, |mark| {
                 if let HopMark::Hop { at, radius } = mark {
@@ -502,5 +617,101 @@ mod tests {
         reversed.reverse();
         assert_eq!(forward, collect(&reversed));
         assert_eq!(forward.len(), 4);
+    }
+
+    fn hop_marks(hops: &Hops) -> Vec<(i32, i32, i32)> {
+        let mut arcs = Vec::new();
+        hops.visit(0, |mark| {
+            if let HopMark::Hop { at, radius } = mark {
+                arcs.push((at.x, at.y, radius));
+            }
+        });
+        arcs.sort_unstable();
+        arcs
+    }
+
+    /// WD13: four legs that end at one junction merge into two crossing runs at far zoom. The
+    /// merged runs cross where the legs connect, so the junction must not become a hop.
+    #[test]
+    fn wd13_merged_runs_through_a_junction_never_hop() {
+        let g = GRID_NM;
+        let legs = [
+            horizontal(0, -10 * g, 0),
+            horizontal(0, 0, 10 * g),
+            vertical(0, -10 * g, 0),
+            vertical(0, 0, 10 * g),
+        ];
+        let mut runs = MergedSegments::default();
+        let merged = runs.visible(legs.iter().copied()).to_vec();
+        assert_eq!(
+            merged,
+            vec![horizontal(0, -10 * g, 10 * g), vertical(0, -10 * g, 10 * g)]
+        );
+        let mut hops = Hops::default();
+        hops.layout(merged.iter().copied(), ends(&legs).into_iter());
+        assert!(hop_marks(&hops).is_empty(), "a junction is not a hop");
+    }
+
+    /// WD13: a hop stops short of a connection on its own line, even inside a merged run.
+    #[test]
+    fn wd13_hop_radius_stops_at_a_connection_on_its_line() {
+        let g = GRID_NM;
+        let gap = HOP_RADIUS_NM * 3 / 4;
+        // The vertical run is two wires meeting at (0, gap); a horizontal crosses at y = 0.
+        let wires = [
+            horizontal(0, -10 * g, 10 * g),
+            vertical(0, -10 * g, gap),
+            vertical(0, gap, 10 * g),
+        ];
+        let mut runs = MergedSegments::default();
+        let merged = runs.visible(wires.iter().copied()).to_vec();
+        let mut hops = Hops::default();
+        hops.layout(merged.iter().copied(), ends(&wires).into_iter());
+        assert_eq!(hop_marks(&hops), vec![(0, 0, gap)]);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// WK11, WD13, determinism: for generated grid wires, the hops do not depend on input
+        /// order, never sit on a connection, and never reach one on their own line.
+        #[test]
+        fn wk11_wd13_hops_are_order_free_and_clear_of_connections(
+            raw in proptest::collection::vec(
+                (proptest::bool::ANY, -6i32..6, -6i32..6, 1i32..8),
+                2..24,
+            ),
+            rotate in 0usize..24,
+        ) {
+            let g = GRID_NM;
+            let segments: Vec<Segment> = raw
+                .iter()
+                .map(|&(vertical, line, start, len)| Segment {
+                    vertical,
+                    line: line * g,
+                    start: start * g,
+                    end: (start + len) * g,
+                })
+                .collect();
+            let connections = ends(&segments);
+            let mut a = Hops::default();
+            a.layout(segments.iter().copied(), connections.iter().copied());
+            let mut shuffled = segments.clone();
+            shuffled.reverse();
+            let n = shuffled.len();
+            shuffled.rotate_left(rotate % n);
+            let mut b = Hops::default();
+            b.layout(shuffled.iter().copied(), connections.iter().rev().copied());
+            let forward = hop_marks(&a);
+            proptest::prop_assert_eq!(&forward, &hop_marks(&b));
+            for &(x, y, radius) in &forward {
+                for c in &connections {
+                    proptest::prop_assert!(!(c.x == x && c.y == y), "hop on a connection");
+                    if c.x == x {
+                        proptest::prop_assert!((c.y - y).abs() >= radius, "hop reaches a connection");
+                    }
+                }
+            }
+        }
     }
 }

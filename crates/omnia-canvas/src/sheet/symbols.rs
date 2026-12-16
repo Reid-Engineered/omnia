@@ -15,7 +15,7 @@ const DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"
 // the vertical wire with vertical tangents so there is no notch at either join; stroke
 // thickness is 6.4/32 = 1/5 of the radius, matching K5's 254,000 nm wire stroke at
 // HOP_RADIUS_NM = 1,270,000 nm. Outer radius fills the 64-unit box on the right.
-const HOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 0C32 20 60.8 18 60.8 32C60.8 46 32 44 32 64" fill="none" stroke="black" stroke-width="6.4" stroke-linecap="butt" stroke-linejoin="round"/></svg>"#;
+const HOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 0C32 20 60.8 18 60.8 32C60.8 46 32 44 32 64" fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="butt" stroke-linejoin="round"/></svg>"#;
 
 #[derive(Debug)]
 pub(crate) struct Mask {

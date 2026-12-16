@@ -65,6 +65,29 @@ enum PrefControl {
     Close,
 }
 
+impl PrefControl {
+    /// The body section (a direct child of `dialog-prefs-body`) that holds this control, so
+    /// keyboard focus can scroll it into view (`UINV12`). `Close` sits below the body.
+    fn section(self) -> Option<usize> {
+        Some(match self {
+            Self::Theme(_) => 0,
+            Self::Symbols(_) => 2,
+            Self::FollowOnMove
+            | Self::ThresholdField
+            | Self::SelectMode(_)
+            | Self::DeleteWiresWithPart => 4,
+            Self::Autosave => 6,
+            Self::SimEngine(_)
+            | Self::SimReltolField
+            | Self::SimAbstolField
+            | Self::SimVntolField
+            | Self::SimItl1Field => 8,
+            Self::AlwaysDrawSprites | Self::WireHops | Self::PartDescriptions => 10,
+            Self::Close => return None,
+        })
+    }
+}
+
 /// Modal Preferences dialog (`UD14`).
 pub struct PreferencesDialog {
     prefs: Prefs,
@@ -78,6 +101,8 @@ pub struct PreferencesDialog {
     simulator_error: Option<SharedString>,
     _sim_field_subs: Vec<Subscription>,
     scroll_handle: ScrollHandle,
+    /// The control focused at the last render, so a focus move scrolls it into view (`UINV12`).
+    last_focused: Option<PrefControl>,
     controls: Vec<(PrefControl, FocusHandle)>,
     close_index: usize,
     renders: u64,
@@ -198,6 +223,7 @@ impl PreferencesDialog {
             simulator_error: None,
             _sim_field_subs: sim_field_subs,
             scroll_handle: ScrollHandle::new(),
+            last_focused: None,
             controls,
             close_index,
             renders: 0,
@@ -638,9 +664,22 @@ fn pref_row(
 }
 
 impl Render for PreferencesDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
+        // UINV12: a control that takes keyboard focus is scrolled into view, so focus never
+        // lands on a control clipped out of the scrolling body.
+        let focused = self
+            .controls
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(control, _)| *control);
+        if focused != self.last_focused {
+            self.last_focused = focused;
+            if let Some(section) = focused.and_then(PrefControl::section) {
+                self.scroll_handle.scroll_to_item(section);
+            }
+        }
 
         let theme_group = ButtonGroup::new("dialog-prefs-theme-group")
             .aria_label("Appearance")

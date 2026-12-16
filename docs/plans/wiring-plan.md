@@ -452,6 +452,14 @@ label is never merged away.
   sheet's quads/sprites layer, never `paint_path`, so INV7 and the warm-paint zero-allocation
   rule (B10) hold. The crossing sweep reuses scratch buffers and breaks nothing by hash or
   input order.
+- Every wire end in view is a connection point. At far zoom the sheet draws merged collinear
+  runs (D4), which pass through such points, so a crossing at a connection point is a
+  junction and never hops, and a hop's radius stops short of any connection point on its own
+  line. When even a full-radius hop would fall below K9's wire-run threshold, no hop can be
+  drawn: the crossing sweep is skipped and the sheet draws exactly as with hops off.
+- Hover, selection and net highlight follow the hops the sheet drew: a highlighted wire is
+  broken at each bridge and the arc is painted in the highlight colour, so no straight
+  highlight runs back through a crossing.
 - `Prefs.wire_hops` defaults to false, including when absent from older `prefs.ron` files
   (`serde(default)`; UD14). Preferences > Rendering has a "Wire hops at crossings" toggle;
   changing it applies at once and repaints the sheet once, and unrelated preference changes
