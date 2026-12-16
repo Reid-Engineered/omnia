@@ -325,7 +325,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: each rule has a positive and a negative fixture; CB7 recorded on a development
   machine.
 
-### C3.3 Gate: milestone C3 · todo → HC4
+### C3.3 Gate: milestone C3 · needs-human → HC4
 - Lane: bench · Depends: C3.2, A1.9 · Owns: `docs/measurements/C3.3.md` and
   `docs/measurements/C3.3/`; the findings section of `docs/agent/omnia-agent.md`
 - Do: prepare the CB1 and CB7 reference campaign as one command; record development-machine
@@ -1289,3 +1289,34 @@ resolved).
 - **R3-L8.** `with_step_limit` states the precondition (doc and §12).
 - **R3-L9.** §12 field summaries list `build_id`, `net_keys_seen` and `key_print`.
 
+2026-12-16 C3.3 needs-human — Prepared the one-command Orion reference campaign for `HC4`
+(`bash docs/measurements/C3.3/run.sh`), archive validator/summarizer
+(`docs/measurements/C3.3/summarize.py`), and standalone zero-GPUI runner under
+`docs/measurements/C3.3/runner/` (`Cargo.toml`, `Cargo.lock`, `main.rs`, keeping
+`crates/omnia-circuit/`, `crates/omnia-agent/`, `crates/omnia-cli/`, and `crates/omnia-bench/`
+untouched). `run.sh` enforces strict Orion preflight (`i5-7300U`, DMI `20HES0Y906`, AC online,
+`performance` governor on every online CPU, clean checkout with `--untracked-files=all`) before
+creating any `attempt-*` directory, stages `rust-toolchain.toml` and `runner/Cargo.lock` with
+SHA-256 verification and builds one uninstrumented `--release --locked` binary in `/tmp`, freezes
+the 270-invocation 10-pass rotating schedule across 27 timed cases (`CB1` standard `<= 0.2 ms` and
+`HC2` bulk `<= 3.0 ms` on `Parts10k`, `20k`-chain, `5k`-bridge, and role-bearing `Modelled10k`
+including `cb1_modelled_10k_tier1_toggle` toggling `output.conflict` inside `Circuit::update`,
+with deterministic `W5.1` `select_movable_items` for `Move` cases; plus `CB7` Tier 2 full recompute
+`<= 10.0 ms` and cached repeats across `Modelled10k`, `Parts10k`, `ladder_10k`, and `cap_power_10k`
+exercising all four Tier 2 rules with 3,440 capacitors), runs the post-timing `c3_findings_counts`
+probe verifying active Tier 1 and Tier 2 rules, checks binary SHA-256 and `HEAD` preservation, and
+executes post-timing `cargo test --release --locked -p omnia-circuit` (`alloc_circuit`, `findings`,
+`findings_lazy`, full crate). Added the `## Circuit findings` section to `docs/agent/omnia-agent.md`
+covering all Tier 0 (`11` rules), Tier 1 (`3` active rules + `power.undriven` off per `CQ2`), and
+Tier 2 (`4` rules, marked `implemented (read in code)` until `view/` wiring exposes `tier2` in
+`omnia_context`), with severities, evidence tiers, and the `sim_erc` crosswalk (`XD6`). Recorded
+NON-CERTIFYING Apple M1 Max (`macOS 27.2.1`, battery power, `DEV_MODE=1`, pinned `rustc 1.98.1`)
+results and replayable `raw.tar.gz` in `docs/measurements/C3.3.md` and
+`docs/measurements/C3.3/local-dev/`: all four `CB7` full-recompute cases pass with >10× headroom
+(`0.395–0.950 ms` p99 vs `<= 10.0 ms`; cached repeats `0.000042 ms`), and 17/19 `CB1` cases pass,
+while two `CB1-standard` cases exceed `0.200 ms` on M1 Max dev and are flagged for `HC4` Orion
+triage: `cb1_modelled_10k_tier1_toggle` (`0.261188 ms` p99, `FindingTable` position shift across
+53,520 findings on `Error`-severity toggle) and `cb1_move_100_mixed_10k_undo` (`0.458021 ms` p99
+under `W5.1` disjoint 50+50 selection). Post-timing release checks passed `196/196`
+(`alloc_circuit` 6, `findings` 16, `findings_lazy` 17, full `omnia-circuit` 157). Orion run
+pending (`HC4` gated; AGENTS hard rules 3 & 4). Rule-1 scan clean.
