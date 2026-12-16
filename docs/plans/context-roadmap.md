@@ -1031,3 +1031,14 @@ agent to `context_budget`), never an over-budget success.
   4,096 to 9,000 bytes. It shows the CINV11 guard never replaces a kept page. Its document
   revision leaves the envelope shorter than the reserve, so the circuit test, not this sweep,
   pins the separator.
+
+2026-12-15 C2.2 done — Fourth review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+`budget_for_agent_envelope` now compares the complete empty agent response with the share
+loop's 96-byte envelope reserve. It had subtracted the circuit's own `{"views":[]}` first, so a
+nine-digit revision left one byte allocated that the response could not spend.
+- `c2_2_ck10_agent_envelope_is_fully_reserved` checks doc-id and revision widths up to
+  `u64::MAX`.
+- `c2_2_ck10_wide_revision_needs_no_guard` binds a document at revision 100,000,000 and sweeps
+  `[outline, frozen]` budgets byte by byte, checking that the CINV11 guard never replaces a kept
+  page.
+Both fail with the old formula. Live-only outputs and CLI transcripts are unchanged.

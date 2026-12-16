@@ -183,11 +183,10 @@ fn budget_for_agent_envelope(doc_id: DocId, revision: u64, effective_budget: usi
         Ok(Output::Context(ContextResult { views: Vec::new() })),
     )
     .expect("context response is document-scoped");
-    let wrapper_bytes = empty
-        .to_json()
-        .len()
-        .saturating_sub(r#"{"views":[]}"#.len());
-    let extra_reserve = wrapper_bytes.saturating_sub(CIRCUIT_OUTER_RESERVE);
+    // CK10, CINV11: the share loop reserves CIRCUIT_OUTER_RESERVE bytes for the whole envelope
+    // before allocating views, so the complete empty agent response, `{"views":[]}` included,
+    // must fit in that reserve plus what is taken off the render budget here.
+    let extra_reserve = empty.to_json().len().saturating_sub(CIRCUIT_OUTER_RESERVE);
     effective_budget.saturating_sub(extra_reserve)
 }
 
@@ -2868,5 +2867,81 @@ mod tests {
                 (p, a) => proptest::prop_assert!(false, "preview {:?} and apply {:?} disagree", p, a),
             }
         }
+    }
+
+    /// CK10, CINV11: for every doc-id and revision width, the bytes the share loop may spend
+    /// plus the complete empty agent response never exceed the effective budget.
+    #[test]
+    fn c2_2_ck10_agent_envelope_is_fully_reserved() {
+        for doc_id in [DocId(1), DocId(2), DocId(999_999)] {
+            for revision in [0, 9, 100_000_000, u64::MAX] {
+                let empty = Response::new(
+                    Some(doc_id),
+                    Some(revision),
+                    Ok(Output::Context(ContextResult { views: Vec::new() })),
+                )
+                .unwrap()
+                .to_json()
+                .len();
+                for budget in (MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES).step_by(997) {
+                    let render = super::budget_for_agent_envelope(doc_id, revision, budget);
+                    let spendable = render.saturating_sub(super::CIRCUIT_OUTER_RESERVE);
+                    assert!(
+                        empty + spendable <= budget,
+                        "{doc_id:?} rev {revision}: {empty} + {spendable} > {budget}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// CK10, CINV11: on a document at a nine-digit revision, whose empty agent response is
+    /// wider than the circuit's envelope reserve, mixed live and frozen requests stay within
+    /// every budget without the final guard replacing a page the share loop kept.
+    #[test]
+    fn c2_2_ck10_wide_revision_needs_no_guard() {
+        let mut text = String::from_utf8(Doc::new().save_to_bytes().unwrap()).unwrap();
+        let at = text
+            .find("revision:")
+            .expect("the sheet records its revision");
+        let end = at + text[at..].find(',').unwrap();
+        text.replace_range(at..end, "revision: 100000000");
+        let doc = Doc::load(text.as_bytes()).expect("loads at a wide revision");
+        assert_eq!(doc.revision(), 100_000_000);
+        let mut host = HeadlessHost::new();
+        let handle = host.insert(doc).unwrap();
+        let mut svc = AgentService::new(host, Policy::default());
+        let s = svc.open_session();
+        let doc_id = svc
+            .bind_doc(s, handle, None, 100_000_000)
+            .unwrap()
+            .to_string();
+
+        let preview = call_json(
+            &mut svc,
+            s,
+            json!({"op": "preview", "params": {
+                "doc_id": doc_id, "expected_revision": 100_000_000, "operations": label_ops(98, "W"),
+                "circuit": {"format": "json", "budget": 16_384}
+            }}),
+        );
+        let next = edit_circuit(&preview)
+            .elided
+            .expect("the 98-label delta pages at 16 KB")
+            .next;
+        crate::edit_delta::ENFORCE_REPLACEMENTS.with(|c| c.set(0));
+        for budget in MIN_BUDGET_BYTES..=9_000 {
+            let resp = call_json(
+                &mut svc,
+                s,
+                json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"outline": {}}, {"cursor": next}], "budget": budget}}),
+            );
+            assert!(resp.to_json().len() <= budget, "CINV11 at {budget}");
+        }
+        assert_eq!(
+            crate::edit_delta::ENFORCE_REPLACEMENTS.with(std::cell::Cell::get),
+            0,
+            "the CINV11 guard replaced a page the share loop kept"
+        );
     }
 }
