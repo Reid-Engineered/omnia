@@ -122,12 +122,14 @@ pub(crate) fn run_views(
 
     let has_fixed = views.iter().any(|v| matches!(v, ViewSpec::Fixed { .. }));
     let revision = doc.revision();
-    let render_budget =
-        budget_for_agent_envelope(doc_id, revision, effective_budget).max(MIN_BUDGET_BYTES);
+    let envelope_reserve = agent_envelope_reserve(doc_id, revision);
 
     let req = ViewRequest {
         views,
-        budget: RenderBudget::Bytes(render_budget),
+        budget: RenderBudget::BytesWithEnvelope {
+            bytes: effective_budget,
+            envelope_reserve,
+        },
         format,
     };
 
@@ -176,18 +178,17 @@ pub(crate) fn run_views(
     }
 }
 
-fn budget_for_agent_envelope(doc_id: DocId, revision: u64, effective_budget: usize) -> usize {
+/// Bytes of the complete empty agent response beyond the share loop's own envelope reserve,
+/// held back after the request floor so every share is spendable on the wire (`CK10`,
+/// `CINV11`).
+fn agent_envelope_reserve(doc_id: DocId, revision: u64) -> usize {
     let empty = Response::new(
         Some(doc_id),
         Some(revision),
         Ok(Output::Context(ContextResult { views: Vec::new() })),
     )
     .expect("context response is document-scoped");
-    // CK10, CINV11: the share loop reserves CIRCUIT_OUTER_RESERVE bytes for the whole envelope
-    // before allocating views, so the complete empty agent response, `{"views":[]}` included,
-    // must fit in that reserve plus what is taken off the render budget here.
-    let extra_reserve = empty.to_json().len().saturating_sub(CIRCUIT_OUTER_RESERVE);
-    effective_budget.saturating_sub(extra_reserve)
+    empty.to_json().len().saturating_sub(CIRCUIT_OUTER_RESERVE)
 }
 
 fn map_view_error(
@@ -2883,9 +2884,16 @@ mod tests {
                 .unwrap()
                 .to_json()
                 .len();
-                for budget in (MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES).step_by(997) {
-                    let render = super::budget_for_agent_envelope(doc_id, revision, budget);
-                    let spendable = render.saturating_sub(super::CIRCUIT_OUTER_RESERVE);
+                for budget in (MIN_BUDGET_BYTES..=MAX_BUDGET_BYTES)
+                    .step_by(997)
+                    .chain([MIN_BUDGET_BYTES, MIN_BUDGET_BYTES + 1])
+                {
+                    // The share loop spends what is left of the floored budget after its own
+                    // envelope reserve and the agent's extra reserve.
+                    let spendable = budget
+                        .max(MIN_BUDGET_BYTES)
+                        .saturating_sub(super::CIRCUIT_OUTER_RESERVE)
+                        .saturating_sub(super::agent_envelope_reserve(doc_id, revision));
                     assert!(
                         empty + spendable <= budget,
                         "{doc_id:?} rev {revision}: {empty} + {spendable} > {budget}"
@@ -2900,16 +2908,73 @@ mod tests {
     /// every budget without the final guard replacing a page the share loop kept.
     #[test]
     fn c2_2_ck10_wide_revision_needs_no_guard() {
+        // The 98-label preview from the first report. The packing boundary at the request floor
+        // has its own sweep in `c2_2_ck10_minimum_budget_packing_needs_no_guard`.
+        {
+            let ops = label_ops(98, "W");
+            let mut text = String::from_utf8(Doc::new().save_to_bytes().unwrap()).unwrap();
+            let at = text
+                .find("revision:")
+                .expect("the sheet records its revision");
+            let end = at + text[at..].find(',').unwrap();
+            text.replace_range(at..end, "revision: 100000000");
+            let doc = Doc::load(text.as_bytes()).expect("loads at a wide revision");
+            assert_eq!(doc.revision(), 100_000_000);
+            let mut host = HeadlessHost::new();
+            let handle = host.insert(doc).unwrap();
+            let mut svc = AgentService::new(host, Policy::default());
+            let s = svc.open_session();
+            // A second document makes the id `d2`, as in the report.
+            let other = svc.host_mut().insert(Doc::new()).unwrap();
+            svc.bind_doc(s, other, None, 0).unwrap();
+            let doc_id = svc
+                .bind_doc(s, handle, None, 100_000_000)
+                .unwrap()
+                .to_string();
+
+            let preview = call_json(
+                &mut svc,
+                s,
+                json!({"op": "preview", "params": {
+                    "doc_id": doc_id, "expected_revision": 100_000_000, "operations": ops,
+                    "circuit": {"format": "json", "budget": 16_384}
+                }}),
+            );
+            let next = edit_circuit(&preview)
+                .elided
+                .expect("the delta pages at 16 KB")
+                .next;
+            crate::edit_delta::ENFORCE_REPLACEMENTS.with(|c| c.set(0));
+            for budget in MIN_BUDGET_BYTES..=9_000 {
+                let resp = call_json(
+                    &mut svc,
+                    s,
+                    json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"outline": {}}, {"cursor": next}], "budget": budget}}),
+                );
+                assert!(resp.to_json().len() <= budget, "CINV11 at {budget}");
+            }
+            assert_eq!(
+                crate::edit_delta::ENFORCE_REPLACEMENTS.with(std::cell::Cell::get),
+                0,
+                "the CINV11 guard replaced a page the share loop kept"
+            );
+        }
+    }
+
+    /// CK10, CINV11: at the request floor itself, the agent's extra envelope reserve still
+    /// applies. Padding one label sweeps the frozen page across the last byte a 4,096-byte
+    /// `[outline, frozen]` request can spend on a nine-digit revision; the final guard is never
+    /// needed.
+    #[test]
+    fn c2_2_ck10_minimum_budget_packing_needs_no_guard() {
         let mut text = String::from_utf8(Doc::new().save_to_bytes().unwrap()).unwrap();
         let at = text
             .find("revision:")
             .expect("the sheet records its revision");
         let end = at + text[at..].find(',').unwrap();
         text.replace_range(at..end, "revision: 100000000");
-        let doc = Doc::load(text.as_bytes()).expect("loads at a wide revision");
-        assert_eq!(doc.revision(), 100_000_000);
         let mut host = HeadlessHost::new();
-        let handle = host.insert(doc).unwrap();
+        let handle = host.insert(Doc::load(text.as_bytes()).unwrap()).unwrap();
         let mut svc = AgentService::new(host, Policy::default());
         let s = svc.open_session();
         let doc_id = svc
@@ -2917,31 +2982,43 @@ mod tests {
             .unwrap()
             .to_string();
 
-        let preview = call_json(
-            &mut svc,
-            s,
-            json!({"op": "preview", "params": {
-                "doc_id": doc_id, "expected_revision": 100_000_000, "operations": label_ops(98, "W"),
-                "circuit": {"format": "json", "budget": 16_384}
-            }}),
-        );
-        let next = edit_circuit(&preview)
-            .elided
-            .expect("the 98-label delta pages at 16 KB")
-            .next;
         crate::edit_delta::ENFORCE_REPLACEMENTS.with(|c| c.set(0));
-        for budget in MIN_BUDGET_BYTES..=9_000 {
-            let resp = call_json(
-                &mut svc,
-                s,
-                json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"outline": {}}, {"cursor": next}], "budget": budget}}),
-            );
-            assert!(resp.to_json().len() <= budget, "CINV11 at {budget}");
+        let mut paged = 0;
+        // Each padding character adds three bytes to the continuation (the label text appears
+        // three times), and 92, 93 and 94 labels start it at every residue mod 3, so together
+        // they walk the page byte by byte across 3,500 to 4,000 bytes, through the last byte a
+        // 4,096-byte request can spend after the outline stub.
+        for (labels, pads) in [(92usize, 100..265), (93, 15..182), (94, 0..100)] {
+            for pad in pads {
+                let mut ops = label_ops(labels, "Y");
+                ops[labels - 1]["text"] = json!(format!("Y{}\"\\→{}", labels - 1, "A".repeat(pad)));
+                let preview = call_json(
+                    &mut svc,
+                    s,
+                    json!({"op": "preview", "params": {
+                        "doc_id": doc_id, "expected_revision": 100_000_000, "operations": ops,
+                        "circuit": {"format": "json", "budget": 16_384}
+                    }}),
+                );
+                let Some(next) = edit_circuit(&preview).elided.map(|e| e.next) else {
+                    continue;
+                };
+                paged += 1;
+                for budget in MIN_BUDGET_BYTES..MIN_BUDGET_BYTES + 4 {
+                    let resp = call_json(
+                        &mut svc,
+                        s,
+                        json!({"op": "context", "params": {"doc_id": doc_id, "views": [{"outline": {}}, {"cursor": next}], "budget": budget}}),
+                    );
+                    assert!(resp.to_json().len() <= budget, "CINV11 at {budget}");
+                }
+            }
         }
+        assert!(paged > 400, "{paged} paged previews");
         assert_eq!(
             crate::edit_delta::ENFORCE_REPLACEMENTS.with(std::cell::Cell::get),
             0,
-            "the CINV11 guard replaced a page the share loop kept"
+            "the CINV11 guard replaced a page the share loop kept at the request floor"
         );
     }
 }

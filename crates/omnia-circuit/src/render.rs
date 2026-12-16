@@ -778,6 +778,11 @@ impl RenderScratch {
 pub(crate) fn resolve_effective_budget(budget: RenderBudget) -> Result<usize, ViewError> {
     match budget {
         RenderBudget::Unlimited => Ok(usize::MAX),
+        RenderBudget::BytesWithEnvelope {
+            bytes,
+            envelope_reserve,
+        } => resolve_effective_budget(RenderBudget::Bytes(bytes))
+            .map(|total| total.saturating_sub(envelope_reserve)),
         RenderBudget::Bytes(b) => {
             if b > MAX_BUDGET_BYTES {
                 return Err(ViewError::BudgetExceeded {

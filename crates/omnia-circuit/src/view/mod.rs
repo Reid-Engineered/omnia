@@ -112,6 +112,13 @@ pub enum RenderBudget {
     Bytes(usize),
     /// Unbudgeted full output (for `CB6` whole-sheet outline and `CINV7` reconstruction oracle).
     Unlimited,
+    /// Like [`RenderBudget::Bytes`], with `envelope_reserve` further bytes kept back for a
+    /// caller's wider response envelope. The reserve applies after the request floor, so a
+    /// minimum-budget request still leaves room for that envelope (`CK10`, `CINV11`).
+    BytesWithEnvelope {
+        bytes: usize,
+        envelope_reserve: usize,
+    },
 }
 
 impl Default for RenderBudget {

@@ -1042,3 +1042,19 @@ nine-digit revision left one byte allocated that the response could not spend.
   `[outline, frozen]` budgets byte by byte, checking that the CINV11 guard never replaces a kept
   page.
 Both fail with the old formula. Live-only outputs and CLI transcripts are unchanged.
+
+2026-12-15 C2.2 done — Fifth review follow-up to `#355` by GPT-6.2 Sol (`CK10`, `CINV11`).
+The 4,096-byte request floor raised the agent's lowered render budget back up, so a
+minimum-budget request still allocated one byte the wire could not spend. `omnia-circuit` gains
+`RenderBudget::BytesWithEnvelope {bytes, envelope_reserve}`. It applies the same floor and range
+check to `bytes` and holds `envelope_reserve` back after the floor, and the agent passes its
+extra envelope bytes through it.
+- `c2_2_ck10_minimum_budget_packing_needs_no_guard` walks a frozen continuation byte by byte
+  through the last spendable byte of a 4,096-byte `[outline, frozen]` request on a nine-digit
+  revision. It uses 92, 93 and 94 padded labels to cover every residue. It fails with the old
+  floor.
+- Correction to the previous entry: live-only output is not byte-identical at every budget.
+  Reserving the full envelope moves CK15's share boundary by one byte where the agent response
+  is wider than the reserve. For example, on a revision-100,000,000 sheet `[since, outline]` at
+  4,193 bytes now stubs `since`, because its corrected share is 2,047 bytes. The CLI
+  transcripts and existing context tests are unchanged.
