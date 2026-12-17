@@ -76,6 +76,7 @@ mockup first (U1), then File and Edit actions on real documents (U2).
 | U3 | Text field, theme switching, Preferences (with WD12), Home, First boot, contrast | U3.8 | UB1 (Home), UB7; UINV11; UH3 |
 | U4 | Instrument frames, part picker, small sizes, scale factors, keyboard and focus, Home previews | U4.7 | UB2 (popovers, dialogs), UB3 (instrument drag, resize), UB8; UINV12 |
 | U5 | Integration as canvas tasks land; final report on `1k` and `10k` sheets | U5.6 | All UB with real sheets; UH4 |
+| U7 | Design Toolbox (UD22): tab shell and Inspector, layer visibility, Project tree; Toolbox goldens | U7.4 | UB3 and UINV2 with the Toolbox; UINV12, UINV15, UINV16; UH5 |
 
 ## Dependency overview
 
@@ -91,6 +92,8 @@ U3.2 -> U3.6 ; U3.4 + U3.5 + U3.6 -> U3.7 [UH3] -> U3.8
 U1.7 -> U4.1, U4.3, U4.4, U4.5 ; U1.6 -> U4.2 ; U3.4 -> U4.6 ; U4.1..U4.6 -> U4.7
 T4.3 + T5.2 + T5.3 + T5.6 + U2.5 -> U5.1      T5.3 + U4.2 + P2.4 -> U5.2      T7.1 + U5.1 -> U5.3
 W2.3 + U3.3 -> U5.4      T7.3 + U4.1 -> U5.5      T2.7 + U5.1 + U4.7 + U3.8 + U2.8 -> U5.6 [UH4]
+U1.7 + U4.5 -> U7.1 -> U7.3 -----------+
+U7.1 + U3.3 + T8.2 -> U7.2 ------------+-> U7.4 [UH5]          T8.1 -> T8.2 (canvas)
 ```
 
 ## Where each task fits
@@ -118,6 +121,9 @@ without being drawn.
 | U5.4 | W2.3 (`set_wiring_prefs`, first consumer of the preferences) | after W2.3 |
 | U5.5 | T7.3 (animated instrument content) | after T7.3 |
 | U5.6 | T2.7 (sheets render at `10k`), and T3.4 for text | after T2.7 |
+| U7.1, U7.3 | nothing | **now**; U7.3 after U7.1 (merge timing: UQ28) |
+| U7.2 | T8.2 (`LayerVisibility`, `SheetCanvas::set_layer_visibility`) | after T8.2 and U7.1 |
+| U7.4 | nothing beyond U7.2 and U7.3 | after both |
 
 ## Human checkpoints
 
@@ -128,6 +134,7 @@ without being drawn.
 | UH2 | During U1.9 | Approves the first workspace goldens against `workspace-graphite.png` and `workspace-gray.png`, including every UQ1 substitution. **Signed 2026-12-05**; remaining Windows golden capture waived 2026-12-08 by owner. |
 | UH3 | During U3.7 | Approves Home and First boot goldens against their mockups. **Signed 2026-12-08** by owner (remaining Windows golden capture waived 2026-12-08). |
 | UH4 | After U5.6 | Reads the final UI report. **Signed 2026-12-14** by owner (`docs/ui-report.md`, `UB1`–`UB10` / `UINV1`–`UINV14`, and Windows `UB8` goldens verified and approved). |
+| UH5 | During U7.4 | Approves the Windows Toolbox goldens (closed, and open on Inspector, Project and Visibility, both themes, 1.0, 1.25, 1.5) against the direction A boards, with the list of every visible difference. |
 | — | Each gate | Runs the prepared reference script at the Orion laptop with other apps closed. |
 
 ---
@@ -694,6 +701,92 @@ without being drawn.
 - Do: invalidate only views that read input modality during drawing, retain dependencies through cached prepaint/paint and deferred replay, and preserve hover/focus-visible updates and explicit window refreshes. Pin the reproducible dependency patch as a separate GPUI task. Correct S5.3's mistaken UQ15 blocker in its own PR.
 - Done when: targeted framework and real-input application regressions plus all standard checks pass; stop before merge for the canvas §10 Orion/golden upgrade gate. UQ15's existing allowance remains unchanged until reference evidence is approved.
 
+---
+
+## Milestone U7: Design Toolbox
+
+The owner locked direction A · Three tabs on 2026-12-17 (UD22). Every task reads
+`docs/design-toolbox-plan.md` and the FigCraft study `design/omnia-toolbox-variations.figcraft`
+(page `A · every tab`; boards in `design/boards/`), builds to UQ22–UQ28's defaults, uses only
+existing Theme tokens, and shows no invented rows, sheets or counts. U7.2 and U7.3 both extend
+`panels/toolbox.rs`, the Toolbox wiring in `workspace.rs` and `tests/focus.rs`: one owner at a
+time (AGENTS.md), so whichever starts second waits for the first to merge.
+
+### U7.1 Toolbox shell and Inspector tab · todo
+- Lane: shell · Depends: U1.7, U4.5 · Read: UD22, UD12, UK11, UK15, UB3, UB5, UINV2, UINV12,
+  UINV15, UINV16, UG15, UG16, UQ11, UQ14, UQ15, UQ25, UQ26, UQ28,
+  `docs/design-toolbox-plan.md` section 1 and the study
+- Owns: `crates/omnia-app/src/panels/toolbox.rs` (new), `panels/inspector.rs`, `panels/mod.rs`,
+  the Toolbox wiring in `workspace.rs` (`sync_inspector`, `inspect_part`, selection tracking),
+  `chrome/mod.rs` (`tab_order::TOOLBOX_BASE`), `crates/omnia-app/tests/focus.rs`
+- Do: build `ToolboxPanel` (UD22, UK15) as the Toolbox `StubPanel` content with the header, the
+  `Role::TabList` and one mounted pane, and `ToolboxTab` state (default Inspector). Move
+  `PartInspector`'s title and outer padding out and keep its body. Track selection only while
+  the dock is open on Inspector; `inspect_part` switches to Inspector before focusing; switching
+  away from a focused pane flushes valid drafts and moves focus to the selected tab. Project
+  and Visibility show a quiet empty state until U7.3 and U7.2.
+- Done when: UTC-toolbox-tabs and UTC-toolbox-activate pass headless; a UINV15 test shows
+  hidden panes render 0 times and expose no stops; `tests/focus.rs` tabs through the Toolbox
+  tabs and the visible pane in UINV12 order; existing inspector tests pass with only the moved
+  title changed; pointer tab switches with focus outside the Toolbox pane, and header and tab
+  hover, paint `SheetView` 0 times; a switch that moves focus out of a focused hidden pane
+  (UD22 Hidden focus) is counted separately as the UG15/UQ14 refresh; a dock toggle paints it
+  at most once per frame (UB3); the UD22 Toolbox selectors exist; UINV1's scan covers the new
+  file.
+
+### U7.2 Layer visibility preferences and Visibility tab · todo
+- Lane: shell · Depends: U7.1, T8.2, U3.3 · Read: UD22, UD14, UK15, UINV10, UINV12, UINV16,
+  UQ23, UQ24, canvas-plan.md D5 and K9, `docs/design-toolbox-plan.md` section 2 and the study
+- Owns: `crates/omnia-app/src/persist.rs` (`VisibilityPrefsFile`), the layer-visibility
+  propagation in `workspace.rs` (beside `wire_hops`), `panels/visibility.rs` (new), the
+  Visibility pane in `panels/toolbox.rs`, `widgets/checkbox.rs` (new, only if the checkbox in
+  `approval.rs` cannot be reused), `crates/omnia-app/tests/focus.rs`
+- Do: add `VisibilityPrefsFile` to `Prefs` with serde defaults (UD14); carry it in
+  `RenderPrefs` and hand `LayerVisibility` to every `SheetCanvas` at creation and on change
+  (T8.2). Build the pane: Schematic and Canvas groups of `Role::CheckBox` rows, the "N of 5
+  layers visible" count and Restore all. Agree the `LayerVisibility` type with T8.2 before
+  either starts.
+- Done when: UTC-layer-visibility passes headless; preference tests cover defaults, a byte-for-
+  byte round trip and an older `prefs.ron` without the block loading with every layer on
+  (UINV10); a UINV16 test toggles every layer and Restore all with revision, history cursor,
+  modified and autosave state and simulation results unchanged; one `SheetView` paint per
+  toggle, 0 for checkbox hover, and keyboard moves between checkboxes held to the UG15/UQ14
+  refresh; the checkboxes are focus stops in `tests/focus.rs`; the UD22 Visibility selectors
+  exist.
+
+### U7.3 Project tab · todo
+- Lane: shell · Depends: U7.1 · Read: UD22, UD4, UD6, UD16, UK15, UINV12, UINV16, UQ3, UQ14,
+  UQ22, UQ27, `docs/design-toolbox-plan.md` section 3 and the study
+- Owns: `crates/omnia-app/src/panels/project.rs` (new), the Project pane in
+  `panels/toolbox.rs`, the project-view feed in `workspace.rs`, read-only getters in
+  `document.rs` if missing, `crates/omnia-app/tests/focus.rs`
+- Do: derive the cached project view from the open documents (UD22): folder groups in
+  first-appearance order with `Unsaved` for untitled designs, design rows with the active dot,
+  the active design's "Sheet 1" and Instruments rows (Instrument symbol class, UQ27), the
+  Sheet summary card and search. Activate rows through `Workspace::activate`; expand and
+  collapse with chevrons and Left/Right; `Role::Tree`/`Role::TreeItem`.
+- Done when: UTC-project-tree passes headless; tests cover grouping and order (cross-folder,
+  untitled, a closed tab, rename and Save As, count changes), activation matching a tab-strip
+  click, search and the empty state, and the stops of focused, collapsed and hidden rows; row
+  hover, expand and search with pointer input paint `SheetView` 0 times and keyboard moves are
+  held to the UG15/UQ14 refresh; no count is shown that the document does not supply; both
+  themes are checked against the study; the UD22 Project selectors exist.
+
+### U7.4 Toolbox goldens and visual sign-off · todo → UH5
+- Lane: bench · Depends: U7.2, U7.3 · Read: UD21, UB8, UK15, UQ1, UQ17, UQ24, UQ28, U1.9,
+  `docs/release-plan.md` RC3, the direction A boards
+- Owns: the Toolbox cases in `crates/omnia-app/tests/golden_shell.rs`, `tests/golden/shell/`
+  (Toolbox PNGs), `docs/measurements/U7.4.md`
+- Do: on the Windows development machine, render the workspace with the Toolbox closed and open
+  on each tab, in both themes at 1.0, 1.25 and 1.5. Produce side-by-side images with the A
+  boards and list every visible difference (UQ1 substitutions, the rows UQ24 omits, the
+  `Revert` label, illustrative names and counts). If a U7 pull request changed a UB2 or UB3
+  count, prepare the one-command Orion `bench ui --script panels|chrome-hover` campaign and ask
+  the owner for the run. macOS and Linux renders are not golden evidence.
+- Done when: set `needs-human`; after UH5 approves, commit the goldens and set `done`.
+
+---
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1062,3 +1155,19 @@ full GPUI diff from `15d136b` to `fcaf4f8` and the Omnia diff: no blocking findi
 was by reading; it made no timed or golden runs. The dependency PR `Reid-Engineered/zed#1` is
 not merged by this task and its README review marker is untouched; keep its branch, which
 holds the pinned commit.
+
+2026-12-17 plan (UD22, UK15, UINV15, UINV16, UQ22–UQ28, UH5) — Roadmap entries for the
+Design Toolbox, direction A · Three tabs (owner, 2026-12-17; `docs/design-toolbox-plan.md`,
+PR #373). ui-plan.md gains UD22 (tabs, state, focus, Inspector pane, Project tree, Visibility
+tab), UK15 (header, tab bar and pane sizes read from `design/build-toolbox-variations.mjs`),
+UINV15 and UINV16, the Toolbox stops in UINV12, four `UTC` scenarios, the `VisibilityPrefsFile`
+preference in UD14 and section 10, notes on UD4, UD12 and UQ17, and the study's proposed
+defaults as UQ22–UQ27. UQ28 is new: the U7 shell tasks merge after the `0.1.0` tag, keeping
+UQ17's freeze. New tasks U7.1 (shell and Inspector), U7.2 (visibility preferences and tab),
+U7.3 (Project tree) and U7.4 (Windows goldens, human checkpoint UH5). The canvas half is
+canvas-roadmap.md T8.2, with canvas-plan.md D5, K9, K14 and section 9 updated (ui-plan.md
+section 14). Independent review (GPT-6.1 Sol) asked for three fixes, applied in the same PR:
+UINV16 and UD22 now name the Inspector draft commit on a tab switch as the one allowed document
+change; the zero-paint checks exclude the hidden-pane focus move, which is counted as the
+UG15/UQ14 refresh, and the focus destination is marked chosen; UD22 lists the Toolbox, Project
+and Visibility selectors, referenced from U7.1–U7.3. Docs only; nothing built or measured.
