@@ -77,9 +77,15 @@ impl PowerGraph {
             let part = doc.part(id).expect("matching live part");
             (part.at.x, part.at.y, id)
         });
-        let mut evidence = vec![None; circuit.net_count()];
-        let mut sources = vec![Vec::new(); circuit.net_count()];
-        let mut capacitors = vec![Vec::new(); circuit.net_count()];
+        // Incremental updates leave holes in the net columns; live count is not a row bound.
+        let row_bound = circuit
+            .net_rows()
+            .map(|row| row.index() + 1)
+            .max()
+            .unwrap_or(0);
+        let mut evidence = vec![None; row_bound];
+        let mut sources = vec![Vec::new(); row_bound];
+        let mut capacitors = vec![Vec::new(); row_bound];
         let mut regulators = Vec::new();
         let mut offer = |net: NetRow, item: RailEvidence| {
             if circuit.net_kind(net) != NetKind::Ground
@@ -90,6 +96,8 @@ impl PowerGraph {
                 evidence[net.index()] = Some(item);
             }
         };
+        // Equal-rank declared witnesses use geometry then lowest part id, as CD13 states;
+        // within a part, stored pin order breaks the final tie. Neither declaration is stronger.
         for &row in &parts {
             let part = circuit.part_id(row);
             for pin in circuit.part_pin_rows(row) {
@@ -198,7 +206,9 @@ impl PowerGraph {
                 });
             }
         }
-        rails.sort_by_key(|rail| (rail.evidence.rank(), rail.net));
+        // The loop above walks CD18 order. A stable rank-only sort preserves it even when
+        // incremental row allocation differs from a rebuild's dense row numbering.
+        rails.sort_by_key(|rail| rail.evidence.rank());
         Self {
             revision: circuit.revision(),
             rails,
@@ -303,25 +313,27 @@ mod tests {
     }
     include!("../tests/fixtures/regulator.rs");
 
-    fn place(doc: &mut Doc, def: Arc<EmbeddedPartDef>, x: i32, name: &str) -> PartId {
-        let change = doc
-            .apply(Command::PlacePart {
-                part: Part {
-                    symbol: def.symbol,
-                    at: Pt {
-                        x: x * 50_800_000,
-                        y: 0,
-                    },
-                    orient: Orient::IDENTITY,
-                    designator: Arc::from(name),
-                    value: Arc::from(""),
+    fn placement(def: Arc<EmbeddedPartDef>, x: i32, name: &str) -> Command {
+        Command::PlacePart {
+            part: Part {
+                symbol: def.symbol,
+                at: Pt {
+                    x: x * 50_800_000,
+                    y: 0,
                 },
-                local_pins: def.local_pins.clone(),
-                local_bounds: def.local_bounds,
-                def: PlaceDef::Embed(def),
-                params: Params::new(),
-            })
-            .unwrap();
+                orient: Orient::IDENTITY,
+                designator: Arc::from(name),
+                value: Arc::from(""),
+            },
+            local_pins: def.local_pins.clone(),
+            local_bounds: def.local_bounds,
+            def: PlaceDef::Embed(def),
+            params: Params::new(),
+        }
+    }
+
+    fn place(doc: &mut Doc, def: Arc<EmbeddedPartDef>, x: i32, name: &str) -> PartId {
+        let change = doc.apply(placement(def, x, name)).unwrap();
         let [ItemId::Part(id)] = change.added[..] else {
             panic!("one part")
         };
@@ -445,6 +457,10 @@ mod tests {
 
     fn summary(doc: &Doc) -> String {
         let (c, g) = graph(doc);
+        graph_summary(doc, &c, &g)
+    }
+
+    fn graph_summary(doc: &Doc, c: &Circuit, g: &PowerGraph) -> String {
         let rails: Vec<_> = g
             .rails
             .iter()
@@ -491,12 +507,86 @@ mod tests {
             .collect();
         format!("{rails:?}{edges:?}")
     }
+    // Each command goes through Doc::apply and Circuit::update, including individual labels.
+    fn incremental_series(order: &[usize]) -> (Doc, Circuit) {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let mut circuit = Circuit::build(&doc, &symbols);
+        for &i in order {
+            let def = if i < 2 {
+                source(&symbols)
+            } else {
+                regulator(&symbols)
+            };
+            let change = doc
+                .apply(placement(
+                    def.clone(),
+                    i as i32,
+                    &format!("{}{i}", if i < 2 { "V" } else { "U" }),
+                ))
+                .unwrap();
+            let [ItemId::Part(id)] = change.added[..] else {
+                panic!("one part")
+            };
+            circuit.update(&doc, &symbols, &change);
+            assert_snapshot(&doc, &circuit);
+            let labels = if i < 2 {
+                vec![(0, "VCC"), (1, "0")]
+            } else {
+                vec![
+                    (named_pin(&def, "vin"), if i == 2 { "VCC" } else { "MID" }),
+                    (named_pin(&def, "vout"), if i == 2 { "MID" } else { "OUT" }),
+                    (named_pin(&def, "gnd"), "0"),
+                ]
+            };
+            for (pin, text) in labels {
+                let change = doc
+                    .apply(Command::AddLabel(Label {
+                        at: doc.pins(id).unwrap()[pin],
+                        text: Arc::from(text),
+                    }))
+                    .unwrap();
+                circuit.update(&doc, &symbols, &change);
+                assert_snapshot(&doc, &circuit);
+            }
+        }
+        (doc, circuit)
+    }
+
+    fn assert_snapshot(doc: &Doc, circuit: &Circuit) {
+        let power = PowerGraph::build(circuit, doc);
+        assert_eq!(graph_summary(doc, circuit, &power), summary(doc));
+    }
+
+    /// CINV3/CD13 regression: placement followed by vin, vout and ground label updates used
+    /// to index sparse live NetRows with arrays sized only by the live count and panic.
+    #[test]
+    fn cd13_cinv3_regulator_labels_after_each_incremental_update() {
+        let (doc, circuit) = incremental_series(&[2]);
+        let power = PowerGraph::build(&circuit, &doc);
+        assert_eq!(power.rails.len(), 2);
+        assert_eq!(power.regulators.len(), 1);
+    }
+
     proptest! {
         /// CINV3/CD13: rebuild identical geometry with arbitrary placement order (ids change).
         #[test]
         fn cd13_cinv3_rebuild_in_another_order(keys in prop::array::uniform4(any::<u64>())) {
             let mut order = [0,1,2,3]; order.sort_by_key(|&i| (keys[i], i));
             prop_assert_eq!(summary(&series(&[0,1,2,3])), summary(&series(&order)));
+        }
+    }
+
+    proptest! {
+        /// CINV3/CD13: random edit order, incremental updates and full rebuilds must agree
+        /// on rail order, evidence witnesses, all sources and regulator edges, after every edit.
+        #[test]
+        fn cd13_cinv3_incremental_edits_match_full_rebuild(keys in prop::array::uniform4(any::<u64>())) {
+            let mut order = [0, 1, 2, 3];
+            order.sort_by_key(|&i| (keys[i], i));
+            let (doc, circuit) = incremental_series(&order);
+            let power = PowerGraph::build(&circuit, &doc);
+            prop_assert_eq!(graph_summary(&doc, &circuit, &power), summary(&series(&[0, 1, 2, 3])));
         }
     }
 

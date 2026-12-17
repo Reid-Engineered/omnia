@@ -1,3 +1,5 @@
+// Included only by rails.rs tests: uses that module's definition helper and imports to
+// share symbol geometry and placement conventions without a separate fixture crate.
 // PD4/PD8 test-only regulator: explicit named input/output, no library addition.
 fn regulator(symbols: &SymbolLibrary) -> Arc<EmbeddedPartDef> {
     let mut def = definition(symbols, "IC-COM-OpAmp");

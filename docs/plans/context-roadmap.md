@@ -1445,7 +1445,6 @@ Nothing measured. CI's windows-latest clippy (Rust 1.98.0) then rejected two
 `needless_range_loop` sites in `part_isomorphism` that the local run had passed; both loops now
 iterate the permutation maps directly, with no `#[allow]` added.
 
-
 2026-12-17 C4.3 done — Added `rails::PowerGraph` (`CD13`, `CD1`, `CINV3`, `CINV10`):
 declared/name/structure evidence precedence with a retained witness, regulator input/output
 edges, and all source parts per rail without forcing a tree. Ground-kind nets are excluded;
@@ -1466,3 +1465,23 @@ stops in `omnia-app` after 453 passing tests at
 `toasts().is_empty()` at `shell.rs:2433`; the same test fails in isolation. Logged for the UI
 owner; its file is outside C4.3 ownership and was not changed. Remaining workspace suites
 are left to CI. No dependency or lint exemption added. Nothing measured; C4.4/HC5 not started.
+
+2026-12-17 C4.3 review follow-up — Addressed the independent review of #376 (`CD13`,
+`CINV3`, `CQ12`). Rail scratch arrays now cover the highest live row rather than live net
+count, which can be smaller after incremental updates. Stable evidence-rank sorting preserves
+`Circuit::net_rows()` CD18 order instead of sorting allocation-history row numbers. Added the
+regulator placement + three individual label-update panic regression and a property test
+comparing rail order, evidence witnesses, sources and edges after every incremental command
+against a full rebuild, with randomly ordered part edits and a canonical final fixture.
+Documented the equal-rank witness geometry/id/pin tie-break and the fixture's include-only
+context; removed the extra blank line before the original entry. Added open question `CQ12`
+for AC/pulse/sense-source rail classification and regulator-input evidence, with current CD13
+behaviour as the default; no classification change. Checks on this macOS development machine
+(non-reference; pinned Rust 1.98.1): fmt, both standard clippy commands, full
+`cargo test -p omnia-circuit` (81 unit tests including 8 rail tests, integration and doc tests),
+`cargo deny check`, wiki tests (35/35), and `git diff --check` pass.
+`OMNIA_HEADLESS_CI=1 cargo test --workspace` still stops at the same pre-existing
+`utc_toast_unreadable_prefs_launches_with_defaults_and_expires_after_8s` failure after 453
+passing app tests (`shell.rs:2433`, `toasts().is_empty()`); independent review reproduced it
+on plain main. Remaining workspace suites are left to CI. No dependency or lint exemption
+added. Nothing measured; C4.4/HC5 not started.
