@@ -1111,21 +1111,93 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::BgInset,
     ),
     // ---- dialogs/prefs.rs ----
+    ContrastPair::text(
+        "dialogs::prefs",
+        "title, row label and category heading",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "row note and group label",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgCard,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "sidebar title",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "sidebar category and footer path",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "selected category, selected segment and theme card title",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "theme card subtitle and shortcut chip",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "unselected segment and solver tolerance labels",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgInset,
+    ),
+    ContrastPair::text(
+        "dialogs::prefs",
+        "solver tolerances heading",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgInset,
+    ),
     ContrastPair::icon(
         "dialogs::prefs",
-        "settings icon",
+        "theme card radio ring and dot",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "dialogs::prefs",
+        "unselected theme card radio ring",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::icon(
+        "dialogs::prefs",
+        "switch on: track on the card",
         ThemeToken::TextPrimary,
         ThemeToken::BgCard,
     ),
-    ContrastPair::text(
+    ContrastPair::icon(
         "dialogs::prefs",
-        "title and row label",
+        "switch on: knob on the track",
+        ThemeToken::BgCard,
         ThemeToken::TextPrimary,
+    ),
+    ContrastPair::icon(
+        "dialogs::prefs",
+        "switch off: outline on the card",
+        ThemeToken::TextSecondary,
         ThemeToken::BgCard,
     ),
-    ContrastPair::text(
+    ContrastPair::icon(
         "dialogs::prefs",
-        "section heading and note",
+        "switch off: knob on the inset track",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgInset,
+    ),
+    ContrastPair::icon(
+        "dialogs::prefs",
+        "header close icon",
         ThemeToken::TextSecondary,
         ThemeToken::BgCard,
     ),

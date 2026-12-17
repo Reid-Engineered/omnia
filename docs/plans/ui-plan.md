@@ -693,6 +693,18 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   symbols (`IEEE · ANSI`, `IEC 60617`; stored for new sheets, UQ12); Wiring (the four WK10
   preferences: follow attached wires on move, follow pin threshold, rubber-band mode, delete wires
   with part); Files (`Autosave recovery copies`); Simulator (`ngspice` / `RIS-C preview` default engine and tolerances); and Rendering (`Always draw symbol sprites`, default off, keeping full symbol sprites at far zoom even on 500+ part sheets per K9 owner decision 2026-12-08; and `Wire hops at crossings`, default off, visual-only bridge per wiring-plan.md WD13, WK11). Changes apply at once and are written to `prefs.ron`.
+- Built (2026-12-16): the `740` wide card is `580` high, not `612`, so it fits the UK1 minimum
+  window with a 10 px margin (shorter windows shrink it). The sidebar lists the categories that
+  have content: `General` (Appearance as theme cards with a live miniature and radio ring,
+  Schematic symbols, Files & recovery), `Wiring`, `Simulator` and `Rendering`; `Libraries` waits
+  for library settings, and `Recovery` is the Files & recovery group inside General. The body
+  is one scrolling column, one scroll item per row: a sidebar click scrolls its category's
+  first row to the top, wheel scrolling moves the sidebar mark with it, and a focused control
+  scrolls only as far as its row needs (UINV12), so a visible control never scrolls the body.
+  The sidebar and the header close take no tab stops; Tab walks the controls in body order and
+  Esc or Done closes. Toggles are monochrome switches, choices are inset segmented controls
+  (`ButtonVariant::Ghost` for unselected options), and the footer shows the `prefs.ron` path
+  and "Changes apply immediately".
 - WD12's wiring preferences are added here, with persistence. `omnia-doc`'s `WiringPrefs` is
   unchanged: the shell keeps a plain mirror struct for the file and builds `WiringPrefs` through
   its checked constructor, so an invalid threshold in the file is rejected and reported, never
@@ -1513,7 +1525,8 @@ impl ErrorDialog {
     pub fn cancel(&mut self, cx: &mut Context<Self>);
 }
 impl EventEmitter<ErrorDialogEvent> for ErrorDialog {}
-pub const PREFS_DIALOG_WIDTH: f32 = 500.0;
+pub const PREFS_DIALOG_WIDTH: f32 = 740.0;
+pub const PREFS_DIALOG_HEIGHT: f32 = 580.0;
 pub enum PreferencesDialogEvent { Changed(Prefs), Close }
 impl PreferencesDialog {
     pub fn new(prefs: Prefs, window: &Window, cx: &mut Context<Self>) -> Self;

@@ -3466,10 +3466,14 @@ mod tests {
         );
 
         // Exercise remaining UD14 controls via pointer and keyboard (Enter must toggle once).
+        // Each category is brought into view through the sidebar first, as a user would.
+        click_on(cx, "dialog-prefs-nav-general");
         click_on(cx, "dialog-prefs-theme-gray");
         click_on(cx, "dialog-prefs-symbols-iec");
+        click_on(cx, "dialog-prefs-nav-wiring");
         click_on(cx, "dialog-prefs-select-enclosed");
         click_on(cx, "dialog-prefs-delete-wires");
+        click_on(cx, "dialog-prefs-nav-general");
         click_on(cx, "dialog-prefs-autosave");
         cx.update(|window, cx| {
             let field_focus = dialog.read(cx).threshold_field().focus_handle(cx);
