@@ -1,0 +1,17 @@
+[package]
+name = "c5-2-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+omnia-circuit = { path = "../../../../crates/omnia-circuit" }
+omnia-doc = { path = "../../../../crates/omnia-doc" }
+omnia-parts = { path = "../../../../crates/omnia-parts" }
+omnia-symbols = { path = "../../../../crates/omnia-symbols" }
+
+[[bin]]
+name = "c5-2-runner"
+path = "main.rs"

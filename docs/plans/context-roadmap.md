@@ -376,7 +376,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: CINV6 still holds for `apply`; a reader on another thread sees one consistent
   revision.
 
-### C5.2 Connectivity refinements · todo (optional)
+### C5.2 Connectivity refinements · done (optional)
 - Lane: doc · Depends: C1.8 and split tails measured in C1.1 or C1.8 (CQ7)
 - Owns: `crates/omnia-doc/src/connectivity.rs` (spanning-forest bit with replacement
   promotion, batched search)
@@ -1444,3 +1444,46 @@ read-only advisory database lock. No dependency added; zero `#[allow]`/`#[expect
 Nothing measured. CI's windows-latest clippy (Rust 1.98.0) then rejected two
 `needless_range_loop` sites in `part_isomorphism` that the local run had passed; both loops now
 iterate the permutation maps directly, with no `#[allow]` added.
+
+2026-12-17 C5.2 done — Implemented both `context-plan.md` §11.1 connectivity refinements (`CQ7`,
+`CB1`, `CB9`, `CD2`, `D2`, `INV10`, `CINV6`, `CINV12`, `HC2`) in
+`crates/omnia-doc/src/connectivity.rs`: (1) per-wire spanning-forest bit (`in_tree`) packed in
+bit 31 of `WireEntry::comp_idx_and_tree` (keeping `size_of::<WireEntry>() == 32`), O(1) non-tree
+wire removal, and tree-BFS replacement promotion (immediate when a single tree removal guarantees
+disjoint subtrees, post-exhaustion in general to keep `T_C` acyclic); (2) batched transaction
+search (`PendingSplits`) running all unions first inside `Doc` transactions (`begin_tx`..
+`finish_tx`/`rollback_tx`) and resolving each affected component with one 2-ended or multi-source
+round-robin tree-BFS and each multi-label net with one logical re-flood at commit; plus hot-path
+connectivity layout improvements owned by `connectivity.rs` (flat non-COW `point_visited: Vec<u32>`,
+cached `LabelEntry::point_id`, bulk linear compaction for splits moving `>= 25%` of component
+points, and single-pass union-find `re_flood_net`). Updated `assert_invariants` to check the full
+spanning-forest invariant on every live component, and added unit and property tests citing `INV10`
+and `CINV12` including the §11.1 two-delete cycle case (`inv10_two_delete_cycle_spanning_forest_promotion`,
+`cinv12_two_delete_cycle_doc_apply_undo_redo`, `inv10_cinv12_batched_tx_multi_delete_and_rollback`,
+`inv10_cinv12_proptest_batched_transactions_and_cycles`). Updated `context-plan.md` §11.1 and §14
+(`CQ7`). Non-reference development measurements on Apple M1 Max (10 cores, 32 GiB RAM, macOS
+27.2.1, Battery Power, pinned Rust `1.98.1`; certifies NO budgets, `AGENTS.md` Rule 3) recorded in
+`docs/measurements/C5.2.md` with retained evidence under `docs/measurements/C5.2/local-dev/`:
+paired 10-pass rotating campaign (`bash docs/measurements/C5.2/run.sh --dev`, baseline `9ca5ad1d`
+vs candidate `b86d39d1`) dropped all four HC2 triggering `Doc::apply` median p99 tails —
+`cb1_doc_chain_20k_delete` `0.863416 -> 0.513084 ms` (`-40.6%`), `cq7_wire_only_20k_split`
+`0.850354 -> 0.524166 ms` (`-38.4%`), `cb1_doc_label_bridge_delete` `0.418979 -> 0.264333 ms`
+(`-36.9%`), `cb1_doc_label_bridge_add` `0.230938 -> 0.191041 ms` (`-17.3%`) — plus
+`cq7_large_hub_split_10k` (`-23.5%`), `c52_cycle_20k_nontree_delete` `0.427917 -> 0.009813 ms`
+(`-97.7%`), `c52_batch_delete_50_cycle_20k` (`-26.1%`), and `c52_batch_delete_50_chain_20k`
+(`-4.7%` p99 / `-27.9%` p50, `Circuit::update` p99 `-25.5%`); minor trade-off on
+`cb1_doc_chain_20k_add` (`0.309896 -> 0.363229 ms`, `+17.2%`) and sub-10 µs jitter on
+`cq7_largest_net_10k_split` (`0.004709 -> 0.006667 ms`, p50 down `-12.1%`) to watch on Orion.
+Direct `cargo bench -p omnia-bench --bench connectivity` improved all 7 cases (`-6.8%` to `-77.2%`,
+`p <= 0.02`, `over_1ms: 1 -> 0` on `label_5k_gnd_vcc_bridge_remove` and `2 -> 0` on
+`chain_20k_middle_remove`). One-command Orion reference paired campaign ready:
+`bash docs/measurements/C5.2/run.sh`. Checks on this macOS dev machine: `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy -p omnia-bench --all-targets
+--features scene-counts,readback -- -D warnings`, `cargo deny check`,
+`python3 scripts/generate-rust-notices.py --verify`, `python3 -m unittest discover -s .github/wiki`
+(`35/35`), `cargo xtask parts --check`, release `omnia-doc` connectivity (`19/19`) / `net_delta`
+(`10/10`) / `omnia-circuit --test alloc_circuit` (`6/6`), and `OMNIA_HEADLESS_CI=1 cargo test
+--workspace --no-fail-fast` passed across every crate and doc-test except one pre-existing macOS
+GPUI toast-dismiss click test (`omnia-app::shell::tests::utc_toast_unreadable_prefs_launches_with_defaults_and_expires_after_8s`),
+left to Windows CI along with window/golden suites. No dependency added; zero `#[allow]`/`#[expect]`
+added; Rule-1 scan clean.
