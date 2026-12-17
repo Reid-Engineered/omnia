@@ -461,7 +461,8 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// Text button with [`ButtonVariant::Primary`] and [`ButtonVariant::Plain`] variants (UK3, UK7, UD20).
+/// Text button with [`ButtonVariant::Primary`], [`ButtonVariant::Plain`] and
+/// [`ButtonVariant::Ghost`] variants (UK3, UK7, UD14, UD20).
 #[derive(IntoElement)]
 pub struct TextButton {
     id: ElementId,

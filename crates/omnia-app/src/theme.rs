@@ -1007,6 +1007,18 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
     ),
     ContrastPair::text(
         "widgets::button",
+        "ghost text button label on inset (UQ1)",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgInset,
+    ),
+    ContrastPair::text(
+        "widgets::button",
+        "ghost text button label hovered",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgRaised,
+    ),
+    ContrastPair::text(
+        "widgets::button",
         "disabled text button label and shortcut (UQ1)",
         ThemeToken::TextPrimary,
         ThemeToken::BgInset,
@@ -1149,15 +1161,29 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
     ),
     ContrastPair::text(
         "dialogs::prefs",
-        "unselected segment and solver tolerance labels",
+        "unselected segment, solver tolerances heading and labels",
         ThemeToken::TextPrimary,
         ThemeToken::BgInset,
     ),
-    ContrastPair::text(
+    ContrastPair::text_on_layer(
         "dialogs::prefs",
-        "solver tolerances heading",
+        "theme card title hover on card",
         ThemeToken::TextPrimary,
-        ThemeToken::BgInset,
+        ColorLayer::Over {
+            token: ThemeToken::BgRaised,
+            opacity: 0.92,
+            underlay: ThemeToken::BgCard,
+        },
+    ),
+    ContrastPair::text_on_layer(
+        "dialogs::prefs",
+        "theme card subtitle hover on card",
+        ThemeToken::TextSecondary,
+        ColorLayer::Over {
+            token: ThemeToken::BgRaised,
+            opacity: 0.92,
+            underlay: ThemeToken::BgCard,
+        },
     ),
     ContrastPair::icon(
         "dialogs::prefs",

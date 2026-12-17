@@ -23,15 +23,15 @@ use crate::{
     theme::{self, ThemeChoice, ThemeObserver},
     widgets::{
         ButtonGroup, ButtonVariant, Icon, IconButton, TextButton,
-        button::{ClickHandler, activation},
+        button::{ClickHandler, FOCUS_RING_WIDTH, activation},
         text_field::{TextField, TextFieldEvent},
     },
     workspace::PrefsPath,
 };
 use gpui::{
-    ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _,
-    FontWeight, IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    Stateful, Subscription, Toggled, Window, div, prelude::*, px,
+    BoxShadow, ClickEvent, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable as _, FontWeight, IntoElement, ParentElement as _, Render, Role, ScrollHandle,
+    SharedString, Stateful, Subscription, Toggled, Window, div, point, prelude::*, px,
 };
 use omnia_doc::prefs::WiringPrefs;
 use omnia_sim::{SolverOptions, format_spice_number};
@@ -43,7 +43,17 @@ pub const PREFS_DIALOG_WIDTH: f32 = 740.0;
 /// the `UK1` minimum window (960x600) with a 10 px margin; a shorter window shrinks it further.
 pub const PREFS_DIALOG_HEIGHT: f32 = 580.0;
 /// Width of the category sidebar (`UD14`).
-const PREFS_SIDEBAR_WIDTH: f32 = 180.0;
+const PREFS_SIDEBAR_WIDTH: f32 = 196.0;
+/// Horizontal padding of the sidebar.
+const SIDEBAR_PADDING_X: f32 = 12.0;
+/// Horizontal padding of the sidebar's title row. With the other title-row metrics below, the
+/// title and the widest shortcut chip (`Ctrl+,`) fit inside the sidebar on one line.
+const TITLE_ROW_PADDING_X: f32 = 2.0;
+/// Gap between the title and the shortcut chip.
+const TITLE_ROW_GAP: f32 = 8.0;
+const TITLE_TEXT_SIZE: f32 = 18.0;
+const CHIP_PADDING_X: f32 = 5.0;
+const CHIP_TEXT_SIZE: f32 = 10.0;
 /// Height of the category header above the scrolling body (`UD14`).
 const PREFS_HEADER_HEIGHT: f32 = 54.0;
 /// Height of the footer holding the `prefs.ron` path and Done (`UD14`).
@@ -55,6 +65,18 @@ const SWITCH_WIDTH: f32 = 36.0;
 const SWITCH_HEIGHT: f32 = 20.0;
 /// Height of a theme choice card (`UD14`).
 const THEME_CARD_HEIGHT: f32 = 50.0;
+
+/// The 2 px keyboard focus ring (`UD20`), drawn as a shadow spread outside the control so its
+/// resting 1 px border and its layout do not change on focus.
+fn focus_ring_shadow(active: &omnia_theme::Theme) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: theme::color(active.focus_ring),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(FOCUS_RING_WIDTH),
+        inset: false,
+    }]
+}
 
 /// Events emitted by [`PreferencesDialog`].
 #[derive(Clone, Debug, PartialEq)]
@@ -507,6 +529,21 @@ impl PreferencesDialog {
         let abstol = self.abstol_field.read(cx).text().to_owned();
         let vntol = self.vntol_field.read(cx).text().to_owned();
         let itl1 = self.itl1_field.read(cx).text().to_owned();
+        // Each option is validated on its own, so probing one field against valid values in
+        // the other three marks exactly the offending fields, and clears the rest.
+        let fields = [
+            (&self.reltol_field, reltol.as_str()),
+            (&self.abstol_field, abstol.as_str()),
+            (&self.vntol_field, vntol.as_str()),
+            (&self.itl1_field, itl1.as_str()),
+        ];
+        for (index, (field, raw)) in fields.into_iter().enumerate() {
+            let mut probe = ["1"; 4];
+            probe[index] = raw;
+            let [r, a, v, i] = probe;
+            let invalid = parse_and_validate_solver_options(r, a, v, i).is_err();
+            field.update(cx, |field, cx| field.set_invalid(invalid, cx));
+        }
         match parse_and_validate_solver_options(&reltol, &abstol, &vntol, &itl1) {
             Ok(options) => {
                 let had_error = self.simulator_error.take().is_some();
@@ -606,7 +643,7 @@ impl PreferencesDialog {
             .when(on, |track| track.justify_end())
             .w(px(SWITCH_WIDTH))
             .h(px(SWITCH_HEIGHT))
-            .px(px(1.0))
+            .px(px(2.0))
             .rounded(px(SWITCH_HEIGHT / 2.0))
             .border_1()
             .cursor_pointer()
@@ -620,7 +657,7 @@ impl PreferencesDialog {
             } else {
                 active.bg_inset
             }))
-            .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
+            .focus_visible(|style| style.shadow(focus_ring_shadow(active)))
             .child(
                 div()
                     .size(px(SWITCH_HEIGHT - 6.0))
@@ -697,9 +734,9 @@ impl PreferencesDialog {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .h(px(THEME_CARD_HEIGHT))
-            .pl(px(10.0))
+            .pl(px(8.0))
             .pr(px(26.0))
             .rounded(px(10.0))
             .bg(theme::color(active.bg_raised))
@@ -711,7 +748,7 @@ impl PreferencesDialog {
             }))
             .cursor_pointer()
             .hover(|style| style.opacity(0.92))
-            .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
+            .focus_visible(|style| style.shadow(focus_ring_shadow(active)))
             .child(preview)
             .child(
                 div()
@@ -765,7 +802,7 @@ impl PreferencesDialog {
         let base = div()
             .id(id)
             .debug_selector(move || id.to_owned())
-            .role(Role::Tab)
+            .role(Role::Button)
             .aria_label(section.label())
             .aria_selected(selected)
             .flex()
@@ -1438,7 +1475,7 @@ impl Render for PreferencesDialog {
         let shortcut_chip = keymap::shortcut_label("file.preferences").map(|label| {
             div()
                 .flex_none()
-                .px(px(5.0))
+                .px(px(CHIP_PADDING_X))
                 .py(px(1.0))
                 .rounded(px(5.0))
                 .bg(theme::color(active.bg_raised))
@@ -1446,7 +1483,7 @@ impl Render for PreferencesDialog {
                 .border_color(theme::color(active.rule))
                 .font_family("Source Code Pro")
                 .font_weight(FontWeight::MEDIUM)
-                .text_size(px(10.0))
+                .text_size(px(CHIP_TEXT_SIZE))
                 .text_color(theme::color(active.text_secondary))
                 .child(label)
         });
@@ -1461,7 +1498,7 @@ impl Render for PreferencesDialog {
             .flex_none()
             .w(px(PREFS_SIDEBAR_WIDTH))
             .h_full()
-            .px(px(12.0))
+            .px(px(SIDEBAR_PADDING_X))
             .pt(px(18.0))
             .gap(px(20.0))
             .bg(theme::color(active.bg_panel))
@@ -1472,8 +1509,8 @@ impl Render for PreferencesDialog {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.0))
-                    .px(px(8.0))
+                    .gap(px(TITLE_ROW_GAP))
+                    .px(px(TITLE_ROW_PADDING_X))
                     .child(
                         div()
                             .id("dialog-prefs-title")
@@ -1484,7 +1521,7 @@ impl Render for PreferencesDialog {
                             // UK7: view headers in Chakra Petch SemiBold.
                             .font_family(crate::fonts::HEADER)
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(18.0))
+                            .text_size(px(TITLE_TEXT_SIZE))
                             .text_color(theme::color(active.text_primary))
                             .child("Preferences"),
                     )
@@ -1493,7 +1530,7 @@ impl Render for PreferencesDialog {
             .child(
                 div()
                     .id("dialog-prefs-nav")
-                    .role(Role::TabList)
+                    .role(Role::Navigation)
                     .aria_label("Preference categories")
                     .flex()
                     .flex_col()
@@ -1580,11 +1617,12 @@ impl Render for PreferencesDialog {
             );
 
         // Never taller than the window less a 10 px margin above and below.
-        let height = window
+        let height = (window
             .viewport_size()
             .height
             .min(px(PREFS_DIALOG_HEIGHT + 20.0))
-            - px(20.0);
+            - px(20.0))
+        .max(px(0.0));
         let card = dialog_card("dialog-prefs", "Preferences", active)
             .w(px(PREFS_DIALOG_WIDTH))
             .max_w(px(PREFS_DIALOG_WIDTH))
@@ -1683,6 +1721,206 @@ mod tests {
                 "expected ({r}, {a}, {v}, {i}) to be rejected"
             );
         }
+    }
+
+    /// Sum of the unkerned advances of `text` in a bundled TrueType face at `size` px, read
+    /// from its `cmap` (format 4) and `hmtx` tables: the test text system has no real metrics.
+    fn advance_width(font: &[u8], text: &str, size: f32) -> f32 {
+        let u16_at = |at: usize| u16::from_be_bytes([font[at], font[at + 1]]) as usize;
+        let u32_at = |at: usize| (u16_at(at) << 16) | u16_at(at + 2);
+        let table = |tag: &[u8; 4]| {
+            (0..u16_at(4))
+                .map(|index| 12 + 16 * index)
+                .find(|&record| &font[record..record + 4] == tag)
+                .map(|record| u32_at(record + 8))
+                .expect("the bundled face has the table")
+        };
+        let cmap = table(b"cmap");
+        let sub = (0..u16_at(cmap + 2))
+            .map(|index| cmap + u32_at(cmap + 8 + 8 * index))
+            .find(|&sub| u16_at(sub) == 4)
+            .expect("the bundled face has a format 4 cmap");
+        let segments = u16_at(sub + 6) / 2;
+        let glyph = |ch: char| {
+            let code = ch as usize;
+            let segment = (0..segments)
+                .find(|&s| u16_at(sub + 14 + 2 * s) >= code)
+                .expect("cmap segments end at 0xFFFF");
+            let start = u16_at(sub + 16 + 2 * (segments + segment));
+            let delta = u16_at(sub + 16 + 2 * (2 * segments + segment));
+            let range_at = sub + 16 + 2 * (3 * segments + segment);
+            let range = u16_at(range_at);
+            assert!(start <= code, "{ch:?} is in the bundled face");
+            let id = if range == 0 {
+                code
+            } else {
+                u16_at(range_at + range + 2 * (code - start))
+            };
+            (id + delta) & 0xFFFF
+        };
+        let metrics = u16_at(table(b"hhea") + 34);
+        let hmtx = table(b"hmtx");
+        let units: usize = text
+            .chars()
+            .map(|ch| u16_at(hmtx + 4 * glyph(ch).min(metrics - 1)))
+            .sum();
+        units as f32 * size / u16_at(table(b"head") + 18) as f32
+    }
+
+    /// `UD14`: the sidebar title and the Linux and Windows shortcut chip fit on one line inside
+    /// the sidebar's padding, so neither crosses the divider. Measured with the bundled faces.
+    #[test]
+    fn ud14_sidebar_title_and_ctrl_comma_chip_fit_inside_the_sidebar() {
+        use gpui::OperatingSystem;
+
+        let spec = crate::actions::ACTIONS
+            .iter()
+            .find(|spec| spec.id == "file.preferences")
+            .expect("Preferences is an action");
+        let title = advance_width(
+            include_bytes!("../../../../vendor/fonts/chakra-petch/ChakraPetch-SemiBold.ttf"),
+            "Preferences",
+            TITLE_TEXT_SIZE,
+        );
+        // Less the 1 px divider, the sidebar padding and the title row padding.
+        let available =
+            PREFS_SIDEBAR_WIDTH - 1.0 - 2.0 * SIDEBAR_PADDING_X - 2.0 * TITLE_ROW_PADDING_X;
+        let chip_box = 2.0 * CHIP_PADDING_X + 2.0;
+        for os in [OperatingSystem::Linux, OperatingSystem::Windows] {
+            let label = keymap::format_keybinding(
+                &spec.key_binding("ctrl-,", crate::actions::KeyContext::Shell),
+                os,
+            );
+            assert_eq!(label, "Ctrl+,");
+            let chip = chip_box
+                + advance_width(
+                    include_bytes!(
+                        "../../../../vendor/fonts/source-code-pro/SourceCodePro-Medium.ttf"
+                    ),
+                    &label,
+                    CHIP_TEXT_SIZE,
+                );
+            let row = title + TITLE_ROW_GAP + chip;
+            assert!(row <= available, "{os:?}: row {row} px in {available} px");
+        }
+        // macOS draws `⌘,`; `⌘` comes from a fallback face, so allow it a full em.
+        let comma = advance_width(
+            include_bytes!("../../../../vendor/fonts/source-code-pro/SourceCodePro-Medium.ttf"),
+            ",",
+            CHIP_TEXT_SIZE,
+        );
+        let row = title + TITLE_ROW_GAP + chip_box + CHIP_TEXT_SIZE + comma;
+        assert!(row <= available, "macOS: row {row} px in {available} px");
+    }
+
+    /// `UD20`: a keyboard-focused theme card and switch each paint one 2 px focus-ring shadow
+    /// around their unchanged bounds.
+    #[gpui::test]
+    fn ud20_theme_card_and_switch_paint_a_two_px_focus_ring(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext as _, size};
+
+        cx.update(|cx| {
+            crate::theme::ActiveTheme::install(cx);
+            cx.bind_keys(crate::keymap::default_bindings());
+        });
+        let (host, cx) = cx.add_window_view(|_, _| PrefsHost { dialog: None });
+        cx.simulate_resize(size(px(1200.0), px(800.0)));
+        cx.update(|window, cx| {
+            window.activate_window();
+            let dialog = cx.new(|cx| PreferencesDialog::new(Prefs::default(), window, cx));
+            let focus = dialog.read(cx).default_focus().clone();
+            host.update(cx, |h, cx| {
+                h.dialog = Some(dialog);
+                cx.notify();
+            });
+            window.focus(&focus, cx);
+        });
+        cx.run_until_parked();
+
+        let rings = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| {
+                let ring = theme::color(theme::theme(cx).focus_ring);
+                let scale = window.scale_factor();
+                window
+                    .rendered_scene()
+                    .shadows
+                    .iter()
+                    .filter(|shadow| shadow.color == ring)
+                    .map(|shadow| shadow.bounds.size.height.as_f32() / scale)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let assert_ring = |cx: &mut gpui::VisualTestContext, id: &'static str, height: f32| {
+            let bounds = cx.debug_bounds(id).expect("control is drawn");
+            assert_eq!(bounds.size.height, px(height), "{id} keeps its layout");
+            assert_eq!(
+                rings(cx),
+                vec![height + 2.0 * FOCUS_RING_WIDTH],
+                "{id} paints a 2 px ring"
+            );
+        };
+
+        assert!(rings(cx).is_empty());
+        send_key(cx, "tab");
+        assert_ring(cx, "dialog-prefs-theme-graphite", THEME_CARD_HEIGHT);
+        // Gray, Match system, IEEE, IEC, then the autosave switch.
+        for _ in 0..5 {
+            send_key(cx, "tab");
+        }
+        assert_ring(cx, "dialog-prefs-autosave", SWITCH_HEIGHT);
+    }
+
+    /// `UD14`: an invalid solver tolerance marks its own field invalid, and a valid set of
+    /// values clears all four.
+    #[gpui::test]
+    fn ud14_solver_tolerance_fields_show_and_clear_invalid_state(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        cx.update(crate::theme::ActiveTheme::install);
+        let (_, cx) = cx.add_window_view(|_, _| PrefsHost { dialog: None });
+        let dialog = cx
+            .update(|window, cx| cx.new(|cx| PreferencesDialog::new(Prefs::default(), window, cx)));
+        let check = |cx: &mut gpui::VisualTestContext, values: [&str; 4], invalid: [bool; 4]| {
+            cx.update(|window, cx| {
+                let fields = {
+                    let d = dialog.read(cx);
+                    [
+                        d.reltol_field.clone(),
+                        d.abstol_field.clone(),
+                        d.vntol_field.clone(),
+                        d.itl1_field.clone(),
+                    ]
+                };
+                for (field, value) in fields.iter().zip(values) {
+                    field.update(cx, |field, cx| field.set_text(value, window, cx));
+                }
+                dialog.update(cx, |d, cx| d.on_sim_tolerances_changed(cx));
+                let shown = fields.map(|field| field.read(cx).is_invalid());
+                assert_eq!(shown, invalid, "{values:?}");
+            });
+        };
+
+        let valid = ["1e-3", "1e-12", "1e-6", "100"];
+        check(cx, valid, [false; 4]);
+        check(
+            cx,
+            ["0", "1e-12", "1e-6", "100"],
+            [true, false, false, false],
+        );
+        check(cx, valid, [false; 4]);
+        check(cx, ["1e-3", "", "1e-6", "100"], [false, true, false, false]);
+        check(
+            cx,
+            ["1e-3", "1e-12", "inf", "100"],
+            [false, false, true, false],
+        );
+        check(
+            cx,
+            ["1e-3", "1e-12", "1e-6", "abc"],
+            [false, false, false, true],
+        );
+        check(cx, ["NaN", "1e-12", "-1", "0"], [true, false, true, true]);
+        check(cx, valid, [false; 4]);
     }
 
     struct PrefsHost {

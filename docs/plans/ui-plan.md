@@ -697,7 +697,8 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   window with a 10 px margin (shorter windows shrink it). The sidebar lists the categories that
   have content: `General` (Appearance as theme cards with a live miniature and radio ring,
   Schematic symbols, Files & recovery), `Wiring`, `Simulator` and `Rendering`; `Libraries` waits
-  for library settings, and `Recovery` is the Files & recovery group inside General. The body
+  for library settings, and `Recovery` is the Files & recovery group inside General. The sidebar
+  is `196` wide, so the title and the `Ctrl+,` shortcut chip fit on one line. The body
   is one scrolling column, one scroll item per row: a sidebar click scrolls its category's
   first row to the top, wheel scrolling moves the sidebar mark with it, and a focused control
   scrolls only as far as its row needs (UINV12), so a visible control never scrolls the body.
