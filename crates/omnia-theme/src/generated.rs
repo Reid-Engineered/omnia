@@ -3,7 +3,7 @@
 
 use crate::Rgba;
 
-/// One field per colour token: 24 from `design/omnia.figcraft`, 17 from the overlay.
+/// One field per colour token: 24 from `design/omnia.figcraft`, 25 from the overlay.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
     /// `accent/mint` (design/omnia.figcraft).
@@ -36,6 +36,22 @@ pub struct Theme {
     pub instrument_screen: Rgba,
     /// `mark/conflict` (design/omnia.figcraft).
     pub mark_conflict: Rgba,
+    /// `meter/glass` (canvas-tokens.toml).
+    pub meter_glass: Rgba,
+    /// `meter/housing` (canvas-tokens.toml).
+    pub meter_housing: Rgba,
+    /// `meter/index` (canvas-tokens.toml).
+    pub meter_index: Rgba,
+    /// `meter/ink` (canvas-tokens.toml).
+    pub meter_ink: Rgba,
+    /// `meter/knob` (canvas-tokens.toml).
+    pub meter_knob: Rgba,
+    /// `meter/label` (canvas-tokens.toml).
+    pub meter_label: Rgba,
+    /// `meter/recess` (canvas-tokens.toml).
+    pub meter_recess: Rgba,
+    /// `meter/segment-off` (canvas-tokens.toml).
+    pub meter_segment_off: Rgba,
     /// `probe/a` (canvas-tokens.toml).
     pub probe_a: Rgba,
     /// `probe/b` (canvas-tokens.toml).
@@ -92,7 +108,7 @@ pub struct Theme {
 
 impl Theme {
     /// The number of colour tokens.
-    pub const TOKEN_COUNT: usize = 41;
+    pub const TOKEN_COUNT: usize = 49;
 
     /// Every token as `(name, colour)`, sorted by name.
     pub fn tokens(&self) -> [(&'static str, Rgba); Self::TOKEN_COUNT] {
@@ -112,6 +128,14 @@ impl Theme {
             ("highlight", self.highlight),
             ("instrument/screen", self.instrument_screen),
             ("mark/conflict", self.mark_conflict),
+            ("meter/glass", self.meter_glass),
+            ("meter/housing", self.meter_housing),
+            ("meter/index", self.meter_index),
+            ("meter/ink", self.meter_ink),
+            ("meter/knob", self.meter_knob),
+            ("meter/label", self.meter_label),
+            ("meter/recess", self.meter_recess),
+            ("meter/segment-off", self.meter_segment_off),
             ("probe/a", self.probe_a),
             ("probe/b", self.probe_b),
             ("rail/active", self.rail_active),
@@ -159,6 +183,14 @@ pub static GRAPHITE: Theme = Theme {
     highlight: Rgba::new(1.0, 1.0, 1.0, 0.050980393),
     instrument_screen: Rgba::new(0.05490196, 0.05882353, 0.06666667, 1.0),
     mark_conflict: Rgba::new(1.0, 0.5411765, 0.36078432, 1.0),
+    meter_glass: Rgba::new(0.80784315, 0.8509804, 0.7294118, 1.0),
+    meter_housing: Rgba::new(0.1882353, 0.2, 0.18431373, 1.0),
+    meter_index: Rgba::new(1.0, 0.5764706, 0.30588236, 1.0),
+    meter_ink: Rgba::new(0.14117648, 0.18039216, 0.12941177, 1.0),
+    meter_knob: Rgba::new(0.3764706, 0.39215687, 0.3647059, 1.0),
+    meter_label: Rgba::new(0.9098039, 0.9137255, 0.8862745, 1.0),
+    meter_recess: Rgba::new(0.09019608, 0.105882354, 0.08627451, 1.0),
+    meter_segment_off: Rgba::new(0.7137255, 0.77254903, 0.6431373, 1.0),
     probe_a: Rgba::new(0.18431373, 0.43529412, 0.92156863, 1.0),
     probe_b: Rgba::new(0.47843137, 0.3529412, 0.972549, 1.0),
     rail_active: Rgba::new(0.17254902, 0.17254902, 0.18431373, 1.0),
@@ -204,6 +236,14 @@ pub static GRAY: Theme = Theme {
     highlight: Rgba::new(1.0, 1.0, 1.0, 0.6),
     instrument_screen: Rgba::new(0.05490196, 0.05882353, 0.06666667, 1.0),
     mark_conflict: Rgba::new(0.7058824, 0.27450982, 0.12156863, 1.0),
+    meter_glass: Rgba::new(0.80784315, 0.8509804, 0.7294118, 1.0),
+    meter_housing: Rgba::new(0.1882353, 0.2, 0.18431373, 1.0),
+    meter_index: Rgba::new(1.0, 0.5764706, 0.30588236, 1.0),
+    meter_ink: Rgba::new(0.14117648, 0.18039216, 0.12941177, 1.0),
+    meter_knob: Rgba::new(0.3764706, 0.39215687, 0.3647059, 1.0),
+    meter_label: Rgba::new(0.9098039, 0.9137255, 0.8862745, 1.0),
+    meter_recess: Rgba::new(0.09019608, 0.105882354, 0.08627451, 1.0),
+    meter_segment_off: Rgba::new(0.7137255, 0.77254903, 0.6431373, 1.0),
     probe_a: Rgba::new(0.18431373, 0.43529412, 0.92156863, 1.0),
     probe_b: Rgba::new(0.47843137, 0.3529412, 0.972549, 1.0),
     rail_active: Rgba::new(0.23921569, 0.23137255, 0.24313726, 1.0),

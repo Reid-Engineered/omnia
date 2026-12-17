@@ -23,7 +23,7 @@ use omnia_symbols::{SymbolClass, SymbolLibrary};
 use crate::{
     LowerOptions, MAX_PROBES, MultimeterFunction, ProbeSpec, ProbeTarget, StaleBindings,
     binding::{SupplyStatus, classify_supply_status, fold_ascii_name},
-    ir::NetIdLookup,
+    ir::{NetIdLookup, validate_pin_current_target},
 };
 
 /// Severity level of an ERC diagnostic (`SD8`).
@@ -721,6 +721,11 @@ pub fn validate_probes_with_options(
     let symbols = SymbolLibrary::builtin();
     let bound_nets: Vec<BoundNet<'_>> = bindings.nets().collect();
     let lookup = ErcProbeLookup::build(doc, bindings, &bound_nets);
+    let total_ground_pins: usize = bound_nets
+        .iter()
+        .filter(|b| b.is_ground_reference())
+        .map(|b| b.pins.len())
+        .sum();
 
     let mut entries: Vec<(DiagSortMeta, Option<ErcDiagnostic>)> = Vec::new();
     let mut seen_names: BTreeSet<String> = BTreeSet::new();
@@ -786,6 +791,30 @@ pub fn validate_probes_with_options(
             );
         }
 
+        let mut check_probe_net_id = |net: NetId| {
+            if bindings.net_by_doc_id(net).is_none() {
+                push_diag(
+                    &mut entries,
+                    None,
+                    (1, net.0),
+                    ErcDiagnostic {
+                        severity: ErcSeverity::Error,
+                        code: ErcCode::Erc005,
+                        parts: Vec::new(),
+                        pin: None,
+                        nets: vec![net],
+                        probe: Some(probe.name.clone()),
+                        requested_net: Some(format!("net:{}", net.0)),
+                        message: format!(
+                            "Probe \"{}\" targets missing net net:{}",
+                            probe.name, net.0
+                        ),
+                        hint: Some("Target a live net in the current schematic.".to_owned()),
+                    },
+                );
+            }
+        };
+
         match &probe.target {
             ProbeTarget::NetVoltage { net } => {
                 check_probe_net_name(&lookup, &probe.name, net, &mut entries);
@@ -795,26 +824,16 @@ pub fn validate_probes_with_options(
                 check_probe_net_name(&lookup, &probe.name, neg, &mut entries);
             }
             ProbeTarget::NetIdVoltage { net } => {
-                if bindings.net_by_doc_id(*net).is_none() {
-                    push_diag(
-                        &mut entries,
-                        None,
-                        (1, net.0),
-                        ErcDiagnostic {
-                            severity: ErcSeverity::Error,
-                            code: ErcCode::Erc005,
-                            parts: Vec::new(),
-                            pin: None,
-                            nets: vec![*net],
-                            probe: Some(probe.name.clone()),
-                            requested_net: Some(format!("net:{}", net.0)),
-                            message: format!(
-                                "Probe \"{}\" targets missing net net:{}",
-                                probe.name, net.0
-                            ),
-                            hint: Some("Target a live net in the current schematic.".to_owned()),
-                        },
-                    );
+                check_probe_net_id(*net);
+            }
+            ProbeTarget::DiffNetIdVoltage { pos, neg } => {
+                if let Some(net) = *pos {
+                    check_probe_net_id(net);
+                }
+                if let Some(net) = *neg
+                    && Some(net) != *pos
+                {
+                    check_probe_net_id(net);
                 }
             }
             ProbeTarget::BranchCurrent { part } => {
@@ -869,6 +888,35 @@ pub fn validate_probes_with_options(
                                 "Branch current probes require a live voltage source or supply rail."
                                     .to_owned(),
                             ),
+                        },
+                    );
+                }
+            }
+            ProbeTarget::PinCurrent { part, pin, .. } => {
+                if let Err(fault) = validate_pin_current_target(
+                    doc,
+                    &symbols,
+                    bindings,
+                    total_ground_pins,
+                    *part,
+                    *pin,
+                ) {
+                    let requested = fault.requested_target(*part, *pin);
+                    let (message, hint) = fault.erc_message_and_hint(&probe.name, *part, *pin);
+                    push_diag(
+                        &mut entries,
+                        None,
+                        (2, 0),
+                        ErcDiagnostic {
+                            severity: ErcSeverity::Error,
+                            code: ErcCode::Erc005,
+                            parts: Vec::new(),
+                            pin: None,
+                            nets: Vec::new(),
+                            probe: Some(probe.name.clone()),
+                            requested_net: Some(requested),
+                            message,
+                            hint: Some(hint),
                         },
                     );
                 }

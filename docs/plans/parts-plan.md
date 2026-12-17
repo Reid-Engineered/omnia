@@ -471,6 +471,9 @@ Rules enforced by the schema parser (`#[serde(deny_unknown_fields)]`):
   resistance shows `10kΩ`), through `Doc::part_value_unit` / `Doc::part_value_display`. The
   stored `Part::value` text, file format and parameter equality stay exactly the raw text as
   entered; `ratio` has no literal suffix, and a unit the user already wrote is not repeated.
+  `ohm` shows as `Ω`, every other unit as declared (`Ohm` stays `Ohm`), and a `1/K` suffix
+  takes a space only when no prefix is written, so the shown label always parses back under
+  the parameter's unit; text with surrounding whitespace is shown as typed.
 - Typed parameter validation is the shared predicate behind simulation `ERC003` and the context
   plan's `value.unparsed` for legacy text (`XD6`).
 

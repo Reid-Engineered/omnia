@@ -1011,6 +1011,74 @@ fn sinv7_missing_signal_returns_error_never_zero() {
         panic!("expected real trace");
     };
     assert_sk4_close(iv1_samples[0].y, -0.005, "case-folded probe iv1");
+
+    // Case 6: `DiffNetIdVoltage` and `PinCurrent` probe reuse and `SINV7` missing-signal refusal.
+    let pin_probes = vec![
+        ProbeSpec::pin_current("Ip_r1_fwd", r1, 0, false),
+        ProbeSpec::pin_current("Ip_r1_rev", r1, 0, true),
+        ProbeSpec::diff_net_id_voltage("Vdiff_nid", Some(out_net), Some(gnd_net)),
+        ProbeSpec::diff_net_id_voltage("Vdiff_gnd", Some(out_net), None),
+    ];
+    let (ir_pin, map_pin) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &pin_probes).unwrap();
+    let ir_pin = Arc::new(ir_pin);
+    let map_pin = Arc::new(map_pin);
+    let pin_res = engine
+        .start_with_source_map(
+            Arc::clone(&ir_pin),
+            Arc::clone(&map_pin),
+            Analysis::Op,
+            vec![
+                ProbeSpec::pin_current("ip_r1_fwd", r1, 0, false),
+                ProbeSpec::pin_current("ip_r1_rev", r1, 0, true),
+                ProbeSpec::diff_net_id_voltage("vdiff_nid", Some(out_net), Some(gnd_net)),
+                ProbeSpec::diff_net_id_voltage("vdiff_gnd", Some(out_net), None),
+                // Re-probing the already-spliced pin under a fresh probe name also works.
+                ProbeSpec::pin_current("ip_r1_alt", r1, 0, true),
+            ],
+            Vec::new(),
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+    let val = |name: &str| match pin_res.trace(name).unwrap() {
+        Trace::Real(_, s) => s[0].y,
+        _ => panic!("expected real trace"),
+    };
+    assert_sk4_close(val("ip_r1_fwd"), 0.005, "ip_r1_fwd");
+    assert_sk4_close(val("ip_r1_rev"), -0.005, "ip_r1_rev");
+    assert_sk4_close(val("ip_r1_alt"), -0.005, "ip_r1_alt");
+    assert_sk4_close(val("vdiff_nid"), 5.0, "vdiff_nid");
+    assert_sk4_close(val("vdiff_gnd"), 5.0, "vdiff_gnd");
+
+    // Reusing `Ip_r1_fwd` with a mismatched `reversed` flag or un-spliced pin fails cleanly.
+    let mismatch_rev = engine
+        .start_with_source_map(
+            Arc::clone(&ir_pin),
+            Arc::clone(&map_pin),
+            Analysis::Op,
+            vec![ProbeSpec::pin_current("Ip_r1_fwd", r1, 0, true)],
+            Vec::new(),
+        )
+        .err()
+        .expect("mismatched reversed flag must fail");
+    assert!(matches!(mismatch_rev, SimError::InvalidRequest(_)));
+
+    let unspliced = engine
+        .start_with_source_map(
+            Arc::clone(&ir_pin),
+            Arc::clone(&map_pin),
+            Analysis::Op,
+            vec![ProbeSpec::pin_current("ip_r1_p1", r1, 1, false)],
+            Vec::new(),
+        )
+        .err()
+        .expect("un-spliced pin must return MissingSignal");
+    assert_eq!(
+        unspliced,
+        SimError::MissingSignal {
+            name: "ip_r1_p1".into()
+        }
+    );
 }
 
 /// `SD13`: Solver failures map through `SourceMap` to typed `SimError` with attributed `NetId`s

@@ -884,6 +884,24 @@ pub(super) fn paint_drag_items_fg(
             }
         }
     }
+    if let Some(text_cache) = params.text_cache {
+        text_cache.borrow_mut().paint_drag_item_labels(
+            crate::sheet::text::DragLabelPaint {
+                doc: params.doc,
+                items,
+                transform,
+                conflict,
+                valid_ink: palette.ink_for(true),
+                invalid_ink: palette.ink_for(false),
+                theme: params.theme,
+                camera: params.camera,
+                viewport: params.bounds,
+                scale_factor: params.sf,
+            },
+            window,
+            |work| run_gpui(params.scope, work),
+        );
+    }
 }
 
 /// Paints the active placement, drag-move, follow, or segment-drag ghost preview inside its own
@@ -1097,6 +1115,23 @@ pub(super) fn paint_ghosts(
                             params,
                             palette,
                             window,
+                        );
+                    }
+                    if let Some(text_cache) = params.text_cache {
+                        text_cache.borrow_mut().paint_paste_item_labels(
+                            crate::sheet::text::PasteLabelPaint {
+                                clip,
+                                at,
+                                orient,
+                                valid_ink: palette.ink_for(true),
+                                invalid_ink: palette.ink_for(false),
+                                theme: params.theme,
+                                camera: params.camera,
+                                viewport: params.bounds,
+                                scale_factor: params.sf,
+                            },
+                            window,
+                            |work| run_gpui(params.scope, work),
                         );
                     }
                 });

@@ -1448,6 +1448,49 @@ mod tests {
         assert!(svg.contains("NET&lt;A&amp;B&gt;\\n&quot;1&quot;"));
     }
 
+    /// `PD6`: the agent's SVG shows a value label with its declared primary unit (`10kΩ`,
+    /// `5V`), shows a unit the user already wrote once (`12V`), and leaves the stored
+    /// `Part::value` raw.
+    #[test]
+    fn pd6_render_svg_value_labels_show_the_declared_unit() {
+        let symbols = SymbolLibrary::builtin();
+        let catalog = omnia_parts::Catalog::builtin();
+        let mut doc = Doc::new();
+        let mut placed = Vec::new();
+        for (source, at, designator, value) in [
+            ("omnia:resistor", Pt { x: 0, y: 0 }, "R1", "10k"),
+            ("omnia:vsource-dc", Pt { x: 20 * G, y: 0 }, "V1", "5"),
+            ("omnia:vsource-dc", Pt { x: 40 * G, y: 0 }, "V2", "12V"),
+        ] {
+            let cmd = catalog
+                .place_command_with_value(
+                    source,
+                    at,
+                    Orient::IDENTITY,
+                    designator.into(),
+                    Some(value),
+                )
+                .unwrap();
+            let change = doc.apply(cmd).unwrap();
+            let [omnia_doc::ItemId::Part(id)] = change.added.as_slice() else {
+                panic!("expected one part");
+            };
+            placed.push(*id);
+        }
+        let args = RenderSvgArgs {
+            doc_id: DocId(1),
+            area: None,
+            theme: ThemeName::Graphite,
+        };
+        let svg = render_svg(&doc, &symbols, &args).unwrap().svg;
+        assert!(svg.contains(">10kΩ</text>"), "{svg}");
+        assert!(svg.contains(">5V</text>"), "{svg}");
+        assert!(svg.contains(">12V</text>"), "{svg}");
+        assert!(!svg.contains(">12VV</text>"), "{svg}");
+        assert_eq!(doc.part(placed[0]).unwrap().value.as_ref(), "10k");
+        assert_eq!(doc.part(placed[1]).unwrap().value.as_ref(), "5");
+    }
+
     #[test]
     fn a2_4_service_errors_unknown_doc_bad_area_bad_theme_and_idempotency_key() {
         let mut svc = AgentService::headless();

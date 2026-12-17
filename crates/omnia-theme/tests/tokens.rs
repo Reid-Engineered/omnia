@@ -1,12 +1,12 @@
 //! The generated themes: 24 colour tokens from omnia.figcraft (22, plus `bg/sheet` from the
 //! 0.1 Home Option B sheet, UK8, and `status/warning` from the ERC issues popover, U6.2) plus
-//! the 17 overlay tokens (13 from Q2 and 4 from UQ6).
+//! the 25 overlay tokens (13 from Q2, 4 from UQ6 and 8 from SD4/S5.3).
 
 use omnia_theme::{GRAPHITE, GRAY, Rgba, Theme};
 
 #[test]
 fn both_themes_have_every_token() {
-    assert_eq!(Theme::TOKEN_COUNT, 41);
+    assert_eq!(Theme::TOKEN_COUNT, 49);
     for theme in [&GRAPHITE, &GRAY] {
         let tokens = theme.tokens();
         assert!(tokens.windows(2).all(|pair| pair[0].0 < pair[1].0));
@@ -63,4 +63,24 @@ fn uk8_home_sheet_token_matches_the_locked_design() {
     };
     assert_eq!(GRAPHITE.bg_sheet, hex(0x161619));
     assert_eq!(GRAY.bg_sheet, hex(0xF4F4F2));
+}
+
+#[test]
+fn sd4_field_meter_materials_are_shared_across_themes() {
+    for (name, color) in GRAPHITE
+        .tokens()
+        .into_iter()
+        .filter(|(name, _)| name.starts_with("meter/"))
+    {
+        assert_eq!(
+            GRAY.tokens()
+                .into_iter()
+                .find(|(other, _)| *other == name)
+                .unwrap()
+                .1,
+            color
+        );
+    }
+    assert_ne!(GRAPHITE.meter_ink, GRAPHITE.meter_glass);
+    assert_ne!(GRAPHITE.meter_index, GRAPHITE.meter_label);
 }
