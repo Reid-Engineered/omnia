@@ -1,0 +1,7 @@
+fixture,parts,nets,tier0,tier1,tier2,dc_path_none,power_via_capacitor_only,ground_fragmented,source_loop,output_conflict,input_undriven,pin_no_connect_wired
+parts_10k,10000,24650,48340,0,418,418,0,0,0,0,0,0
+modelled_10k,10000,25070,50140,3380,0,0,0,0,0,0,3380,0
+modelled_10k_tier1_toggled,10000,25069,50136,3381,1,1,0,0,0,1,3380,0
+connected_roles_10k,10000,2752,0,750,0,0,0,0,0,250,500,0
+ladder_10k,10000,9981,0,0,3313,3313,0,0,0,0,0,0
+cap_power_10k,10000,6381,320,0,182,160,20,1,1,0,0,0
