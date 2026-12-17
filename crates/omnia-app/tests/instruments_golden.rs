@@ -18,7 +18,7 @@ use gpui::{
 use omnia_app::{
     Shell, Workspace,
     actions::InstrumentKind,
-    instruments::{BodePlotterView, MultimeterView},
+    instruments::{BodePlotterView, MultimeterMode, MultimeterView},
     persist::{Prefs, RecentFiles},
     theme::{self, ActiveTheme, ThemeChoice},
 };
@@ -175,6 +175,8 @@ fn stc_ac_01_result() -> SimResult {
 #[derive(Clone, Copy)]
 enum InstrumentScene {
     Multimeter,
+    MultimeterNegative,
+    MultimeterUnavailable,
     Bode,
 }
 
@@ -187,6 +189,8 @@ struct ShotVariant {
 struct Probe {
     multimeter_shells: [Entity<Shell>; 2],
     bode_shells: [Entity<Shell>; 2],
+    negative_shells: [Entity<Shell>; 2],
+    unavailable_shells: [Entity<Shell>; 2],
     current: ShotVariant,
 }
 
@@ -198,6 +202,12 @@ impl Render for Probe {
         }
         let view = match self.current.scene {
             InstrumentScene::Multimeter => self.multimeter_shells[self.current.theme_idx].clone(),
+            InstrumentScene::MultimeterNegative => {
+                self.negative_shells[self.current.theme_idx].clone()
+            }
+            InstrumentScene::MultimeterUnavailable => {
+                self.unavailable_shells[self.current.theme_idx].clone()
+            }
             InstrumentScene::Bode => self.bode_shells[self.current.theme_idx].clone(),
         };
         div().size_full().child(view)
@@ -220,11 +230,22 @@ fn build_shell_scene(
         .expect("workspace has instrument layer")
         .clone();
     match scene {
-        InstrumentScene::Multimeter => {
+        InstrumentScene::Multimeter
+        | InstrumentScene::MultimeterNegative
+        | InstrumentScene::MultimeterUnavailable => {
             let mm = cx.new(|_| MultimeterView::new());
             mm.update(cx, |view, cx| {
                 view.update_from_result(lin_result, Some("vdiv"), Some("i_v1"), cx)
                     .expect("STC-lin-01 result");
+                match scene {
+                    InstrumentScene::MultimeterNegative => {
+                        view.set_mode_silent(MultimeterMode::DcI, cx)
+                    }
+                    InstrumentScene::MultimeterUnavailable => {
+                        view.set_mode_silent(MultimeterMode::AcV, cx)
+                    }
+                    _ => {}
+                }
             });
             layer.update(cx, |layer, cx| {
                 layer.open(InstrumentKind::Multimeter, window, cx);
@@ -259,6 +280,8 @@ fn main() {
     for (scene, prefix) in [
         (InstrumentScene::Multimeter, "xmm1-multimeter"),
         (InstrumentScene::Bode, "xbp1-bode"),
+        (InstrumentScene::MultimeterNegative, "xmm1-negative"),
+        (InstrumentScene::MultimeterUnavailable, "xmm1-unavailable"),
     ] {
         for (theme_idx, (theme_name, _)) in THEMES.iter().enumerate() {
             for scale_factor in SCALE_FACTORS {
@@ -300,7 +323,29 @@ fn main() {
                 cx,
             )
         });
+        let negative_shells = THEMES.map(|(_, choice)| {
+            build_shell_scene(
+                choice,
+                InstrumentScene::MultimeterNegative,
+                &lin_result,
+                &ac_result,
+                window,
+                cx,
+            )
+        });
+        let unavailable_shells = THEMES.map(|(_, choice)| {
+            build_shell_scene(
+                choice,
+                InstrumentScene::MultimeterUnavailable,
+                &lin_result,
+                &ac_result,
+                window,
+                cx,
+            )
+        });
         cx.new(|_| Probe {
+            negative_shells,
+            unavailable_shells,
             multimeter_shells,
             bode_shells,
             current: ShotVariant {

@@ -286,6 +286,15 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   surfacing its active input-loading configuration (`SQ5` `input_resistance` / `Ideal (∞)` toggle
   in voltage mode, `0 Ω` series ammeter indicator in current mode, `100 µA` de-energized test
   indicator in resistance mode).
+  S5.3 uses PR #322's field meter treatment: 320 × 220 UK10 frame, 160 × 148 olive LCD
+  at (15, 54), five-position selector centered at (250, 128), and charcoal housing in
+  both themes (`meter/*` tokens). Detents are −114°, −57°, 0°, 57°, 114° in mode order.
+  Captured drag previews cached readings, unwraps angles, clamps at end stops, ignores
+  the inner 10 px / initial lower sector beyond ±142.5°, and applies 3° midpoint hysteresis.
+  Release commits once; cancellation emits no measurement event. AUTO chooses the smallest
+  1/2/5 × 10ⁿ full scale covering the raw absolute value (zero: 1 base unit), with 40 rounded
+  segments and the reading's prefix. Missing/non-finite readings clear the bar. Input loading
+  remains visible below the LCD. Static on-sheet symbols are unchanged (UB3).
 - **Bode Plotter (`XBP1`):** 2-port (`IN`, `OUT`) floating magnitude (dB) + phase (deg)
   log-frequency plot driven by `AcResult` with cursors and `-3 dB` / phase-margin readouts.
 - **Results Panel:** Bottom dock (`U1.7`/`U5.5`) with tabbed Plots, Measurements table,

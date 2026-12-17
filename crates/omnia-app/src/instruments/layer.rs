@@ -615,7 +615,11 @@ impl Render for FloatingFrame {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .m(px(12.0))
+                    .m(px(if kind == InstrumentKind::Multimeter {
+                        0.0
+                    } else {
+                        12.0
+                    }))
                     .rounded(px(6.0))
                     .overflow_hidden()
                     .bg(theme::color(active.bg_panel))

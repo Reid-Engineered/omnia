@@ -13,7 +13,7 @@
 //!   cannot swallow keys meant for the open menu or popover and GPUI focus never moves; while a
 //!   floating instrument frame is the key target, the router intercepts only [`Nav::Cancel`]
 //!   (`Esc`) and lets `Tab`/`Shift+Tab` (`UINV12`), `Enter`, and arrows reach focused controls
-//!   through GPUI focus;
+//!   through GPUI focus, unless an instrument opts into SD4 navigation;
 //! - an `on_action` (bubble) listener for every `Nav*` action, which runs only when capture did
 //!   not intercept the action and nothing deeper handled it. `NavCancel` calls the sheet's cancel
 //!   hook (`SheetCanvas::cancel`) and `NavNext`/`NavPrev` move focus (`UINV12`). Every other key
@@ -69,6 +69,7 @@ pub enum Nav {
 
 /// Receives the navigation keys while its overlay is the key target.
 pub type NavHandler = Rc<dyn Fn(Nav, &mut Window, &mut App)>;
+type InstrumentNavigation = Rc<dyn Fn(Nav, &mut Window, &mut App) -> bool>;
 type SheetHook = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct Layer {
@@ -92,6 +93,7 @@ pub struct KeyTargetRouter {
     sheet_cancel: Option<SheetHook>,
     sheet_focus: Option<WeakFocusHandle>,
     routed: u64,
+    instrument_navigation: HashMap<KeyTarget, InstrumentNavigation>,
 }
 
 /// Every window's router, so overlays and text fields find theirs without plumbing.
@@ -109,6 +111,7 @@ impl KeyTargetRouter {
             sheet_cancel: None,
             sheet_focus: None,
             routed: 0,
+            instrument_navigation: HashMap::new(),
         });
         let id = window.window_handle().window_id();
         let routers = cx.default_global::<Routers>();
@@ -163,6 +166,11 @@ impl KeyTargetRouter {
             return None;
         }
         Some(layer.handler.clone())
+    }
+
+    /// Opt an instrument into navigation without changing focus or Tab traversal (SD4).
+    pub fn set_instrument_navigation(&mut self, target: KeyTarget, handler: InstrumentNavigation) {
+        self.instrument_navigation.insert(target, handler);
     }
 
     /// How many `Nav*` actions the router handed to an overlay (tests).
@@ -274,6 +282,16 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         let Some(router) = capture.upgrade() else {
             return;
         };
+        let instrument = {
+            let router = router.read(cx);
+            router.instrument_navigation.get(&router.target()).cloned()
+        };
+        if let Some(handler) = instrument
+            && handler(nav, window, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         // Dead layers (an overlay view dropped without closing) are pruned first, so the next
         // live layer, or the sheet and focus path, receives this very key.
         let handler = router.update(cx, |router, _| {
