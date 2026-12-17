@@ -573,14 +573,19 @@ as their stored text (PD6's `raw`) and never emit floating-point numbers.
 | `opamp_follower` | U | out and `in-` (one internal net), `in+` (non-ground) | — | — |
 
 Built (C4.2): a channel is one recognised structure instance. Its topology graph labels part
-nodes by part kind, net nodes by the pattern's net rule (internal, ground, power, non-ground)
-and edges by pin role class; `same topology` ignores values, `identical` includes each slot's
-effective display value. The fixed, versioned Weisfeiler-Lehman hash (`CHANNEL_HASH_VERSION`)
-proposes the groups and an exact labelled-graph isomorphism check confirms each one, so a hash
-collision splits rather than merges. Only topology groups of two or more channels are reported.
-Within a topology group, the largest confirmed value class is the reference (ties by first
-recognition order); each channel outside it is an outlier listing every differing part and
-value.
+nodes by part kind, net nodes by the pattern's net rule, the instance net's actual kind, and
+for a hub or rail its CK1 key (so two channels on different rails are not the same topology),
+and edges by pin role class; `same topology` ignores values. `identical` compares each slot's
+resolved PD6 `ParamValue` (a real uses `ParamValue::Real.value`), not display text, so `10000`
+and `10k` are the same value; display text appears only in reported differences. The fixed,
+versioned Weisfeiler-Lehman hash (`CHANNEL_HASH_VERSION`; FNV-1a mixing written in the module
+over explicit little-endian bytes and length-prefixed strings, with no dependency or toolchain
+`Hash` impl) proposes the groups and an exact labelled-graph isomorphism check confirms each
+one, so a hash collision splits rather than merges. Only topology groups of two or more
+channels are reported. A recognition structure whose part has no circuit row is skipped and its
+anchor listed by `Channels::skipped` rather than given an empty value. Within a topology group,
+the largest confirmed value class is the reference (ties by first recognition order); each
+channel outside it is an outlier listing every differing part and value.
 
 ### CD13 Ground and power come from declarations. DECIDED (HC1, 2026-11-23) (ground evidence DECIDED by XD4)
 
@@ -1318,8 +1323,9 @@ impl StructureKind { pub const ALL: [StructureKind; 11]; pub const fn as_str(sel
 pub const CHANNEL_HASH_VERSION: u32 = 1;
 pub struct Channels { /* confirmed same-topology groups, first-member order */ }
 impl Channels {
-    pub fn build(circuit: &Circuit, recognition: &Recognition) -> Self;          // recognition must describe circuit (debug-checked)
+    pub fn build(circuit: &Circuit, doc: &Doc, recognition: &Recognition) -> Self; // circuit and recognition must describe doc (debug-checked)
     pub fn groups(&self) -> &[ChannelGroup];
+    pub fn skipped(&self) -> &[PartId];                                          // anchors skipped for a missing circuit row
 }
 pub struct ChannelGroup { /* topology hash, channels, identical groups, outliers */ }
 impl ChannelGroup {

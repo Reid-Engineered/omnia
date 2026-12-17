@@ -1384,6 +1384,8 @@ passed; workspace GPUI/`omnia-bench` checks left to CI (`gpui_apple` needs macOS
 No dependency added; zero `#[allow]`/`#[expect]` added.
 
 2026-12-16 C4.2 done — Repeated channels (`CD12`, `CTC-rec-02`, `CINV3`). Added
+*Superseded in part (annotated 2026-12-16): the hash mixing, net labels, value comparison and
+`Channels::build` signature below are replaced by the review-follow-up entry below.*
 `crates/omnia-circuit/src/channels.rs` (`pub mod channels;` in `lib.rs`): a channel is one
 recognised structure instance; its topology graph labels part nodes by part kind, net nodes by
 the pattern's net rule (internal, ground, power, non-ground), and edges by pin role class. A
@@ -1412,3 +1414,31 @@ diff, `rustfmt --check` on the touched Rust files passes, `python3 -m unittest d
 read-only advisory database lock in this session, and workspace clippy stops on the pre-existing
 `crates/omnia-plugin/src/trust.rs` `needless_bool` lint; both are left to CI. No dependency
 added; zero `#[allow]`/`#[expect]` added. Nothing measured.
+
+2026-12-16 C4.2 done — Review follow-up to #366 (`CD12`, `CTC-rec-02`, `CINV3`; independent
+review by Claude Opus 5.5, four important findings and three nits, all addressed). The
+versioned channel hash now uses FNV-1a mixing written in `channels.rs` over explicit
+little-endian bytes and length-prefixed strings, with no dependency or std `Hash` impl, and
+`cd12_hash_values_are_pinned` pins the hash of a known channel. The graph hashed and confirmed
+by isomorphism is now the instance's graph: net nodes carry the pattern rule, the actual
+`NetKind`, and the CK1 key of a hub/rail (absent for internal and ordinary signal nets), so
+same-kind channels on different rails split (`cd12_rail_identity_separates_topology`) and a
+hash collision between instance graphs can be caught. Values are canonicalised from the
+resolved PD6 `ParamValue` (real numeric bits, with `-0.0` normalised) for both hashing and
+comparison; display text is only reported in `ValueDifference`
+(`cd12_values_compare_by_parsed_value`: `10000` equals `10k`). `Channels::build` now takes
+`&Doc`, skips a structure whose part has no circuit row and lists its anchor in
+`Channels::skipped` instead of substituting an empty value. Grouping resets its value-class
+list per value-hash bucket and caches part/net permutation tables once, removing cross-bucket
+comparisons and per-call permutation allocation. Collision and hash tests cite `CD12`, and
+`cinv3_channels_rebuild_in_reverse_order` proves insertion-order independence by designator.
+Plan updated (`context-plan.md` `CD12` as-built paragraph and §12 `Channels::build`/`skipped`
+signature). Checks on the same macOS development machine (non-reference; pinned Rust
+`1.98.1`): `cargo test -p omnia-circuit --lib` (`73/73`, including channels `8/8`),
+`cargo clippy -p omnia-circuit --all-targets -- -D warnings`, `rustfmt --check` on the touched
+Rust files, `python3 -m unittest discover -s .github/wiki` (`35/35`) and `git diff --check`
+pass. The pre-existing environment failures from the first entry are unchanged and left to CI:
+`cinv10_clippy_rejects_all_hash_iteration_paths` under the Cargo 1.98 build-dir layout, the
+`omnia-agent` `codec.rs` fmt diff, the `omnia-plugin` `needless_bool` lint, and `cargo deny`'s
+read-only advisory database lock. No dependency added; zero `#[allow]`/`#[expect]` added.
+Nothing measured.
