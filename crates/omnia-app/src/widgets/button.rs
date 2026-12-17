@@ -152,6 +152,8 @@ pub enum ButtonVariant {
     Primary,
     #[default]
     Plain,
+    /// Flat on an inset track: an unselected segmented-control option (`UD14`).
+    Ghost,
 }
 
 /// Container grouping related icon or compact controls (UK3).
@@ -459,7 +461,8 @@ impl RenderOnce for IconButton {
     }
 }
 
-/// Text button with [`ButtonVariant::Primary`] and [`ButtonVariant::Plain`] variants (UK3, UK7, UD20).
+/// Text button with [`ButtonVariant::Primary`], [`ButtonVariant::Plain`] and
+/// [`ButtonVariant::Ghost`] variants (UK3, UK7, UD14, UD20).
 #[derive(IntoElement)]
 pub struct TextButton {
     id: ElementId,
@@ -660,6 +663,12 @@ impl RenderOnce for TextButton {
                     active_theme.text_primary,
                     active_theme.text_secondary,
                 ),
+                // UQ1/UD20: Gray `text/secondary` is 4.43:1 on `bg/inset`; use `text/primary`.
+                ButtonVariant::Ghost => (
+                    active_theme.bg_inset,
+                    active_theme.text_primary,
+                    active_theme.text_primary,
+                ),
             }
         };
 
@@ -706,6 +715,7 @@ impl RenderOnce for TextButton {
                 .hover(|style| match self.variant {
                     ButtonVariant::Primary => style.opacity(0.9),
                     ButtonVariant::Plain => style.opacity(0.86),
+                    ButtonVariant::Ghost => style.bg(theme::color(active_theme.bg_raised)),
                 })
                 .focus_visible(|style| style.border_color(theme::color(active_theme.focus_ring)));
         }
