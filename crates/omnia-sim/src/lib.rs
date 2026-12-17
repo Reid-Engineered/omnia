@@ -278,7 +278,7 @@ pub enum Analysis {
     },
 }
 
-/// Signal observed by one [`ProbeSpec`] channel (`SD2`, `SD14`, `STC-erc-03`).
+/// Signal observed by one [`ProbeSpec`] channel (`SD2`, `SD10`, `SD14`, `STC-erc-03`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ProbeTarget {
     /// Single-ended voltage `V(net)` referenced to ground, identifying the net by label or rail
@@ -288,8 +288,22 @@ pub enum ProbeTarget {
     DiffVoltage { pos: String, neg: String },
     /// Single-ended voltage on a net identified by its live [`NetId`] at the lowered revision.
     NetIdVoltage { net: NetId },
-    /// Branch current `I(source)` through a voltage source or rail source owned by `part`.
+    /// Differential voltage `V(pos) - V(neg)` between two nets identified by their live
+    /// [`NetId`]s (`None` denotes reference ground `"0"`).
+    DiffNetIdVoltage {
+        pos: Option<NetId>,
+        neg: Option<NetId>,
+    },
+    /// Branch current `I(source)` through a voltage source, rail source, or current-mode `XMM`
+    /// ammeter owned by `part`.
     BranchCurrent { part: PartId },
+    /// Component-pin current entering `part` at stored pin index `pin` (`SD10`), negated when
+    /// `reversed` is `true` (representing current leaving `part` at `pin`).
+    PinCurrent {
+        part: PartId,
+        pin: u32,
+        reversed: bool,
+    },
 }
 
 /// Named signal channel requested for a simulation run (`SK12`, `STC-erc-03`, `S1.2`).
@@ -331,11 +345,37 @@ impl ProbeSpec {
         }
     }
 
+    /// Probes the differential voltage `V(pos) - V(neg)` using live [`NetId`]s (`None` denotes
+    /// reference ground `"0"`).
+    pub fn diff_net_id_voltage(
+        name: impl Into<String>,
+        pos: Option<NetId>,
+        neg: Option<NetId>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            target: ProbeTarget::DiffNetIdVoltage { pos, neg },
+        }
+    }
+
     /// Probes the branch current through a voltage source owned by `part`.
     pub fn branch_current(name: impl Into<String>, part: PartId) -> Self {
         Self {
             name: name.into(),
             target: ProbeTarget::BranchCurrent { part },
+        }
+    }
+
+    /// Probes the current entering `part` at stored pin index `pin` (`reversed = true` negates
+    /// the reading to report current leaving `part` at `pin`).
+    pub fn pin_current(name: impl Into<String>, part: PartId, pin: u32, reversed: bool) -> Self {
+        Self {
+            name: name.into(),
+            target: ProbeTarget::PinCurrent {
+                part,
+                pin,
+                reversed,
+            },
         }
     }
 }
