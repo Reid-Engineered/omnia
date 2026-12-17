@@ -41,7 +41,9 @@ use crate::actions::{
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::keymap;
 use crate::parts::PartPicker;
-use crate::parts::picker::{PART_PICKER_WIDTH, PickerPopover, in_use_label};
+use crate::parts::picker::{
+    PART_PICKER_WIDTH, PICKER_POPOVER_RADIUS, PICKER_ROW_HEIGHT, PickerPopover, in_use_label,
+};
 use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{
     BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
@@ -79,6 +81,8 @@ pub const PLACE_ICON_SIZE: f32 = 22.0;
 pub const IN_USE_PICKER_WIDTH: f32 = 116.0;
 /// Analysis picker width (UK3).
 pub const ANALYSIS_PICKER_WIDTH: f32 = 118.0;
+/// Width of the analysis dropdown, wider than its trigger like the part dropdowns (concept E).
+pub const ANALYSIS_POPOVER_WIDTH: f32 = 224.0;
 /// Run-controls group width (UK3).
 pub const RUN_CONTROLS_WIDTH: f32 = 136.0;
 /// Run button size inside the run-controls group (UK3: 60x28).
@@ -436,6 +440,9 @@ pub struct Toolbar {
     zoom_focus: FocusHandle,
     /// Keyboard-highlighted row of the analysis popover (index into `AnalysisChoice::ALL`).
     analysis_highlight: usize,
+    /// Whether the arrow keys have moved the analysis highlight since the popover opened; the
+    /// highlight ring shows only then, so a pointer-opened list shows just hover and checks.
+    analysis_keyboard: bool,
     /// How far the toolbar had given way at its last render (UD12).
     overflow: ToolbarOverflow,
     place_page: PlacePage,
@@ -531,6 +538,7 @@ impl Toolbar {
                 .tab_index(tab_order::TOOLBAR_ZOOM)
                 .tab_stop(true),
             analysis_highlight: 0,
+            analysis_keyboard: false,
             overflow: ToolbarOverflow::None,
             place_page: PlacePage::Categories,
             row_highlight: None,
@@ -630,6 +638,7 @@ impl Toolbar {
             return;
         };
         self.analysis_highlight = 0;
+        self.analysis_keyboard = false;
         self.row_highlight = None;
         if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
             router.update(cx, |router, _| {
@@ -696,10 +705,12 @@ impl Toolbar {
             Nav::Cancel => self.dismiss_popover(cx),
             Nav::Up | Nav::Prev => {
                 self.analysis_highlight = (self.analysis_highlight + count - 1) % count;
+                self.analysis_keyboard = true;
                 cx.notify();
             }
             Nav::Down | Nav::Next => {
                 self.analysis_highlight = (self.analysis_highlight + 1) % count;
+                self.analysis_keyboard = true;
                 cx.notify();
             }
             Nav::Confirm => {
@@ -1193,6 +1204,192 @@ impl Toolbar {
             }))
     }
 
+    /// The analysis and engine dropdown, drawn like the part and ERC dropdowns (concept E): a
+    /// titled header over left-aligned rows, with a check on the current analysis and engine.
+    fn analysis_popover(
+        &self,
+        state: &CommandState,
+        analysis_enabled: bool,
+        engine_enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Popover {
+        use crate::actions::EngineChoice;
+        let t = theme::theme(cx);
+        let heading = |label: &'static str| {
+            div()
+                .flex_none()
+                .px(px(16.0))
+                .pt(px(4.0))
+                .pb(px(4.0))
+                .font_family("Inter")
+                .text_size(px(11.0))
+                .text_color(theme::color(t.text_secondary))
+                .child(label)
+        };
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .py(px(6.0))
+            .child(heading("Analysis"));
+        for (index, choice) in AnalysisChoice::ALL.iter().copied().enumerate() {
+            let id = match choice {
+                AnalysisChoice::Transient => "toolbar-analysis-transient",
+                AnalysisChoice::AcSweep => "toolbar-analysis-ac-sweep",
+                AnalysisChoice::DcSweep => "toolbar-analysis-dc-sweep",
+                AnalysisChoice::DcOp => "toolbar-analysis-dc-op",
+            };
+            rows = rows.child(self.analysis_row(
+                AnalysisRow {
+                    index,
+                    id,
+                    label: choice.label(),
+                    description: analysis_description(choice),
+                    aria: choice.label().into(),
+                    checked: state.analysis == choice,
+                    enabled: analysis_enabled,
+                    choose: AnalysisPick::Analysis(choice),
+                },
+                cx,
+            ));
+        }
+        rows = rows
+            .child(
+                div()
+                    .flex_none()
+                    .mx(px(15.0))
+                    .my(px(4.0))
+                    .h(px(1.0))
+                    .bg(theme::color(t.rule)),
+            )
+            .child(heading("Engine"));
+        for (offset, engine) in [EngineChoice::Ngspice, EngineChoice::RiscPreview]
+            .into_iter()
+            .enumerate()
+        {
+            let id = match engine {
+                EngineChoice::Ngspice => "toolbar-engine-ngspice",
+                EngineChoice::RiscPreview => "toolbar-engine-risc",
+            };
+            rows = rows.child(self.analysis_row(
+                AnalysisRow {
+                    index: AnalysisChoice::ALL.len() + offset,
+                    id,
+                    label: engine.label(),
+                    description: engine_description(engine),
+                    aria: format!("Engine: {}", engine.label()).into(),
+                    checked: state.engine == engine,
+                    enabled: engine_enabled,
+                    choose: AnalysisPick::Engine(engine),
+                },
+                cx,
+            ));
+        }
+        Popover::new("toolbar-analysis-popover")
+            .aria_label("Analysis")
+            .role(Role::Menu)
+            .width(px(ANALYSIS_POPOVER_WIDTH))
+            .radius(px(PICKER_POPOVER_RADIUS))
+            .padding(px(0.0))
+            .offset(point(px(0.0), px(4.0)))
+            .on_close(cx.listener(|this, event: &PopoverCloseEvent, window, cx| {
+                this.popover_closed(ToolbarPicker::Analysis, event.reason, window, cx);
+            }))
+            .child(rows)
+    }
+
+    /// One row of the analysis dropdown, styled as a two-line part-dropdown row (concept E).
+    /// Rows take no focus and activate on mouse-down/up, not `on_click` (UQ14, UG16).
+    fn analysis_row(&self, row: AnalysisRow, cx: &mut Context<Self>) -> AnyElement {
+        let t = theme::theme(cx);
+        let AnalysisRow {
+            index,
+            id,
+            label,
+            description,
+            aria,
+            checked,
+            enabled,
+            choose,
+        } = row;
+        // The keyboard highlight shows only once the arrow keys have moved it.
+        let highlighted = enabled && self.analysis_keyboard && self.analysis_highlight == index;
+        no_pointer_focus(div().id(id))
+            .debug_selector(move || id.to_owned())
+            .role(Role::MenuItem)
+            .aria_label(aria)
+            .aria_toggled(checked.into())
+            .aria_description(if enabled { description } else { "unavailable" })
+            .flex_none()
+            .mx(px(6.0))
+            .h(px(PICKER_ROW_HEIGHT))
+            .pl(px(10.0))
+            .pr(px(10.0))
+            .rounded(px(7.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            // The border is always drawn so a keyboard highlight never shifts the row.
+            .border_1()
+            .border_color(theme::color(if highlighted {
+                t.focus_ring
+            } else {
+                t.bg_card
+            }))
+            .when(highlighted, |row| row.bg(theme::color(t.bg_raised)))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(|style| style.bg(theme::color(t.bg_raised)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| match choose {
+                            AnalysisPick::Analysis(choice) => {
+                                this.choose_analysis(choice, window, cx)
+                            }
+                            AnalysisPick::Engine(engine) => this.choose_engine(engine, window, cx),
+                        }),
+                    )
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_family("Inter")
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(13.0))
+                            .text_color(theme::color(if enabled {
+                                t.text_primary
+                            } else {
+                                t.text_secondary
+                            }))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .font_family("Inter")
+                            .text_size(px(11.5))
+                            .text_color(theme::color(t.text_secondary))
+                            .child(description),
+                    ),
+            )
+            .when(checked, |row| {
+                row.child(Icon::new("check").size(px(14.0)).color(if enabled {
+                    t.text_primary
+                } else {
+                    t.text_secondary
+                }))
+            })
+            .into_any_element()
+    }
+
     /// The popover of an overflow button: a title over a list that scrolls when it is taller
     /// than [`OVERFLOW_LIST_MAX_HEIGHT`].
     fn overflow_popover(
@@ -1623,109 +1820,12 @@ impl Toolbar {
                             }),
                     )
                     .when(analysis_open, |this| {
-                        this.child(
-                            Popover::new("toolbar-analysis-popover")
-                                .aria_label("Analysis")
-                                .role(Role::Menu)
-                                .width(px(ANALYSIS_PICKER_WIDTH))
-                                .offset(gpui::point(px(0.0), px(4.0)))
-                                .on_close(cx.listener(
-                                    |this, event: &PopoverCloseEvent, window, cx| {
-                                        this.popover_closed(
-                                            ToolbarPicker::Analysis,
-                                            event.reason,
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                ))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .children(AnalysisChoice::ALL.iter().enumerate().map(
-                                            |(index, choice)| {
-                                                let choice = *choice;
-                                                TextButton::new(
-                                                    match choice {
-                                                        AnalysisChoice::Transient => {
-                                                            "toolbar-analysis-transient"
-                                                        }
-                                                        AnalysisChoice::AcSweep => {
-                                                            "toolbar-analysis-ac-sweep"
-                                                        }
-                                                        AnalysisChoice::DcSweep => {
-                                                            "toolbar-analysis-dc-sweep"
-                                                        }
-                                                        AnalysisChoice::DcOp => {
-                                                            "toolbar-analysis-dc-op"
-                                                        }
-                                                    },
-                                                    choice.label(),
-                                                )
-                                                .full_width()
-                                                .tab_stop(false)
-                                                .active(
-                                                    self.analysis_highlight == index
-                                                        || state.analysis == choice,
-                                                )
-                                                .disabled(!analysis_enabled)
-                                                .aria_label(choice.label())
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.choose_analysis(choice, window, cx);
-                                                    },
-                                                ))
-                                            },
-                                        ))
-                                        // Engine switcher (S3.1, SD1) below the analyses.
-                                        .child(
-                                            div()
-                                                .h(px(1.0))
-                                                .my(px(4.0))
-                                                .bg(theme::color(active.rule)),
-                                        )
-                                        .children(
-                                            [
-                                                crate::actions::EngineChoice::Ngspice,
-                                                crate::actions::EngineChoice::RiscPreview,
-                                            ]
-                                            .iter()
-                                            .enumerate()
-                                            .map(|(index, engine)| {
-                                                let engine = *engine;
-                                                let row = AnalysisChoice::ALL.len() + index;
-                                                TextButton::new(
-                                                    match engine {
-                                                        crate::actions::EngineChoice::Ngspice => {
-                                                            "toolbar-engine-ngspice"
-                                                        }
-                                                        crate::actions::EngineChoice::RiscPreview => {
-                                                            "toolbar-engine-risc"
-                                                        }
-                                                    },
-                                                    engine.label(),
-                                                )
-                                                .full_width()
-                                                .tab_stop(false)
-                                                .active(
-                                                    self.analysis_highlight == row
-                                                        || state.engine == engine,
-                                                )
-                                                .disabled(!engine_enabled)
-                                                .aria_label(format!(
-                                                    "Engine: {}",
-                                                    engine.label()
-                                                ))
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.choose_engine(engine, window, cx);
-                                                    },
-                                                ))
-                                            }),
-                                        ),
-                                ),
-                        )
+                        this.child(self.analysis_popover(
+                            &state,
+                            analysis_enabled,
+                            engine_enabled,
+                            cx,
+                        ))
                     }),
             )
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
@@ -1761,6 +1861,43 @@ impl Toolbar {
             )
             .into_any_element()
     }
+}
+
+/// What an analysis-dropdown row picks.
+#[derive(Clone, Copy)]
+enum AnalysisPick {
+    Analysis(AnalysisChoice),
+    Engine(crate::actions::EngineChoice),
+}
+
+/// The one-line hint under an analysis in the dropdown.
+const fn analysis_description(choice: AnalysisChoice) -> &'static str {
+    match choice {
+        AnalysisChoice::Transient => "Signals over time",
+        AnalysisChoice::AcSweep => "Response across frequency",
+        AnalysisChoice::DcSweep => "Steps one DC source",
+        AnalysisChoice::DcOp => "Bias point voltages and currents",
+    }
+}
+
+/// The one-line hint under an engine in the dropdown (`SD1`).
+const fn engine_description(engine: crate::actions::EngineChoice) -> &'static str {
+    match engine {
+        crate::actions::EngineChoice::Ngspice => "Bundled SPICE engine",
+        crate::actions::EngineChoice::RiscPreview => "Built-in Rust engine, in preview",
+    }
+}
+
+/// One row of the analysis dropdown ([`Toolbar::analysis_row`]).
+struct AnalysisRow {
+    index: usize,
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    aria: SharedString,
+    checked: bool,
+    enabled: bool,
+    choose: AnalysisPick,
 }
 
 #[cfg(test)]
