@@ -222,7 +222,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   (`L`, `inductance`, optional `ic`).
 - **Sources & power:** Independent DC/AC/SIN/PULSE voltage (`V`) and current (`I`) sources
   (`waveform` enum `dc`/`sin`/`pulse` with its real fields, `ac_mag`, `ac_phase`); linear
-  dependent sources VCVS (`E`) and VCCS (`G`) (used both directly and inside macromodels); named
+  dependent sources VCVS (`E`) and VCCS (`G`) (used both directly and inside macromodels;
+  a CCCS (`F`) also appears inside the `optocoupler-npn` macromodel, added 2026-12-17); named
   supply rail tags (`+12V`, `-12V`, `+5V`, `+3.3V`, etc., lowered to DC voltage sources
   referenced to ground `0`, `SD10`); Ground (`0`).
 - **Semiconductors:** Diode (`D`), NPN/PNP BJT (`Q`), NMOS/PMOS MOSFET (`M`) — using the classic
