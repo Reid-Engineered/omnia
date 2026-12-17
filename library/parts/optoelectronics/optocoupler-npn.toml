@@ -13,12 +13,12 @@ default = true
 [[pins]]
 number = "1"
 name = "a"
-role = "input"
+role = "passive"
 
 [[pins]]
 number = "2"
 name = "k"
-role = "input"
+role = "passive"
 
 [[pins]]
 number = "3"
