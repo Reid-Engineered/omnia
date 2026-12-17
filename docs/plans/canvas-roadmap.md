@@ -83,7 +83,7 @@ Each is about a week and ends in a gate task. Pan, zoom and grid reach budget on
 | 5 | Commands, undo, place, move, rotate, mirror, delete | T5.4 | B6, INV4, INV5 |
 | 6 | Wiring | T6.4 | B6 (wire), INV2, INV9 |
 | 7 | Labels, copy and paste, instrument stub, scale changes, final report | T7.5 | All |
-| 8 | Post-review canvas polish (Omnia 5) | T8.1 | K14, K15, B10, INV11 |
+| 8 | Post-review canvas polish (Omnia 5); layer visibility for the Design Toolbox | T8.1, T8.2 | K9, K14, K15, B10, INV7, INV11 |
 
 ## Dependency overview
 
@@ -104,6 +104,7 @@ T4.1 -> T5.1 (doc)          T4.6 + T5.1 -> T5.2 -> T5.3 -> T5.4
 T5.3 -> T5.6 (SheetCanvas::select_all, Tool::ZoomArea; UI U5.1 follow-up)
 T5.1 -> T6.1 (doc)          T5.4 + T6.1 -> T6.2 -> T6.4      T6.3 -> wiring-roadmap.md W2.1..W2.5
 T6.4 -> T7.1, T7.2, T7.3, T7.4 -> T7.5 [H4]
+T7.5 -> T8.1 -> T8.2 (layer visibility; UI U7.2 follow-up)
 ```
 
 The `doc` lane (T1.1, T2.1, T2.2, T2.8, T4.1, T4.2, T5.1, T6.1) has no GPUI in it and can run ahead
@@ -687,6 +688,28 @@ of the `canvas` lane.
 - Done when: simulated-input, render, `INV11`, and `B10` tests cover single resistor and rotated
   group drags (default and `K15` offsets), zoom visibility, Escape cancel, undo/redo, near
   misses, and overlapping-label body preference plus explicit override.
+
+### T8.2 Layer visibility · todo
+- Lane: canvas · Depends: T8.1 · Read: D5 (layer visibility), D7, K9, K14, INV6, INV7, INV11,
+  B10, [ui-plan.md](ui-plan.md) UD22 and UK15, `docs/design-toolbox-plan.md` section 2, and
+  `design/omnia-toolbox-variations.figcraft`
+- Owns: `crates/omnia-canvas/src/{lib.rs,input.rs,sheet.rs,sheet/text.rs,selection.rs,overlay.rs,overlay/follow.rs,overlay/ghosts.rs,tool/label.rs}`,
+  `docs/plans/canvas-plan.md`, `docs/plans/canvas-roadmap.md`
+- Do: add `LayerVisibility` (D5) and `SheetCanvas::set_layer_visibility` /
+  `layer_visibility`, threaded through `OverlayView` to the live, follow, drag, paste and cached
+  `SheetView`s the way `set_wire_hops` travels, push-before-attach included. Filter the grid in
+  `draw_background` and the four label kinds in `sheet/text.rs` at draw and hit time, keeping the
+  full-set layout; clear a selected net label, and any hover, drag or inline edit on a label,
+  whose layer goes off. Agree the type with U7.2 before either starts (ui-roadmap.md); the shell
+  owns the preference and the Visibility tab.
+- Done when: tests per label kind and for the grid show hidden text is neither drawn nor hit
+  while its part, pins and wires still hit; visible labels keep their positions when another
+  kind is hidden; hidden labels take no place under K9's 700-label cap and the K9/D5 thresholds
+  still apply to the rest; the live sheet, overlay follow/drag/paste text and cached sheet agree
+  for every flag; a selected net label leaves the selection and an in-progress label drag or
+  edit is cancelled when its layer goes off; one change paints `SheetView` once and never
+  changes the document revision (INV11); the B10/INV7 allocation tests stay at zero warm
+  allocations with layers hidden.
 
 ---
 
@@ -2810,3 +2833,9 @@ D4's Plan B fallback awaits the owner. Evidence: [T2.7](../measurements/T2.7.md)
                        dragged `PartId(1)` now renders its `R1`/`10k` labels in the preview.
 
 2026-12-17 U6.5 needs-human (cross-roadmap GPUI upgrade; INV13, G6, G17, UQ15) — Candidate GPUI pin is the minimal `window.rs` input-modality dependency patch `fcaf4f84a343c94057ec5d2322904f95cd96c39e` on the previous `15d136b` base; public APIs, features and other section 4 source files are unchanged. Local native-input regressions keep the independent static SheetView cached and preserve hover/focus styling. Current facts and the source/Apache-2.0 audit are updated in canvas-plan §4/§10. Standard local checks passed on non-reference macOS; no budgets are certified. The section 10 reference/golden upgrade acceptance remains pending, with evidence and prepared commands in `docs/measurements/U6.5.md`. Existing UQ15 limits remain unchanged.
+
+2026-12-17 T8.2 plan — Added T8.2 (layer visibility) for the Design Toolbox
+(`docs/design-toolbox-plan.md`, owner's direction A, 2026-12-17). canvas-plan.md D5 gains the
+layer-visibility rules, K9 and K14 say hidden labels take no cap place and are never hit, and
+section 9 sketches `LayerVisibility` and `SheetCanvas::set_layer_visibility`. The shell side is
+ui-roadmap.md U7.2 (ui-plan.md UD22, section 14). Nothing built or measured.
