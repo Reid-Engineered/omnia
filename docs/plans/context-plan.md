@@ -600,6 +600,23 @@ channel outside it is an outlier listing every differing part and value.
 - Name and topology heuristics feed findings, views and recognition only. They never change
   C1.9's bindings or ground evidence, so they never change solver connectivity (XD4).
 
+As built by C4.3: `rails::PowerGraph::build(&Circuit, &Doc)` returns a separate
+revision-local snapshot (matching lineage/revision required). Rails retain their strongest
+witness and sort by declared, name, then structure evidence and CD18 net order. Source and
+regulator lists sort by position then lowest id. A `power` consumer declares a rail but is
+not a source. Sources are power symbols, output terminals of rail/voltage/current
+source primitives (including VCVS/CCVS), and recognised regulator outputs. Multiple sources,
+parallel regulator edges and cycles are retained. Ground-kind nets are excluded.
+
+PD4 has no regulator class: a definition with a `regulator` word in its name or category
+`Regulators`, exactly one `in`/`vin` pin (`input` or `power`) and exactly one `out`/`vout` pin
+(`output` or `power`) yields a heuristic edge between distinct non-ground nets. Ambiguous
+pin mappings are refused. This is context evidence only. Name hints are ASCII-case-folded
+`VCC`, `VDD`, `VSS`, `VEE`, `VIN`, `VBAT`, the first four followed by `_`, or signed numeric
+voltage names such as `+3V3`. Two or more primitive capacitors from a net to ground-kind nets
+form a heuristic decoupling-bank witness. These choices add no parts schema or library entry;
+the regulator fixture embeds a definition through `PlacePart` (PD8).
+
 ### CD14 Every edit returns its own circuit delta. DECIDED (HC1, 2026-11-23)
 
 - `preview` and `apply` gain an optional request field `circuit: {format?, budget?}`. When it
