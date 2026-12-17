@@ -71,6 +71,8 @@ const PART_FRAME_RADIUS_PX: f32 = 5.0;
 const PART_HOVER_BORDER_OPACITY: f32 = 0.6;
 /// Wash opacity inside a hovered part frame (`stage/hover`).
 const PART_HOVER_WASH_OPACITY: f32 = 0.06;
+/// Wash opacity behind a hovered interactive part label (`stage/hover`, `T8.1`, `INV6`).
+const PART_LABEL_HOVER_WASH_OPACITY: f32 = 0.16;
 /// Wash opacity inside a selected part frame (`stage/select-halo`).
 const PART_SELECT_WASH_OPACITY: f32 = 0.14;
 /// Half-extent in logical px of the selection/hover box around a label anchor (WD8).
@@ -716,6 +718,11 @@ impl OverlayView {
         self.state.hovered()
     }
 
+    #[cfg(test)]
+    pub(crate) fn hovered_part_label(&self) -> Option<(omnia_doc::PartId, omnia_doc::TextField)> {
+        self.hovered_part_label
+    }
+
     pub fn highlighted_nets(&self) -> &[NetId] {
         self.net_highlight.nets()
     }
@@ -858,7 +865,8 @@ impl OverlayView {
 
     /// Sets the hovered item directly (never notifies `SheetView`).
     pub fn set_hovered(&mut self, item: Option<ItemId>, cx: &mut Context<Self>) {
-        if self.state.set_hovered(item) {
+        let cleared_label = item.is_some() && self.hovered_part_label.take().is_some();
+        if self.state.set_hovered(item) || cleared_label {
             self.sync_net_highlight(cx);
             cx.notify();
         }
@@ -1369,6 +1377,7 @@ impl OverlayView {
         let had_selection = !self.state.selection().is_empty();
         self.state = SelectionState::new(self.state.select_mode());
         self.net_highlight.clear();
+        self.hovered_part_label = None;
         self.clear_notice(cx);
         self.sheet.update(cx, |sheet, cx| {
             sheet.document = Some(document);
@@ -1442,6 +1451,23 @@ impl OverlayView {
         {
             update.visual_changed = true;
         }
+        if let Some((part_id, field)) = self.hovered_part_label {
+            let valid = self
+                .doc
+                .read(cx)
+                .part(part_id)
+                .is_some_and(|p| match field {
+                    omnia_doc::TextField::Designator => !p.designator.is_empty(),
+                    omnia_doc::TextField::Value => {
+                        !p.value.is_empty() && !self.part_is_power_rail(part_id, cx)
+                    }
+                    omnia_doc::TextField::Label => false,
+                });
+            if !valid {
+                self.hovered_part_label = None;
+                update.visual_changed = true;
+            }
+        }
         if self.refresh_wire_snap(cx) {
             update.visual_changed = true;
         }
@@ -1497,10 +1523,20 @@ impl OverlayView {
     /// clears those fields or releases capture. Releases immediately when `window` is the
     /// capture's window, or otherwise via a deferred update against the recorded window handle
     /// guarded by the capture generation so a newer capture is never released.
+    fn part_is_power_rail(&self, part_id: omnia_doc::PartId, cx: &App) -> bool {
+        let Some(sym) = self.doc.read(cx).part(part_id).map(|p| p.symbol) else {
+            return false;
+        };
+        omnia_symbols::SymbolLibrary::builtin()
+            .try_get(sym)
+            .is_some_and(|def| def.class == omnia_symbols::SymbolClass::PowerRail)
+    }
+
     fn hit_test_part_label(
         &self,
         screen_pos: gpui::Point<f64>,
         scale_factor: f32,
+        prefer_label: bool,
         cx: &App,
     ) -> Option<crate::sheet::text::PartLabelHit> {
         let sheet = self.sheet.read(cx);
@@ -1512,6 +1548,7 @@ impl OverlayView {
             screen_pos,
             scale_factor,
             hit_tolerance_nm(&self.camera),
+            prefer_label,
         )
     }
 
@@ -1708,11 +1745,12 @@ impl OverlayView {
                 handled
             }
             GestureEndReason::ToolChange(tool) => {
+                let cleared_label = self.hovered_part_label.take().is_some();
                 let closed_editor = self.close_label_editor(cx.as_deref_mut());
                 let had_band = self.state.is_rubber_banding();
                 let band_vis = self.state.cancel_rubber_band();
                 let mut outcome = self.tools.set_tool(tool);
-                outcome.preview_changed |= band_vis || had_band || closed_editor;
+                outcome.preview_changed |= band_vis || had_band || closed_editor || cleared_label;
                 let handled = outcome.handled || closed_editor;
                 if let Some(cx) = cx.as_deref_mut() {
                     tool::finish(self, outcome, cx);
@@ -1722,11 +1760,12 @@ impl OverlayView {
             GestureEndReason::DocumentSwitch
             | GestureEndReason::Attach
             | GestureEndReason::Detach => {
+                let cleared_label = self.hovered_part_label.take().is_some();
                 let closed_editor = self.close_label_editor(cx.as_deref_mut());
                 let had_band = self.state.is_rubber_banding();
                 let band_vis = self.state.cancel_rubber_band();
                 let mut outcome = self.tools.document_replaced();
-                outcome.preview_changed |= band_vis || had_band || closed_editor;
+                outcome.preview_changed |= band_vis || had_band || closed_editor || cleared_label;
                 let handled = outcome.handled || had_band || band_vis || closed_editor;
                 if let Some(cx) = cx.as_deref_mut() {
                     tool::finish(self, outcome, cx);
@@ -1734,6 +1773,7 @@ impl OverlayView {
                 handled
             }
             GestureEndReason::Drop => {
+                self.hovered_part_label = None;
                 self.close_label_editor(None);
                 self.state.cancel_rubber_band();
                 self.tools.document_replaced();
@@ -1850,6 +1890,7 @@ impl OverlayView {
             || self.state.is_rubber_banding()
             || self.tools.has_pending_press()
             || self.is_editing_label()
+            || self.part_label_drag.is_some()
         {
             self.end_gesture(GestureEndReason::FreshPress, Some(window), Some(cx));
         }
@@ -1887,10 +1928,13 @@ impl OverlayView {
         // Independent part-label interaction in `Tool::Select`:
         // - Double-click opens inline editing for that designator or value without moving the part.
         // - Single-click drag repositions that label independently of the part and other label.
+        // Holding secondary/Ctrl (`prefer_part_label`) explicitly targets an overlapping label.
+        let prefer_label = prefer_part_label(event.modifiers, cx);
         if self.tools.tool() == tool::Tool::Select
             && event.button == MouseButton::Left
             && !event.modifiers.shift
-            && let Some(hit) = self.hit_test_part_label(screen_pos, window.scale_factor(), cx)
+            && let Some(hit) =
+                self.hit_test_part_label(screen_pos, window.scale_factor(), prefer_label, cx)
             && let Some(part) = self.doc.read(cx).part(hit.part)
         {
             let base = tool::DocStamp {
@@ -1903,6 +1947,9 @@ impl OverlayView {
                     omnia_doc::TextField::Value => Arc::clone(&part.value),
                     omnia_doc::TextField::Label => Arc::from(""),
                 };
+                self.hovered_part_label = None;
+                self.state.set_hovered(None);
+                self.tools.hover(None);
                 if !self.state.is_selected(ItemId::Part(hit.part)) {
                     self.set_selection([ItemId::Part(hit.part)], cx);
                 }
@@ -1923,6 +1970,9 @@ impl OverlayView {
                 y: label_drag_offset(hit.world_origin.y, part.at.y, 0),
             };
             self.hovered_part_label = Some((hit.part, hit.field));
+            self.state.set_hovered(None);
+            self.tools.hover(None);
+            self.sync_net_highlight(cx);
             self.part_label_drag = Some(PartLabelDrag {
                 part: hit.part,
                 field: hit.field,
@@ -1936,6 +1986,9 @@ impl OverlayView {
             self.take_capture(hitbox, window);
             cx.notify();
             return true;
+        }
+        if self.hovered_part_label.take().is_some() {
+            cx.notify();
         }
         if self.tools.tool() == tool::Tool::Select
             && event.button == MouseButton::Left
@@ -2159,7 +2212,7 @@ impl OverlayView {
                 && self.tools.tool() == tool::Tool::Select
                 && !self.state.is_rubber_banding()
             {
-                self.hit_test_part_label(screen_pos, sf, cx)
+                self.hit_test_part_label(screen_pos, sf, prefer_part_label(event.modifiers, cx), cx)
                     .map(|hit| (hit.part, hit.field))
             } else {
                 None
@@ -2167,7 +2220,15 @@ impl OverlayView {
             let part_label_changed = self.hovered_part_label != next_part_label;
             self.hovered_part_label = next_part_label;
             let doc = self.doc.read(cx);
-            let mut update = self.state.mouse_move(doc, &self.camera, event);
+            let mut update = if next_part_label.is_some() {
+                let mut u = crate::selection::SelectionUpdate::default();
+                if self.state.set_hovered(None) {
+                    u.visual_changed = true;
+                }
+                u
+            } else {
+                self.state.mouse_move(doc, &self.camera, event)
+            };
             if part_label_changed {
                 update.visual_changed = true;
             }
@@ -2224,6 +2285,39 @@ impl OverlayView {
         cx: &mut Context<Self>,
     ) {
         if !self.tools.is_dragging() {
+            if self.tools.tool() == tool::Tool::Select
+                && !self.is_editing_label()
+                && !self.state.is_rubber_banding()
+                && self.part_label_drag.is_none()
+                && let Some(screen_pos) = self.pointer_screen
+            {
+                let sf = window.scale_factor();
+                let next_part_label = self
+                    .hit_test_part_label(screen_pos, sf, prefer_part_label(event.modifiers, cx), cx)
+                    .map(|hit| (hit.part, hit.field));
+                let mut update = crate::selection::SelectionUpdate::default();
+                if self.hovered_part_label != next_part_label {
+                    self.hovered_part_label = next_part_label;
+                    update.visual_changed = true;
+                }
+                let next_item = if next_part_label.is_some() {
+                    None
+                } else {
+                    let doc = self.doc.read(cx);
+                    let world = self.camera.screen_to_world(screen_pos);
+                    self.state.hit_test_at(doc, &self.camera, world)
+                };
+                if self.state.set_hovered(next_item) {
+                    update.visual_changed = true;
+                }
+                if update.visual_changed {
+                    let doc = self.doc.read(cx);
+                    self.net_highlight
+                        .sync(doc, self.state.hovered(), self.state.selection());
+                    self.tools.hover(self.state.hovered());
+                    self.emit_and_notify(update, cx);
+                }
+            }
             return;
         }
         let owns_capture = self.capture.get().is_some_and(|rec| {
@@ -3306,6 +3400,27 @@ fn paint_part_frame_wash(
     );
 }
 
+/// Whether the pointer explicitly targets an overlapping part label over a body/pin/wire
+/// (`Ctrl` on Windows/Linux, `Cmd` or `Ctrl` on macOS, without `Shift`).
+fn prefer_part_label(modifiers: gpui::Modifiers, cx: &App) -> bool {
+    !modifiers.shift && (modifiers.secondary(cx) || modifiers.control)
+}
+
+/// Device-pixel padded rectangle around a part designator or value screen box (`T8.1`).
+fn part_label_dev_rect(
+    label_bounds: Bounds<Pixels>,
+    sf: f32,
+    clip: (f64, f64, f64, f64),
+) -> Option<DevRect> {
+    DevRect::from_edges(
+        round_device(to_device(f64::from(label_bounds.left()) - 3.0, sf)),
+        round_device(to_device(f64::from(label_bounds.top()) - 2.0, sf)),
+        round_device(to_device(f64::from(label_bounds.right()) + 3.0, sf)),
+        round_device(to_device(f64::from(label_bounds.bottom()) + 2.0, sf)),
+        clip,
+    )
+}
+
 /// Rounded border of a part frame (top outline pass, above wire highlights).
 fn paint_part_frame_border(
     rect: DevRect,
@@ -3542,6 +3657,25 @@ fn paint_overlay(
                                 }
                             }
                         }
+                    }
+
+                    // Hovered interactive part label wash (`stage/hover`, `T8.1`, `INV6`).
+                    if part_label_drag.is_none()
+                        && let Some((part_id, field)) = hovered_part_label
+                        && let Some(text_cache) = text_cache
+                        && let Some((label_bounds, _)) = text_cache
+                            .borrow_mut()
+                            .part_label_screen_bounds(doc, part_id, field, camera, sf)
+                        && let Some(rect) = part_label_dev_rect(label_bounds, sf, clip)
+                    {
+                        paint_quad_scoped(
+                            window,
+                            fill(
+                                rect.bounds(sf),
+                                hover_color.opacity(PART_LABEL_HOVER_WASH_OPACITY),
+                            ),
+                            scope,
+                        );
                     }
 
                     // Selected item fills / halos.
@@ -3819,13 +3953,7 @@ fn paint_overlay(
                         && let Some((label_bounds, _)) = text_cache
                             .borrow_mut()
                             .part_label_screen_bounds(doc, part_id, field, camera, sf)
-                        && let Some(rect) = DevRect::from_edges(
-                            round_device(to_device(f64::from(label_bounds.left()) - 3.0, sf)),
-                            round_device(to_device(f64::from(label_bounds.top()) - 2.0, sf)),
-                            round_device(to_device(f64::from(label_bounds.right()) + 3.0, sf)),
-                            round_device(to_device(f64::from(label_bounds.bottom()) + 2.0, sf)),
-                            clip,
-                        )
+                        && let Some(rect) = part_label_dev_rect(label_bounds, sf, clip)
                     {
                         paint_solid_outline(
                             rect,
@@ -3846,35 +3974,31 @@ fn paint_overlay(
             {
                 let world_origin = drag.world_origin(part.at);
                 window.paint_layer(|window| {
-                    let drawn_bounds = text_cache.borrow_mut().paint_dragged_part_label(
-                        doc,
-                        drag.part,
-                        drag.field,
-                        world_origin,
-                        select_color,
-                        camera,
-                        sf,
-                        window,
-                        |gpui_work| run_gpui(scope, gpui_work),
-                    );
-                    if let Some(label_bounds) = drawn_bounds
-                        && let Some(rect) = DevRect::from_edges(
-                            round_device(to_device(f64::from(label_bounds.left()) - 3.0, sf)),
-                            round_device(to_device(f64::from(label_bounds.top()) - 2.0, sf)),
-                            round_device(to_device(f64::from(label_bounds.right()) + 3.0, sf)),
-                            round_device(to_device(f64::from(label_bounds.bottom()) + 2.0, sf)),
-                            clip,
-                        )
-                    {
-                        paint_solid_outline(
-                            rect,
-                            stroke_device_px(1.0, sf),
-                            select_color.opacity(0.75),
+                    run_omnia(scope, || {
+                        let drawn_bounds = text_cache.borrow_mut().paint_dragged_part_label(
+                            doc,
+                            drag.part,
+                            drag.field,
+                            world_origin,
+                            select_color,
+                            camera,
                             sf,
-                            scope,
                             window,
+                            |gpui_work| run_gpui(scope, gpui_work),
                         );
-                    }
+                        if let Some(label_bounds) = drawn_bounds
+                            && let Some(rect) = part_label_dev_rect(label_bounds, sf, clip)
+                        {
+                            paint_solid_outline(
+                                rect,
+                                stroke_device_px(1.0, sf),
+                                select_color.opacity(0.75),
+                                sf,
+                                scope,
+                                window,
+                            );
+                        }
+                    });
                 });
             }
 
@@ -6085,6 +6209,676 @@ mod tests {
                 .part_label_offset(source_id, omnia_doc::TextField::Designator)
                 .expect("the clamped drag still commits");
             assert_eq!(offset, Pt { x: max, y: -max });
+        });
+    }
+
+    fn bounds_approx_eq(a: Bounds<Pixels>, b: Bounds<Pixels>, eps_px: f32) -> bool {
+        (f32::from(a.left()) - f32::from(b.left())).abs() <= eps_px
+            && (f32::from(a.top()) - f32::from(b.top())).abs() <= eps_px
+            && (f32::from(a.right()) - f32::from(b.right())).abs() <= eps_px
+            && (f32::from(a.bottom()) - f32::from(b.bottom())).abs() <= eps_px
+    }
+
+    /// T8.1: dragging a single resistor or a rotated group (default and custom `K15` offsets)
+    /// keeps labels visible once at the preview transform, hides them from `SheetView` (no
+    /// duplicate text), lands with zero jump on release, respects LOD hiding when zoomed out,
+    /// allocates nothing on warm motion (`B10`), and supports `Esc` cancel + `Undo`/`Redo`.
+    #[gpui::test]
+    fn t8_1_single_resistor_and_rotated_group_drag_keep_labels_visible_no_jump_escape_and_undo_redo(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct AllocScope {
+            counting: Cell<bool>,
+            omnia_calls: Cell<u64>,
+            gpui_calls: Cell<u64>,
+            omnia_allocs: Cell<usize>,
+        }
+        impl OverlayPaintScope for AllocScope {
+            fn omnia(&self, work: &mut dyn FnMut()) {
+                self.omnia_calls.set(self.omnia_calls.get() + 1);
+                if !self.counting.get() {
+                    work();
+                    return;
+                }
+                let prev = crate::sheet::replace_alloc_counter(Some(0));
+                work();
+                self.omnia_allocs.set(
+                    self.omnia_allocs.get()
+                        + crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
+                );
+            }
+            fn gpui(&self, work: &mut dyn FnMut()) {
+                self.gpui_calls.set(self.gpui_calls.get() + 1);
+                if !self.counting.get() {
+                    work();
+                    return;
+                }
+                let paused = crate::sheet::replace_alloc_counter(None);
+                work();
+                crate::sheet::replace_alloc_counter(paused);
+            }
+        }
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let res_sym = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut initial = Doc::new();
+        let r1 = match initial
+            .apply(library.place_command(
+                res_sym,
+                Pt::ZERO,
+                Orient::IDENTITY,
+                "R1".into(),
+                "10k".into(),
+            ))
+            .unwrap()
+            .added[0]
+        {
+            ItemId::Part(id) => id,
+            _ => panic!("expected R1"),
+        };
+        // Frame anchor parts so R1, R2, R3 sit in the schematic interior (unaffected by doc_bounds edge bias).
+        initial
+            .apply(library.place_command(
+                res_sym,
+                Pt {
+                    x: 24 * GRID_NM,
+                    y: -20 * GRID_NM,
+                },
+                Orient::IDENTITY,
+                "R98".into(),
+                "1k".into(),
+            ))
+            .unwrap();
+        initial
+            .apply(library.place_command(
+                res_sym,
+                Pt {
+                    x: -20 * GRID_NM,
+                    y: 20 * GRID_NM,
+                },
+                Orient::IDENTITY,
+                "R99".into(),
+                "1k".into(),
+            ))
+            .unwrap();
+        let r2 = match initial
+            .apply(library.place_command(
+                res_sym,
+                Pt {
+                    x: 8 * GRID_NM,
+                    y: 0,
+                },
+                Orient::ROT_90,
+                "R2".into(),
+                "4k7".into(),
+            ))
+            .unwrap()
+            .added[0]
+        {
+            ItemId::Part(id) => id,
+            _ => panic!("expected R2"),
+        };
+        let r3 = match initial
+            .apply(library.place_command(
+                res_sym,
+                Pt {
+                    x: 16 * GRID_NM,
+                    y: 0,
+                },
+                Orient::IDENTITY,
+                "R3".into(),
+                "22k".into(),
+            ))
+            .unwrap()
+            .added[0]
+        {
+            ItemId::Part(id) => id,
+            _ => panic!("expected R3"),
+        };
+        let r3_custom_offset = Pt {
+            x: 2 * GRID_NM,
+            y: -3 * GRID_NM,
+        };
+        initial
+            .apply(Command::SetPartLabelOffset {
+                part: r3,
+                field: omnia_doc::TextField::Designator,
+                offset: Some(r3_custom_offset),
+            })
+            .unwrap();
+
+        let scope = Rc::new(AllocScope {
+            counting: Cell::new(false),
+            omnia_calls: Cell::new(0),
+            gpui_calls: Cell::new(0),
+            omnia_allocs: Cell::new(0),
+        });
+        let scope_trait: Rc<dyn OverlayPaintScope> = scope.clone();
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &omnia_theme::GRAPHITE, cx)
+                .with_paint_scope(scope_trait);
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        let sheet_notifies = Rc::new(Cell::new(0u64));
+        let sn = sheet_notifies.clone();
+        cx.update(|_, cx| {
+            let sheet = overlay.read(cx).sheet_entity().clone();
+            cx.observe(&sheet, move |_, _| sn.set(sn.get() + 1))
+                .detach();
+        });
+        cx.run_until_parked();
+
+        let r1_start_sp = cx.update(|_, cx| overlay.read(cx).camera().world_to_screen(Pt::ZERO));
+        let r1_start = point(px(r1_start_sp.x as f32), px(r1_start_sp.y as f32));
+        // Drag R1 left/up into open space away from R2 so settled placement doesn't collide with R2.
+        let r1_mid = point(r1_start.x - px(40.0), r1_start.y - px(20.0));
+        let r1_dest = point(r1_start.x - px(80.0), r1_start.y - px(40.0));
+
+        cx.simulate_mouse_move(r1_start, None, Modifiers::none());
+        cx.simulate_mouse_down(r1_start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(r1_mid, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.update(|window, cx| overlay.update(cx, |v, cx| v.cancel(window, cx))));
+        cx.simulate_mouse_up(r1_mid, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(doc.read(cx).part(r1).unwrap().at, Pt::ZERO);
+            assert!(!overlay.read(cx).has_active_gesture());
+        });
+
+        let paints_before = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let notifies_before = sheet_notifies.get();
+        cx.simulate_mouse_move(r1_start, None, Modifiers::none());
+        cx.simulate_mouse_down(r1_start, MouseButton::Left, Modifiers::none());
+        // Lift drag.
+        cx.simulate_mouse_move(r1_mid, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        // Warm frame on overlay while moving pointer further (`B10`, `INV11`).
+        let paints_after_lift = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+        let notifies_after_lift = sheet_notifies.get();
+        assert_eq!(
+            notifies_after_lift,
+            notifies_before + 1,
+            "SheetView notified only once on drag lift to hide R1 (INV11)"
+        );
+        assert_eq!(
+            paints_after_lift,
+            paints_before + 1,
+            "SheetView repaints only once on drag lift to hide R1 (INV11)"
+        );
+        let gpui_before_drag_move = scope.gpui_calls.get();
+        scope.omnia_allocs.set(0);
+        scope.counting.set(true);
+        cx.simulate_mouse_move(r1_dest, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        scope.counting.set(false);
+        assert_eq!(
+            scope.omnia_allocs.get(),
+            0,
+            "warm drag pointer move + overlay label paint must not allocate (B10)"
+        );
+        assert!(
+            scope.gpui_calls.get() > gpui_before_drag_move,
+            "drag preview must emit ghost & label glyphs into overlay"
+        );
+        assert_eq!(
+            sheet_notifies.get(),
+            notifies_before + 1,
+            "warm drag motion must never notify SheetView (INV11)"
+        );
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx)),
+            paints_before + 1,
+            "warm drag motion must never repaint SheetView (INV11)"
+        );
+
+        // No duplicate text: SheetView emits 0 labels for R1 while hidden, and preview bounds match.
+        let (preview_r1_desig, preview_r1_val, r1_sheet_emitted) = cx.update(|window, cx| {
+            let v = overlay.read(cx);
+            let tool::ToolState::Dragging(ref drag) = *v.tools.state() else {
+                panic!("expected active drag");
+            };
+            let hidden = v.sheet.read(cx).hidden_items();
+            assert!(hidden.contains(&ItemId::Part(r1)));
+            let d = doc.read(cx);
+            let sheet = v.sheet.read(cx);
+            let tc = sheet.text_cache().unwrap();
+            let mut tc = tc.borrow_mut();
+            let desig_b = tc
+                .preview_part_label_screen_bounds(
+                    d,
+                    r1,
+                    omnia_doc::TextField::Designator,
+                    drag.isometry(),
+                    v.camera(),
+                    1.0,
+                )
+                .expect("preview R1 designator bounds");
+            let val_b = tc
+                .preview_part_label_screen_bounds(
+                    d,
+                    r1,
+                    omnia_doc::TextField::Value,
+                    drag.isometry(),
+                    v.camera(),
+                    1.0,
+                )
+                .expect("preview R1 value bounds");
+            // Check SheetView emits 0 glyphs for hidden R1 (when only R1 is rendered).
+            let mut single_doc = Doc::new();
+            single_doc
+                .apply(library.place_command(
+                    res_sym,
+                    Pt::ZERO,
+                    Orient::IDENTITY,
+                    "R1".into(),
+                    "10k".into(),
+                ))
+                .unwrap();
+            let mut single_tc = crate::sheet::text::TextCache::new();
+            let emitted = single_tc.paint_sheet_for_test(
+                &single_doc,
+                &[ItemId::Part(PartId(0))],
+                0,
+                (v.camera(), v.viewport()),
+                (
+                    gpui_color(omnia_theme::GRAPHITE.stage_ink),
+                    gpui_color(omnia_theme::GRAPHITE.stage_ink_secondary),
+                    &omnia_theme::GRAPHITE,
+                ),
+                window,
+            );
+            (desig_b, val_b, emitted)
+        });
+        assert_eq!(
+            r1_sheet_emitted, 0,
+            "hidden dragged resistor must emit 0 duplicate labels on SheetView"
+        );
+
+        // Release and verify zero jump + second SheetView unhide paint (`INV11`).
+        cx.simulate_mouse_up(r1_dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx)),
+            paints_before + 2,
+            "SheetView repaints at most twice per drag (lift + drop, INV11)"
+        );
+        let settled_r1_desig =
+            label_bounds(cx, &overlay, &doc, r1, omnia_doc::TextField::Designator);
+        let settled_r1_val = label_bounds(cx, &overlay, &doc, r1, omnia_doc::TextField::Value);
+        assert!(
+            bounds_approx_eq(preview_r1_desig, settled_r1_desig, 0.5),
+            "R1 designator must not jump on release: preview {preview_r1_desig:?} vs settled {settled_r1_desig:?}"
+        );
+        assert!(
+            bounds_approx_eq(preview_r1_val, settled_r1_val, 0.5),
+            "R1 value must not jump on release: preview {preview_r1_val:?} vs settled {settled_r1_val:?}"
+        );
+
+        // --- 2. Rotated group drag (R2 + R3 with K15 offset + mid-drag `R` rotation) ---
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| {
+                v.set_selection([ItemId::Part(r2), ItemId::Part(r3)], cx);
+            });
+        });
+        cx.run_until_parked();
+        let g_start_sp = cx.update(|_, cx| {
+            let r2_pos = doc.read(cx).part(r2).unwrap().at;
+            overlay.read(cx).camera().world_to_screen(r2_pos)
+        });
+        let g_start = point(px(g_start_sp.x as f32), px(g_start_sp.y as f32));
+        let g_dest = point(g_start.x + px(40.0), g_start.y + px(40.0));
+        cx.simulate_mouse_move(g_start, None, Modifiers::none());
+        cx.simulate_mouse_down(g_start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(g_dest, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        // Rotate the whole group mid-drag by ROT_90 (`R` action).
+        use crate::tool::SheetActions as _;
+        cx.update(|window, cx| {
+            overlay.update(cx, |v, cx| v.action_reorient(Orient::ROT_90, window, cx));
+        });
+        cx.run_until_parked();
+
+        let (preview_r2_desig, preview_r3_desig, preview_r3_val) = cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            let tool::ToolState::Dragging(ref drag) = *v.tools.state() else {
+                panic!("expected group drag after rotate");
+            };
+            let d = doc.read(cx);
+            let sheet = v.sheet.read(cx);
+            let tc = sheet.text_cache().unwrap();
+            let mut tc = tc.borrow_mut();
+            (
+                tc.preview_part_label_screen_bounds(
+                    d,
+                    r2,
+                    omnia_doc::TextField::Designator,
+                    drag.isometry(),
+                    v.camera(),
+                    1.0,
+                )
+                .expect("preview rotated R2 designator"),
+                tc.preview_part_label_screen_bounds(
+                    d,
+                    r3,
+                    omnia_doc::TextField::Designator,
+                    drag.isometry(),
+                    v.camera(),
+                    1.0,
+                )
+                .expect("preview rotated K15 R3 designator"),
+                tc.preview_part_label_screen_bounds(
+                    d,
+                    r3,
+                    omnia_doc::TextField::Value,
+                    drag.isometry(),
+                    v.camera(),
+                    1.0,
+                )
+                .expect("preview rotated R3 value"),
+            )
+        });
+        cx.simulate_mouse_up(g_dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        let settled_r2_desig =
+            label_bounds(cx, &overlay, &doc, r2, omnia_doc::TextField::Designator);
+        let settled_r3_desig =
+            label_bounds(cx, &overlay, &doc, r3, omnia_doc::TextField::Designator);
+        let settled_r3_val = label_bounds(cx, &overlay, &doc, r3, omnia_doc::TextField::Value);
+        assert!(
+            bounds_approx_eq(preview_r2_desig, settled_r2_desig, 0.5),
+            "rotated R2 designator jumped on release: {preview_r2_desig:?} vs {settled_r2_desig:?}"
+        );
+        assert!(
+            bounds_approx_eq(preview_r3_desig, settled_r3_desig, 0.5),
+            "rotated K15 R3 designator jumped on release: {preview_r3_desig:?} vs {settled_r3_desig:?}"
+        );
+        assert!(
+            bounds_approx_eq(preview_r3_val, settled_r3_val, 0.5),
+            "rotated R3 value jumped on release: {preview_r3_val:?} vs {settled_r3_val:?}"
+        );
+        let rotated_pos = cx.update(|_, cx| {
+            (
+                doc.read(cx).part(r2).unwrap().orient,
+                doc.read(cx).part(r3).unwrap().orient,
+                doc.read(cx)
+                    .part_label_offset(r3, omnia_doc::TextField::Designator),
+            )
+        });
+        assert_eq!(rotated_pos.2, Some(Orient::ROT_90.apply(r3_custom_offset)));
+
+        // Undo and Redo round-trip the rotated group drag & custom K15 offset cleanly.
+        cx.update(|window, cx| {
+            overlay.update(cx, |v, cx| {
+                v.undo(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(
+                d.part(r2).unwrap().at,
+                Pt {
+                    x: 8 * GRID_NM,
+                    y: 0
+                }
+            );
+            assert_eq!(d.part(r2).unwrap().orient, Orient::ROT_90);
+            assert_eq!(
+                d.part_label_offset(r3, omnia_doc::TextField::Designator),
+                Some(r3_custom_offset)
+            );
+        });
+        cx.update(|window, cx| {
+            overlay.update(cx, |v, cx| {
+                v.redo(window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.part(r2).unwrap().orient, rotated_pos.0);
+            assert_eq!(d.part(r3).unwrap().orient, rotated_pos.1);
+            assert_eq!(
+                d.part_label_offset(r3, omnia_doc::TextField::Designator),
+                rotated_pos.2
+            );
+        });
+
+        // --- 3. Zoomed-out LOD check: hidden labels stay hidden in preview & hover ---
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| {
+                let vp = v.viewport();
+                v.set_camera(Camera::new(Pt::ZERO, 0.25, vp), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let v = overlay.read(cx);
+            let d = doc.read(cx);
+            let sheet = v.sheet.read(cx);
+            let tc = sheet.text_cache().unwrap();
+            let mut glyphs = 0usize;
+            tc.borrow_mut().paint_drag_item_labels(
+                crate::sheet::text::DragLabelPaint {
+                    doc: d,
+                    items: &[ItemId::Part(r1)],
+                    transform: omnia_doc::Isometry::Translate(Pt {
+                        x: GRID_NM,
+                        y: GRID_NM,
+                    }),
+                    conflict: false,
+                    valid_ink: gpui_color(omnia_theme::GRAPHITE.stage_ink),
+                    invalid_ink: gpui_color(omnia_theme::GRAPHITE.mark_conflict),
+                    theme: &omnia_theme::GRAPHITE,
+                    camera: v.camera(),
+                    viewport: v.viewport(),
+                    scale_factor: 1.0,
+                },
+                window,
+                |work| {
+                    glyphs += 1;
+                    work();
+                },
+            );
+            assert_eq!(glyphs, 0, "zoomed-out preview must obey LOD text hiding");
+        });
+    }
+
+    /// T8.1 / K14: hovering an overlapping label over a component's visible stroke prefers the
+    /// component body by default (clear body hover, no label highlight, drag moves body), while
+    /// explicit `Ctrl`/`Cmd` override switches live to label hover and lets the user drag or
+    /// inline-edit overlapping text cleanly without moving the part; off-stroke text remains
+    /// directly interactive without modifiers; near misses do not trigger label drag (`B10`, `INV11`).
+    #[gpui::test]
+    fn t8_1_hover_target_clarity_body_preference_and_explicit_overlapping_label_drag_and_edit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext;
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let res_sym = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut initial = Doc::new();
+        let placed = initial
+            .apply(library.place_command(
+                res_sym,
+                Pt::ZERO,
+                Orient::IDENTITY,
+                "R_LONG_12345".into(),
+                "10k".into(),
+            ))
+            .unwrap();
+        let ItemId::Part(r1) = placed.added[0] else {
+            panic!("expected resistor");
+        };
+        // Overlap left half across resistor zigzag stroke, extending right past the right pin.
+        let overlapped_offset = Pt {
+            x: -GRID_NM / 2,
+            y: -GRID_NM / 4,
+        };
+        initial
+            .apply(Command::SetPartLabelOffset {
+                part: r1,
+                field: omnia_doc::TextField::Designator,
+                offset: Some(overlapped_offset),
+            })
+            .unwrap();
+
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &omnia_theme::GRAPHITE, cx);
+            window.activate_window();
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+
+        let label_box = label_bounds(cx, &overlay, &doc, r1, omnia_doc::TextField::Designator);
+        let on_body_sp = cx.update(|_, cx| overlay.read(cx).camera().world_to_screen(Pt::ZERO));
+        let on_body = point(px(on_body_sp.x as f32), px(on_body_sp.y as f32));
+        assert!(
+            label_box.contains(&on_body),
+            "fixture: label must overlap resistor center"
+        );
+        let off_stroke = point(label_box.right() - px(4.0), label_box.center().y);
+        assert!(label_box.contains(&off_stroke));
+
+        let paints_before = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+
+        // 1. Default hover on overlap prefers part body cleanly (mutually exclusive hover).
+        cx.simulate_mouse_move(on_body, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.hovered(), Some(ItemId::Part(r1)));
+            assert_eq!(v.hovered_part_label(), None);
+        });
+
+        // 2. Pressing Ctrl while stationary switches hover target live to the overlapping label.
+        cx.simulate_modifiers_change(Modifiers {
+            control: true,
+            ..Modifiers::none()
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.hovered(), None, "body hover must clear when label wins");
+            assert_eq!(
+                v.hovered_part_label(),
+                Some((r1, omnia_doc::TextField::Designator))
+            );
+        });
+        // Releasing Ctrl switches back live to part body (`INV11`: 0 SheetView repaints!).
+        cx.simulate_modifiers_change(Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.hovered(), Some(ItemId::Part(r1)));
+            assert_eq!(v.hovered_part_label(), None);
+            assert_eq!(
+                v.sheet_paint_count(cx),
+                paints_before,
+                "hover target transitions must never repaint SheetView (INV11)"
+            );
+        });
+
+        // 3. Hovering label clear of visible strokes/pins targets the label without modifiers.
+        cx.simulate_mouse_move(off_stroke, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.hovered(), None);
+            assert_eq!(
+                v.hovered_part_label(),
+                Some((r1, omnia_doc::TextField::Designator))
+            );
+        });
+
+        // Near miss just outside the label box never hovers the label.
+        let near_miss = point(label_box.right() + px(2.0), label_box.center().y);
+        cx.simulate_mouse_move(near_miss, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(overlay.read(cx).hovered_part_label(), None);
+        });
+
+        // 4. Unmodified drag from overlap moves the PART, preserving the K15 offset.
+        let dest_part = point(on_body.x + px(40.0), on_body.y);
+        cx.simulate_mouse_move(on_body, None, Modifiers::none());
+        cx.simulate_mouse_down(on_body, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest_part, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest_part, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let moved_at = cx.update(|_, cx| doc.read(cx).part(r1).unwrap().at);
+        assert_ne!(moved_at, Pt::ZERO, "unmodified overlap drag moves part");
+        assert_eq!(
+            cx.update(|_, cx| doc
+                .read(cx)
+                .part_label_offset(r1, omnia_doc::TextField::Designator)),
+            Some(overlapped_offset),
+            "moving part preserves K15 offset"
+        );
+
+        // Undo back to origin, then drag overlapping label with `control: true` -> moves ONLY label.
+        cx.update(|window, cx| overlay.update(cx, |v, cx| v.undo(window, cx)));
+        cx.run_until_parked();
+        let ctrl = Modifiers {
+            control: true,
+            ..Modifiers::none()
+        };
+        let dest_label = point(on_body.x + px(60.0), on_body.y - px(40.0));
+        cx.simulate_mouse_move(on_body, None, ctrl);
+        cx.simulate_mouse_down(on_body, MouseButton::Left, ctrl);
+        cx.simulate_mouse_move(dest_label, Some(MouseButton::Left), ctrl);
+        cx.simulate_mouse_up(dest_label, MouseButton::Left, ctrl);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(
+                d.part(r1).unwrap().at,
+                Pt::ZERO,
+                "Ctrl+drag must not move part"
+            );
+            assert_ne!(
+                d.part_label_offset(r1, omnia_doc::TextField::Designator),
+                Some(overlapped_offset),
+                "Ctrl+drag must move overlapping label independently"
+            );
+        });
+
+        // Undo back to overlapped position, then double-click overlapping text with Ctrl -> edits inline.
+        cx.update(|window, cx| overlay.update(cx, |v, cx| v.undo(window, cx)));
+        cx.run_until_parked();
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: on_body,
+            modifiers: ctrl,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(on_body, MouseButton::Left, ctrl);
+        cx.run_until_parked();
+        assert!(
+            cx.update(|_, cx| overlay.read(cx).is_editing_label()),
+            "Ctrl+double-click on overlapping label must open inline editor"
+        );
+        cx.simulate_keystrokes("R 9 9 enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let p = doc.read(cx).part(r1).unwrap();
+            assert_eq!(p.at, Pt::ZERO);
+            assert_eq!(p.designator.as_ref(), "R99");
         });
     }
 }
