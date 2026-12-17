@@ -255,8 +255,10 @@ pub(crate) enum ExpandedDevice {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SyntheticSourceRole {
-    /// Zero-volt sense source generated for 4-terminal `CCCS`/`CCVS`.
+    /// Zero-volt sense source generated for 4-terminal `CCCS`/`CCVS` or `XMM` ammeter.
     CurrentSense,
+    /// Zero-volt sense source spliced in series with one component pin for `ProbeTarget::PinCurrent`.
+    ProbeCurrentSense(u32),
     /// Positive implicit supply source (`SD3`/`SQ8`).
     ImplicitSupplyPos,
     /// Negative implicit supply source (`SD3`/`SQ8`).

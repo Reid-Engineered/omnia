@@ -2850,3 +2850,506 @@ fn s5_1_xmm_resistance_lowering_erc_and_conversion() {
     );
     assert_eq!(ohmmeter_resistance_from_voltage(f64::NAN), None);
 }
+
+#[test]
+fn s5_2_pin_current_and_diff_net_id_lowering_dedup_and_sinv2_sinv12() {
+    use omnia_doc::NetId;
+    use omnia_sim::{DeviceIdx, DeviceOrigin, run_erc, validate_probes};
+
+    let catalog = Catalog::builtin();
+    let symbols = SymbolLibrary::builtin();
+
+    // Build Item 9 loop (V1 = 6 V -> R1 = 390 -> R2 = 560 -> R3 = 1.2k -> GND) on unlabeled nets
+    // (only GND has label "0"), plus an NPN BJT Q1 tap to exercise multi-pin components.
+    let build_loop = |reverse_order: bool| {
+        let mut doc = Doc::new();
+        let make_gnd = |doc: &mut Doc| {
+            let g = place_builtin(
+                doc,
+                &catalog,
+                "omnia:ground",
+                pt(80, 60),
+                Orient::IDENTITY,
+                "",
+                None,
+            );
+            let gp = doc.pins(g).unwrap()[0];
+            add_label(doc, gp, "0");
+            g
+        };
+        let make_v1 = |doc: &mut Doc| {
+            place_builtin(
+                doc,
+                &catalog,
+                "omnia:vsource-dc",
+                pt(0, 20),
+                Orient::IDENTITY,
+                "V1",
+                Some("6"),
+            )
+        };
+        let make_r1 = |doc: &mut Doc| {
+            place_builtin(
+                doc,
+                &catalog,
+                "omnia:resistor",
+                pt(20, 0),
+                Orient::IDENTITY,
+                "R1",
+                Some("390"),
+            )
+        };
+        let make_r2 = |doc: &mut Doc| {
+            place_builtin(
+                doc,
+                &catalog,
+                "omnia:resistor",
+                pt(40, 0),
+                Orient::IDENTITY,
+                "R2",
+                Some("560"),
+            )
+        };
+        let make_r3 = |doc: &mut Doc| {
+            place_builtin(
+                doc,
+                &catalog,
+                "omnia:resistor",
+                pt(60, 0),
+                Orient::IDENTITY,
+                "R3",
+                Some("1.2k"),
+            )
+        };
+        let make_q1 = |doc: &mut Doc| {
+            place_builtin(
+                doc,
+                &catalog,
+                "omnia:bjt-npn-gp",
+                pt(40, 40),
+                Orient::IDENTITY,
+                "Q1",
+                None,
+            )
+        };
+        let make_rb = |doc: &mut Doc| {
+            place_builtin(
+                doc,
+                &catalog,
+                "omnia:resistor",
+                pt(20, 40),
+                Orient::IDENTITY,
+                "RB",
+                Some("100k"),
+            )
+        };
+
+        let (g, v1, r1, r2, r3, q1, rb) = if reverse_order {
+            let rb = make_rb(&mut doc);
+            let q1 = make_q1(&mut doc);
+            let r3 = make_r3(&mut doc);
+            let r2 = make_r2(&mut doc);
+            let r1 = make_r1(&mut doc);
+            let v1 = make_v1(&mut doc);
+            let g = make_gnd(&mut doc);
+            (g, v1, r1, r2, r3, q1, rb)
+        } else {
+            let g = make_gnd(&mut doc);
+            let v1 = make_v1(&mut doc);
+            let r1 = make_r1(&mut doc);
+            let r2 = make_r2(&mut doc);
+            let r3 = make_r3(&mut doc);
+            let q1 = make_q1(&mut doc);
+            let rb = make_rb(&mut doc);
+            (g, v1, r1, r2, r3, q1, rb)
+        };
+
+        let _gp = doc.pins(g).unwrap()[0];
+        let v1p = doc.pins(v1).unwrap().to_vec();
+        let r1p = doc.pins(r1).unwrap().to_vec();
+        let r2p = doc.pins(r2).unwrap().to_vec();
+        let r3p = doc.pins(r3).unwrap().to_vec();
+        let q1p = doc.pins(q1).unwrap().to_vec();
+        let rbp = doc.pins(rb).unwrap().to_vec();
+
+        add_label(&mut doc, v1p[1], "0");
+        add_label(&mut doc, r3p[1], "0");
+        add_label(&mut doc, q1p[2], "0");
+        let wires = [
+            (v1p[0], r1p[0]),
+            (r1p[1], r2p[0]),
+            (r2p[1], r3p[0]),
+            (r1p[0], rbp[0]),
+            (rbp[1], q1p[1]),
+            (q1p[0], r2p[1]),
+        ];
+        if reverse_order {
+            for &(a, b) in wires.iter().rev() {
+                wire_manhattan(&mut doc, a, b);
+            }
+        } else {
+            for &(a, b) in &wires {
+                wire_manhattan(&mut doc, a, b);
+            }
+        }
+        (doc, v1, r1, r2, r3, q1)
+    };
+
+    let (doc_a, v1_a, r1_a, r2_a, _r3_a, q1_a) = build_loop(false);
+    let rev_before = doc_a.revision();
+    let circuit_a = Circuit::build(&doc_a, &symbols);
+    let bindings_a = circuit_a.bindings(&doc_a).unwrap();
+
+    // Unlabeled nets between R1-R2 and R2-R3.
+    let net_n1 = bindings_a.net_of_pin(r1_a, 1).unwrap().net;
+    let net_n2 = bindings_a.net_of_pin(r2_a, 1).unwrap().net;
+    let net_v1_pos = bindings_a.net_of_pin(v1_a, 0).unwrap().net;
+
+    let probes_a = [
+        ProbeSpec::pin_current("i_r1_fwd", r1_a, 0, false),
+        // Duplicate pin target with opposite direction must reuse the same V__probe_R1_p0 source.
+        ProbeSpec::pin_current("i_r1_rev", r1_a, 0, true),
+        ProbeSpec::pin_current("i_v1_p0", v1_a, 0, false),
+        ProbeSpec::branch_current("i_v1_branch", v1_a),
+        ProbeSpec::pin_current("i_q1_c", q1_a, 0, false),
+        ProbeSpec::pin_current("i_q1_e", q1_a, 2, false),
+        ProbeSpec::diff_net_id_voltage("v_r2_diff", Some(net_n1), Some(net_n2)),
+        ProbeSpec::diff_net_id_voltage("v_top_gnd", Some(net_v1_pos), None),
+    ];
+
+    // ERC and probe validation pass with zero diagnostics (no false ERC004 loops).
+    let erc_diags = run_erc(&doc_a, &bindings_a).unwrap();
+    assert!(
+        erc_diags.is_empty(),
+        "expected clean ERC, got {erc_diags:?}"
+    );
+    let probe_diags = validate_probes(&doc_a, &bindings_a, &probes_a).unwrap();
+    assert!(
+        probe_diags.is_empty(),
+        "expected clean probe validation, got {probe_diags:?}"
+    );
+
+    let (ir_a, map_a) = CircuitIr::lower(&doc_a, &bindings_a, &Analysis::Op, &probes_a).unwrap();
+    assert_eq!(doc_a.revision(), rev_before, "SINV3: Doc must not mutate");
+
+    // 4 distinct (part, pin) probes => 4 V__probe_* sense sources (not 5!).
+    let probe_sense_count = ir_a
+        .devices()
+        .iter()
+        .filter(|d| d.origin == DeviceOrigin::ProbeCurrentSense)
+        .count();
+    assert_eq!(probe_sense_count, 4);
+
+    // Verify shared sense device on (r1_a, 0) with opposite `negated` flags.
+    let (dev_fwd, name_fwd, neg_fwd) = match &ir_a.probes()[0].target {
+        ResolvedProbeTarget::BranchCurrent {
+            device,
+            spice_name,
+            negated,
+        } => (*device, spice_name.as_str(), *negated),
+        other => panic!("expected BranchCurrent, got {other:?}"),
+    };
+    let (dev_rev, name_rev, neg_rev) = match &ir_a.probes()[1].target {
+        ResolvedProbeTarget::BranchCurrent {
+            device,
+            spice_name,
+            negated,
+        } => (*device, spice_name.as_str(), *negated),
+        other => panic!("expected BranchCurrent, got {other:?}"),
+    };
+    assert_eq!(dev_fwd, dev_rev);
+    assert_eq!(name_fwd, "V__probe_R1_p0");
+    assert_eq!(name_rev, "V__probe_R1_p0");
+    assert!(!neg_fwd);
+    assert!(neg_rev);
+    assert_eq!(ir_a.pin_sense_device(r1_a, 0), Some(dev_fwd));
+
+    // BranchCurrent(V1) still resolves to V1 itself (DeviceOrigin::Component), not V__probe_V1_p0.
+    match &ir_a.probes()[3].target {
+        ResolvedProbeTarget::BranchCurrent {
+            device,
+            spice_name,
+            negated,
+        } => {
+            assert_eq!(spice_name, "V1");
+            assert!(!*negated);
+            assert_eq!(
+                ir_a.device(*device).unwrap().origin,
+                DeviceOrigin::Component
+            );
+        }
+        other => panic!("expected BranchCurrent for V1, got {other:?}"),
+    }
+
+    // DiffNetIdVoltage lowers to ResolvedProbeTarget::DiffVoltage.
+    assert!(matches!(
+        ir_a.probes()[6].target,
+        ResolvedProbeTarget::DiffVoltage { pos, neg } if pos != NodeId::GROUND && neg != NodeId::GROUND
+    ));
+    assert!(matches!(
+        ir_a.probes()[7].target,
+        ResolvedProbeTarget::DiffVoltage { pos, neg } if pos != NodeId::GROUND && neg == NodeId::GROUND
+    ));
+
+    // SINV12 completeness: every non-ground NodeId maps to >=1 live NetId, every DeviceIdx maps
+    // to a live PartId, and every spliced PinCurrent node maps back to its live NetId.
+    let mut covered_non_ground_nodes = std::collections::BTreeSet::new();
+    for (_, node) in map_a.net_mappings() {
+        if !node.is_ground() {
+            covered_non_ground_nodes.insert(node);
+            assert!(
+                !map_a.nets_of_node(node).is_empty(),
+                "SINV12: net node {node} must map to >=1 live NetId"
+            );
+        }
+    }
+    for dev in ir_a.devices() {
+        if dev.origin == DeviceOrigin::ProbeCurrentSense
+            && let DeviceKind::VSource { neg, .. } = dev.kind
+        {
+            assert!(!neg.is_ground());
+            covered_non_ground_nodes.insert(neg);
+            assert!(
+                !map_a.nets_of_node(neg).is_empty(),
+                "SINV12: spliced pin node {neg} must map to >=1 live NetId"
+            );
+        }
+    }
+    assert_eq!(covered_non_ground_nodes.len(), ir_a.node_count() - 1);
+    for idx in 0..ir_a.devices().len() {
+        let dev_idx = DeviceIdx::new(idx as u32);
+        let owner = map_a.part_of_device(dev_idx).expect("device owner");
+        assert!(doc_a.part(owner).is_some());
+        assert!(map_a.devices_of_part(owner).contains(&dev_idx));
+    }
+
+    // SINV2: reverse insertion order AND reverse probe list order must produce identical netlist.
+    let netlist_a = emit_netlist(&ir_a, &SolverOptions::INTERACTIVE).unwrap();
+    let (doc_b, v1_b, r1_b, r2_b, _r3_b, q1_b) = build_loop(true);
+    let circuit_b = Circuit::build(&doc_b, &symbols);
+    let bindings_b = circuit_b.bindings(&doc_b).unwrap();
+    let net_n1_b = bindings_b.net_of_pin(r1_b, 1).unwrap().net;
+    let net_n2_b = bindings_b.net_of_pin(r2_b, 1).unwrap().net;
+    let net_v1_pos_b = bindings_b.net_of_pin(v1_b, 0).unwrap().net;
+    let probes_b = [
+        ProbeSpec::diff_net_id_voltage("v_top_gnd", Some(net_v1_pos_b), None),
+        ProbeSpec::diff_net_id_voltage("v_r2_diff", Some(net_n1_b), Some(net_n2_b)),
+        ProbeSpec::pin_current("i_q1_e", q1_b, 2, false),
+        ProbeSpec::pin_current("i_q1_c", q1_b, 0, false),
+        ProbeSpec::branch_current("i_v1_branch", v1_b),
+        ProbeSpec::pin_current("i_v1_p0", v1_b, 0, false),
+        ProbeSpec::pin_current("i_r1_rev", r1_b, 0, true),
+        ProbeSpec::pin_current("i_r1_fwd", r1_b, 0, false),
+    ];
+    let (ir_b, _) = CircuitIr::lower(&doc_b, &bindings_b, &Analysis::Op, &probes_b).unwrap();
+    let netlist_b = emit_netlist(&ir_b, &SolverOptions::INTERACTIVE).unwrap();
+    assert_eq!(
+        netlist_a, netlist_b,
+        "SINV2: PinCurrent lowering must be independent of arena insertion and probe ordering"
+    );
+
+    // Unused net id sanity check (missing net in DiffNetIdVoltage fails).
+    let missing_net = NetId(99_999);
+    assert!(matches!(
+        CircuitIr::lower(
+            &doc_a,
+            &bindings_a,
+            &Analysis::Op,
+            &[ProbeSpec::diff_net_id_voltage(
+                "bad",
+                Some(missing_net),
+                None
+            )],
+        ),
+        Err(LowerError::InvalidProbe { .. })
+    ));
+}
+
+#[test]
+fn s5_2_erc005_pin_current_diff_net_id_and_sk12_limits() {
+    use omnia_doc::NetId;
+    use omnia_sim::{ErcCode, blocks_run, validate_probes_with_options};
+
+    let catalog = Catalog::builtin();
+    let symbols = SymbolLibrary::builtin();
+    let mut doc = Doc::new();
+
+    let g = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(0, 12),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let gp = doc.pins(g).unwrap()[0];
+    add_label(&mut doc, gp, "0");
+
+    let v1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("5"),
+    );
+    let r1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("1k"),
+    );
+    // Floating resistor R2 (pin 1 unwired).
+    let r2 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(24, 0),
+        Orient::IDENTITY,
+        "R2",
+        Some("1k"),
+    );
+    // Op-amp U1 using implicit supply (pins 2 and 3 unwired).
+    let u1 = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:opamp-generic",
+        pt(36, 0),
+        Orient::IDENTITY,
+        "U1",
+        None,
+    );
+    let rail = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:rail-pos-5v",
+        pt(48, 0),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+    let xmm = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:multimeter",
+        pt(48, 12),
+        Orient::IDENTITY,
+        "XMM1",
+        None,
+    );
+
+    let vp = doc.pins(v1).unwrap().to_vec();
+    let r1p = doc.pins(r1).unwrap().to_vec();
+    let r2p = doc.pins(r2).unwrap().to_vec();
+    let u1p = doc.pins(u1).unwrap().to_vec();
+    let rail_p = doc.pins(rail).unwrap()[0];
+    let xmmp = doc.pins(xmm).unwrap().to_vec();
+
+    add_label(&mut doc, vp[0], "VIN");
+    add_label(&mut doc, r1p[0], "VIN");
+    add_label(&mut doc, r1p[1], "0");
+    add_label(&mut doc, vp[1], "0");
+    add_label(&mut doc, r2p[0], "VIN"); // r2p[1] intentionally unwired!
+    let u1_def = doc.part_def(doc.part_def_id(u1).unwrap()).unwrap().clone();
+    let u1_supply = u1_def.sim.supply().unwrap();
+    let u1_in_pos = u1_def
+        .pins
+        .iter()
+        .position(|p| p.role == PinRole::Input && p.name.contains('+'))
+        .unwrap_or(0);
+    let u1_in_neg = u1_def
+        .pins
+        .iter()
+        .position(|p| p.role == PinRole::Input && p.name.contains('-'))
+        .unwrap_or(1);
+    let u1_out = u1_def
+        .pins
+        .iter()
+        .position(|p| p.role == PinRole::Output)
+        .unwrap();
+    add_label(&mut doc, u1p[u1_in_pos], "VIN");
+    add_label(&mut doc, u1p[u1_in_neg], "U1_FB");
+    add_label(&mut doc, u1p[u1_out], "U1_FB"); // supply pins intentionally unwired!
+    add_label(&mut doc, rail_p, "RAIL5");
+    add_label(&mut doc, xmmp[0], "RAIL5");
+    add_label(&mut doc, xmmp[1], "0");
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let opts = omnia_sim::LowerOptions::default();
+
+    // Missing part, out-of-range pin, unwired resistor pin, unwired op-amp supply pin,
+    // Ground/PowerRail/Instrument parts, and missing NetId in DiffNetIdVoltage all trigger ERC005.
+    let bad_probes = [
+        ProbeSpec::pin_current("missing_part", PartId(99_999), 0, false),
+        ProbeSpec::pin_current("bad_pin", r1, 9, false),
+        ProbeSpec::pin_current("unwired_r2", r2, 1, false),
+        ProbeSpec::pin_current("unwired_u1_sup", u1, u32::from(u1_supply.pos), false),
+        ProbeSpec::pin_current("gnd_pin", g, 0, false),
+        ProbeSpec::pin_current("rail_pin", rail, 0, false),
+        ProbeSpec::pin_current("xmm_pin", xmm, 0, false),
+        ProbeSpec::diff_net_id_voltage("bad_pos_net", Some(NetId(99_999)), None),
+        ProbeSpec::diff_net_id_voltage("bad_neg_net", None, Some(NetId(99_999))),
+    ];
+    for probe in &bad_probes {
+        let diags =
+            validate_probes_with_options(&doc, &bindings, std::slice::from_ref(probe), &opts)
+                .unwrap();
+        assert!(
+            blocks_run(&diags) && diags.iter().all(|d| d.code == ErcCode::Erc005),
+            "expected ERC005 for {:?}, got {diags:?}",
+            probe.name
+        );
+        let lower_res = CircuitIr::lower_with_options(
+            &doc,
+            &bindings,
+            &Analysis::Op,
+            std::slice::from_ref(probe),
+            &opts,
+        );
+        assert!(
+            matches!(lower_res, Err(LowerError::InvalidProbe { .. })),
+            "expected LowerError::InvalidProbe for {:?}, got {lower_res:?}",
+            probe.name
+        );
+    }
+
+    // Valid ground-only DiffNetIdVoltage (None, None) passes ERC and lowers cleanly.
+    let gnd_diff = [ProbeSpec::diff_net_id_voltage("gnd_diff", None, None)];
+    assert!(
+        validate_probes_with_options(&doc, &bindings, &gnd_diff, &opts)
+            .unwrap()
+            .is_empty()
+    );
+
+    // SK12: MAX_PROBES (64) allowed, 65 rejected by both validate_probes and CircuitIr::lower.
+    let sixty_four: Vec<ProbeSpec> = (0..MAX_PROBES)
+        .map(|i| ProbeSpec::pin_current(format!("p{i}"), r1, (i % 2) as u32, i % 2 == 1))
+        .collect();
+    assert!(
+        validate_probes_with_options(&doc, &bindings, &sixty_four, &opts)
+            .unwrap()
+            .is_empty()
+    );
+    let (ir64, _) =
+        CircuitIr::lower_with_options(&doc, &bindings, &Analysis::Op, &sixty_four, &opts).unwrap();
+    assert_eq!(ir64.probes().len(), MAX_PROBES);
+
+    let mut sixty_five = sixty_four;
+    sixty_five.push(ProbeSpec::pin_current("p64", v1, 0, false));
+    let diags65 = validate_probes_with_options(&doc, &bindings, &sixty_five, &opts).unwrap();
+    assert!(diags65.iter().any(|d| d.code == ErcCode::Erc005));
+    assert!(matches!(
+        CircuitIr::lower_with_options(&doc, &bindings, &Analysis::Op, &sixty_five, &opts),
+        Err(LowerError::LimitExceeded {
+            kind: "probes",
+            count: 65,
+            max: MAX_PROBES,
+        })
+    ));
+}
