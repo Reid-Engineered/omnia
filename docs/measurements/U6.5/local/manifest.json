@@ -1,0 +1,42 @@
+{
+  "gpui-base-parallel.txt.gz": {
+    "sha256_uncompressed": "1e69c10cdf9e1e313bb1d09984b53c657da2b8525ed51174ca0402002502d2af",
+    "bytes_uncompressed": 49595
+  },
+  "consumer-native-escape.txt.gz": {
+    "sha256_uncompressed": "0163867aaebcbc5313ed41f4db45be715c89fede6403a5ce3eb8a2697fd84cf2",
+    "bytes_uncompressed": 480
+  },
+  "consumer-regression-base.txt.gz": {
+    "sha256_uncompressed": "d2e23a3a449900094724f8be9a5ab82d8652d9e0a2f038030512584419cd02e4",
+    "bytes_uncompressed": 4070
+  },
+  "gpui-patch-serial.txt.gz": {
+    "sha256_uncompressed": "71e62aff58350b5ecf7dbce2d99ef3285e3a79ca5cf50f116829ff490fcd278b",
+    "bytes_uncompressed": 48156
+  },
+  "gpui-patch-parallel.txt.gz": {
+    "sha256_uncompressed": "1b06d8741f9db734e1414dc56c90b3985ec49865e83b7b2a30ee6dd77694bd8c",
+    "bytes_uncompressed": 50064
+  },
+  "omnia-clippy.txt.gz": {
+    "sha256_uncompressed": "bb849ce1da35322df379038817b2320ff2591a11b1221ff1c92629b11a70da77",
+    "bytes_uncompressed": 1100
+  },
+  "omnia-workspace.txt.gz": {
+    "sha256_uncompressed": "28610085c74e386308d39fd3131b8a4b6c57331da7381f28e49e0ae9d129aad3",
+    "bytes_uncompressed": 175164
+  },
+  "omnia-deny.txt.gz": {
+    "sha256_uncompressed": "e8be6bd5ebd25d5aa2bfe672a6e2367af9aa695a36bedb9cf4bb2bad278a5c89",
+    "bytes_uncompressed": 403974
+  },
+  "consumer-regression-patch.txt.gz": {
+    "sha256_uncompressed": "5d22c42a1a1486d7ea4f27a2a2b984cf9020830168110f78c886ea0ded1f7e25",
+    "bytes_uncompressed": 1144
+  },
+  "omnia-bench-clippy.txt.gz": {
+    "sha256_uncompressed": "83080713aff803dd9addef26ed5f5629353359772500698394fff61815f28685",
+    "bytes_uncompressed": 258
+  }
+}
