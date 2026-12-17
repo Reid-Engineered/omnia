@@ -173,12 +173,12 @@ All from `build-omnia.mjs` unless marked "chosen". Screen sizes are logical pixe
 | K6 | Junction dot; grid dot | 8 px diameter (1,016,000 nm); 1.2 px, constant on screen, at least 1 device pixel |
 | K7 | Symbol art box | 150 units square. Placed size: resistor, capacitor, diode 80 px (4 grid steps); op-amp 180 px (9); ground 48 px (2.4, anchored by its pin), NPN optocoupler 120 px (6). |
 | K8 | Text | Designator and value: Inter SemiBold 17 px (Q3), stacked on a shared left edge. The value label is `Part::value` with its declared primary-parameter unit appended when the raw text omits it (`Doc::part_value_unit`, parts-plan.md PD6: `10` on a volt parameter shows `10V`; the stored text stays raw). Net label and pin number: Inter Medium 13 px (single-pin symbols such as ground omit pin numbers; multi-pin symbols show every pin number). Secondary value text: Inter Medium 12 px (reserved for future multi-field parts; `Part` currently holds one `value` field). |
-| K9 | LOD thresholds (chosen) | Text hidden below 6.5 px font size. Pin numbers and junction dots hidden below 2.5 px. Far-zoom merged wire runs hidden below 2.5 px on-screen length once junctions are hidden (D4, T2.9). Symbol drawn as one filled quad when its box is under 8 px on dense sheets (`>= 500` parts, owner decision 2026-12-08; bypassed when the user enables "Always draw symbol sprites" in Preferences). Visible-label cap (T0.6): at most 700 labels per frame; past that, labels hide smallest first. |
+| K9 | LOD thresholds (chosen) | Text hidden below 6.5 px font size. Pin numbers and junction dots hidden below 2.5 px. Far-zoom merged wire runs hidden below 2.5 px on-screen length once junctions are hidden (D4, T2.9). Symbol drawn as one filled quad when its box is under 8 px on dense sheets (`>= 500` parts, owner decision 2026-12-08; bypassed when the user enables "Always draw symbol sprites" in Preferences). Visible-label cap (T0.6): at most 700 labels per frame; past that, labels hide smallest first. Labels on a hidden layer (D5, `LayerVisibility`, T8.2) are removed before the cap and the thresholds apply, so they never take a place under it. |
 | K10 | Grid density (chosen) | Show every 2^k-th grid point with k keeping on-screen pitch in [20, 40) px. Dots about to drop fade over the top quarter of that range: while the pitch is in [35, 40) the next finer level's extra dots are drawn with alpha rising from 0 at 35 px to full at 40 px. Above 200% zoom k is negative (binary subdivisions of the grid, k = −1 being the K2 pin lattice); k runs from −5 at 3200% to 5 at 5%, every level a whole number of nm (2,540,000 = 2^5 × 79,375). (T1.4) |
 | K11 | Cache buckets (chosen) | Font size quantised to 0.5 px, capped at 128 px to bound the non-evicting glyph atlas across K4 (T3.1). Symbol sprite sizes on a ladder of ratio 2^(1/4), matching K4. |
 | K12 | Spatial index cell (chosen) | 20,320,000 nm (8 grid steps) |
 | K13 | Timing | View animations 150 ms, ease-out, interruptible. Background-job debounce 150 ms (chosen). |
-| K14 | Pointer tolerances (chosen, tunable) | Hit tolerance 4 px. Snap radius 10 px. A part designator or value label is the exception: it is hit only inside its own text box (no tolerance), and a pin or wire within the 4 px hit tolerance keeps priority over it (B10). Where a part's visible symbol stroke or closed body overlaps a part label (with no pin or wire within 4 px), unmodified `Tool::Select` hover, drag, and double-click prefer the part body so dragging a component does not accidentally capture its label; labels remain independently hoverable, draggable, and inline-editable outside the visible body stroke and 4 px pin/wire tolerance, or even when overlapping a body, pin, or wire by explicitly holding the secondary/control modifier (`Ctrl` on Windows/Linux, `Cmd` or `Ctrl` on macOS). |
+| K14 | Pointer tolerances (chosen, tunable) | Hit tolerance 4 px. Snap radius 10 px. A part designator or value label is the exception: it is hit only inside its own text box (no tolerance), and a pin or wire within the 4 px hit tolerance keeps priority over it (B10). Where a part's visible symbol stroke or closed body overlaps a part label (with no pin or wire within 4 px), unmodified `Tool::Select` hover, drag, and double-click prefer the part body so dragging a component does not accidentally capture its label; labels remain independently hoverable, draggable, and inline-editable outside the visible body stroke and 4 px pin/wire tolerance, or even when overlapping a body, pin, or wire by explicitly holding the secondary/control modifier (`Ctrl` on Windows/Linux, `Cmd` or `Ctrl` on macOS). A label on a hidden layer (D5, T8.2) is never hit. |
 | K15 | Part label offset bound (chosen) | A manual designator or value label offset from `part.at` is bounded per axis by `MAX_PART_LABEL_OFFSET_NM` = 40 × K2 = 101,600,000 nm (101.6 mm). `Command::SetPartLabelOffset` refuses larger offsets and changes nothing, the loader rejects them, `Clip` paste refuses them, and the canvas clamps a label drag to it. The bound is per axis, so every `Orient` maps an in-range offset to an in-range offset. It keeps one far-dragged label from inflating the per-sheet label overhang that sizes paint and hover queries. |
 
 ## 4. GPUI facts
@@ -345,6 +345,24 @@ returns a `Change` that the views use to decide what to repaint.
   become boxes. Pin stubs are part of the symbol art and go with it.
 - Grid levels are nested, so dots never move, only thin out. Every dot is snapped to a
   device pixel, which prevents moiré at fractional scale factors.
+- **Layer visibility** (T8.2; [ui-plan.md](ui-plan.md) UD22, added 2026-12-17). A
+  `LayerVisibility { designators, values, net_names, pin_numbers, grid }`, every flag on by
+  default, is a rendering preference, not document data: it never reaches `Doc`, never creates
+  a command and never changes the revision. `SheetCanvas::set_layer_visibility` hands it to the
+  gesture owner (`OverlayView`), which passes it to its `SheetView` the way `set_wire_hops`
+  does, including the value pushed before an overlay attaches, so the live sheet, the overlay's
+  follow, drag and paste text and the cached sheet always draw with one value.
+  - Grid off skips the grid dots in `draw_background`; the paper stays.
+  - A hidden label kind is dropped from the drawn and hit-tested candidates. Layout is still
+    computed for the full label set, so no visible label moves when another kind is hidden.
+    Hidden labels take no place under K9's 700-label cap; K9's thresholds and the cap apply to
+    what remains.
+  - Hiding designators or values removes only their text: the part stays selectable and its
+    pins still hit. Hiding net labels makes them unselectable; a selected net label leaves the
+    selection when its layer goes off. Hidden text never starts a hover, drag or inline edit,
+    and a hover, drag or edit on a label whose layer turns off is cleared or cancelled.
+  - A change notifies `SheetView` once (one repaint of the shown sheet, D7). A canvas that is
+    not shown takes the value when the shell next sets it and paints when it is next shown.
 
 ### D6 Text: cached shaped lines, bucketed sizes. DECIDED
 
@@ -731,6 +749,10 @@ impl Camera {
     pub fn set_viewport(&mut self, viewport: Bounds<Pixels>);
 }
 pub enum Tool { Select, Wire, Place(SymbolId), Label, ZoomArea } // T5.2 (tool.rs); ZoomArea delivered in T5.6
+// T8.2 (lib.rs): render-only layer flags (D5, ui-plan UD22); Default is every flag on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LayerVisibility { pub designators: bool, pub values: bool, pub net_names: bool,
+                             pub pin_numbers: bool, pub grid: bool }
 pub enum ToolPhase { Idle, Hovering, Dragging, Placing, Pasting, Wiring, Labeling, ZoomingArea }
 // T5.2 (tool.rs): pure tool state machine. One gesture owner, OverlayView, holds it; the owner
 // applies a gesture's one Command only to the document and revision it was planned on (INV5).
@@ -1097,6 +1119,8 @@ impl SheetCanvas {
     pub fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>); // T7.1 (ui-plan §14)
     pub fn wiring_prefs(&self) -> WiringPrefs;           // W2.3
     pub fn set_wiring_prefs(&mut self, prefs: WiringPrefs, cx: &mut Context<Self>); // W2.3 (WD12, ui-plan §14)
+    pub fn set_layer_visibility(&mut self, layers: LayerVisibility, cx: &mut Context<Self>); // T8.2 (D5, ui-plan UD22)
+    pub fn layer_visibility(&self) -> LayerVisibility;   // T8.2
     pub fn last_notice(&self) -> Option<&str>;           // W2.3: latest C2-filtered notice
     pub fn set_theme(&mut self, theme: &'static Theme, cx: &mut Context<Self>);
     pub fn fit_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>);
