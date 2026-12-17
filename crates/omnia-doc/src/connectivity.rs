@@ -386,6 +386,12 @@ impl WireEntry {
     }
 
     #[inline]
+    fn set_comp_idx_checked_caller(&mut self, idx: u32) {
+        debug_assert!(idx <= WIRE_IDX_MASK, "wire count overflow");
+        self.comp_idx_and_tree = (self.comp_idx_and_tree & WIRE_IN_TREE_BIT) | idx;
+    }
+
+    #[inline]
     fn in_tree(self) -> bool {
         (self.comp_idx_and_tree & WIRE_IN_TREE_BIT) != 0
     }
@@ -706,6 +712,45 @@ struct Net {
     member_count: u32,
 }
 
+#[derive(Debug, Default)]
+struct MultiSplitScratch {
+    frontiers: Vec<Vec<u32>>,
+    cursors: Vec<usize>,
+    candidates: Vec<Vec<(WireId, u32)>>,
+    cand_cursors: Vec<usize>,
+    parent: Vec<u32>,
+    group_pending: Vec<u32>,
+    group_members: Vec<SmallVec<[u32; 2]>>,
+    in_queue: Vec<bool>,
+    curr_round: Vec<u32>,
+    next_round: Vec<u32>,
+    pieces: Vec<Vec<u32>>,
+}
+
+impl MultiSplitScratch {
+    fn clear(&mut self) {
+        for v in &mut self.frontiers {
+            v.clear();
+        }
+        self.cursors.clear();
+        for v in &mut self.candidates {
+            v.clear();
+        }
+        self.cand_cursors.clear();
+        self.parent.clear();
+        self.group_pending.clear();
+        for v in &mut self.group_members {
+            v.clear();
+        }
+        self.in_queue.clear();
+        self.curr_round.clear();
+        self.next_round.clear();
+        for v in &mut self.pieces {
+            v.clear();
+        }
+    }
+}
+
 /// Incremental schematic connectivity over wires, part pins and net labels (D2, INV10).
 ///
 /// Each live wire belongs to a geometric connected component over the points its ends, pins and
@@ -726,9 +771,9 @@ pub struct Connectivity {
     label_nets: FxHashMap<Arc<str>, NetId>,
     visit_gen: u32,
     point_visited: Vec<u32>,
-    bfs_queue: VecDeque<Pt>,
     split_frontiers: [Vec<u32>; 2],
     split_candidates: [Vec<(WireId, u32)>; 2],
+    multi_scratch: MultiSplitScratch,
     pending: PendingSplits,
     delta: DeltaRecorder,
 }
@@ -753,9 +798,9 @@ impl Clone for Connectivity {
             visit_gen: 0,
             // Scratch buffers stay empty on fork so cloning copies zero scratch capacity.
             point_visited: Vec::new(),
-            bfs_queue: VecDeque::new(),
             split_frontiers: [Vec::new(), Vec::new()],
             split_candidates: [Vec::new(), Vec::new()],
+            multi_scratch: MultiSplitScratch::default(),
             pending: PendingSplits::default(),
             delta: DeltaRecorder::default(),
         }
@@ -782,13 +827,13 @@ impl Connectivity {
         self.label_nets.clear();
         self.visit_gen = 0;
         self.point_visited.clear();
-        self.bfs_queue.clear();
         for frontier in &mut self.split_frontiers {
             frontier.clear();
         }
         for candidates in &mut self.split_candidates {
             candidates.clear();
         }
+        self.multi_scratch.clear();
         self.pending.clear();
         self.delta.clear();
     }
@@ -968,17 +1013,11 @@ impl Connectivity {
         };
 
         // Sort touched member lists by their canonical keys so `raw_moved` is built already sorted.
-        if self.delta.touched_pins.len() > 1 {
-            self.delta
-                .touched_pins
-                .sort_unstable_by_key(|&(p, i)| (p.0, i));
-        }
-        if self.delta.touched_wires.len() > 1 {
-            self.delta.touched_wires.sort_unstable_by_key(|w| w.0);
-        }
-        if self.delta.touched_labels.len() > 1 {
-            self.delta.touched_labels.sort_unstable_by_key(|l| l.0);
-        }
+        // Zero-allocation nearly-sorted fast path handles `swap_remove` displacements and
+        // appended tails in linear time, falling back to `sort_unstable_by_key` otherwise.
+        sort_mostly_sorted_by_key(&mut self.delta.touched_pins, |&(p, i)| (p.0, i));
+        sort_mostly_sorted_by_key(&mut self.delta.touched_wires, |w| w.0);
+        sort_mostly_sorted_by_key(&mut self.delta.touched_labels, |l| l.0);
 
         let mut raw_moved: Vec<MovedMember> = Vec::new();
         let total_touched = self.delta.touched_pins.len()
@@ -2117,6 +2156,10 @@ impl Connectivity {
                 self.pending.clear_disjoint_if_dirty(comp_id);
             }
             let comp = self.comps[comp_id.0 as usize].as_ref().unwrap();
+            debug_assert!(
+                self.delta.active || comp.points.is_empty(),
+                "emptied pin point outside a deferred batch must leave its component empty"
+            );
             if comp.points.is_empty() {
                 debug_assert!(comp.wires.is_empty());
                 debug_assert!(comp.label_counts.is_empty());
@@ -2330,18 +2373,26 @@ impl Connectivity {
         {
             let keep_comp = self.comps[keep.0 as usize].as_mut().unwrap();
             let base_pts = keep_comp.points.len();
+            assert!(
+                base_pts + drop_comp.points.len() <= u32::MAX as usize,
+                "point count overflow"
+            );
             for (offset, &pt) in drop_comp.points.iter().enumerate() {
                 let slot = &mut self.points.slots[pt as usize].as_mut().unwrap().1;
                 slot.comp = keep;
-                slot.comp_idx = u32::try_from(base_pts + offset).expect("point count overflow");
+                slot.comp_idx = (base_pts + offset) as u32;
             }
             keep_comp.points.extend(drop_comp.points);
 
             let base_wires = keep_comp.wires.len();
+            assert!(
+                base_wires + drop_comp.wires.len() <= WIRE_IDX_MASK as usize,
+                "wire count overflow"
+            );
             for (offset, &wid) in drop_comp.wires.iter().enumerate() {
                 let w = self.wires[wid.0 as usize].as_mut().unwrap();
                 w.comp = keep;
-                w.set_comp_idx(u32::try_from(base_wires + offset).expect("wire count overflow"));
+                w.set_comp_idx_checked_caller((base_wires + offset) as u32);
             }
             keep_comp.wires.extend(drop_comp.wires);
             keep_comp.pin_count += drop_comp.pin_count;
@@ -2485,9 +2536,11 @@ impl Connectivity {
                     self.finish_single_comp_split(cid, new_comp, old_net, true);
                 }
             } else {
-                let pieces = self.disconnected_pieces_multi(&entry.seeds);
-                if !pieces.is_empty() {
-                    self.extract_multi_pieces_and_repair(cid, old_net, &pieces);
+                let piece_count = self.disconnected_pieces_multi(&entry.seeds);
+                if piece_count > 0 {
+                    let pieces = mem::take(&mut self.multi_scratch.pieces);
+                    self.extract_multi_pieces_and_repair(cid, old_net, &pieces[..piece_count]);
+                    self.multi_scratch.pieces = pieces;
                 }
             }
         }
@@ -2607,30 +2660,51 @@ impl Connectivity {
     ///
     /// Explores all `seeds` (`k >= 3`) simultaneously along `in_tree` edges, promoting a crossing
     /// non-tree edge only after a group exhausts its tree frontier (guaranteeing acyclicity).
-    /// Extracts every complete smaller disconnected piece and stops as soon as only one active
-    /// group remains (which stays in `old_comp` without scanning the rest of the largest piece).
-    fn disconnected_pieces_multi(&mut self, seeds: &[u32]) -> Vec<Vec<u32>> {
+    /// Extracts every complete smaller disconnected piece into `self.multi_scratch.pieces[..count]`
+    /// (reusing warm scratch buffers) and stops as soon as only one active group remains (which
+    /// stays in `old_comp` without scanning the rest of the largest piece).
+    fn disconnected_pieces_multi(&mut self, seeds: &[u32]) -> usize {
         let k = seeds.len();
         debug_assert!(k >= 2);
         self.ensure_visit_cap();
         let base = self.reserve_visit_gens(u32::try_from(k).expect("seed count overflow"));
 
-        let mut frontiers: Vec<Vec<u32>> = Vec::with_capacity(k);
-        let mut cursors: Vec<usize> = vec![0; k];
-        let mut candidates: Vec<Vec<(WireId, u32)>> = Vec::with_capacity(k);
-        let mut cand_cursors: Vec<usize> = vec![0; k];
-        let mut parent: Vec<u32> = (0..k as u32).collect();
-        let mut group_pending: Vec<u32> = vec![1; k];
-        let mut group_members: Vec<SmallVec<[u32; 2]>> =
-            (0..k as u32).map(|i| smallvec![i]).collect();
-        let mut in_queue: Vec<bool> = vec![true; k];
-        let mut curr_round: Vec<u32> = (0..k as u32).collect();
-        let mut next_round: Vec<u32> = Vec::with_capacity(k);
+        let mut scratch = mem::take(&mut self.multi_scratch);
+        if scratch.frontiers.len() < k {
+            scratch.frontiers.resize_with(k, Vec::new);
+        }
+        if scratch.candidates.len() < k {
+            scratch.candidates.resize_with(k, Vec::new);
+        }
+        if scratch.group_members.len() < k {
+            scratch.group_members.resize_with(k, SmallVec::new);
+        }
+        scratch.cursors.clear();
+        scratch.cursors.resize(k, 0);
+        scratch.cand_cursors.clear();
+        scratch.cand_cursors.resize(k, 0);
+        scratch.parent.clear();
+        scratch.parent.extend(0..k as u32);
+        scratch.group_pending.clear();
+        scratch.group_pending.resize(k, 1);
+        scratch.in_queue.clear();
+        scratch.in_queue.resize(k, true);
+        scratch.curr_round.clear();
+        scratch.curr_round.extend(0..k as u32);
+        scratch.next_round.clear();
+        if scratch.next_round.capacity() < k {
+            scratch
+                .next_round
+                .reserve(k - scratch.next_round.capacity());
+        }
 
         for (i, &seed) in seeds.iter().enumerate() {
             self.point_visited[seed as usize] = base + i as u32;
-            frontiers.push(vec![seed]);
-            candidates.push(Vec::new());
+            scratch.frontiers[i].clear();
+            scratch.frontiers[i].push(seed);
+            scratch.candidates[i].clear();
+            scratch.group_members[i].clear();
+            scratch.group_members[i].push(i as u32);
         }
 
         #[inline]
@@ -2644,23 +2718,24 @@ impl Connectivity {
         }
 
         let mut active_groups = k;
-        let mut extracted_pieces: Vec<Vec<u32>> = Vec::new();
+        let mut piece_count = 0usize;
 
-        'outer: while active_groups > 1 && !curr_round.is_empty() {
-            next_round.clear();
-            for &s in &curr_round {
-                in_queue[s as usize] = false;
+        'outer: while active_groups > 1 && !scratch.curr_round.is_empty() {
+            scratch.next_round.clear();
+            for round_idx in 0..scratch.curr_round.len() {
+                let s = scratch.curr_round[round_idx];
+                scratch.in_queue[s as usize] = false;
                 if active_groups <= 1 {
                     break 'outer;
                 }
-                if cursors[s as usize] >= frontiers[s as usize].len() {
+                if scratch.cursors[s as usize] >= scratch.frontiers[s as usize].len() {
                     continue;
                 }
 
-                let p = frontiers[s as usize][cursors[s as usize]];
-                cursors[s as usize] += 1;
-                let mut r = dsu_find(&mut parent, s);
-                group_pending[r as usize] -= 1;
+                let p = scratch.frontiers[s as usize][scratch.cursors[s as usize]];
+                scratch.cursors[s as usize] += 1;
+                let mut r = dsu_find(&mut scratch.parent, s);
+                scratch.group_pending[r as usize] -= 1;
 
                 let slot = &self.points.slots[p as usize].as_ref().unwrap().1;
                 for &wid in &slot.wires {
@@ -2671,21 +2746,22 @@ impl Connectivity {
 
                     if w.in_tree() {
                         if let Some(os) = other_src {
-                            let or = dsu_find(&mut parent, os);
+                            let or = dsu_find(&mut scratch.parent, os);
                             if or != r {
                                 // Both groups lie in the same spanning tree: merge immediately.
-                                let (keep_r, drop_r) = if group_members[r as usize].len()
-                                    >= group_members[or as usize].len()
+                                let (keep_r, drop_r) = if scratch.group_members[r as usize].len()
+                                    >= scratch.group_members[or as usize].len()
                                 {
                                     (r, or)
                                 } else {
                                     (or, r)
                                 };
-                                parent[drop_r as usize] = keep_r;
-                                group_pending[keep_r as usize] += group_pending[drop_r as usize];
-                                group_pending[drop_r as usize] = 0;
-                                let moved = mem::take(&mut group_members[drop_r as usize]);
-                                group_members[keep_r as usize].extend(moved);
+                                scratch.parent[drop_r as usize] = keep_r;
+                                scratch.group_pending[keep_r as usize] +=
+                                    scratch.group_pending[drop_r as usize];
+                                scratch.group_pending[drop_r as usize] = 0;
+                                let moved = mem::take(&mut scratch.group_members[drop_r as usize]);
+                                scratch.group_members[keep_r as usize].extend(moved);
                                 r = keep_r;
                                 active_groups -= 1;
                                 if active_groups <= 1 {
@@ -2694,28 +2770,28 @@ impl Connectivity {
                             }
                         } else {
                             self.point_visited[other as usize] = base + s;
-                            frontiers[s as usize].push(other);
-                            group_pending[r as usize] += 1;
+                            scratch.frontiers[s as usize].push(other);
+                            scratch.group_pending[r as usize] += 1;
                         }
-                    } else if other_src.is_none_or(|os| dsu_find(&mut parent, os) != r) {
-                        candidates[s as usize].push((wid, other));
+                    } else if other_src.is_none_or(|os| dsu_find(&mut scratch.parent, os) != r) {
+                        scratch.candidates[s as usize].push((wid, other));
                     }
                 }
 
                 // If group `r` exhausted all its frontiers, every vertex reachable via `in_tree`
                 // edges from `r`'s seeds is now in `r`. Either promote one crossing non-tree edge
                 // or extract `r` as a complete disconnected component.
-                if group_pending[r as usize] == 0 {
+                if scratch.group_pending[r as usize] == 0 {
                     let mut promoted = false;
-                    let members_len = group_members[r as usize].len();
+                    let members_len = scratch.group_members[r as usize].len();
                     for mi in 0..members_len {
-                        let m = group_members[r as usize][mi] as usize;
-                        while cand_cursors[m] < candidates[m].len() {
-                            let (wid, other) = candidates[m][cand_cursors[m]];
-                            cand_cursors[m] += 1;
+                        let m = scratch.group_members[r as usize][mi] as usize;
+                        while scratch.cand_cursors[m] < scratch.candidates[m].len() {
+                            let (wid, other) = scratch.candidates[m][scratch.cand_cursors[m]];
+                            scratch.cand_cursors[m] += 1;
                             let vis = self.point_visited[other as usize];
                             if vis >= base {
-                                let or = dsu_find(&mut parent, vis - base);
+                                let or = dsu_find(&mut scratch.parent, vis - base);
                                 if or == r {
                                     continue;
                                 }
@@ -2724,18 +2800,19 @@ impl Connectivity {
                                     .as_mut()
                                     .unwrap()
                                     .set_in_tree(true);
-                                let (keep_r, drop_r) = if group_members[or as usize].len()
-                                    >= group_members[r as usize].len()
+                                let (keep_r, drop_r) = if scratch.group_members[or as usize].len()
+                                    >= scratch.group_members[r as usize].len()
                                 {
                                     (or, r)
                                 } else {
                                     (r, or)
                                 };
-                                parent[drop_r as usize] = keep_r;
-                                group_pending[keep_r as usize] += group_pending[drop_r as usize];
-                                group_pending[drop_r as usize] = 0;
-                                let moved = mem::take(&mut group_members[drop_r as usize]);
-                                group_members[keep_r as usize].extend(moved);
+                                scratch.parent[drop_r as usize] = keep_r;
+                                scratch.group_pending[keep_r as usize] +=
+                                    scratch.group_pending[drop_r as usize];
+                                scratch.group_pending[drop_r as usize] = 0;
+                                let moved = mem::take(&mut scratch.group_members[drop_r as usize]);
+                                scratch.group_members[keep_r as usize].extend(moved);
                                 active_groups -= 1;
                                 promoted = true;
                                 break;
@@ -2747,11 +2824,11 @@ impl Connectivity {
                                     .unwrap()
                                     .set_in_tree(true);
                                 self.point_visited[other as usize] = base + m as u32;
-                                frontiers[m].push(other);
-                                group_pending[r as usize] += 1;
-                                if m as u32 != s && !in_queue[m] {
-                                    in_queue[m] = true;
-                                    next_round.push(m as u32);
+                                scratch.frontiers[m].push(other);
+                                scratch.group_pending[r as usize] += 1;
+                                if m as u32 != s && !scratch.in_queue[m] {
+                                    scratch.in_queue[m] = true;
+                                    scratch.next_round.push(m as u32);
                                 }
                                 promoted = true;
                                 break;
@@ -2763,15 +2840,20 @@ impl Connectivity {
                     }
 
                     if !promoted {
+                        if piece_count >= scratch.pieces.len() {
+                            scratch.pieces.push(Vec::new());
+                        }
+                        let piece = &mut scratch.pieces[piece_count];
+                        piece.clear();
                         let mut total_pts = 0usize;
-                        for &m in &group_members[r as usize] {
-                            total_pts += frontiers[m as usize].len();
+                        for &m in &scratch.group_members[r as usize] {
+                            total_pts += scratch.frontiers[m as usize].len();
                         }
-                        let mut piece = Vec::with_capacity(total_pts);
-                        for &m in &group_members[r as usize] {
-                            piece.extend_from_slice(&frontiers[m as usize]);
+                        piece.reserve(total_pts);
+                        for &m in &scratch.group_members[r as usize] {
+                            piece.extend_from_slice(&scratch.frontiers[m as usize]);
                         }
-                        extracted_pieces.push(piece);
+                        piece_count += 1;
                         active_groups -= 1;
                         if active_groups <= 1 {
                             break 'outer;
@@ -2781,15 +2863,18 @@ impl Connectivity {
                     }
                 }
 
-                if cursors[s as usize] < frontiers[s as usize].len() && !in_queue[s as usize] {
-                    in_queue[s as usize] = true;
-                    next_round.push(s);
+                if scratch.cursors[s as usize] < scratch.frontiers[s as usize].len()
+                    && !scratch.in_queue[s as usize]
+                {
+                    scratch.in_queue[s as usize] = true;
+                    scratch.next_round.push(s);
                 }
             }
-            mem::swap(&mut curr_round, &mut next_round);
+            mem::swap(&mut scratch.curr_round, &mut scratch.next_round);
         }
 
-        extracted_pieces
+        self.multi_scratch = scratch;
+        piece_count
     }
 
     /// Moves `piece` out of `old_comp` into a newly allocated `Comp` (still attached to `old_net`).
@@ -3492,6 +3577,124 @@ fn dec_label_count(counts: &mut LabelCounts, text: &Arc<str>) -> bool {
         }
     } else {
         false
+    }
+}
+
+/// Zero-allocation adaptive sort for touched member lists in `finish_tx`.
+///
+/// Component member lists are typically ascending except for a handful of displaced elements
+/// (high elements moved toward the front by `swap_remove`, or small elements appended at the
+/// back). Resolves up to 16 displaced elements in one in-place linear scan + merge with zero
+/// heap allocation, and falls back to `sort_unstable_by_key` otherwise.
+fn sort_mostly_sorted_by_key<T: Copy, K: Ord>(s: &mut [T], mut key: impl FnMut(&T) -> K) {
+    let n = s.len();
+    if n <= 1 {
+        return;
+    }
+    // If the slice is mostly descending (e.g. a split piece collected in reverse BFS order,
+    // possibly with a few `swap_remove`-displaced elements at the front), reversing turns it
+    // into a mostly-ascending slice handled in-place below.
+    if n >= 8 && key(&s[n / 4]) > key(&s[(3 * n) / 4]) {
+        s.reverse();
+    }
+    let Some(inv) = (0..n - 1).find(|&i| key(&s[i]) > key(&s[i + 1])) else {
+        return;
+    };
+    const MAX_OUTLIERS: usize = 16;
+    // Decide whether `s[inv]` is a high outlier (e.g. from `swap_remove`) or `s[inv + 1]` is a
+    // low outlier (e.g. appended at the tail). Checking a 17-element lookahead handles multiple
+    // interleaved high outliers (such as `[..., 19997, 10004, 19998, 10005, ...]`).
+    let inv_key = key(&s[inv]);
+    let lookahead_end = (inv + MAX_OUTLIERS + 2).min(n);
+    let below_count = ((inv + 1)..lookahead_end)
+        .filter(|&j| key(&s[j]) < inv_key)
+        .count();
+    let is_high_outlier = inv_key > key(&s[n - 1])
+        || (lookahead_end - (inv + 1) > MAX_OUTLIERS / 2 && below_count > MAX_OUTLIERS / 2);
+    if !is_high_outlier {
+        // Low-outlier case (e.g. small ids appended at the tail).
+        let mut outliers = [s[0]; MAX_OUTLIERS];
+        let mut k = 0usize;
+        let mut kept = inv + 1;
+        let mut last_key = inv_key;
+        let mut i = inv + 1;
+        while i < n {
+            let elem = s[i];
+            let ek = key(&elem);
+            if ek >= last_key {
+                if kept != i {
+                    s[kept] = elem;
+                }
+                kept += 1;
+                last_key = ek;
+            } else if k < MAX_OUTLIERS {
+                outliers[k] = elem;
+                k += 1;
+            } else {
+                // `kept + k == i`: restore the exact multiset before fallback sort.
+                s[kept..kept + k].copy_from_slice(&outliers[..k]);
+                s.sort_unstable_by_key(key);
+                return;
+            }
+            i += 1;
+        }
+        debug_assert_eq!(kept + k, n);
+        outliers[..k].sort_unstable_by_key(&mut key);
+        let mut a = kept;
+        let mut b = k;
+        let mut out = n;
+        while b > 0 {
+            out -= 1;
+            if a > 0 && key(&s[a - 1]) > key(&outliers[b - 1]) {
+                a -= 1;
+                s[out] = s[a];
+            } else {
+                b -= 1;
+                s[out] = outliers[b];
+            }
+        }
+    } else {
+        // High-outlier case (e.g. `swap_remove` moved large ids near the front).
+        let mut outliers = [s[0]; MAX_OUTLIERS];
+        let mut k = 0usize;
+        let mut kept_start = n - 1;
+        let mut min_key = key(&s[n - 1]);
+        let mut i = n - 1;
+        while i > 0 {
+            i -= 1;
+            let elem = s[i];
+            let ek = key(&elem);
+            if ek <= min_key {
+                kept_start -= 1;
+                if kept_start != i {
+                    s[kept_start] = elem;
+                }
+                min_key = ek;
+            } else if k < MAX_OUTLIERS {
+                outliers[k] = elem;
+                k += 1;
+            } else {
+                // `kept_start - (i + 1) == k`: restore the exact multiset before fallback sort.
+                s[i + 1..kept_start].copy_from_slice(&outliers[..k]);
+                s.sort_unstable_by_key(key);
+                return;
+            }
+        }
+        debug_assert_eq!(kept_start, k);
+        outliers[..k].sort_unstable_by_key(&mut key);
+        let mut a = k;
+        let mut b = 0usize;
+        let mut out = 0usize;
+        while b < k {
+            if a < n && key(&s[a]) < key(&outliers[b]) {
+                s[out] = s[a];
+                a += 1;
+            } else {
+                s[out] = outliers[b];
+                b += 1;
+            }
+            out += 1;
+        }
     }
 }
 
@@ -5238,5 +5441,51 @@ pub(crate) mod tests {
                 assert_tx_cinv12(&pre, &post, &delta);
             }
         }
+    }
+
+    #[test]
+    fn sort_mostly_sorted_matches_unstable_sort() {
+        let check = |input: Vec<u32>| {
+            let mut got = input.clone();
+            let mut expected = input;
+            sort_mostly_sorted_by_key(&mut got, |&x| x);
+            expected.sort_unstable();
+            assert_eq!(got, expected);
+        };
+        check(vec![]);
+        check(vec![42]);
+        check(vec![1, 2]);
+        check(vec![2, 1]);
+        check((0..100).collect());
+        // High-outlier `swap_remove` pattern (`cb1_doc_chain_20k_add` shape).
+        let mut swap_removed: Vec<u32> = (9998..19999).collect();
+        swap_removed.swap_remove(4);
+        swap_removed.swap_remove(4);
+        check(swap_removed);
+        // Interleaved high-outlier `swap_remove` pattern (`cb1_doc_chain_20k_add` exact shape).
+        let mut interleaved_high: Vec<u32> =
+            vec![9998, 9999, 10000, 10001, 10002, 10003, 19997, 10004, 19998];
+        interleaved_high.extend(10005..=19996);
+        check(interleaved_high);
+        // Low-outlier appended tail pattern.
+        let mut appended: Vec<u32> = (10..500).collect();
+        appended.extend([3, 7, 1, 9, 2]);
+        check(appended);
+        // High-outlier bailout (> 16 displaced elements).
+        let mut many_high: Vec<u32> = (0..100).collect();
+        for i in 0..20 {
+            many_high.swap_remove(i);
+        }
+        check(many_high);
+        // Low-outlier bailout (> 16 low elements at the end).
+        let mut many_low: Vec<u32> = (50..150).collect();
+        many_low.extend((0..20).rev());
+        check(many_low);
+        // Reversed, descending-with-front-outliers (`cb1_doc_chain_20k_add` shape), and duplicates.
+        check((0..64).rev().collect());
+        let mut desc_swap: Vec<u32> = vec![20001, 0];
+        desc_swap.extend((1..1000).rev());
+        check(desc_swap);
+        check(vec![5, 5, 1, 5, 3, 3, 9, 2, 2, 0]);
     }
 }

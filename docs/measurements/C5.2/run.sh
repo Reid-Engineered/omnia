@@ -5,7 +5,7 @@
 #   - other user apps closed, before/after condition snapshots per invocation
 #   - 10 interleaved rotating paired repetitions over the frozen 12-case list using two
 #     uninstrumented standalone `--release --locked` binaries (standard allocator) built in `/tmp`:
-#       * `baseline`: pre-C5.2 commit exported cleanly via `git archive` (default `9ca5ad1d`)
+#       * `baseline`: pre-C5.2 commit exported cleanly via `git archive` (default `7af19c31`)
 #       * `candidate`: current checkout `HEAD`
 #   - odd passes run (baseline, candidate); even passes run (candidate, baseline)
 #   - planned order written before timing; binaries and HEAD hashed before and verified after
@@ -20,14 +20,14 @@ cd "$(dirname "$0")/../../.."
 REPO_ROOT=$(pwd -P)
 
 dev_mode=0
-baseline_rev="9ca5ad1d"
+baseline_rev="7af19c31"
 while (( $# > 0 )); do
     case "$1" in
         -h|--help)
             cat <<'EOF'
 Usage: bash docs/measurements/C5.2/run.sh [--dev] [--baseline <git-rev>]
 
-Runs the frozen 10-pass paired rotating C5.2 campaign comparing baseline (default 9ca5ad1d,
+Runs the frozen 10-pass paired rotating C5.2 campaign comparing baseline (default 7af19c31,
 pre-C5.2 main) against current HEAD under canvas-plan.md section 2.1.
 
 Default mode strictly refuses non-Orion hosts, missing AC power, non-`performance` governors,
@@ -259,6 +259,25 @@ candidate_bin=$target_cand/release/c5-2-runner
 [[ -x $candidate_bin ]] || fail "candidate binary missing: $candidate_bin"
 
 verify_checkout_frozen 'staged binary builds'
+
+# Let post-build CPU load settle before pass 01 so the first timed invocations do not
+# inherit the parallel `cargo build --release` load spike.
+settle_threshold="1.0"
+if (( dev_mode == 1 )); then
+    settle_threshold="3.0"
+fi
+python3 -c '
+import os, sys, time
+threshold = float(sys.argv[1])
+deadline = time.monotonic() + 120.0
+load1 = os.getloadavg()[0]
+if load1 > threshold:
+    print(f"Waiting for post-build 1-min load ({load1:.2f}) to settle <= {threshold:.1f}...", flush=True)
+    while load1 > threshold and time.monotonic() < deadline:
+        time.sleep(2.0)
+        load1 = os.getloadavg()[0]
+    print(f"Settled at 1-min load {load1:.2f}.", flush=True)
+' "$settle_threshold"
 
 base=docs/measurements/C5.2
 if (( dev_mode == 1 )); then
