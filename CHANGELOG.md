@@ -19,6 +19,7 @@ Initial release of Omnia — native schematic capture and circuit simulation wri
 - **Dual simulation engines:** Bundled, isolated, LGPL v2.1 §6-replaceable `ngspice` worker (default) plus `RIS-C` (preview Rust SPICE engine), covering `DC OP`, `Transient`, `AC Sweep`, and `DC Sweep`.
 - **Virtual instruments & ERC:** Floating Oscilloscope (`XSC1`), Multimeter (`XMM1`), Bode Plotter (`XBP1`), docked Results panel, and live electrical rules checking.
 - **Standalone `.omnia` format & built-in library:** Deduplicated embedded part definitions across passives, sources, power/ground, diodes, transistors, op-amps, and instruments (reading format versions 2, 3, and 4).
+- **File compatibility (`RQ5`):** Every release opens `.omnia` files saved by earlier releases — format versions 2, 3 and 4 in `0.1.0`; any other format version is refused with a typed error, and any format version change is called out in the release notes.
 - **CLI & agent automation:** `omnia` command-line tool with a JSON-lines session (`omnia serve`) and an MCP server (`omnia mcp`) over the same validated operations.
 - **Cross-platform packaging:** Windows (`x86_64` `.msi` and `.zip`), macOS (`arm64` and `x86_64` `.dmg` with `Omnia.app` and `.tar.gz`), and Linux (`x86_64` Wayland + Vulkan `.tar.gz`), with SHA-256 checksums and generated `THIRD_PARTY-RUST.txt` notices.
 

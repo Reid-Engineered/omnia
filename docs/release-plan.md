@@ -183,7 +183,7 @@ closes.
 | `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | **Open:** `HS2` follow-ups 1 and 2: `build-ngspice.sh --bundle` on Orion (or another Linux host) and `build-ngspice.ps1 -BundleDir` on Windows show `PASS` in `AUDIT.txt`, and so do macOS `arm64` and `x86_64`; the release workflow's bundle steps do this on hosted runners, and the Orion run is recorded separately |
 | `RC5` | Release workflow green | Agent / CI | **Open:** A `workflow_dispatch` run of `release.yml` on the release commit passes the Windows (`.msi` + `.zip`), Linux (`.tar.gz`), macOS arm64 (`.dmg` + `.tar.gz`), and macOS x86_64 (`.dmg` + `.tar.gz`) jobs; logs and artifacts linked |
 | `RC6` | Licences complete | Owner (`RQ2`), agent | **Ready for CI verification:** `THIRD_PARTY-RUST.txt` generated deterministically from `Cargo.lock` by `scripts/generate-rust-notices.py` (630 crates across all 4 release targets) ships in every package and is verified by `--verify` in `ci.yml`; `cargo deny check` green; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and ngspice/MinGW material reviewed against package contents |
-| `RC7` | File compatibility checked | Agent, owner (`RQ5`) | **Open (`RQ5` decided 2026-12-09):** Files saved by earlier releases and committed v2, v3 and v4 fixtures open in `0.1.0`; compatibility promise written into the release notes |
+| `RC7` | File compatibility checked | Agent, owner (`RQ5`) | **Implemented (verify in CI):** `crates/omnia-doc/tests/rc7_file_compat.rs::rc7_opens_committed_v2_v3_v4_fixtures` opens committed v2 (`tests/golden/inverting-amp.ron`), v3 (`tests/golden/sim/wien-oscillator-live.ron`) and v4 (`crates/omnia-doc/tests/fixtures/rc7_v4.omnia`) fixtures, asserting expected part/net counts, content and migration round-trips; compatibility promise written into `CHANGELOG.md` `[0.1.0]` release notes |
 | `RC8` | Reference circuits validated | CI | **Open:** `crates/omnia-cli/tests/release_examples.rs` and the simulation gates pass in `ci.yml` with `OMNIA_NGSPICE_REQUIRED=1`; the smoke test passes on every `.msi`, `.dmg`, `.zip` and `.tar.gz` |
 | `RC9` | Clean install on each platform | Owner | **Open:** Section 8 completed on a Windows desktop (`.msi`), on a Linux Wayland desktop (Orion, `.tar.gz`), on Apple silicon macOS (`arm64` `.dmg`) and on Intel macOS (`x86_64` `.dmg`), from the candidate packages, with notes recorded |
 | `RC10` | Documentation matches the packages | Agent | **Updated (verify on final candidate):** README.md, QUICKSTART.md, this plan's limitations (section 9) and the examples README describe what `0.1.0` ships |
@@ -386,3 +386,10 @@ Newest last.
 - **2026-12-14 · `U5.6` / `UH4` signed (`RC2` closed):** Owner signed off `UH4` on
   `docs/ui-report.md` (PR #336, Orion `460/460` PASS) and confirmed running and approving Windows
   `UB8` goldens; `RC2` marked done and `RC3` updated pending PNG baseline commit to `tests/golden/`.
+- **2026-12-17 · `RC7` file compatibility evidence (`RQ5`, `chore/rc7-file-compat`):** Added
+  `crates/omnia-doc/tests/rc7_file_compat.rs::rc7_opens_committed_v2_v3_v4_fixtures`, loading
+  committed v2 `tests/golden/inverting-amp.ron`, v3 `tests/golden/sim/wien-oscillator-live.ron`
+  and a committed v4 fixture `crates/omnia-doc/tests/fixtures/rc7_v4.omnia` (saved through
+  `Doc::save` with document- and part-level `ext` metadata), asserting expected part/net counts,
+  designators/labels and migration round-trips. Recorded the `RQ5` compatibility promise in
+  `CHANGELOG.md` `[0.1.0]`; `RC7` set to Implemented (verify in CI).
