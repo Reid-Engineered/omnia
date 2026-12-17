@@ -728,8 +728,11 @@ time (AGENTS.md), so whichever starts second waits for the first to merge.
 - Done when: UTC-toolbox-tabs and UTC-toolbox-activate pass headless; a UINV15 test shows
   hidden panes render 0 times and expose no stops; `tests/focus.rs` tabs through the Toolbox
   tabs and the visible pane in UINV12 order; existing inspector tests pass with only the moved
-  title changed; pointer tab switches and header and tab hover paint `SheetView` 0 times; a
-  dock toggle paints it at most once per frame (UB3); UINV1's scan covers the new file.
+  title changed; pointer tab switches with focus outside the Toolbox pane, and header and tab
+  hover, paint `SheetView` 0 times; a switch that moves focus out of a focused hidden pane
+  (UD22 Hidden focus) is counted separately as the UG15/UQ14 refresh; a dock toggle paints it
+  at most once per frame (UB3); the UD22 Toolbox selectors exist; UINV1's scan covers the new
+  file.
 
 ### U7.2 Layer visibility preferences and Visibility tab · todo
 - Lane: shell · Depends: U7.1, T8.2, U3.3 · Read: UD22, UD14, UK15, UINV10, UINV12, UINV16,
@@ -748,7 +751,8 @@ time (AGENTS.md), so whichever starts second waits for the first to merge.
   (UINV10); a UINV16 test toggles every layer and Restore all with revision, history cursor,
   modified and autosave state and simulation results unchanged; one `SheetView` paint per
   toggle, 0 for checkbox hover, and keyboard moves between checkboxes held to the UG15/UQ14
-  refresh; the checkboxes are focus stops in `tests/focus.rs`.
+  refresh; the checkboxes are focus stops in `tests/focus.rs`; the UD22 Visibility selectors
+  exist.
 
 ### U7.3 Project tab · todo
 - Lane: shell · Depends: U7.1 · Read: UD22, UD4, UD6, UD16, UK15, UINV12, UINV16, UQ3, UQ14,
@@ -766,7 +770,7 @@ time (AGENTS.md), so whichever starts second waits for the first to merge.
   click, search and the empty state, and the stops of focused, collapsed and hidden rows; row
   hover, expand and search with pointer input paint `SheetView` 0 times and keyboard moves are
   held to the UG15/UQ14 refresh; no count is shown that the document does not supply; both
-  themes are checked against the study.
+  themes are checked against the study; the UD22 Project selectors exist.
 
 ### U7.4 Toolbox goldens and visual sign-off · todo → UH5
 - Lane: bench · Depends: U7.2, U7.3 · Read: UD21, UB8, UK15, UQ1, UQ17, UQ24, UQ28, U1.9,
@@ -1162,4 +1166,8 @@ defaults as UQ22–UQ27. UQ28 is new: the U7 shell tasks merge after the `0.1.0`
 UQ17's freeze. New tasks U7.1 (shell and Inspector), U7.2 (visibility preferences and tab),
 U7.3 (Project tree) and U7.4 (Windows goldens, human checkpoint UH5). The canvas half is
 canvas-roadmap.md T8.2, with canvas-plan.md D5, K9, K14 and section 9 updated (ui-plan.md
-section 14). Docs only; nothing built or measured.
+section 14). Independent review (GPT-6.1 Sol) asked for three fixes, applied in the same PR:
+UINV16 and UD22 now name the Inspector draft commit on a tab switch as the one allowed document
+change; the zero-paint checks exclude the hidden-pane focus move, which is counted as the
+UG15/UQ14 refresh, and the focus destination is marked chosen; UD22 lists the Toolbox, Project
+and Visibility selectors, referenced from U7.1–U7.3. Docs only; nothing built or measured.

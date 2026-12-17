@@ -960,10 +960,11 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   follow the toolbar's and come before the sheet's, its place on screen (chosen; a
   `tab_order::TOOLBOX_BASE` between `TOOLBAR_SIM` and `SHEET`). Pointer activation happens on
   release from the tab's own mouse-down and mouse-up handlers and moves no GPUI focus (UG15,
-  UG16, UQ14).
+  UG16, UQ14), except the hidden-focus move below when the pane being hidden holds focus.
 - **One pane.** Only the active pane is mounted. A hidden pane renders 0 times and contributes
-  no focus stop (UINV15). Switching tabs by pointer and hovering the header or tabs paint
-  `SheetView` 0 times (UINV2); opening or closing the dock resizes the sheet and is held to
+  no focus stop (UINV15). Switching tabs by pointer while GPUI focus is outside the Toolbox
+  pane, and hovering the header or tabs, paint `SheetView` 0 times (UINV2); a switch that must
+  move focus out of the hidden pane is the counted UG15 refresh below, not a zero-paint case; opening or closing the dock resizes the sheet and is held to
   UB3's at most one sheet paint per frame.
 - **Inspector.** The pane is `PartInspector`'s body, fields, scroll, footer and `inspector`
   selectors (UD12) without its own title and outer padding. `sync_inspector` and
@@ -972,8 +973,10 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   closed, switches to Inspector, then focuses the primary field (UD12). A plain selection
   change while Project or Visibility is active does not switch tabs (UQ26).
 - **Hidden focus.** Switching away from a pane that holds GPUI focus takes the close-Toolbox
-  path (`flush_valid_drafts`), moves focus to the newly selected tab and never leaves a hidden
-  text field focused. A tab change with focus elsewhere leaves focus alone. That necessary
+  path (`flush_valid_drafts`), moves focus to the newly selected tab (chosen) and never leaves
+  a hidden text field focused. The flush is the Inspector's existing edit commit (UD12): a
+  valid draft becomes one ordinary `SheetCanvas` edit and one undo step, exactly as closing the
+  Toolbox commits it today; an invalid draft is dropped with the document unchanged. A tab change with focus elsewhere leaves focus alone. That necessary
   focus move is counted as the window refresh UG15 and UQ14 allow, not hidden in a paint count.
 - **Project.** Derived UI, not a project file (UQ3, UQ22). Inputs are the open `Document`s in
   tab order with their cached names, paths and part and net counts, the active index, and the
@@ -1010,7 +1013,20 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   the shown sheet once; other sheets paint when next shown. Checkbox hover paints the sheet 0
   times.
 - **Not document data.** Tabs, the project tree and layer visibility never change a document,
-  its undo history, modified or autosave state, ERC or simulation results (UINV16).
+  its undo history, modified or autosave state, ERC or simulation results (UINV16). The one
+  document change a tab switch can carry is the Inspector draft commit under Hidden focus: an
+  edit the user already typed, committed through the Inspector's existing path, not a change
+  caused by Toolbox view state.
+- **Selectors.** Tests and goldens address the Toolbox by these `debug_selector` names, beside
+  the kept `dock-toolbox` and `inspector` (UD12): `toolbox-header`, `toolbox-tabs` (the tab
+  list), `toolbox-tab-inspector`, `toolbox-tab-project`, `toolbox-tab-visibility`,
+  `toolbox-pane` (the mounted pane); Project: `project-search`, `project-empty`,
+  `project-tree`, `project-group-<n>`, `project-design-<n>`, `project-chevron-<n>` (`<n>` the
+  0-based row index in display order), `project-sheet`, `project-instruments`,
+  `project-summary`; Visibility: `visibility-count`, `visibility-restore-all`,
+  `visibility-layer-designators`, `visibility-layer-values`, `visibility-layer-net-names`,
+  `visibility-layer-pin-numbers`, `visibility-layer-grid`. A layer UQ24 adds later takes
+  `visibility-layer-<name>` in the same form.
 - Not in this pass: closed files and directory scans, a project file model, hierarchical sheets
   (UQ3), project editing, ERC mark, probe and note layers, per-document visibility.
 
@@ -1035,7 +1051,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
 | UINV15 | Only the active Toolbox pane is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). [U7.1] |
-| UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). [U7.1, U7.2, U7.3] |
+| UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). The single exception is the Inspector's existing draft commit when a tab switch hides a focused Inspector pane (UD22 Hidden focus, UD12): a valid typed draft is committed as one ordinary edit and undo step, the same change closing the Toolbox makes; with no pending valid draft a tab switch changes nothing. [U7.1, U7.2, U7.3] |
 
 ## 8. Scenarios
 
