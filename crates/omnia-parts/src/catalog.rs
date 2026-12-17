@@ -1351,8 +1351,8 @@ mod tests {
         let catalog = STATIC_BUILTIN;
         assert_eq!(
             catalog.len(),
-            29,
-            "built-in library has 8 starter parts, 18 analog/rail definitions, and 3 instruments"
+            30,
+            "built-in library has 8 starter parts, 19 analog/rail definitions, and 3 instruments"
         );
         let symbols = SymbolLibrary::builtin();
 
@@ -1467,6 +1467,7 @@ mod tests {
             ("Transistor-COM-BJT-PNP", "bjt-pnp-gp"),
             ("Transistor-COM-MOSFET-N-Enhancement", "mosfet-nmos-enh"),
             ("Transistor-COM-MOSFET-P-Enhancement", "mosfet-pmos-enh"),
+            ("Optocoupler-Omnia-NPN", "optocoupler-npn"),
             ("Power-Omnia-RailPos", "rail-pos-5v"),
             ("Power-Omnia-RailNeg", "rail-neg-12v"),
             ("Instrument-Omnia-XSC", "oscilloscope"),

@@ -694,7 +694,10 @@ amended decision:
   placed from the U4.2 picker gets its default binding when canvas `T5.3` commits placement
   through the shell's `U5.2` provider. The agent's `place_part` also uses this helper
   (section 14). The starter defaults are `resistor`,
-  `potentiometer`, `capacitor`, `ground`, `diode-signal` and `opamp-generic`.
+  `potentiometer`, `capacitor`, `ground`, `diode-signal` and `opamp-generic`. Later defaults
+  join the same way; `optocoupler-npn` (added 2026-12-17, `fix/optocoupler-model`) is the
+  default for `Optocoupler-Omnia-NPN`, a `CC0-1.0` `.subckt` of an LED, a `F` current-controlled
+  photocurrent and an NPN phototransistor, with passive LED pins like `diode-signal`.
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress
