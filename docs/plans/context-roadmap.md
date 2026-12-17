@@ -1441,4 +1441,6 @@ pass. The pre-existing environment failures from the first entry are unchanged a
 `cinv10_clippy_rejects_all_hash_iteration_paths` under the Cargo 1.98 build-dir layout, the
 `omnia-agent` `codec.rs` fmt diff, the `omnia-plugin` `needless_bool` lint, and `cargo deny`'s
 read-only advisory database lock. No dependency added; zero `#[allow]`/`#[expect]` added.
-Nothing measured.
+Nothing measured. CI's windows-latest clippy (Rust 1.98.0) then rejected two
+`needless_range_loop` sites in `part_isomorphism` that the local run had passed; both loops now
+iterate the permutation maps directly, with no `#[allow]` added.

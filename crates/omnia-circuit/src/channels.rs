@@ -697,8 +697,7 @@ fn part_isomorphism(a: &Channel, b: &Channel, require_equal_values: bool) -> Opt
     for part_map in part_maps {
         let mut kinds_ok = true;
         let mut differences = 0;
-        for slot in 0..pattern_a.slots.len() {
-            let mapped = part_map[slot];
+        for (slot, &mapped) in part_map.iter().enumerate() {
             if pattern_a.slots[slot] != pattern_b.slots[mapped] {
                 kinds_ok = false;
                 break;
@@ -718,13 +717,10 @@ fn part_isomorphism(a: &Channel, b: &Channel, require_equal_values: bool) -> Opt
         }
         let mut edges_ok = false;
         for net_map in net_maps {
-            let mut nets_ok = true;
-            for net in 0..pattern_a.nets.len() {
-                if a.net_nodes[net] != b.net_nodes[net_map[net]] {
-                    nets_ok = false;
-                    break;
-                }
-            }
+            let nets_ok = net_map
+                .iter()
+                .enumerate()
+                .all(|(net, &mapped)| a.net_nodes[net] == b.net_nodes[mapped]);
             if nets_ok && edges_match(pattern_a, pattern_b, part_map, net_map) {
                 edges_ok = true;
                 break;
