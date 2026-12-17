@@ -38,7 +38,8 @@ In scope:
 - **Workspace shell.** Window chrome and layout, the menu bar, the toolbar, the instruments
   strip, sheet tabs, and the Toolbox, Spreadsheet and Results panels as layout and toggles.
   Their contents are stubs except where a stage 2 workflow needs them: the part picker that
-  starts placement. Floating instrument windows: frame, drag, stacking and focus only.
+  starts placement, and the Toolbox's Inspector, Project and Visibility tabs (UD22). Floating
+  instrument windows: frame, drag, stacking and focus only.
 - **Other screens.** The status bar beyond T1.5, the Home screen (recent files, the sidebar),
   First boot.
 - **Action system.** One registry behind menus, toolbar, shortcuts and tooltips, consistent with
@@ -131,6 +132,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
 | UK13 | Lists (chosen) | Recent files kept: 20. Home shows 6 cards; the list view shows all 20. Window menu lists every open tab. |
 | UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `window.ron`; recovery under `recovery/`. Locations in UD10. |
+| UK15 | Toolbox header and tabs (UD22) | From `design/build-toolbox-variations.mjs`, direction A, laid out at the 260 default width (UK11); horizontal insets 16 at every width. Header: "Toolbox" Chakra Petch SemiBold 15 `text/primary` at (16, 13); the `view.toolbox` shortcut chip from the live keymap (UQ11), 20 high, radius 5, `bg/inset`, Source Code Pro Medium 11 `text/secondary`, right edge 16 from the panel's; a 1 px `rule` divider at y = 44. Tab bar at y = 56, 28 high, `bg/inset`, radius 8, three equal segments; the active segment is a raised pill inset 3 (22 high, radius 6, `bg/raised`); labels Inter 12, SemiBold `text/primary` when active, Medium `text/secondary` otherwise. Panes start at y = 96. Project: search field 32 high, radius 7, `bg/inset`, 1 px `rule`, 16 px `search` icon; tree rows 30 high, 14 indent per level, the selected row `bg/raised` radius 6; 14 px `chevron-down`/`chevron-right`, 16 px `folder-open`, `file`, `components`, `gauge` icons; names Inter 12.5; counts Source Code Pro 10.5 right-aligned; the active design's 6 px `accent/mint` dot; then a `rule` divider, a "Sheet" heading (Chakra Petch SemiBold 14) and a summary card (`bg/inset`, 1 px `rule`, radius 10) with name, kind, Parts, Nets, Instruments and File. Visibility: "N of M layers visible" Source Code Pro Medium 10.5 at y = 96 with a 14 px `rotate-clockwise` Restore all button at the right; group headings Source Code Pro SemiBold 10, letter-spacing 0.5; rows 28 high, 10 between groups; checkbox 14x14, radius 4 (on: `text/primary` fill with a 10 px `check` in `button/on-primary`, stroke 1.8; off: `bg/inset` with a `rule` stroke); labels Inter Medium 12.5, `text/primary` on, `text/secondary` off. The study's `text/muted` counts, placeholders and headings take UQ1's substitution (`text/secondary`), and its 9 px card labels use UK7's 9.5 px floor. All icons are already vendored. |
 
 ## 4. GPUI facts
 
@@ -180,6 +182,7 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
  ├── Toolbar ·cached·         icon groups, pickers, sim     ← CommandState flips only
  ├── body row
  │   ├── Dock(Toolbox) ·cached·, optional
+ │   │    └── ToolboxPanel: header, tab bar, one pane (UD22)
  │   ├── SheetArea
  │   │    ├── SheetCanvas (active tab) ·cached·  ── OverlayView ── SheetView ·cached·  (canvas plan D7)
  │   │    ├── InstrumentLayer ·cached·  floating frames, z-order (UD5)
@@ -395,6 +398,7 @@ while the canvas §10 reference/golden upgrade gate is pending.
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
 | `ToastLayer` | queue of at most 3 toasts | push, dismiss, expiry |
+| `ToolboxPanel` (UD22) | active `ToolboxTab`, the cached project view, search text, expanded rows; `PartInspector` as the Inspector pane | its own input; the project view on tab-list and `DocumentEvent` changes; the Inspector feed while open on Inspector |
 | `HomeScreen`, `FirstBootScreen`, dialogs | their own state | their own input |
 
 - App globals: `Prefs` (UD14), `ActiveTheme` (UD13), `RecentFiles` (UD10).
@@ -625,7 +629,11 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   and the inspector rebuilds fields only when the part, its definition or the document lineage
   changes (a new revision of the same part updates texts and keeps focus and drafts). Focusing a
   field refreshes the window once (UG15, UQ14); selection moves, drafts, errors and Esc paint
-  `SheetView` 0 times (UB3), and a closed inspector renders nothing (UB5).
+  `SheetView` 0 times (UB3), and a closed inspector renders nothing (UB5). With the Design
+  Toolbox (UD22, U7.1), `PartInspector` becomes the Inspector pane of `ToolboxPanel`: its own
+  "Inspector" title and 12 px outer padding move out, and "while the Toolbox is open" above
+  means open with the Inspector tab active. `PartActivated` also switches the Toolbox to
+  Inspector before focusing the field.
 - Toggling is instant (UK12): no animated size changes, because an animated dock would resize
   the sheet every frame. A splitter drag changes the sheet's viewport and so repaints the sheet,
   at most once per frame (UB3).
@@ -723,6 +731,12 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   `prefs.ron`, defaulting to off when absent so older files load and round-trip
   deterministically (UINV10). The Rendering toggle applies at once and repaints the active
   sheet once.
+- Layer visibility (UD22, U7.2; default every layer on): stored as a `visibility` block in
+  `prefs.ron` (`VisibilityPrefsFile`: designators, values, net names, pin numbers, grid), each
+  field defaulting to on when absent so older files load and round-trip deterministically
+  (UINV10). It is user-level: one value for every open sheet (UQ23). Its control surface is the
+  Toolbox's Visibility tab, not the dialog. A change applies at once to every `SheetCanvas`
+  (`set_layer_visibility`, canvas-plan.md D5) and repaints the shown sheet once.
 - Not added: keymap editing, per-document preferences, font size.
 
 ### UD15 Home, Projects, Plugins and First boot. DECIDED
@@ -923,6 +937,83 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   image and a list of every visible difference, as T3.3 does for the sheet.
 - **Budgets** with `bench ui`, `bench start --shell`, `bench idle --shell` on Orion (section 2).
 
+### UD22 Design Toolbox: three tabs. DECIDED (direction A locked by the owner, 2026-12-17)
+
+- The owner chose direction **A · Three tabs** of the Design Toolbox study on 2026-12-17
+  (`design/omnia-toolbox-variations.figcraft`, boards `design/boards/omnia-toolbox-a-tabs.png`
+  and `omnia-toolbox-variations.png`); directions B and C stay on the board as alternatives
+  only. Implementation guidance is [design-toolbox-plan.md](../design-toolbox-plan.md). Sizes
+  are UK15; colours are existing Theme tokens (UINV1). The study's project names, sibling
+  designs and counts are illustrative: the Toolbox shows only what the documents hold.
+- **Shell.** `panels::toolbox::ToolboxPanel` is the Toolbox `StubPanel`'s content. It owns the
+  header ("Toolbox" with the `view.toolbox` shortcut chip from the live keymap), the
+  Inspector / Project / Visibility tab bar and one pane. The dock keeps `dock-toolbox`,
+  `KeyContext::Panel`, `PANEL_RADIUS` and UK11's sizing and collapse rules; 260 x 718 is only
+  the mockup frame.
+- **State.** `ToolboxTab { Inspector, Project, Visibility }` belongs to the window's
+  `ToolboxPanel`, default Inspector (UQ25). It is not written to `.omnia`, `prefs.ron` or
+  `window.ron`. Ctrl+1 opens and closes the dock as before and reopening keeps the tab. No new
+  action or shortcut.
+- **Tabs.** A `Role::TabList` of three `Role::Tab`s with selected state, as Home's filter tabs
+  and the Results tabs. Each tab is a UINV12 stop; Enter or Space activates the focused tab and
+  focus stays on it; Tab after the last tab moves into the active pane. The Toolbox's stops
+  follow the toolbar's and come before the sheet's, its place on screen (chosen; a
+  `tab_order::TOOLBOX_BASE` between `TOOLBAR_SIM` and `SHEET`). Pointer activation happens on
+  release from the tab's own mouse-down and mouse-up handlers and moves no GPUI focus (UG15,
+  UG16, UQ14).
+- **One pane.** Only the active pane is mounted. A hidden pane renders 0 times and contributes
+  no focus stop (UINV15). Switching tabs by pointer and hovering the header or tabs paint
+  `SheetView` 0 times (UINV2); opening or closing the dock resizes the sheet and is held to
+  UB3's at most one sheet paint per frame.
+- **Inspector.** The pane is `PartInspector`'s body, fields, scroll, footer and `inspector`
+  selectors (UD12) without its own title and outer padding. `sync_inspector` and
+  `Document::set_track_selection_target` run only while the dock is open with Inspector
+  active; switching to Inspector syncs the active document. `PartActivated` opens the dock if
+  closed, switches to Inspector, then focuses the primary field (UD12). A plain selection
+  change while Project or Visibility is active does not switch tabs (UQ26).
+- **Hidden focus.** Switching away from a pane that holds GPUI focus takes the close-Toolbox
+  path (`flush_valid_drafts`), moves focus to the newly selected tab and never leaves a hidden
+  text field focused. A tab change with focus elsewhere leaves focus alone. That necessary
+  focus move is counted as the window refresh UG15 and UQ14 allow, not hidden in a paint count.
+- **Project.** Derived UI, not a project file (UQ3, UQ22). Inputs are the open `Document`s in
+  tab order with their cached names, paths and part and net counts, the active index, and the
+  active document's count of placed parts whose symbol class is
+  `omnia_symbols::SymbolClass::Instrument`, the classification the sheet's instrument drawing
+  uses, not the open floating instrument frames (UQ27). The workspace refreshes a cached project
+  view on tab-list changes and the relevant `DocumentEvent`s; nothing reads `Doc` per paint or
+  scans a directory.
+  - Groups: one per parent folder, named after the folder, in order of first appearance in the
+    tab list; untitled designs share one synthetic group named `Unsaved` (chosen). Only open
+    designs are shown; the tree never shows or opens a closed file.
+  - Rows: a folder row with its count of open designs; design rows, the active one marked with
+    the `accent/mint` dot; under the active design, which expands by itself, one "Sheet 1" row
+    (UQ3), selected, with its part count, and an "Instruments" row with the Instrument-class
+    count. The Sheet summary card shows "Sheet 1", "schematic", the part, net and instrument
+    counts and the file name. "Sheet 1" and "schematic" are UI labels until sheets have names.
+    A count that is unavailable is hidden, never shown as a placeholder.
+  - Interaction: a design row activates that design through `Workspace::activate`, the tab
+    strip's path. Chevrons only expand or collapse. No rename, close, create or drag. The search
+    field filters folder, design and sheet names and never changes the active design; no match
+    shows a quiet empty state. The study's `Revert` footer label is not built.
+  - Keyboard and accessibility: `Role::Tree` and `Role::TreeItem` (AccessKit, re-exported by
+    the pinned GPUI), `Role::Button` chevrons. The search field and the folder and design rows
+    are UINV12 stops; Enter or Space activates, Left and Right collapse and expand, collapsed
+    rows contribute no stops, and row pointer activation moves no focus (UQ14). The search
+    field is a UD16 text field and takes focus when clicked.
+- **Visibility.** The five layers the sheet can back, in the study's groups: Schematic
+  (Designators, Values, Net names, Pin numbers) and Canvas (Grid). ERC marks, Probes and Notes
+  join when those features draw on the sheet (UQ24); until then their rows and the Overlays
+  group are omitted. Each layer is a `Role::CheckBox` with checked state and a UINV12 stop,
+  under the visible-layer count and a Restore all button that sets every shown layer on. The
+  values are user-level `prefs.ron` preferences (UD14, UQ23). A toggle writes one preference,
+  hands the new `LayerVisibility` to every open `SheetCanvas` (canvas-plan.md D5) and repaints
+  the shown sheet once; other sheets paint when next shown. Checkbox hover paints the sheet 0
+  times.
+- **Not document data.** Tabs, the project tree and layer visibility never change a document,
+  its undo history, modified or autosave state, ERC or simulation results (UINV16).
+- Not in this pass: closed files and directory scans, a project file model, hierarchical sheets
+  (UQ3), project editing, ERC mark, probe and note layers, per-document visibility.
+
 ## 7. Invariants
 
 Each has a test; the task that adds it is in brackets.
@@ -940,9 +1031,11 @@ Each has a test; the task that adds it is in brackets.
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
 | UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
-| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, sheet, instrument frames, strip, tabs, toggles, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
+| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, the open Toolbox (its tabs, then the active pane's stops; UD22, U7.1), sheet, instrument frames, strip, tabs, toggles, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
+| UINV15 | Only the active Toolbox pane is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). [U7.1] |
+| UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). [U7.1, U7.2, U7.3] |
 
 ## 8. Scenarios
 
@@ -980,6 +1073,10 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-first-boot | No `prefs.ron`, launch, press Enter | First boot shows; Enter writes `prefs.ron` with defaults and opens Home. Headless. |
 | UTC-wiring-prefs | Set follow threshold to 3 in Preferences, restart | The value is in `prefs.ron`; each canvas reports 3; a threshold of 0 in the file is rejected with a toast and the default used. Headless. |
 | UTC-idle | Shell, two documents (one modified), fixed readout | 0 frames and 0 renders over 10 s. Bench (UB4). |
+| UTC-toolbox-tabs | Ctrl+1; click Project, then Visibility, hovering across the tabs; Tab from the toolbar through the tabs into the pane and press Enter on Project; Ctrl+1 twice | The dock opens on Inspector. Each click shows only that pane in the next frame, moves no GPUI focus and paints `SheetView` 0 times; hidden panes render 0 times (UINV15). Tab visits Inspector, Project, Visibility, then the active pane's first stop; Enter activates Project and focus stays on its tab. Ctrl+1 twice closes and reopens on Project. Each dock toggle paints the sheet at most once per frame (UB3); the keyboard focus moves are the UG15/UQ14 refresh, counted. Headless. |
+| UTC-toolbox-activate | With the Toolbox on Project, click a resistor; double-click it; type a valid resistance and click the Visibility tab; repeat with an invalid value | The click selects without switching tabs and the inspector is not fed. The double-click switches to Inspector and focuses the primary field (UD12). Switching away commits the valid draft as one undo step, drops the invalid one with the document unchanged, and moves focus to the Visibility tab; no hidden field keeps focus (UINV15). Headless. |
+| UTC-layer-visibility | Two documents open; turn each layer off in turn on the active one, then Restore all; switch tabs; restart | Each toggle paints the active sheet once and the other sheet 0 times; hidden text is neither drawn nor hit and the part stays selectable; revision, modified state, undo depth and simulation results unchanged (UINV16). The other document shows the same layers when activated. `prefs.ron` holds the flags, round-trips byte for byte, and a file without the block loads with every layer on (UINV10). Headless. |
+| UTC-project-tree | Open `a/x.omnia`, `b/y.omnia`, `a/z.omnia` and an untitled document; on Project activate `y` by its row; search "z"; clear it; close `x` | Groups `a` (x, z), `b` (y), `Unsaved` (Untitled 1), in that order. Activating `y` gives the same active tab, title and status as a tab-strip click. The search shows only `a` and `z` with the active design unchanged; an unmatched search shows the empty state. Closing `x` removes its row. Row hover, expand and search paint `SheetView` 0 times. Headless. |
 
 ## 9. Spikes
 
@@ -1027,6 +1124,8 @@ crates/omnia-app/src/
   toast.rs             ToastLayer                                                    (U2.4)
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
   panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
+                       inspector.rs: PartInspector (UD12); toolbox.rs: ToolboxPanel,
+                       ToolboxTab (U7.1); visibility.rs (U7.2); project.rs (U7.3)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, plugins.rs, preview.rs          (U3.4, U4.6)
   first_boot.rs        FirstBootScreen                                               (U3.5)
@@ -1303,7 +1402,11 @@ pub enum SymbolStyle { #[default] Ieee, Iec }
 pub enum SelectModeFile { Enclosed, Intersecting }
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Prefs { pub theme: ThemeChoice, pub symbols: SymbolStyle, pub autosave: bool,
-                   pub wiring: WiringPrefsFile }
+                   pub wiring: WiringPrefsFile,
+                   pub visibility: VisibilityPrefsFile }                 // U7.2 (UD14, UD22)
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+pub struct VisibilityPrefsFile { pub designators: bool, pub values: bool, pub net_names: bool,
+                                 pub pin_numbers: bool, pub grid: bool } // serde default: all true
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct WiringPrefsFile { pub follow_on_move: bool, pub follow_pin_threshold: u16,
                              pub select_mode: SelectModeFile, pub delete_wires_with_part: bool }
@@ -1769,11 +1872,18 @@ kept every default and approved section 14 as written.
 | UQ14 | At the pinned revision `Window::focus` calls `refresh()`, which re-renders every cached view, and a mouse-down focuses a focusable element (UG15). Chrome clicks and popovers that take focus would therefore repaint `SheetView`, against UINV2, UB3, UTC-menu-keys and UTC-instrument. Accept the repaint and reword those, or keep pointer input in the chrome from moving focus? | None (raised by U4.2 after UH0's draft). | 2026-11-23 (UH0): keep UINV2, UB3 and their paint counts. Neither a pointer action in the chrome nor F10/Alt+letter calls `Window::focus`; mouse-down focus is suppressed on chrome controls (UG15). The Shell root holds a key target (`Sheet`, `Menu`, `Popover(id)`, `Instrument(id)`); menus, popovers and instrument frames become the key target, not the focused element, and receive arrows, Enter, Esc and Tab through `Nav*` actions bound once in `Shell` and routed by the root's `KeyTarget` router (Esc is no longer a `Sheet` binding; T5.2 provides `SheetCanvas::cancel` instead) (UD2, UD3, UD5; UTC-menu-keys and UTC-instrument reworded to say GPUI focus stays on the sheet, paint counts unchanged). Chrome controls activate from their own mouse-down and mouse-up handlers, never `Div::on_click` (UG16). A focused text field yields navigation keys while an overlay is the key target. GPUI focus moves only for keyboard traversal (Tab, UINV12), for dialogs and text fields, which need the input handler, and when a command starts a canvas tool while focus is outside the sheet (U5.2's `PlacePart`: the tool needs `Sheet`'s bindings; at most one sheet repaint). None of these is a shell-only change under UINV2. If U1.5 finds this cannot be built at the pinned revision, it is set to `blocked (UQ14)` and returns to the owner; the invariants are not reworded to fit. **[U4.5 reconciliation note, 2026-12-03, owner confirmed:** Because `FloatingFrame` in `U4.5` participates in `UINV12` Tab traversal and coexists with open chrome controls (strip items, `tab-new`, the frame close button, the menu bar) without blocking `Tab`/`Shift+Tab`, `Enter`, or arrows, `KeyTargetRouter` narrows `KeyTarget::Instrument(_)` interception in `UD3` to `Nav::Cancel` (`Esc`) only. Pointer clicks and `Esc` still move no GPUI focus (`UTC-instrument` / `UINV2` / `UB3` paint counts unchanged), and `Menu` / `Popover` still intercept every `Nav*` action.**]** |
 | UQ15 | GPUI refreshes the whole window when input switches between mouse and keyboard (UG17), so a click then Esc (UTC-instrument), mouse input then F10 (UTC-menu-keys), or Tab then a pointer move repaints `SheetView` once, whatever the chrome does. Accept one sheet repaint per input-modality switch and say so in UINV2, UB3, UTC-menu-keys and UTC-instrument, or patch the pinned GPUI so a modality change refreshes only views that style on it? | Neither: UINV2, UB3 and the UTC rows stay as written. A task whose acceptance check fails only because of the UG17 refresh is set to `blocked (UQ15)`, records the counts with and without the modality-switch frame, and returns to the owner. | 2026-11-23, owner: accept. A switch between mouse and keyboard input may paint `SheetView` at most once (GPUI's refresh, UG17); shell-caused paints stay 0. UINV2, UB3, UTC-menu-keys and UTC-instrument say so, and every test and bench counts these as `modality_paints`, separately from shell paints, asserting `modality_paints <= modality_switches`. "Shell-caused sheet paints" means sheet paints minus modality paints; every roadmap check that says a sheet paint count is 0 means shell-caused paints, with modality paints bounded as above. GPUI is not patched. **2026-12-17, owner: fix the underlying keyboard repaint as U6.5; the existing allowance remains unchanged pending the GPUI upgrade gate.** |
 | UQ16 | `U1.10` originally created `crates/omnia-bench/src/ui.rs` and `bench idle --shell`, behind Windows goldens `U1.9`/`UH2`, which would block `U2.8` (and downstream `P3.1`). Decouple `ui.rs` creation so `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell` first, and `U1.10` extends `ui.rs` later? | Keep `U1.10` creating `ui.rs`. | 2026-12-01, owner (PR #179 unblocking thread): decouple. `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell [--docs N] [--modified]`; `U1.10` extends `ui.rs` with `menus`, `panels`, `chrome-hover`, `resize`, and `--shell` for `start`/`run`. |
-| UQ17 | Freeze `origin/main` (`38464ef7`, after PRs `#314`, `#316`, `#318`) as the `0.1.0` UI visual baseline before capturing Windows goldens and certifying the remaining Orion UI gates (`U1.10`, `U3.8`, `U4.7`, `U5.5`, `U5.6`), or land the FigCraft Study A Part Inspector refinement (PR `#317`, section `08` of `Screens · 0.1`) first? | Freeze `origin/main` for `0.1.0` and defer Study A to post-`0.1.0`. | 2026-12-11, owner: freeze `origin/main` (`38464ef7`) as the `0.1.0` UI visual baseline and defer Study A Part Inspector polish (`#317`) to post-`0.1.0`. Shipped `0.1.0` visuals (`UK2`, `UK4`, `UK7`–`UK9`, `UD12` `PartInspector`, `UD15` Home Option B, and the 3-instrument right strip) supersede the original `design/mockups/*.png` / `build-omnia.mjs` and the 2026-12-07 floating Home rail. Windows golden baselines (`UB8`, `RC3`) and remaining Orion UI gates target this frozen baseline without further visual churn. **2026-12-12, owner: freeze reopened for the Test Run 1 fixes.** PRs `#325` (source inspector waveform grouping, `UD12`), `#326` (Study A wire-tool and place-strip glyphs, `UK3`, `UK4`), `#327` (softer part selection frame) and `#328` (source label clearance and independent label drag and edit) may change the visual baseline. Once they merge, the Windows golden baselines (`UB8`, `RC3`) are recaptured on the merged `origin/main` and the remaining Orion UI gates target that baseline. The Study A Part Inspector refinement (PR `#317`) stays deferred to post-`0.1.0`. **2026-12-16, owner: implement PR `#322`’s floating XMM1 field meter (`S5.3`), with Windows visual review pending.** |
+| UQ17 | Freeze `origin/main` (`38464ef7`, after PRs `#314`, `#316`, `#318`) as the `0.1.0` UI visual baseline before capturing Windows goldens and certifying the remaining Orion UI gates (`U1.10`, `U3.8`, `U4.7`, `U5.5`, `U5.6`), or land the FigCraft Study A Part Inspector refinement (PR `#317`, section `08` of `Screens · 0.1`) first? | Freeze `origin/main` for `0.1.0` and defer Study A to post-`0.1.0`. | 2026-12-11, owner: freeze `origin/main` (`38464ef7`) as the `0.1.0` UI visual baseline and defer Study A Part Inspector polish (`#317`) to post-`0.1.0`. Shipped `0.1.0` visuals (`UK2`, `UK4`, `UK7`–`UK9`, `UD12` `PartInspector`, `UD15` Home Option B, and the 3-instrument right strip) supersede the original `design/mockups/*.png` / `build-omnia.mjs` and the 2026-12-07 floating Home rail. Windows golden baselines (`UB8`, `RC3`) and remaining Orion UI gates target this frozen baseline without further visual churn. **2026-12-12, owner: freeze reopened for the Test Run 1 fixes.** PRs `#325` (source inspector waveform grouping, `UD12`), `#326` (Study A wire-tool and place-strip glyphs, `UK3`, `UK4`), `#327` (softer part selection frame) and `#328` (source label clearance and independent label drag and edit) may change the visual baseline. Once they merge, the Windows golden baselines (`UB8`, `RC3`) are recaptured on the merged `origin/main` and the remaining Orion UI gates target that baseline. The Study A Part Inspector refinement (PR `#317`) stays deferred to post-`0.1.0`. **2026-12-16, owner: implement PR `#322`’s floating XMM1 field meter (`S5.3`), with Windows visual review pending.** **2026-12-17, owner: Design Toolbox direction A locked (`UD22`).** Its build (U7) changes the Toolbox and the Inspector pane, not the docks-closed workspace; when it merges to `main` is `UQ28`, and U7.4 captures its Windows goldens (`UB8`, `RC3` procedure) with the Toolbox closed and open on each tab. |
 | UQ18 | Where does the component wizard's Export write its `.opart`? | The native save picker (`prompt_for_new_path`, UG4) suggests `<part id>.opart` in the active document's folder, else the home folder. Export never replaces an existing file: if the name is taken it says so and writes nothing. The Exported screen shows the path with Show in folder. | Open (raised by #342 review, 2026-12-15). |
 | UQ19 | May the wizard also install the new part into a PQ4 library folder or the open document? | No. Export only writes the file. Review's validation mount is temporary. Installing is a separate, later feature. | Open (raised by #342 review, 2026-12-15). |
 | UQ20 | Which licence does an authored part carry? | With a bundled model, its `[license]` (`spdx`, `source`) is copied. With a model file, the `SPDX-License-Identifier` comment in it, if any, is recorded with `source = "model.lib"`; otherwise no `[license]` table is written and Review shows "Not stated". No model, no table. PK11 governs bundled files only and is not applied to exported parts. | Open (raised by #342 review, 2026-12-15). |
 | UQ21 | "Part" or "component" in the authoring UI? | "Create component" names the action, the wizard and its result; what is stored, listed and placed stays a "part". | Open (raised by #342 review, 2026-12-15). |
+| UQ22 | What does the Toolbox's Project tree contain (UD22)? | Open designs only, grouped by parent folder. Closed files and directory scanning are a later project-browser feature. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ23 | Where does layer visibility live? | User-level `prefs.ron` values, all on by default. No per-document state and no `.omnia` schema change. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ24 | What about the study's ERC marks, Probes and Notes rows? | Omitted until their drawing exists on the sheet; then they join the Visibility tab. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ25 | Does the active Toolbox tab survive relaunch? | No. It belongs to the window and defaults to Inspector. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ26 | Does selecting a part switch the Toolbox to Inspector? | Only `PartActivated` (double-click) switches to Inspector and focuses the field. A plain selection does not. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ27 | What is the Project tab's Instruments count? | Placed parts of the Instrument symbol class in the document, not open floating instrument frames. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | Open (raised by the roadmap entries, 2026-12-17). |
 
 ## 14. Changes to the canvas and wiring plans
 
@@ -1815,3 +1925,14 @@ Escape follows the existing frame routing. Tab/Shift+Tab and Enter retain U4.5 b
 other instrument frames retain their existing navigation. The XMM1 body omits the shared
 12 px content inset so the PR #322 geometry fits the existing 320 × 220 UK10 frame.
 The header, drag/close handling and key target ownership stay in FloatingFrame.
+
+### Design Toolbox layer visibility (2026-12-17)
+
+**Applied 2026-12-17** with the U7 roadmap entries (UD22).
+
+| Where | Change | Status |
+| --- | --- | --- |
+| canvas-plan.md D5 | Layer visibility: `LayerVisibility`, every flag on by default, a rendering preference outside `Doc`; grid and the four label kinds filtered at draw and hit time; layout kept for the full label set; hidden net labels leave the selection; hover, drag and edit on a hidden label cleared; one sheet repaint per change. | Applied (2026-12-17) |
+| canvas-plan.md K9, K14 | Hidden labels take no place under the 700-label cap and are never hit. | Applied (2026-12-17) |
+| canvas-plan.md section 9 | `LayerVisibility`; `SheetCanvas::set_layer_visibility` and `layer_visibility`. | Applied (2026-12-17) |
+| canvas-roadmap.md | T8.2 Layer visibility, which U7.2 waits for. | Applied (2026-12-17) |

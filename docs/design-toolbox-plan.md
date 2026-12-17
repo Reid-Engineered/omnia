@@ -10,10 +10,12 @@ default `UK11` Toolbox width, and use the existing Theme tokens.
 [A · every tab board](../design/boards/omnia-toolbox-a-tabs.png) ·
 [all three directions](../design/boards/omnia-toolbox-variations.png).
 
-This is implementation guidance, not a roadmap task yet. It changes no shipped UI, document
-format or solver. The authoritative plan and roadmap entries still need to be created in
-[ui-plan.md](plans/ui-plan.md), [ui-roadmap.md](plans/ui-roadmap.md),
-[canvas-plan.md](plans/canvas-plan.md) and [canvas-roadmap.md](plans/canvas-roadmap.md).
+This is implementation guidance. It changes no shipped UI, document format or solver. The
+authoritative entries now live in the plans (2026-12-17): `UD22`, `UK15`, `UINV15`, `UINV16`
+and `UQ22`–`UQ28` in [ui-plan.md](plans/ui-plan.md), tasks `U7.1`–`U7.4` and checkpoint `UH5`
+in [ui-roadmap.md](plans/ui-roadmap.md), `D5` in [canvas-plan.md](plans/canvas-plan.md) and
+task `T8.2` in [canvas-roadmap.md](plans/canvas-roadmap.md). Where this page and a plan
+differ, the plan wins.
 
 <img src="../design/boards/omnia-toolbox-a-tabs.png" width="520" alt="A · Three tabs: Inspector, Project and Visibility in Graphite and Gray">
 
@@ -209,8 +211,9 @@ can run in parallel after their interfaces are agreed.
 
 ## Proposed defaults
 
-These are proposed defaults for the implementation. They become `UQ` entries with dates when the
-follow-up roadmap tasks are created; the owner can replace them before code starts.
+These are proposed defaults for the implementation. They are now `UQ22`–`UQ27` in
+[ui-plan.md](plans/ui-plan.md) (2026-12-17), with `UQ28` added for the merge timing; the owner
+can replace them before code starts.
 
 | Question | Proposed default |
 | --- | --- |
