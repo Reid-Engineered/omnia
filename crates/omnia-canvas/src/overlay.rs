@@ -452,6 +452,8 @@ pub struct OverlayView {
     tools: ToolMachine,
     /// T5.3: optional shell-supplied placement provider (`parts-plan.md` section 14).
     place_provider: Option<tool::PlaceProvider>,
+    /// T5.3: optional shell-supplied designator-prefix lookup (`parts-plan.md` section 14).
+    place_prefix_provider: Option<tool::PlacePrefixProvider>,
     net_highlight: NetHighlight,
     focus: FocusHandle,
     viewport: Bounds<Pixels>,
@@ -526,6 +528,7 @@ impl OverlayView {
             state: SelectionState::from_prefs(prefs),
             tools: ToolMachine::with_prefs(*prefs),
             place_provider: None,
+            place_prefix_provider: None,
             net_highlight: NetHighlight::new(),
             focus: cx.focus_handle(),
             viewport: Bounds::default(),
@@ -615,6 +618,12 @@ impl OverlayView {
     /// when `None`.
     pub fn set_place_provider(&mut self, provider: Option<tool::PlaceProvider>) {
         self.place_provider = provider;
+    }
+
+    /// T5.3: installs or clears the designator-prefix lookup used when `Tool::Place` commits
+    /// (`parts-plan.md` section 14). Defaults to the built-in symbol-name mapping when `None`.
+    pub fn set_place_prefix_provider(&mut self, provider: Option<tool::PlacePrefixProvider>) {
+        self.place_prefix_provider = provider;
     }
 
     /// Syncs `CachedSheet.hidden` with the active drag items so `SheetView` hides dragged items
@@ -2392,6 +2401,7 @@ impl ToolHost for OverlayView {
                     at,
                     orient,
                     self.place_provider.as_ref(),
+                    self.place_prefix_provider.as_ref(),
                 );
                 if let Some(command) = command.map(Command::checked_placement) {
                     tool::apply(self, tool::Commit { command, base }, cx);

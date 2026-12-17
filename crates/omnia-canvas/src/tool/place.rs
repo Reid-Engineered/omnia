@@ -31,6 +31,11 @@ pub struct PlaceRequest {
 /// that placement without touching the document.
 pub type PlaceProvider = Rc<dyn Fn(PlaceRequest) -> Option<Command>>;
 
+/// Shell-supplied designator-prefix lookup for the definition a symbol will be placed with
+/// (`parts-plan.md` section 14). `None` (or an empty prefix) falls back to
+/// [`designator_prefix`]'s symbol-name mapping.
+pub type PlacePrefixProvider = Rc<dyn Fn(SymbolId) -> Option<Arc<str>>>;
+
 /// Returns the symbol-local position of `symbol`'s anchor pin (pin 0), or [`Pt::ZERO`] when
 /// `symbol` has no pins or is unknown to the built-in library.
 pub fn anchor_pin_local(symbol: SymbolId) -> Pt {
@@ -111,7 +116,15 @@ pub fn designator_prefix(symbol: SymbolId) -> &'static str {
 /// Deterministically picks the smallest unused positive integer designator for `symbol` in `doc`
 /// (e.g. `"R1"`, `"R2"`, reusing gaps left by deletions).
 pub fn next_designator(doc: &Doc, symbol: SymbolId) -> Arc<str> {
-    let prefix = designator_prefix(symbol);
+    next_designator_with_prefix(doc, symbol, None)
+}
+
+/// Like [`next_designator`], using the placed definition's declared prefix when the shell
+/// supplies one and falling back to the built-in symbol mapping otherwise.
+fn next_designator_with_prefix(doc: &Doc, symbol: SymbolId, prefix: Option<&str>) -> Arc<str> {
+    let prefix = prefix
+        .filter(|prefix| !prefix.is_empty())
+        .unwrap_or_else(|| designator_prefix(symbol));
     let mut used = Vec::new();
     for (_, part) in doc.parts() {
         if let Some(rest) = part.designator.strip_prefix(prefix)
@@ -148,8 +161,10 @@ pub fn build_place_command(
     at: Pt,
     orient: Orient,
     provider: Option<&PlaceProvider>,
+    prefix_provider: Option<&PlacePrefixProvider>,
 ) -> Option<Command> {
-    let designator = next_designator(doc, symbol);
+    let prefix = prefix_provider.and_then(|provider| provider(symbol));
+    let designator = next_designator_with_prefix(doc, symbol, prefix.as_deref());
     if let Some(provider) = provider {
         return provider(PlaceRequest {
             symbol,
@@ -286,14 +301,16 @@ mod tests {
         };
 
         // Default fallback without provider.
-        let default_cmd = build_place_command(&doc, res, at, Orient::ROT_90, None).unwrap();
+        let default_cmd = build_place_command(&doc, res, at, Orient::ROT_90, None, None).unwrap();
         assert_eq!(
             default_cmd,
             lib.place_command(res, at, Orient::ROT_90, "R1".into(), "".into())
         );
 
         // Unknown symbol returns None on fallback.
-        assert!(build_place_command(&doc, SymbolId(999), at, Orient::IDENTITY, None).is_none());
+        assert!(
+            build_place_command(&doc, SymbolId(999), at, Orient::IDENTITY, None, None).is_none()
+        );
 
         // Custom provider controls the returned Command.
         let stub: PlaceProvider = Rc::new(move |req| {
@@ -312,7 +329,8 @@ mod tests {
                 params: omnia_doc::Params::new(),
             })
         });
-        let provided = build_place_command(&doc, res, at, Orient::FLIP_X, Some(&stub)).unwrap();
+        let provided =
+            build_place_command(&doc, res, at, Orient::FLIP_X, Some(&stub), None).unwrap();
         let Command::PlacePart { part, .. } = provided else {
             panic!("expected PlacePart");
         };
@@ -321,6 +339,45 @@ mod tests {
 
         // Provider returning None cancels placement without falling back.
         let decline: PlaceProvider = Rc::new(|_| None);
-        assert!(build_place_command(&doc, res, at, Orient::IDENTITY, Some(&decline)).is_none());
+        assert!(
+            build_place_command(&doc, res, at, Orient::IDENTITY, Some(&decline), None).is_none()
+        );
+    }
+
+    #[test]
+    fn t5_3_place_prefix_provider_uses_the_placed_definitions_prefix() {
+        let lib = SymbolLibrary::builtin();
+        let dc = lib.by_name("Source-COM-DC").unwrap();
+        let at = Pt::ZERO;
+
+        // A source symbol has no built-in symbol-name prefix, so the fallback is `X1`.
+        let fallback = build_place_command(&Doc::new(), dc, at, Orient::IDENTITY, None, None)
+            .expect("source symbol is known");
+        let Command::PlacePart { part, .. } = fallback else {
+            panic!("expected PlacePart");
+        };
+        assert_eq!(&*part.designator, "X1");
+
+        // The catalog's declared `V` prefix wins over the symbol-name fallback.
+        let prefix: PlacePrefixProvider =
+            Rc::new(move |symbol| (symbol == dc).then(|| Arc::<str>::from("V")));
+        let provided =
+            build_place_command(&Doc::new(), dc, at, Orient::IDENTITY, None, Some(&prefix))
+                .expect("source symbol is known");
+        let Command::PlacePart { part, .. } = provided else {
+            panic!("expected PlacePart");
+        };
+        assert_eq!(&*part.designator, "V1");
+
+        // Existing designators in the chosen prefix are still skipped.
+        let mut doc = Doc::new();
+        doc.apply(lib.place_command(dc, at, Orient::IDENTITY, "V1".into(), "10".into()))
+            .unwrap();
+        let next = build_place_command(&doc, dc, at, Orient::IDENTITY, None, Some(&prefix))
+            .expect("source symbol is known");
+        let Command::PlacePart { part, .. } = next else {
+            panic!("expected PlacePart");
+        };
+        assert_eq!(&*part.designator, "V2");
     }
 }

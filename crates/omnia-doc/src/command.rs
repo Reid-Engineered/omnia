@@ -8189,4 +8189,54 @@ mod tests {
             assert_doc_consistent(&doc);
         }
     }
+
+    /// `PD6`: the stored value text stays the user's raw text; the display helper adds only a
+    /// missing declared unit and never changes the document.
+    #[test]
+    fn p2_2_display_value_appends_the_declared_primary_unit() {
+        let mut doc = Doc::new();
+        let def = Arc::new(p2_2_resistor_def(
+            "omnia:resistor",
+            "10k",
+            vec![Pt { x: -10, y: 0 }, Pt { x: 10, y: 0 }],
+            rect(-10, -5, 10, 5),
+        ));
+        let change = p2_2_place_resistor(
+            &mut doc,
+            Pt::ZERO,
+            "R1",
+            "10k",
+            PlaceDef::Embed(def),
+            Params::new(),
+        )
+        .unwrap();
+        let [ItemId::Part(r1)] = change.added[..] else {
+            panic!("expected placed part");
+        };
+        assert_eq!(&*doc.part(r1).unwrap().value, "10k");
+        assert_eq!(doc.part_value_unit(r1), Some("Ω"));
+        assert_eq!(doc.part_value_display(r1).unwrap(), "10kΩ");
+
+        let def = Arc::new(p2_2_resistor_def(
+            "omnia:resistor-explicit",
+            "10kΩ",
+            vec![Pt { x: -10, y: 0 }, Pt { x: 10, y: 0 }],
+            rect(-10, -5, 10, 5),
+        ));
+        let change = p2_2_place_resistor(
+            &mut doc,
+            Pt { x: 40, y: 0 },
+            "R2",
+            "10kΩ",
+            PlaceDef::Embed(def),
+            Params::new(),
+        )
+        .unwrap();
+        let [ItemId::Part(r2)] = change.added[..] else {
+            panic!("expected placed part");
+        };
+        assert_eq!(doc.part_value_unit(r2), None);
+        assert_eq!(doc.part_value_display(r2).unwrap(), "10kΩ");
+        assert_eq!(doc.part_value_display(PartId(999)), None);
+    }
 }
