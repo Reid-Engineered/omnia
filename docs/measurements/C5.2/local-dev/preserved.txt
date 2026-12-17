@@ -1,6 +1,6 @@
-BASELINE_BIN=1765495c3d6e4a16484904dd094935923fd4d13f9758444823231658e6a4705d  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c52-stage.L7GTQnkU/target-baseline/release/c5-2-runner
-CANDIDATE_BIN=1166f1ea5996b4adac07f551f7df27a1177b75f4ac257a6a8a23925e5387e59c  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c52-stage.L7GTQnkU/target-candidate/release/c5-2-runner
-BASELINE_REV=9ca5ad1d79c29622fb9edd3b3d186653e15759c5
-HEAD=b86d39d129c756ca9dab98d8d688e9312db5114b
+BASELINE_BIN=2e58704eb75884466801f7b7eeab4ecce207adc14a1b6088b3f1d41cb011b0ae  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c52-stage.nTjXTdPn/target-baseline/release/c5-2-runner
+CANDIDATE_BIN=aafb6f53c704bf79cf2610f5669d5095096013865f0639cf32cc4ac2996bab93  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c52-stage.nTjXTdPn/target-candidate/release/c5-2-runner
+BASELINE_REV=7af19c31d6d86855a0fd92800500e6f7426c88dc
+HEAD=4c8963f8ceb8c65920bb4ba6c7a711c34a3b6229
 GIT_STATUS_AFTER<<EOF
 EOF
