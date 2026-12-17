@@ -83,6 +83,7 @@ Each is about a week and ends in a gate task. Pan, zoom and grid reach budget on
 | 5 | Commands, undo, place, move, rotate, mirror, delete | T5.4 | B6, INV4, INV5 |
 | 6 | Wiring | T6.4 | B6 (wire), INV2, INV9 |
 | 7 | Labels, copy and paste, instrument stub, scale changes, final report | T7.5 | All |
+| 8 | Post-review canvas polish (Omnia 5) | T8.1 | K14, K15, B10, INV11 |
 
 ## Dependency overview
 
@@ -671,6 +672,21 @@ of the `canvas` lane.
 - Do: measure B1 to B10 on the reference machine at 100% and 125%, plus every invariant
   test and the goldens. Write one table: budget, measured value, pass or miss.
 - Done when: the report exists. A miss is reported as a miss, with the measurement.
+
+## Milestone 8: post-review canvas polish
+
+### T8.1 Keep labels visible and make drag targets predictable · done
+- Lane: canvas · Depends: T7.5 · Read: `docs/omnia-5-review.md` (Item 4), K14, K15, B10, INV6, INV11
+- Owns: `crates/omnia-canvas/src/{sheet/text.rs,overlay.rs,overlay/ghosts.rs}`,
+  `docs/plans/canvas-plan.md`, `docs/plans/canvas-roadmap.md`
+- Do: draw part designators and values once at the preview transform during drag, follow, and
+  paste at text-visible zooms reusing settled `TextCache` layout (`B10`, `K15`); refine `K14`
+  hit order so pins/wires within 4 px and visible symbol strokes/bodies beat overlapping labels
+  while retaining unmodified outside-stroke and explicit modifier-based (`Ctrl`/`Cmd`) independent
+  label hover, drag, and inline edit, and show only the resolved drag target on hover (`INV6`).
+- Done when: simulated-input, render, `INV11`, and `B10` tests cover single resistor and rotated
+  group drags (default and `K15` offsets), zoom visibility, Escape cancel, undo/redo, near
+  misses, and overlapping-label body preference plus explicit override.
 
 ---
 
@@ -2767,3 +2783,30 @@ D4's Plan B fallback awaits the owner. Evidence: [T2.7](../measurements/T2.7.md)
                      (`docs/canvas-report.md`) as-is, closing the canvas roadmap (49/49 tasks).
                      The `W2.3` `drag-part` `B10` miss (`45` allocs/frame from `plan_follow`)
                      remains recorded as a follow-up for `W2.4`.
+2026-12-16 T8.1 done — Kept part designators, values (including `PowerRail` pills), and dragged
+                       net labels visible once inside `OverlayView` during move/drag, follow, and
+                       clipboard paste previews via `TextCache::{paint_drag_item_labels,
+                       paint_paste_item_labels}` (`K15`, `B10`, `INV6`, `INV11`), reusing settled
+                       `ShapedLine`s, transforming custom `K15` offsets and rotated orientations
+                       around the live `Isometry`, and hiding dragged parts on `SheetView` with zero
+                       jump on release and LOD hiding below `MIN_TEXT_PX`. Refined `K14` hit order
+                       in `TextCache::hit_test_part_label` and `OverlayView` hover/press/modifier
+                       handling so pins/wires within 4 px and precomputed SVG visible symbol
+                       strokes/closed interiors take priority over overlapping labels, while
+                       off-stroke label text and the `Ctrl`/`Cmd` override keep independent label
+                       hover, drag, and inline editing accessible with mutually exclusive
+                       `stage/hover` target feedback (`INV6`). Verified on macOS (non-reference;
+                       `--features gpui_platform/runtime_shaders` as no Metal toolchain is
+                       installed): `omnia-canvas` lib tests 289 passed / 0 failed, `omnia-doc` 276
+                       passed / 0 failed, `omnia-app` lib tests (`OMNIA_HEADLESS_CI=1`) 445 passed /
+                       0 failed, Clippy (`--no-deps`, `-D warnings`) clean on `omnia-canvas`,
+                       `omnia-doc`, `omnia-app`, and `omnia-bench` (`scene-counts,readback`),
+                       `cargo fmt -p omnia-canvas -- --check` clean, and `.github/wiki` unittests
+                       clean; workspace clippy stopped on pre-existing non-Windows lint in
+                       `omnia-plugin/src/trust.rs:1737` and `cargo fmt --all --check` showed
+                       pre-existing drift in `omnia-agent/src/schema/codec.rs`. Note for Windows
+                       follow-up: `tests/golden/tests/overlay.rs` (`overlay-follow-preview`,
+                       `overlay-follow-refused`) will need `cargo xtask golden --update` because
+                       dragged `PartId(1)` now renders its `R1`/`10k` labels in the preview.
+
+2026-12-17 U6.5 needs-human (cross-roadmap GPUI upgrade; INV13, G6, G17, UQ15) — Candidate GPUI pin is the minimal `window.rs` input-modality dependency patch `fcaf4f84a343c94057ec5d2322904f95cd96c39e` on the previous `15d136b` base; public APIs, features and other section 4 source files are unchanged. Local native-input regressions keep the independent static SheetView cached and preserve hover/focus styling. Current facts and the source/Apache-2.0 audit are updated in canvas-plan §4/§10. Standard local checks passed on non-reference macOS; no budgets are certified. The section 10 reference/golden upgrade acceptance remains pending, with evidence and prepared commands in `docs/measurements/U6.5.md`. Existing UQ15 limits remain unchanged.

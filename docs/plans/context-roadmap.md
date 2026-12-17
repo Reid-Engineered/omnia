@@ -347,7 +347,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: CTC-rec-01 passes; every pattern has positive, negative and symmetric fixtures;
   recognition output is in CINV2 and CINV3.
 
-### C4.2 Channels · todo
+### C4.2 Channels · done
 - Lane: circuit · Depends: C4.1 · Read: CD12
 - Owns: `crates/omnia-circuit/src/channels.rs`
 - Do: the versioned hash, grouping and confirmation; `same topology` and `identical`.
@@ -1382,3 +1382,65 @@ without `--gguf`), `cargo deny check` (`advisories/bans/licenses/sources ok`), `
 unittest discover -s .github/wiki` (`35/35`), `git diff --check`, and Rule-1 neutral-reference scan
 passed; workspace GPUI/`omnia-bench` checks left to CI (`gpui_apple` needs macOS Metal Toolchain).
 No dependency added; zero `#[allow]`/`#[expect]` added.
+
+2026-12-16 C4.2 done — Repeated channels (`CD12`, `CTC-rec-02`, `CINV3`). Added
+*Superseded in part (annotated 2026-12-16): the hash mixing, net labels, value comparison and
+`Channels::build` signature below are replaced by the review-follow-up entry below.*
+`crates/omnia-circuit/src/channels.rs` (`pub mod channels;` in `lib.rs`): a channel is one
+recognised structure instance; its topology graph labels part nodes by part kind, net nodes by
+the pattern's net rule (internal, ground, power, non-ground), and edges by pin role class. A
+fixed, versioned Weisfeiler-Lehman hash (`CHANNEL_HASH_VERSION = 1`, `rustc_hash::FxHasher`, no
+random seed, architecture-independent `u32` counts) proposes `same topology` groups with values
+ignored, and a value-aware hash proposes `identical` groups. Every hash group is confirmed by an
+exact labelled-graph isomorphism check before it is reported, so a forced topology-hash collision
+between `rc_lowpass` and `rc_highpass` (or a forced value-hash collision between different
+resistor values) splits rather than merges. Only repeated topology groups (two or more channels)
+are returned; within a topology group the largest confirmed value class is the reference (ties
+by first recognition order) and channels outside it are `Outlier`s listing each differing part
+value against the reference. Output order is deterministic (`CINV3`): groups by first member's
+recognition order, members and identical groups by recognition order, differences in slot order.
+Unit tests in `channels.rs`: `ctc_rec_02_eight_rc_channels_one_with_a_different_resistor`
+(eight `rc_lowpass` structures, one `same topology` group of 8, one `identical` group of 7, the
+odd channel's `R5 = 4.7k` reported against the reference `10k`), forced topology- and
+value-hash-collision fixtures, and the version/topology-vs-value hash check. Plan updated
+(outside the task's Owns line, as C4.1 did): `context-plan.md` §12 lists the channel API and
+`CD12` records the as-built channel definition and labels. Checks on this macOS development
+machine (non-reference; pinned Rust `1.98.1`): `cargo test -p omnia-circuit` passes except the
+pre-existing `cinv10_clippy_rejects_all_hash_iteration_paths` (Cargo 1.98 build-dir layout, same
+failure logged by C2.4), `cargo clippy -p omnia-circuit --all-targets -- -D warnings` passes,
+`cargo fmt --all --check` only flags the pre-existing `crates/omnia-agent/src/schema/codec.rs`
+diff, `rustfmt --check` on the touched Rust files passes, `python3 -m unittest discover -s
+.github/wiki` (35/35) and `git diff --check` pass; `cargo deny check` could not acquire the
+read-only advisory database lock in this session, and workspace clippy stops on the pre-existing
+`crates/omnia-plugin/src/trust.rs` `needless_bool` lint; both are left to CI. No dependency
+added; zero `#[allow]`/`#[expect]` added. Nothing measured.
+
+2026-12-16 C4.2 done — Review follow-up to #366 (`CD12`, `CTC-rec-02`, `CINV3`; independent
+review by Claude Opus 5.5, four important findings and three nits, all addressed). The
+versioned channel hash now uses FNV-1a mixing written in `channels.rs` over explicit
+little-endian bytes and length-prefixed strings, with no dependency or std `Hash` impl, and
+`cd12_hash_values_are_pinned` pins the hash of a known channel. The graph hashed and confirmed
+by isomorphism is now the instance's graph: net nodes carry the pattern rule, the actual
+`NetKind`, and the CK1 key of a hub/rail (absent for internal and ordinary signal nets), so
+same-kind channels on different rails split (`cd12_rail_identity_separates_topology`) and a
+hash collision between instance graphs can be caught. Values are canonicalised from the
+resolved PD6 `ParamValue` (real numeric bits, with `-0.0` normalised) for both hashing and
+comparison; display text is only reported in `ValueDifference`
+(`cd12_values_compare_by_parsed_value`: `10000` equals `10k`). `Channels::build` now takes
+`&Doc`, skips a structure whose part has no circuit row and lists its anchor in
+`Channels::skipped` instead of substituting an empty value. Grouping resets its value-class
+list per value-hash bucket and caches part/net permutation tables once, removing cross-bucket
+comparisons and per-call permutation allocation. Collision and hash tests cite `CD12`, and
+`cinv3_channels_rebuild_in_reverse_order` proves insertion-order independence by designator.
+Plan updated (`context-plan.md` `CD12` as-built paragraph and §12 `Channels::build`/`skipped`
+signature). Checks on the same macOS development machine (non-reference; pinned Rust
+`1.98.1`): `cargo test -p omnia-circuit --lib` (`73/73`, including channels `8/8`),
+`cargo clippy -p omnia-circuit --all-targets -- -D warnings`, `rustfmt --check` on the touched
+Rust files, `python3 -m unittest discover -s .github/wiki` (`35/35`) and `git diff --check`
+pass. The pre-existing environment failures from the first entry are unchanged and left to CI:
+`cinv10_clippy_rejects_all_hash_iteration_paths` under the Cargo 1.98 build-dir layout, the
+`omnia-agent` `codec.rs` fmt diff, the `omnia-plugin` `needless_bool` lint, and `cargo deny`'s
+read-only advisory database lock. No dependency added; zero `#[allow]`/`#[expect]` added.
+Nothing measured. CI's windows-latest clippy (Rust 1.98.0) then rejected two
+`needless_range_loop` sites in `part_isomorphism` that the local run had passed; both loops now
+iterate the permutation maps directly, with no `#[allow]` added.

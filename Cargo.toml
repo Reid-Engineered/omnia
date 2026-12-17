@@ -13,8 +13,8 @@ homepage = "https://github.com/Reid-Engineered/omnia"
 readme = "README.md"
 
 [workspace.dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "15d136bf8e72ae43b284183ec46940c009460f5c" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "15d136bf8e72ae43b284183ec46940c009460f5c" }
+gpui = { git = "https://github.com/Reid-Engineered/zed", rev = "fcaf4f84a343c94057ec5d2322904f95cd96c39e" }
+gpui_platform = { git = "https://github.com/Reid-Engineered/zed", rev = "fcaf4f84a343c94057ec5d2322904f95cd96c39e" }
 risc-c = { git = "https://github.com/Reid-Engineered/RIS-C", rev = "1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a" }
 
 # Optimise third-party crates (proptest, GPUI and the rest) in dev and test

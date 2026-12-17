@@ -124,7 +124,9 @@ Out of scope in v1:
 Checked against `main` at `ad10f58`:
 
 - **Workspace and toolchain.** Rust `1.98.1` (edition `2024`, resolver `3`), GPUI pinned to rev
-  `15d136bf8e72ae43b284183ec46940c009460f5c` in root `Cargo.toml`.
+  `15d136bf8e72ae43b284183ec46940c009460f5c` in root `Cargo.toml` at that baseline.
+  U6.5 (2026-12-17) proposes a minimal input-modality patch; the current candidate pin and
+  pending upgrade gate are recorded in canvas plan §4/§10.
 - **Existing crates in `crates/`.** `omnia-doc`, `omnia-circuit`, `omnia-symbols`, `omnia-theme`,
   `omnia-canvas`, `omnia-app`, `omnia-agent`, `omnia-cli`, `omnia-bench`, plus `xtask` and
   `tests/golden`. Planned (not yet in `crates/`): `omnia-parts` (`parts-plan.md`) and `omnia-sim*`

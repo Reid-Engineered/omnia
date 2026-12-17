@@ -13,7 +13,8 @@
 //!   cannot swallow keys meant for the open menu or popover and GPUI focus never moves; while a
 //!   floating instrument frame is the key target, the router intercepts only [`Nav::Cancel`]
 //!   (`Esc`) and lets `Tab`/`Shift+Tab` (`UINV12`), `Enter`, and arrows reach focused controls
-//!   through GPUI focus;
+//!   through GPUI focus. An instrument that opted into SD4 navigation is offered `Esc` here and
+//!   the arrows in the bubble phase, after any focused control;
 //! - an `on_action` (bubble) listener for every `Nav*` action, which runs only when capture did
 //!   not intercept the action and nothing deeper handled it. `NavCancel` calls the sheet's cancel
 //!   hook (`SheetCanvas::cancel`) and `NavNext`/`NavPrev` move focus (`UINV12`). Every other key
@@ -69,6 +70,7 @@ pub enum Nav {
 
 /// Receives the navigation keys while its overlay is the key target.
 pub type NavHandler = Rc<dyn Fn(Nav, &mut Window, &mut App)>;
+type InstrumentNavigation = Rc<dyn Fn(Nav, &mut Window, &mut App) -> bool>;
 type SheetHook = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct Layer {
@@ -92,6 +94,7 @@ pub struct KeyTargetRouter {
     sheet_cancel: Option<SheetHook>,
     sheet_focus: Option<WeakFocusHandle>,
     routed: u64,
+    instrument_navigation: HashMap<KeyTarget, InstrumentNavigation>,
 }
 
 /// Every window's router, so overlays and text fields find theirs without plumbing.
@@ -109,6 +112,7 @@ impl KeyTargetRouter {
             sheet_cancel: None,
             sheet_focus: None,
             routed: 0,
+            instrument_navigation: HashMap::new(),
         });
         let id = window.window_handle().window_id();
         let routers = cx.default_global::<Routers>();
@@ -163,6 +167,11 @@ impl KeyTargetRouter {
             return None;
         }
         Some(layer.handler.clone())
+    }
+
+    /// Opt an instrument into navigation without changing focus or Tab traversal (SD4).
+    pub fn set_instrument_navigation(&mut self, target: KeyTarget, handler: InstrumentNavigation) {
+        self.instrument_navigation.insert(target, handler);
     }
 
     /// How many `Nav*` actions the router handed to an overlay (tests).
@@ -274,6 +283,11 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         let Some(router) = capture.upgrade() else {
             return;
         };
+        // An opted-in instrument sees `Esc` first, to cancel a gesture in progress (SD4).
+        if nav == Nav::Cancel && offer_instrument(&router, nav, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         // Dead layers (an overlay view dropped without closing) are pruned first, so the next
         // live layer, or the sheet and focus path, receives this very key.
         let handler = router.update(cx, |router, _| {
@@ -302,9 +316,32 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         // Keyboard traversal is the one key-driven focus move (UINV12, UQ14).
         Nav::Next => window.focus_next(cx),
         Nav::Prev => window.focus_prev(cx),
+        // Nothing deeper handled the arrow: an opted-in instrument may take it (SD4).
+        Nav::Up | Nav::Down | Nav::Left | Nav::Right => {
+            let taken = bubble
+                .upgrade()
+                .is_some_and(|router| offer_instrument(&router, nav, window, cx));
+            if !taken {
+                cx.propagate();
+            }
+        }
         // Let the focused control's key-down listener see the key (Enter on a button).
-        Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Confirm => cx.propagate(),
+        Nav::Confirm => cx.propagate(),
     })
+}
+
+/// Offers `nav` to the key target's opted-in instrument handler; returns whether it took it.
+fn offer_instrument(
+    router: &Entity<KeyTargetRouter>,
+    nav: Nav,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let handler = {
+        let router = router.read(cx);
+        router.instrument_navigation.get(&router.target()).cloned()
+    };
+    handler.is_some_and(|handler| handler(nav, window, cx))
 }
 
 #[cfg(test)]
@@ -377,6 +414,50 @@ mod tests {
                 renders: 0,
             }
         })
+    }
+
+    /// SD4, UQ14: an instrument that opted into arrows gets only the ones no focused control
+    /// handled.
+    #[gpui::test]
+    fn sd4_instrument_arrows_yield_to_a_focused_control(cx: &mut TestAppContext) {
+        let (root, cx) = setup(cx);
+        let (router, button, sheet, log) = cx.update(|_, cx| {
+            let root = root.read(cx);
+            (
+                root.router.clone(),
+                root.button.clone(),
+                root.sheet.clone(),
+                root.button_log.clone(),
+            )
+        });
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let sink = received.clone();
+        let target = KeyTarget::Instrument(InstrumentId(0));
+        let owner = router.downgrade();
+        cx.update(|window, cx| {
+            router.update(cx, |router, _| {
+                router.open(target, owner, Rc::new(|_, _, _| {}));
+                router.set_instrument_navigation(
+                    target,
+                    Rc::new(move |nav, _, _| {
+                        sink.borrow_mut().push(nav);
+                        true
+                    }),
+                );
+            });
+            window.focus(&button, cx);
+        });
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("down");
+        assert_eq!(*log.borrow(), ["NavDown"], "the focused control keeps Down");
+        assert!(!received.borrow().contains(&Nav::Down));
+
+        cx.update(|window, cx| window.focus(&sheet, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down");
+        assert_eq!(*log.borrow(), ["NavDown"]);
+        assert!(received.borrow().contains(&Nav::Down));
     }
 
     #[gpui::test]
@@ -675,5 +756,59 @@ mod tests {
             window.focus(&button, cx);
             assert!(!KeyTargetRouter::focus_sheet(window, cx));
         });
+    }
+    #[gpui::test]
+    fn u6_5_real_escape_after_instrument_click_keeps_sheet_cached(cx: &mut TestAppContext) {
+        use crate::{
+            actions::InstrumentKind,
+            shell::test_support::{bounds, open},
+        };
+        use gpui::{Modifiers, MouseButton};
+        let (host, cx) = open(cx);
+        let (layer, overlay) = cx.update(|_, cx| {
+            (
+                host.workspace.read(cx).instrument_layer().unwrap().clone(),
+                host.canvas.read(cx).overlay().unwrap(),
+            )
+        });
+        cx.update(|window, cx| {
+            layer.update(cx, |layer, cx| {
+                layer.open(InstrumentKind::Multimeter, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        let counts = cx.update(|_, cx| {
+            (
+                overlay.read(cx).sheet_paint_count(cx),
+                overlay.read(cx).overlay_paint_count(),
+            )
+        });
+        for _ in 0..3 {
+            let at = bounds(cx, "instrument-frame-multimeter-header").center();
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                assert_eq!(
+                    KeyTargetRouter::for_window(window, cx)
+                        .unwrap()
+                        .read(cx)
+                        .target(),
+                    KeyTarget::Sheet
+                );
+                assert!(host.canvas.read(cx).focus_handle().is_focused(window));
+                assert_eq!(
+                    overlay.read(cx).sheet_paint_count(cx),
+                    counts.0,
+                    "U6.5: real pointer/keyboard switches must replay SheetView"
+                );
+                // OverlayView's interactive div reads modality for its hover
+                // bookkeeping; it may redraw. The independent static sheet above
+                // must keep replaying, even on the first native keyboard event.
+            });
+        }
     }
 }
