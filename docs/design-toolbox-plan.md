@@ -5,8 +5,9 @@
 This proposal accompanies the [Design Toolbox study](../design/omnia-toolbox-variations.figcraft).
 The owner locked the three-tab direction on 17 December 2026: the Toolbox dock gets a **Toolbox**
 header, an Inspector / Project / Visibility tab bar and one active pane. Directions B and C
-remain on the comparison board as alternatives only. The frames are 260 × 718 (`UK11`) and use
-the existing Theme tokens. [A · every tab board](../design/boards/omnia-toolbox-a-tabs.png) ·
+remain on the comparison board as alternatives only. The mockup frames are 260 × 718, at the
+default `UK11` Toolbox width, and use the existing Theme tokens.
+[A · every tab board](../design/boards/omnia-toolbox-a-tabs.png) ·
 [all three directions](../design/boards/omnia-toolbox-variations.png).
 
 This is implementation guidance, not a roadmap task yet. It changes no shipped UI, document
@@ -26,8 +27,9 @@ format or solver. The authoritative plan and roadmap entries still need to be cr
 - Selection-target tracking runs only while the Toolbox is open (`UB5`); double-clicking a part
   opens the dock and focuses the primary field. Closing the dock flushes valid inspector drafts.
 - One `.omnia` file is one design with one sheet (`UQ3`), and the document has no hierarchical
-  sheets (`PQ1`). Home's projects are folders derived from recent files. The workspace holds
-  open documents in tabs; there is no project file or hierarchy model.
+  sheets (`UQ3`; the parts plan excludes hierarchical sub-sheets). Home's projects are folders
+  derived from recent files. The workspace holds open documents in tabs;
+  there is no project file or hierarchy model.
 - [`SheetView`](../crates/omnia-canvas/src/sheet.rs) draws the grid, wires, symbols, instrument
   parts and the four label kinds in [sheet/text.rs](../crates/omnia-canvas/src/sheet/text.rs):
   designators, values, net labels and pin numbers. Label visibility already follows the K9/D5
@@ -48,7 +50,7 @@ data the product can back:
 | Tab | First implementation | Not in this pass |
 | --- | --- | --- |
 | Inspector | The existing part inspector body: empty, summary and one-part states, fields, scroll and the Enter/Esc footer. | Changes to field semantics or validation. |
-| Project | A read-only tree of open designs, grouped by parent folder; the active design's one sheet and its Instrument-class count; selected-sheet summary; search. | Closed files, filesystem scans, a new project file model, hierarchical sheets (`PQ1`), project editing. |
+| Project | A read-only tree of open designs, grouped by parent folder; the active design's one sheet and its Instrument-class count; selected-sheet summary; search. | Closed files, filesystem scans, a new project file model, hierarchical sheets (`UQ3`), project editing. |
 | Visibility | Designators, Values, Net names, Pin numbers and Grid, with a visible count and Restore all. | ERC marks, Probes and Notes until those features draw on the sheet. |
 
 The study's "Oscillator studies", its sibling designs and the counts are illustrative. The
@@ -59,8 +61,9 @@ project and hierarchy models do.
 ## 1. Toolbox shell and the Inspector tab
 
 - Add `panels/toolbox.rs` with a `ToolboxPanel` view and make it the Toolbox `StubPanel` content.
-  The outer dock keeps `dock-toolbox`, `KeyContext::Panel`, `PANEL_RADIUS` and the 260 × 718
-  frame; the new view owns the header, tab bar and pane.
+  The outer dock keeps `dock-toolbox`, `KeyContext::Panel`, `PANEL_RADIUS` and the `UK11`
+  sizing (default 260 wide, resizable 200 to 480, collapsing to keep the sheet at least
+  320 × 240); 260 × 718 is only the mockup frame. The new view owns the header, tab bar and pane.
 - Header and tabs: "Toolbox" in Chakra Petch SemiBold (`UK7`) with the `view.toolbox` shortcut
   chip taken from the live keymap (`UQ11`), then the Inspector / Project / Visibility tab bar.
   The bar uses the study's inset track and raised active pill. It is a `Role::TabList` of
@@ -87,8 +90,10 @@ project and hierarchy models do.
 - Tests: `tests/focus.rs` and `UINV12` gain the tablist and visible-pane stops; hidden panes
   expose none. Headless tests cover defaults, each tab, only one pane rendering, hidden panes
   rendering zero, selection tracking on/off, `PartActivated`, close/reopen, draft flushing and
-  the moved title. Paint tests assert 0 `SheetView` paints for opening, closing, hovering,
-  keyboard entry and switching tabs.
+  the moved title. Paint tests assert 0 `SheetView` paints for hovering and switching tabs with
+  pointer input. Opening or closing the dock resizes the sheet and is held to `UB3`'s at most
+  one sheet paint per frame; keyboard entry that moves real focus is held to `UG15`/`UQ14` and
+  counted as the refresh it causes, not as zero.
 
 ## 2. Layer visibility
 
@@ -125,7 +130,8 @@ undo entries, autosave, or invalidate ERC and simulation results.
   overlay/cached-sheet agreement and the absence of new warm allocations; app tests for preference
   defaults, round trips, backward compatibility and applying to every open canvas without
   document or simulation side effects. Paint tests assert one sheet repaint per toggle and no
-  additional repaint for checkbox hover or focus.
+  additional repaint for checkbox hover; moving focus between checkboxes is held to the
+  `UG15`/`UQ14` refresh.
 
 ## 3. Project tab
 
@@ -149,8 +155,9 @@ The tree is derived UI, not a project file.
   path, which is also what the tab strip calls. Chevrons only expand or collapse. There is no
   rename, close, create or drag in this tree. The search field filters folder, design and sheet
   names; it never changes the active design. An empty result shows a quiet empty state.
-- Keyboard and accessibility: use list/list-item and button roles (GPUI has no tree role). Folder
-  and design rows, and the search field, are `UINV12` stops; Enter or Space activates, Left/Right
+- Keyboard and accessibility: use the `Tree` and `TreeItem` roles that the pinned GPUI
+  re-exports from AccessKit, with button roles for chevrons. Folder and design rows,
+  and the search field, are `UINV12` stops; Enter or Space activates, Left/Right
   expands or collapses, and row pointer activation moves no focus (`UQ14`). Collapsed rows
   contribute no stops. The search field is a normal text field and takes focus when clicked.
 - Tests: grouping and order (including cross-folder, untitled, closed tab, rename and count
@@ -194,8 +201,8 @@ can run in parallel after their interfaces are agreed.
   It preserves the `UB3`, `UB5`, `UINV2` and `UQ14` paint and focus counts.
 - Recapture the shell goldens on Windows in both themes at 100%, 125% and 150%, with the Toolbox
   closed and open on each tab. Do not use macOS or Linux renders as golden evidence.
-- A visibility toggle paints the active sheet once; switching tabs, hovering and moving through
-  the project tree do not paint it. If a shell repaint budget is affected, run the relevant
+- A visibility toggle paints the active sheet once; switching tabs and hovering do not paint it,
+  and moving through the project tree paints it no more than the `UG15` focus refresh allows. If a shell repaint budget is affected, run the relevant
   benchmark campaign on the reference machine; only Orion certifies a budget.
 - Obtain independent review from a different person or model before merge.
 
