@@ -1,17 +1,24 @@
 # XMM1 field meter implementation brief
 
-This proposal accompanies the floating and schematic Multimeter masters on the Components
-page of [omnia.figcraft](../design/omnia.figcraft). It describes follow-up work after the
-[UQ17 visual freeze](plans/ui-plan.md). It leaves the shipped UI, document format and solver
-unchanged. [SD4 and SD10](plans/sim-plan.md) govern measurement behavior.
+The floating and schematic Multimeter masters live on the Components page of
+[omnia.figcraft](../design/omnia.figcraft) (PR #322). S5.3 implements the floating meter's
+LCD and selector after the owner's 2026-12-16 implementation request. SD4 and SD10 in
+[sim-plan.md](plans/sim-plan.md) govern measurement behavior. The document format is unchanged.
 
 ## What works today
 
-[MultimeterView](../crates/omnia-app/src/instruments/multimeter.rs) already selects five
-modes, formats SI values and accepts a MultimeterReading. The S3.6
-[workspace](../crates/omnia-app/src/workspace.rs) supplies completed voltage results, passing
-no branch-current trace. The first implementation can replace the buttons and LCD while
-retaining that path. Selecting a mode must never display a design sample as a measurement.
+[MultimeterView](../crates/omnia-app/src/instruments/multimeter.rs) renders the olive LCD,
+five-position rotary selector, signed four-significant-digit reading and numeric AUTO range
+bar. Label activation and captured dial gestures preserve sheet focus; preview emits no
+measurement event and release commits once. Arrow keys step within the end stops while
+XMM1 is the instrument key target. Escape cancels a gesture before returning keys to the
+sheet. Window deactivation or loss of capture cancels preview. S5.1 already supplies real
+current and resistance measurements and loading controls through the workspace/controller.
+The static sheet symbol and live sheet readout overlay remain separate canvas follow-up.
+S5.3 remains needs-human for Windows visual review. The full-window repaint on a
+mouse-to-keyboard switch observed during S5.3 came from the earlier GPUI pin; U6.5 (PR #368)
+replaced it with selective invalidation. UQ15's allowance is unchanged. macOS checks certify no
+performance budgets. See the [S5.3 validation notes](measurements/S5.3.md).
 
 ## 1. Floating instrument and dial
 
@@ -22,7 +29,7 @@ element's local coordinates once, accounting for the frame border and header.
 - Draw the 160 × 148 LCD at (15, 54) inside a recessed bezel. Keep the olive glass and
   charcoal housing in both themes. Define colors in omnia-theme (UINV1). Right-align the
   signed number and unit on separate lines. Fit the widest signed value by measuring the
-  formatted glyphs and reducing type size before clipping a sign or decimal point.
+  formatted glyphs and reducing type size before clipping a sign or decimal point. The 14 px loading strip below the LCD preserves S5.1 controls.
 - Center the selector at (250, 128), radius 38. Put labels 56 px from the center.
   The orange index and highlighted label always represent the same selected mode.
   Expose the full mode name and selected state to accessibility clients. Preserve existing
@@ -92,16 +99,13 @@ Explain that the ammeter goes in series before switching to this configuration.
 
 Changing electrical family invalidates incompatible results and requires a new explicit
 Run. During a run defer the family change until stopped. Switching DC/AC within a family
-only reselects a statistic. Closing the panel must not change circuit loading. Until
-branch binding ships, current modes show “No current trace” with an empty bar.
+only reselects a statistic. Closing the panel must not change circuit loading. S5.1 supplies
+branch binding; missing or incompatible results still leave an empty bar.
 
-**Resistance requires a measurement decision.** The existing helper can compute |V/I|
-for a supplied pair of traces. The ammeter's own zero-volt drop cannot measure the
-resistance across its terminals. Keep Ω unavailable in the workspace until the simulation
-plan defines excitation and source handling. A proposed first scope is an isolated,
-unpowered linear resistor network in a separate solve with known test current and
-R = |ΔV/Itest|. Reject powered or unsupported networks. Distinguish a confirmed open
-from solver failure. Never inject a test source into the user's document or normal run.
+**Resistance (SD10, S5.1).** The implemented de-energized solve injects a 100 µA test
+current, corrects for the 1 GΩ parallel bleed, and distinguishes a confirmed open from
+solver failure. ERC blocks energized circuits. The test source lives in IR lowering,
+never in the user's document. The dial reuses this path without altering its physics.
 
 **Sheet symbol.** Keep the existing + and − wiring anchors and hit targets. Use the
 compact LCD for the same signed value, prefix, range and status. A live sheet readout
