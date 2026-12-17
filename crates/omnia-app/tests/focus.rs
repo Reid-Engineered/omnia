@@ -1711,7 +1711,9 @@ fn u4_5_open_instrument_frame_releases_key_target_for_dialogs_and_home_search(
 
     press(cx, "ctrl-,");
     assert_eq!(h.router_target(cx), KeyTarget::Sheet);
-    for _ in 0..7 {
+    // Close wraps to the three theme cards, the two symbol options, Autosave (General), then
+    // Follow attached wires and the threshold field (Wiring): eight presses (UD14).
+    for _ in 0..8 {
         press(cx, "tab");
     }
     let field_focus = cx.update(|window, cx| window.focused(cx));
