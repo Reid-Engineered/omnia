@@ -3,7 +3,7 @@
 # Follows canvas-plan.md section 2.1 (CPU-only reference protocol), modeled on C1.8/run.sh:
 #   - reference hardware (Orion, Linux, i5-7300U, DMI 20HES0Y906), AC power, `performance` governor
 #   - other user apps closed, before/after condition snapshots per invocation
-#   - 10 interleaved rotating repetitions over the frozen 27-case timed list using an
+#   - 10 interleaved rotating repetitions over the frozen 29-case timed list using an
 #     uninstrumented standalone `--release --locked` binary (standard allocator), built in `/tmp`
 #     staging from the recorded clean checkout
 #   - planned order written before timing; binary and HEAD hashed before and verified after
@@ -421,8 +421,8 @@ bin_sha_before=$(hash_cmd "$timing_bin")
     fi
     printf '%s\n' "$stage_rustc_vv"
     printf '%s\n' "$stage_cargo_v"
-    printf 'STAGE_RUSTC_PATH=%s\n' "$stage_rustc_path"
-    printf 'STAGE_CARGO_PATH=%s\n' "$stage_cargo_path"
+    printf 'STAGE_RUSTC_PATH=%s\n' "${stage_rustc_path/#$HOME/\$HOME}"
+    printf 'STAGE_CARGO_PATH=%s\n' "${stage_cargo_path/#$HOME/\$HOME}"
     printf 'STAGE_RUST_TOOLCHAIN=%s\n' "$stage_toolchain_hash_line"
     printf 'STAGE_RUNNER_CARGO_LOCK=%s\n' "$stage_lock_hash_line"
     printf 'DEV_MODE=%s\n' "$dev_mode"
@@ -454,7 +454,7 @@ bin_sha_before=$(hash_cmd "$timing_bin")
         docs/measurements/C3.3/summarize.py
 } > "$evidence/machine.txt" 2>&1
 
-# Frozen 27-case timed list (matches summarize.py EXPECTED_CASE_NAMES 1-for-1).
+# Frozen 29-case timed list (matches summarize.py EXPECTED_CASE_NAMES 1-for-1).
 cases=(
     cb1_doc_10k_wire_add
     cb1_doc_10k_wire_delete
@@ -475,6 +475,8 @@ cases=(
     cb1_modelled_10k_tier1_toggle
     cb1_modelled_10k_move_100_parts_apply
     cb1_modelled_10k_move_100_parts_undo
+    cb1_connected_roles_10k_wire_add
+    cb1_connected_roles_10k_wire_delete
     cb7_tier2_full_recompute_modelled_10k
     cb7_tier2_full_recompute_parts_10k
     cb7_tier2_full_recompute_ladder_10k
@@ -540,10 +542,10 @@ printf '\nRunning post-timing CB9/C3 release invariant checks. Output: %s\n' "$a
     printf 'C3.3 post-timing invariant checks\n'
     printf 'commit=%s\n' "$head_after"
     printf 'date=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked -p omnia-circuit --test alloc_circuit
-    RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked -p omnia-circuit --test findings
-    RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked -p omnia-circuit --test findings_lazy
-    RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked -p omnia-circuit
+    run_in_dir "$REPO_ROOT" env RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked --offline -p omnia-circuit --test alloc_circuit
+    run_in_dir "$REPO_ROOT" env RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked --offline -p omnia-circuit --test findings
+    run_in_dir "$REPO_ROOT" env RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked --offline -p omnia-circuit --test findings_lazy
+    run_in_dir "$REPO_ROOT" env RUSTC="$repo_rustc_path" "$repo_cargo_path" test --release --locked --offline -p omnia-circuit
 } > "$attempt/invariants-release.txt" 2>&1
 verify_checkout_frozen 'post-timing invariant checks'
 

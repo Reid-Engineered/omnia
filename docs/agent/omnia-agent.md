@@ -262,10 +262,12 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 | `pin.no_connect_wired` | `1` | `error` | `declared` | — | `implemented and tested` | `no_connect`-role pin attached to a wire, label, or another pin (`PD5`, `XD5`). |
 | `input.undriven` | `1` | `warning` | `declared` | — | `implemented and tested` | Net with an `input`-role pin and no `output`, `bidir`, `passive`, or `power` pin (passive and power count as drivers, 2026-12-14 owner decision). |
 | `power.undriven` | `1` | `warning` | — (`off`, `CQ2`) | — | `planned` | Power net with no source; disabled until `CQ2` introduces a power-source role. |
-| `source_loop` | `2` | `error` | `exact` | `ERC004` (where predicates coincide) | `implemented (read in code)` | Bridgeless loop of independent voltage sources (`vsource`, `rail`) with declared ground as one reference node (`Circuit::tier2_findings`). |
-| `dc_path.none` | `2` | `warning` | `exact` | — | `implemented (read in code)` | Declared ground exists, and a DC component containing at least one net with `>= 2` pins has no DC path to the reference (`Circuit::tier2_findings`). |
-| `power.via_capacitor_only` | `2` | `warning` | `exact` or `heuristic` | — | `implemented (read in code)` | `power`-kind net whose passive DC component holds no driver (with declared ground as a barrier), while its capacitor-closed component does (`Circuit::tier2_findings`; `heuristic` if net kind is heuristic). |
-| `ground.fragmented` | `2` | `warning` | `exact` or `heuristic` | — | `implemented (read in code)` | Pin-bearing `ground`-kind nets span more than one DC component (`Circuit::tier2_findings`; `heuristic` if any named ground net is heuristic). |
+| `source_loop` | `2` | `error` | `exact` | `ERC004` (where predicates coincide) | `implemented (read in code)`¹ | Bridgeless loop of independent voltage sources (`vsource`, `rail`) with declared ground as one reference node (`Circuit::tier2_findings`). |
+| `dc_path.none` | `2` | `warning` | `exact` | — | `implemented (read in code)`¹ | Declared ground exists, and a DC component containing at least one net with `>= 2` pins has no DC path to the reference (`Circuit::tier2_findings`). |
+| `power.via_capacitor_only` | `2` | `warning` | `exact` or `heuristic` | — | `implemented (read in code)`¹ | `power`-kind net whose passive DC component holds no driver (with declared ground as a barrier), while its capacitor-closed component does (`Circuit::tier2_findings`; `heuristic` if net kind is heuristic). |
+| `ground.fragmented` | `2` | `warning` | `exact` or `heuristic` | — | `implemented (read in code)`¹ | Pin-bearing `ground`-kind nets span more than one DC component (`Circuit::tier2_findings`; `heuristic` if any named ground net is heuristic). |
+
+¹ Tier 2 has `17` automated tests in `omnia-circuit` (`--test findings_lazy`) and uses `implemented (read in code)` here specifically because it is not yet reachable through the `omnia_context` agent surface.
 
 **Relationship to `sim_erc` (`XD6`, `SD8`):** Context findings are advisory and never block a
 simulation run. `omnia_sim_erc` (see [sim.md](sim.md)) is the authoritative Run preflight gate

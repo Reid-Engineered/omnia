@@ -3,15 +3,16 @@
 Reads an archive path (`raw.tar.gz`) or attempt directory argument, or runs `--self-test`.
 Performs explicit runtime validation (never `assert`, so `python3 -O` / `PYTHONOPTIMIZE` cannot
 bypass any check):
-  - frozen 27-case timed set covering:
+  - frozen 29-case timed set covering:
       * CB1 standard (<= 0.2 ms) and HC2-amended bulk (<= 3.0 ms) continuity cases on Parts10k,
         20k-chain, and 5k-bridge with Tier 1 findings active,
       * CB1 role-bearing Modelled10k cases (wire add/delete, Tier 1 `output.conflict` toggle,
-        and 100-part move apply/undo),
+        and 100-part move apply/undo) and connected role-bearing 10k multi-pin net cases
+        (`cb1_connected_roles_10k_wire_add` and `cb1_connected_roles_10k_wire_delete`),
       * CB7 Tier 2 findings full recompute (<= 10.0 ms) and cached repeats across Modelled10k,
         Parts10k, ladder_10k, and cap_power_10k (all four Tier 2 rules active),
   - exact pass coverage (`01` through `10`) with frozen per-case sample counts,
-  - `planned-order.txt` matches the frozen 270-invocation 10-pass rotating schedule and
+  - `planned-order.txt` matches the frozen 290-invocation 10-pass rotating schedule and
     `order.txt` matches `planned-order.txt` 1-for-1,
   - `machine.txt` and `preserved.txt` exist, are non-empty, record matching `HEAD` and
     `TIMING_BIN` SHA-256 digests, record staged `rustc -Vv`, `cargo -V`, `rust-toolchain.toml`,
@@ -54,7 +55,7 @@ PROC_ROW_5_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(\S.{0,30}?)\s+(\d+\.\d+)\s+(\S
 PROC_ROW_4_RE = re.compile(r"^\s*(\d+)\s+(\d+)\s+(.+?)\s+(\d+\.\d+)\s*$")
 BAD_GOVERNORS = {"powersave", "ondemand", "conservative", "schedutil", "userspace"}
 
-# Frozen 27-case list: (name, budget_id, expected_samples, budget_limit_ms_or_None, has_apply_ns)
+# Frozen 29-case list: (name, budget_id, expected_samples, budget_limit_ms_or_None, has_apply_ns)
 CASES: tuple[tuple[str, str, int, float | None, bool], ...] = (
     # CB1: 8 frozen command-boundary cases paired with Circuit::update + Journal + OutlineCache
     ("cb1_doc_10k_wire_add", "CB1-standard", 1000, 0.2, True),
@@ -78,6 +79,9 @@ CASES: tuple[tuple[str, str, int, float | None, bool], ...] = (
     ("cb1_modelled_10k_tier1_toggle", "CB1-standard", 1000, 0.2, True),
     ("cb1_modelled_10k_move_100_parts_apply", "CB1-bulk", 100, 3.0, False),
     ("cb1_modelled_10k_move_100_parts_undo", "CB1-bulk", 100, 3.0, False),
+    # CB1: Connected role-bearing 10k cases exercising Tier 1 on multi-pin nets
+    ("cb1_connected_roles_10k_wire_add", "CB1-standard", 1000, 0.2, True),
+    ("cb1_connected_roles_10k_wire_delete", "CB1-standard", 1000, 0.2, True),
     # CB7: Tier 2 findings full recompute (<= 10.0 ms)
     ("cb7_tier2_full_recompute_modelled_10k", "CB7", 100, 10.0, False),
     ("cb7_tier2_full_recompute_parts_10k", "CB7", 100, 10.0, False),
@@ -96,6 +100,7 @@ EXPECTED_FIXTURES = (
     "parts_10k",
     "modelled_10k",
     "modelled_10k_tier1_toggled",
+    "connected_roles_10k",
     "ladder_10k",
     "cap_power_10k",
 )
@@ -183,6 +188,8 @@ def _validate_provenance(machine_text: str | None, preserved_text: str | None, i
 
     if not is_dev_run:
         check(mkv.get("DEV_MODE") == "0", f"reference machine.txt DEV_MODE must be 0, got {mkv.get('DEV_MODE')!r}")
+        check("i5-7300U" in machine_text, "reference machine.txt missing Orion CPU i5-7300U")
+        check("20HES0Y906" in machine_text, "reference machine.txt missing Orion DMI product 20HES0Y906")
         before_status = _extract_heredoc(machine_text, "GIT_STATUS_BEFORE")
         after_status = _extract_heredoc(preserved_text, "GIT_STATUS_AFTER")
         check(before_status is not None, "machine.txt missing GIT_STATUS_BEFORE<<EOF block")
@@ -341,6 +348,11 @@ def _validate_findings_counts(rows: list[dict[str, str]]) -> dict[str, dict[str,
         "c3_findings_counts.csv: modelled_10k_tier1_toggled did not toggle output.conflict",
     )
     check(
+        parsed["connected_roles_10k"]["output_conflict"] > 0
+        and parsed["connected_roles_10k"]["input_undriven"] > 0,
+        "c3_findings_counts.csv: connected_roles_10k must trigger output.conflict and input.undriven",
+    )
+    check(
         parsed["ladder_10k"]["dc_path_none"] > 0,
         "c3_findings_counts.csv: ladder_10k must trigger dc_path.none",
     )
@@ -382,22 +394,27 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
             raw_bytes = extracted.read()
 
             if name == "DEV_MODE":
+                check(not is_dev_run, f"duplicate DEV_MODE member in archive: {member.name}")
                 is_dev_run = True
                 continue
 
             if name == "machine.txt":
+                check(machine_text is None, f"duplicate machine.txt member in archive: {member.name}")
                 machine_text = decode_text(raw_bytes)
                 continue
 
             if name == "preserved.txt":
+                check(preserved_text is None, f"duplicate preserved.txt member in archive: {member.name}")
                 preserved_text = decode_text(raw_bytes)
                 continue
 
             if name == "planned-order.txt":
+                check(planned_lines is None, f"duplicate planned-order.txt member in archive: {member.name}")
                 planned_lines = [ln.strip() for ln in decode_text(raw_bytes).splitlines() if ln.strip()]
                 continue
 
             if name == "order.txt":
+                check(order_tags is None, f"duplicate order.txt member in archive: {member.name}")
                 lines = [ln.strip() for ln in decode_text(raw_bytes).splitlines() if ln.strip()]
                 tags: list[str] = []
                 for ln in lines:
@@ -409,11 +426,15 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
                 continue
 
             if name.endswith(".before.txt"):
-                before_snapshots[name[: -len(".before.txt")]] = decode_text(raw_bytes)
+                tag = name[: -len(".before.txt")]
+                check(tag not in before_snapshots, f"duplicate before snapshot in archive: {member.name}")
+                before_snapshots[tag] = decode_text(raw_bytes)
                 continue
 
             if name.endswith(".after.txt"):
-                after_snapshots[name[: -len(".after.txt")]] = decode_text(raw_bytes)
+                tag = name[: -len(".after.txt")]
+                check(tag not in after_snapshots, f"duplicate after snapshot in archive: {member.name}")
+                after_snapshots[tag] = decode_text(raw_bytes)
                 continue
 
             if not name.endswith(".csv"):
@@ -598,6 +619,8 @@ def _write_synthetic_archive(
     drop_counts: bool = False,
     bad_counts_mode: str | None = None,
     drop_machine: bool = False,
+    non_orion_machine: bool = False,
+    dup_member: str | None = None,
     mismatch_head: bool = False,
     mismatch_bin: bool = False,
     dev_mode: bool = False,
@@ -638,8 +661,9 @@ def _write_synthetic_archive(
             add_text("raw/DEV_MODE", "NON-REFERENCE DEV RUN\n")
 
         if not drop_machine:
-            add_text(
-                "raw/machine.txt",
+            hw_lines = "" if (dev_mode or non_orion_machine) else "Model name: Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz\n20HES0Y906\n"
+            machine_body = (
+                f"{hw_lines}"
                 "rustc 1.98.1 (48a229cea 2026-09-01)\n"
                 "cargo 1.98.1 (797e8a9bc 2026-08-05)\n"
                 f"STAGE_RUST_TOOLCHAIN={tc_sha}  rust-toolchain.toml\n"
@@ -648,22 +672,33 @@ def _write_synthetic_archive(
                 f"TIMING_BIN={t_sha}  /tmp/timing\n"
                 f"HEAD={head}\n"
                 "GIT_STATUS_BEFORE<<EOF\n"
-                "EOF\n",
+                "EOF\n"
             )
-        add_text(
-            "raw/preserved.txt",
+            add_text("raw/machine.txt", machine_body)
+            if dup_member == "machine.txt":
+                add_text("raw/extra/machine.txt", machine_body)
+        preserved_body = (
             f"TIMING_BIN={'9' * 64 if mismatch_bin else t_sha}  /tmp/timing\n"
             f"HEAD={'b' * 40 if mismatch_head else head}\n"
             "GIT_STATUS_AFTER<<EOF\n"
-            "EOF\n",
+            "EOF\n"
         )
+        add_text("raw/preserved.txt", preserved_body)
+        if dup_member == "preserved.txt":
+            add_text("raw/extra/preserved.txt", preserved_body)
 
         sched = expected_schedule()
-        add_text("raw/planned-order.txt", "\n".join(sched) + "\n")
+        planned_body = "\n".join(sched) + "\n"
+        add_text("raw/planned-order.txt", planned_body)
+        if dup_member == "planned-order.txt":
+            add_text("raw/extra/planned-order.txt", planned_body)
         order = list(sched)
         if swap_order and len(order) >= 2:
             order[0], order[1] = order[1], order[0]
-        add_text("raw/order.txt", "\n".join(f"2026-12-16T00:00:00Z {t}" for t in order) + "\n")
+        order_body = "\n".join(f"2026-12-16T00:00:00Z {t}" for t in order) + "\n"
+        add_text("raw/order.txt", order_body)
+        if dup_member == "order.txt":
+            add_text("raw/extra/order.txt", order_body)
 
         snap_default = snap_dev if dev_mode else snap_ok
         for tag in sched:
@@ -732,6 +767,7 @@ def _write_synthetic_archive(
 
         if not drop_counts:
             t1_toggled = 1 if bad_counts_mode != "no_toggle" else 0
+            conn_oc = 250 if bad_counts_mode != "no_connected_roles" else 0
             cap_pvc = 20 if bad_counts_mode != "missing_rule" else 0
             cap_t2 = 160 + cap_pvc + 1 + 20
             if bad_counts_mode == "bad_sum":
@@ -742,6 +778,7 @@ def _write_synthetic_archive(
                 "parts_10k,10000,24650,100,0,423,423,0,0,0,0,0,0\n"
                 "modelled_10k,10000,24650,100,0,0,0,0,0,0,0,0,0\n"
                 f"modelled_10k_tier1_toggled,10000,24649,100,{t1_toggled},0,0,0,0,0,{t1_toggled},0,0\n"
+                f"connected_roles_10k,10000,2752,0,{conn_oc + 500},0,0,0,0,0,{conn_oc},500,0\n"
                 "ladder_10k,10000,10001,10,0,3313,3313,0,0,0,0,0,0\n"
                 f"cap_power_10k,10000,7200,0,0,{cap_t2},160,{cap_pvc},1,20,0,0,0\n",
             )
@@ -753,15 +790,16 @@ def run_self_test() -> None:
         good = tdir / "good.tar.gz"
         _write_synthetic_archive(good)
         out = summarize_archive(good)
-        check("ALL_WITHIN_BUDGET (23/23" in out, f"self-test expected ALL_WITHIN_BUDGET (23/23): {out}")
+        check("ALL_WITHIN_BUDGET (25/25" in out, f"self-test expected ALL_WITHIN_BUDGET (25/25): {out}")
         check("cb7_tier2_full_recompute_cap_power_10k" in out, "self-test missing CB7 cap_power output")
         check("cb1_modelled_10k_tier1_toggle" in out, "self-test missing CB1 tier1 toggle output")
+        check("cb1_connected_roles_10k_wire_add" in out, "self-test missing CB1 connected_roles wire_add output")
 
-        # Over-budget synthetic archive must report OVER_BUDGET (22/23)
+        # Over-budget synthetic archive must report OVER_BUDGET (24/25)
         over = tdir / "over-budget.tar.gz"
         _write_synthetic_archive(over, over_budget_case="cb7_tier2_full_recompute_ladder_10k")
         out_over = summarize_archive(over)
-        check("OVER_BUDGET (22/23" in out_over, f"self-test expected OVER_BUDGET (22/23): {out_over}")
+        check("OVER_BUDGET (24/25" in out_over, f"self-test expected OVER_BUDGET (24/25): {out_over}")
         check("OVER median_p99 > 10.000 ms" in out_over, "self-test missing CB7 OVER marker")
 
         # --allow-dev-obs succeeds only with DEV_MODE
@@ -782,9 +820,15 @@ def run_self_test() -> None:
             ("offline mains with online usb", {"bad_snap_mode": "offline_mains_online_usb"}, False),
             ("missing findings counts", {"drop_counts": True}, False),
             ("tier1 toggle did not fire", {"bad_counts_mode": "no_toggle"}, False),
+            ("connected_roles missing output_conflict", {"bad_counts_mode": "no_connected_roles"}, False),
             ("cap_power missing rule", {"bad_counts_mode": "missing_rule"}, False),
             ("tier2 sum mismatch", {"bad_counts_mode": "bad_sum"}, False),
             ("missing machine.txt", {"drop_machine": True}, False),
+            ("non-orion machine in reference archive", {"non_orion_machine": True}, False),
+            ("duplicate machine.txt", {"dup_member": "machine.txt"}, False),
+            ("duplicate preserved.txt", {"dup_member": "preserved.txt"}, False),
+            ("duplicate planned-order.txt", {"dup_member": "planned-order.txt"}, False),
+            ("duplicate order.txt", {"dup_member": "order.txt"}, False),
             ("mismatched HEAD", {"mismatch_head": True}, False),
             ("mismatched TIMING_BIN", {"mismatch_bin": True}, False),
             ("allow-dev-obs without DEV_MODE", {"dev_mode": False}, True),

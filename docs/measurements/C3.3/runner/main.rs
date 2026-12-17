@@ -49,6 +49,9 @@ enum CaseKind {
     Cb1Modelled10kTier1Toggle,
     Cb1Modelled10kMove100PartsApply,
     Cb1Modelled10kMove100PartsUndo,
+    // CB1: Connected role-bearing 10k sheet with Tier 1 active on multi-pin nets
+    Cb1ConnectedRoles10kWireAdd,
+    Cb1ConnectedRoles10kWireDelete,
     // CB7: Tier 2 findings full recompute (<= 10 ms) and cached repeat
     Cb7FullRecomputeModelled10k,
     Cb7FullRecomputeParts10k,
@@ -186,6 +189,19 @@ const CASES: &[CaseDef] = &[
         budget: "CB1-bulk",
         default_obs: 100,
         kind: CaseKind::Cb1Modelled10kMove100PartsUndo,
+    },
+    // CB1: Connected role-bearing 10k sheet with Tier 1 active on multi-pin nets
+    CaseDef {
+        name: "cb1_connected_roles_10k_wire_add",
+        budget: "CB1-standard",
+        default_obs: 1000,
+        kind: CaseKind::Cb1ConnectedRoles10kWireAdd,
+    },
+    CaseDef {
+        name: "cb1_connected_roles_10k_wire_delete",
+        budget: "CB1-standard",
+        default_obs: 1000,
+        kind: CaseKind::Cb1ConnectedRoles10kWireDelete,
     },
     // CB7: Tier 2 findings full recompute (<= 10 ms)
     CaseDef {
@@ -586,6 +602,185 @@ fn cap_power_10k() -> Doc {
     }
     assert_eq!(idx, 10_000, "cap_power_10k must place 10,000 parts");
     doc
+}
+
+/// A deterministic 10,000-part connected role-bearing sheet (`2,500` 4-part blocks) whose pins
+/// are wired into multi-pin nets carrying `Output`, `Input`, `Passive`, and `Ground` roles so
+/// Tier 1 `output.conflict` and `input.undriven` maintenance run on connected multi-pin nets
+/// inside `Circuit::update` without single-pin Tier 0 churn.
+///
+/// Returns `(doc, block0_add_wire, block1_delete_wire_id)` where:
+/// - `block0_add_wire` joins `{Output, Input}` and `{Output, Input}` nets -> toggles `output.conflict`.
+/// - `block1_delete_wire_id` splits `{Output, Passive, Input, Input}` -> toggles `input.undriven`.
+fn connected_roles_10k() -> (Doc, Wire, WireId) {
+    let symbols = SymbolLibrary::builtin();
+    let def_drv = make_two_pin_def(
+        &symbols,
+        "bench:c33-role-drv",
+        0x41,
+        [DocPinRole::Output, DocPinRole::Ground],
+        PrimitiveKind::Resistor,
+    );
+    let def_load = make_two_pin_def(
+        &symbols,
+        "bench:c33-role-load",
+        0x42,
+        [DocPinRole::Input, DocPinRole::Ground],
+        PrimitiveKind::Resistor,
+    );
+    let def_pass = make_two_pin_def(
+        &symbols,
+        "bench:c33-role-pass",
+        0x43,
+        [DocPinRole::Passive, DocPinRole::Ground],
+        PrimitiveKind::Resistor,
+    );
+
+    let pitch = 4 * PIN_LATTICE_NM;
+    let row_pitch = 8 * PIN_LATTICE_NM;
+    let mut doc = Doc::new();
+    let mut wires: Vec<Wire> = Vec::with_capacity(15_000);
+    let mut add_wire_candidate: Option<Wire> = None;
+    let mut delete_wire_target: Option<Wire> = None;
+    let mut idx = 0usize;
+
+    // 2,500 blocks * 4 parts = 10,000 parts (25 blocks/row * 100 rows).
+    for b in 0..2_500usize {
+        let b_col = (b % 25) as i32;
+        let b_row = (b / 25) as i32;
+        let bx = (b_col * 4 - 50) * pitch;
+        let by = (b_row - 50) * row_pitch;
+
+        let defs: [&Arc<EmbeddedPartDef>; 4] = if b == 0 {
+            // Two separate 2-pin driven nets ready to join via one wire -> output.conflict.
+            [&def_drv, &def_load, &def_drv, &def_load]
+        } else if b == 1 {
+            // One 4-pin net {Output, Passive, Input, Input} ready to split -> input.undriven.
+            [&def_drv, &def_pass, &def_load, &def_load]
+        } else if b % 10 == 2 {
+            // Connected undriven multi-pin net ({Input, Input} + {Output, Passive}).
+            [&def_load, &def_load, &def_drv, &def_pass]
+        } else if b % 10 == 3 {
+            // Connected output-conflict multi-pin net ({Output, Output, Input, Passive}).
+            [&def_drv, &def_drv, &def_load, &def_pass]
+        } else {
+            // Clean driven multi-pin net ({Output, Input, Passive, Input}).
+            [&def_drv, &def_load, &def_pass, &def_load]
+        };
+
+        let mut pin0_pts = [Pt { x: 0, y: 0 }; 4];
+        let mut pin1_pts = [Pt { x: 0, y: 0 }; 4];
+        for (slot, def) in defs.iter().enumerate() {
+            idx += 1;
+            let at = Pt {
+                x: bx + (slot as i32) * pitch,
+                y: by,
+            };
+            let change = doc
+                .apply(Command::PlacePart {
+                    part: Part {
+                        symbol: def.symbol,
+                        at,
+                        orient: Orient::IDENTITY,
+                        designator: Arc::from(format!("CR{idx}")),
+                        value: Arc::from("1k"),
+                    },
+                    local_pins: def.local_pins.clone(),
+                    local_bounds: def.local_bounds,
+                    def: PlaceDef::Embed(Arc::clone(def)),
+                    params: Params::new(),
+                })
+                .expect("place connected_roles_10k part");
+            let [ItemId::Part(pid)] = change.added[..] else {
+                panic!("one part placed");
+            };
+            let pins = doc.pins(pid).expect("pins");
+            pin0_pts[slot] = pins[0];
+            pin1_pts[slot] = pins[1];
+        }
+
+        // Wire pin1 (Ground) across all 4 parts in the block and label "0".
+        for slot in 0..3 {
+            wires.push(Wire {
+                a: pin1_pts[slot],
+                b: pin1_pts[slot + 1],
+            });
+        }
+        doc.apply(Command::AddLabel(Label {
+            at: pin1_pts[0],
+            text: Arc::from("0"),
+        }))
+        .expect("ground label");
+
+        // Wire pin0 into multi-pin signal nets.
+        if b == 0 {
+            wires.push(Wire {
+                a: pin0_pts[0],
+                b: pin0_pts[1],
+            });
+            wires.push(Wire {
+                a: pin0_pts[2],
+                b: pin0_pts[3],
+            });
+            add_wire_candidate = Some(Wire {
+                a: pin0_pts[1],
+                b: pin0_pts[2],
+            });
+        } else if b == 1 {
+            wires.push(Wire {
+                a: pin0_pts[0],
+                b: pin0_pts[1],
+            });
+            let bridge = Wire {
+                a: pin0_pts[1],
+                b: pin0_pts[2],
+            };
+            wires.push(bridge);
+            delete_wire_target = Some(bridge);
+            wires.push(Wire {
+                a: pin0_pts[2],
+                b: pin0_pts[3],
+            });
+        } else if b % 10 == 2 {
+            // {Input, Input} and {Output, Passive} as two separate 2-pin nets.
+            wires.push(Wire {
+                a: pin0_pts[0],
+                b: pin0_pts[1],
+            });
+            wires.push(Wire {
+                a: pin0_pts[2],
+                b: pin0_pts[3],
+            });
+        } else {
+            // Full 4-pin connected net.
+            for slot in 0..3 {
+                wires.push(Wire {
+                    a: pin0_pts[slot],
+                    b: pin0_pts[slot + 1],
+                });
+            }
+        }
+    }
+
+    assert_eq!(idx, 10_000, "connected_roles_10k must place 10,000 parts");
+    let wire_change = doc
+        .apply(Command::AddWires(wires))
+        .expect("add connected_roles_10k wires");
+    let del_target = delete_wire_target.expect("block1 delete wire");
+    let delete_wire_id = wire_change
+        .added
+        .iter()
+        .find_map(|item| match item {
+            ItemId::Wire(id) if doc.wire(*id) == Some(&del_target) => Some(*id),
+            _ => None,
+        })
+        .expect("block1 delete wire id");
+
+    (
+        doc,
+        add_wire_candidate.expect("block0 add wire"),
+        delete_wire_id,
+    )
 }
 
 fn check_move(doc: &Doc, items: &[ItemId], delta: Pt, orig_at: &[Pt], moved: bool) {
@@ -1041,6 +1236,7 @@ fn run_c3_findings_counts(csv_path: Option<&str>) {
     let modelled_doc = generate(StressSheet::Modelled10k, SEED);
     let ladder_doc = ladder_10k();
     let cap_power_doc = cap_power_10k();
+    let (connected_roles_doc, _, _) = connected_roles_10k();
 
     let (mut toggle_doc, _, pt1, base_t1) = setup_modelled_tier1_toggle();
     toggle_doc
@@ -1054,6 +1250,7 @@ fn run_c3_findings_counts(csv_path: Option<&str>) {
         measure_fixture_findings("parts_10k", &parts_doc, &symbols),
         measure_fixture_findings("modelled_10k", &modelled_doc, &symbols),
         measure_fixture_findings("modelled_10k_tier1_toggled", &toggle_doc, &symbols),
+        measure_fixture_findings("connected_roles_10k", &connected_roles_doc, &symbols),
         measure_fixture_findings("ladder_10k", &ladder_doc, &symbols),
         measure_fixture_findings("cap_power_10k", &cap_power_doc, &symbols),
     ];
@@ -1065,14 +1262,18 @@ fn run_c3_findings_counts(csv_path: Option<&str>) {
     );
     assert_eq!(rows[2].output_conflict, 1);
     assert!(
-        rows[3].dc_path_none > 0,
+        rows[3].output_conflict > 0 && rows[3].input_undriven > 0,
+        "connected_roles_10k must trigger output.conflict and input.undriven on connected multi-pin nets"
+    );
+    assert!(
+        rows[4].dc_path_none > 0,
         "ladder_10k must trigger dc_path.none"
     );
     assert!(
-        rows[4].dc_path_none > 0
-            && rows[4].power_via_capacitor_only > 0
-            && rows[4].ground_fragmented > 0
-            && rows[4].source_loop > 0,
+        rows[5].dc_path_none > 0
+            && rows[5].power_via_capacitor_only > 0
+            && rows[5].ground_fragmented > 0
+            && rows[5].source_loop > 0,
         "cap_power_10k must trigger all four Tier 2 rules"
     );
 
@@ -1447,23 +1648,43 @@ fn run_case(case: &CaseDef, n_obs: usize, csv_path: Option<&str>) {
                 y: GRID_NM,
             };
             let follow = detach_follow();
-            let mut items = select_movable_items(
+            // Match C1.8 (`PartId(0..50) + WireId(0..50)`): 25 parts move together with both of
+            // their attached wires (`WireId(2*i)`, `WireId(2*i+1)`), plus 25 W5.1-valid parts.
+            let mut scratch = doc.fork();
+            let mut items = Vec::with_capacity(100);
+            let mut paired_parts = 0usize;
+            for (pid, _) in doc.parts() {
+                if paired_parts == 25 {
+                    break;
+                }
+                let w0 = WireId(pid.0 * 2);
+                let w1 = WireId(pid.0 * 2 + 1);
+                let group = [ItemId::Part(pid), ItemId::Wire(w0), ItemId::Wire(w1)];
+                if scratch
+                    .apply(Command::Move {
+                        items: group.to_vec(),
+                        delta,
+                        follow,
+                    })
+                    .is_ok()
+                {
+                    scratch.undo().expect("undo setup probe");
+                    items.extend_from_slice(&group);
+                    paired_parts += 1;
+                }
+            }
+            assert_eq!(paired_parts, 25, "expected 25 parts movable with both attached wires");
+            let rest_parts = select_movable_items(
                 &doc,
-                doc.parts().map(|(id, _)| ItemId::Part(id)),
-                50,
+                doc.parts()
+                    .map(|(id, _)| ItemId::Part(id))
+                    .filter(|item| !items.contains(item)),
+                25,
                 delta,
                 follow,
             );
-            let wires = select_movable_items(
-                &doc,
-                doc.wires()
-                    .filter(|(id, _)| id.0 >= 2_000)
-                    .map(|(id, _)| ItemId::Wire(id)),
-                50,
-                delta,
-                follow,
-            );
-            items.extend(wires);
+            items.extend(rest_parts);
+            assert_eq!(items.len(), 100);
             doc.fork()
                 .apply(Command::Move {
                     items: items.clone(),
@@ -1578,6 +1799,85 @@ fn run_case(case: &CaseDef, n_obs: usize, csv_path: Option<&str>) {
                 matches!(case.kind, CaseKind::Cb1Modelled10kMove100PartsUndo),
                 n_obs,
             )
+        }
+        CaseKind::Cb1ConnectedRoles10kWireAdd => {
+            let (doc, add_wire, _) = connected_roles_10k();
+            let reference = doc.fork();
+            let symbols = SymbolLibrary::builtin();
+            let base_circuit = Circuit::build(&doc, &symbols);
+            let base_conflicts = base_circuit
+                .tier1_findings()
+                .iter()
+                .filter(|f| f.id == "output.conflict")
+                .count();
+            let next_wire_id = doc.wires().map(|(id, _)| id.0).max().unwrap_or(0) + 1;
+            let (c, a_vec) = run_cb1_doc_case(
+                doc,
+                &reference,
+                n_obs,
+                move || Command::AddWires(vec![add_wire]),
+                Expect::Insert {
+                    first_id: next_wire_id,
+                    n: 1,
+                },
+                move |_, circ, applied| {
+                    let conflicts = circ
+                        .tier1_findings()
+                        .iter()
+                        .filter(|f| f.id == "output.conflict")
+                        .count();
+                    let expected = if applied {
+                        base_conflicts + 1
+                    } else {
+                        base_conflicts
+                    };
+                    assert_eq!(
+                        conflicts, expected,
+                        "connected_roles_10k wire_add must toggle output.conflict on multi-pin nets"
+                    );
+                },
+            );
+            apply_samples = Some(a_vec);
+            c
+        }
+        CaseKind::Cb1ConnectedRoles10kWireDelete => {
+            let (doc, _, del_wire_id) = connected_roles_10k();
+            let reference = doc.fork();
+            let symbols = SymbolLibrary::builtin();
+            let base_circuit = Circuit::build(&doc, &symbols);
+            let base_undriven = base_circuit
+                .tier1_findings()
+                .iter()
+                .filter(|f| f.id == "input.undriven")
+                .count();
+            let (c, a_vec) = run_cb1_doc_case(
+                doc,
+                &reference,
+                n_obs,
+                move || Command::Delete {
+                    items: vec![ItemId::Wire(del_wire_id)],
+                    with_wires: false,
+                },
+                Expect::Delete(vec![del_wire_id]),
+                move |_, circ, applied| {
+                    let undriven = circ
+                        .tier1_findings()
+                        .iter()
+                        .filter(|f| f.id == "input.undriven")
+                        .count();
+                    let expected = if applied {
+                        base_undriven + 2
+                    } else {
+                        base_undriven
+                    };
+                    assert_eq!(
+                        undriven, expected,
+                        "connected_roles_10k wire_delete must toggle input.undriven on multi-pin nets"
+                    );
+                },
+            );
+            apply_samples = Some(a_vec);
+            c
         }
         CaseKind::Cb7FullRecomputeModelled10k => {
             let doc = generate(StressSheet::Modelled10k, SEED);
