@@ -4,13 +4,17 @@
 //! 1. **Geometric components** over the point map (`Pt -> wire ends, pins and labels`, D2).
 //!    Only wires join two points; a pin or label only occupies one, so two abutting pins (or a
 //!    pin and a wire end) at the same point share a component. Adding a wire unions the
-//!    components at its endpoints (union-by-size); removing a wire takes an O(1) fast path when
-//!    an endpoint vanishes, and otherwise searches from both ends using generation stamps. Only a disconnected
-//!    piece is transferred; cycle removals leave memberships intact. Adding or removing a pin never splits or joins components.
+//!    components at its endpoints (union-by-size) and maintains a per-wire spanning-forest bit
+//!    (`context-plan.md` §11.1): wires that join components or extend to a new endpoint are tree
+//!    wires, while cycle-closing wires are non-tree. Deleting a non-tree wire returns in O(1)
+//!    without search; deleting a tree wire takes an O(1) leaf fast path when an endpoint vanishes,
+//!    and otherwise searches along tree edges from both ends (or runs one batched multi-source
+//!    search per affected component at transaction commit), promoting a crossing non-tree wire
+//!    when a replacement exists or transferring only disconnected pieces.
 //! 2. **Logical nets** (`NetId`) over `(Component, LabelText)`. Components carrying the same net
 //!    label text share a `NetId`. Label changes and component splits take O(1) fast paths in the
-//!    common single-label case and fall back to a bipartite re-flood of the touched net only when
-//!    a net with multiple distinct shorted label texts splits.
+//!    common single-label case and fall back to a label union-find partition of the touched net
+//!    only when a net with multiple distinct shorted label texts splits.
 //!
 //! [`crate::Doc`] owns one and drives it from every insert and remove; [`Connectivity::rebuild`]
 //! serves load and is the INV10 test oracle.
@@ -270,31 +274,73 @@ impl DeltaRecorder {
         });
     }
 
-    fn record_comp_members_before(&mut self, comp: &Comp, points: &PointStore, old_net: NetId) {
+    fn record_comp_members_before(
+        &mut self,
+        comp: &Comp,
+        points: &PointStore,
+        old_net: NetId,
+        wires_len: usize,
+        labels_len: usize,
+    ) {
+        let tx_gen = self.tx_gen;
+        let net_raw = old_net.0;
         if !comp.wires.is_empty() {
-            let max_id = comp.wires.iter().map(|w| w.0 as usize).max().unwrap();
-            if max_id >= self.wire_pre.len() {
-                self.wire_pre.resize(max_id + 1, (0, NET_NONE));
-            }
-            self.touched_wires.reserve(comp.wires.len());
-            let tx_gen = self.tx_gen;
-            let net_raw = old_net.0;
-            for &wid in &comp.wires {
-                let slot = &mut self.wire_pre[wid.0 as usize];
-                if slot.0 != tx_gen {
-                    *slot = (tx_gen, net_raw);
-                    self.touched_wires.push(wid);
+            if comp.wires.len() > 4 {
+                if self.wire_pre.len() < wires_len {
+                    self.wire_pre.resize(wires_len, (0, NET_NONE));
+                }
+                self.touched_wires.reserve(comp.wires.len());
+                for &wid in &comp.wires {
+                    let slot = &mut self.wire_pre[wid.0 as usize];
+                    if slot.0 != tx_gen {
+                        *slot = (tx_gen, net_raw);
+                        self.touched_wires.push(wid);
+                    }
+                }
+            } else {
+                for &wid in &comp.wires {
+                    let idx = wid.0 as usize;
+                    if idx >= self.wire_pre.len() {
+                        self.wire_pre.resize(idx + 1, (0, NET_NONE));
+                    }
+                    let slot = &mut self.wire_pre[idx];
+                    if slot.0 != tx_gen {
+                        *slot = (tx_gen, net_raw);
+                        self.touched_wires.push(wid);
+                    }
                 }
             }
         }
         if comp.pin_count > 0 || comp.label_total > 0 {
+            if comp.label_total > 0 && self.label_pre.len() < labels_len {
+                self.label_pre.resize(labels_len, (0, NET_NONE));
+            }
+            let mut rem_pins = comp.pin_count;
+            let mut rem_labels = comp.label_total;
             for &pt_id in &comp.points {
                 let slot = &points.slots[pt_id as usize].as_ref().unwrap().1;
-                for &(part, pin) in &slot.pins {
-                    self.record_pin_before(part, pin, Some(old_net));
+                if rem_pins > 0 && !slot.pins.is_empty() {
+                    for &(part, pin) in &slot.pins {
+                        self.record_pin_before(part, pin, Some(old_net));
+                    }
+                    rem_pins -= slot.pins.len() as u32;
                 }
-                for &lid in &slot.labels {
-                    self.record_label_before(lid, Some(old_net));
+                if rem_labels > 0 && !slot.labels.is_empty() {
+                    for &lid in &slot.labels {
+                        let idx = lid.0 as usize;
+                        if idx >= self.label_pre.len() {
+                            self.label_pre.resize(idx + 1, (0, NET_NONE));
+                        }
+                        let lslot = &mut self.label_pre[idx];
+                        if lslot.0 != tx_gen {
+                            *lslot = (tx_gen, net_raw);
+                            self.touched_labels.push(lid);
+                        }
+                    }
+                    rem_labels -= slot.labels.len() as u32;
+                }
+                if rem_pins == 0 && rem_labels == 0 {
+                    break;
                 }
             }
         }
@@ -304,17 +350,60 @@ impl DeltaRecorder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct CompId(u32);
 
+/// High bit of [`WireEntry::comp_idx_and_tree`] stores the geometric spanning-forest bit (§11.1).
+const WIRE_IN_TREE_BIT: u32 = 1 << 31;
+const WIRE_IDX_MASK: u32 = !WIRE_IN_TREE_BIT;
+
 #[derive(Debug, Clone, Copy)]
 struct WireEntry {
     wire: Wire,
     comp: CompId,
-    comp_idx: u32,
+    comp_idx_and_tree: u32,
     ends: [u32; 2],
+}
+
+impl WireEntry {
+    #[inline]
+    fn new(wire: Wire, comp: CompId, comp_idx: u32, in_tree: bool, ends: [u32; 2]) -> Self {
+        assert!(comp_idx <= WIRE_IDX_MASK, "wire count overflow");
+        Self {
+            wire,
+            comp,
+            comp_idx_and_tree: comp_idx | if in_tree { WIRE_IN_TREE_BIT } else { 0 },
+            ends,
+        }
+    }
+
+    #[inline]
+    fn comp_idx(self) -> u32 {
+        self.comp_idx_and_tree & WIRE_IDX_MASK
+    }
+
+    #[inline]
+    fn set_comp_idx(&mut self, idx: u32) {
+        assert!(idx <= WIRE_IDX_MASK, "wire count overflow");
+        self.comp_idx_and_tree = (self.comp_idx_and_tree & WIRE_IN_TREE_BIT) | idx;
+    }
+
+    #[inline]
+    fn in_tree(self) -> bool {
+        (self.comp_idx_and_tree & WIRE_IN_TREE_BIT) != 0
+    }
+
+    #[inline]
+    fn set_in_tree(&mut self, in_tree: bool) {
+        if in_tree {
+            self.comp_idx_and_tree |= WIRE_IN_TREE_BIT;
+        } else {
+            self.comp_idx_and_tree &= WIRE_IDX_MASK;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 struct LabelEntry {
     at: Pt,
+    point_id: u32,
     text: Arc<str>,
 }
 
@@ -322,7 +411,6 @@ struct LabelEntry {
 struct PointSlot {
     comp: CompId,
     comp_idx: u32,
-    visited: u32,
     wires: SmallVec<[WireId; 4]>,
     labels: SmallVec<[LabelId; 2]>,
     pins: SmallVec<[(PartId, u32); 2]>,
@@ -333,7 +421,6 @@ impl PointSlot {
         Self {
             comp,
             comp_idx,
-            visited: 0,
             wires: SmallVec::new(),
             labels: SmallVec::new(),
             pins: SmallVec::new(),
@@ -367,18 +454,17 @@ impl PointStore {
     fn keys(&self) -> impl Iterator<Item = &Pt> {
         self.index.keys()
     }
-    fn values_mut(&mut self) -> impl Iterator<Item = &mut PointSlot> {
-        self.slots
-            .iter_mut()
-            .filter_map(|s| s.as_mut().map(|(_, s)| s))
-    }
     fn get(&self, at: &Pt) -> Option<&PointSlot> {
         Some(&self.slots[*self.index.get(at)? as usize].as_ref()?.1)
     }
     fn get_mut(&mut self, at: &Pt) -> Option<&mut PointSlot> {
         Some(&mut self.slots[*self.index.get(at)? as usize].as_mut()?.1)
     }
-    fn insert(&mut self, at: Pt, slot: PointSlot) {
+    fn get_mut_with_id(&mut self, at: &Pt) -> Option<(u32, &mut PointSlot)> {
+        let id = *self.index.get(at)?;
+        Some((id, &mut self.slots[id as usize].as_mut()?.1))
+    }
+    fn insert(&mut self, at: Pt, slot: PointSlot) -> u32 {
         assert!(!self.index.contains_key(&at));
         let id = if let Some(id) = self.free.pop() {
             self.slots[id as usize] = Some((at, slot));
@@ -389,12 +475,14 @@ impl PointStore {
             id
         };
         self.index.insert(at, id);
+        id
     }
     fn get_or_insert_with(&mut self, at: Pt, make: impl FnOnce() -> PointSlot) -> &mut PointSlot {
-        if !self.index.contains_key(&at) {
-            self.insert(at, make());
+        if let Some(&id) = self.index.get(&at) {
+            return &mut self.slots[id as usize].as_mut().unwrap().1;
         }
-        self.get_mut(&at).unwrap()
+        let id = self.insert(at, make());
+        &mut self.slots[id as usize].as_mut().unwrap().1
     }
     fn remove(&mut self, at: &Pt) -> Option<PointSlot> {
         let id = self.index.remove(at)?;
@@ -406,6 +494,186 @@ impl std::ops::Index<&Pt> for PointStore {
     type Output = PointSlot;
     fn index(&self, at: &Pt) -> &PointSlot {
         self.get(at).unwrap()
+    }
+}
+
+/// Deferred geometric and logical split state accumulated inside one `Doc` transaction (§11.1).
+///
+/// Cloning returns an empty scratch struct so `Doc::fork()` copies zero scratch memory.
+#[derive(Debug, Default)]
+struct PendingComp {
+    seeds: SmallVec<[u32; 4]>,
+    /// True only when this component was clean before a single tree-wire removal and no other
+    /// edit touched it since; guarantees the two seeds lie in strictly disjoint subtrees of `T_C`.
+    disjoint_pair: bool,
+}
+
+#[derive(Debug, Default)]
+struct PendingSplits {
+    comp_gen: u32,
+    comp_stamp: Vec<(u32, u32)>,
+    dirty_comps: Vec<CompId>,
+    dirty_comp_data: Vec<PendingComp>,
+    net_gen: u32,
+    net_stamp: Vec<u32>,
+    dirty_nets: Vec<NetId>,
+}
+
+impl Clone for PendingSplits {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PendingSplits {
+    fn clear(&mut self) {
+        self.comp_gen = 0;
+        self.comp_stamp.clear();
+        self.dirty_comps.clear();
+        self.dirty_comp_data.clear();
+        self.net_gen = 0;
+        self.net_stamp.clear();
+        self.dirty_nets.clear();
+    }
+
+    #[inline]
+    fn is_empty(&self) -> bool {
+        self.dirty_comps.is_empty() && self.dirty_nets.is_empty()
+    }
+
+    fn reset(&mut self) {
+        if !self.dirty_comps.is_empty() {
+            let next = self.comp_gen.wrapping_add(1);
+            if next == 0 {
+                for (g, _) in &mut self.comp_stamp {
+                    *g = 0;
+                }
+                self.comp_gen = 1;
+            } else {
+                self.comp_gen = next;
+            }
+            self.dirty_comps.clear();
+            self.dirty_comp_data.clear();
+        } else if self.comp_gen == 0 {
+            self.comp_gen = 1;
+        }
+        if !self.dirty_nets.is_empty() {
+            let next = self.net_gen.wrapping_add(1);
+            if next == 0 {
+                self.net_stamp.fill(0);
+                self.net_gen = 1;
+            } else {
+                self.net_gen = next;
+            }
+            self.dirty_nets.clear();
+        } else if self.net_gen == 0 {
+            self.net_gen = 1;
+        }
+    }
+
+    #[inline]
+    fn comp_slot(&self, cid: CompId) -> Option<usize> {
+        if self.dirty_comps.is_empty() {
+            return None;
+        }
+        self.comp_stamp
+            .get(cid.0 as usize)
+            .and_then(|&(g, pos)| (g == self.comp_gen).then_some(pos as usize))
+    }
+
+    #[inline]
+    fn is_comp_dirty(&self, cid: CompId) -> bool {
+        self.comp_slot(cid).is_some()
+    }
+
+    #[inline]
+    fn is_net_dirty(&self, nid: NetId) -> bool {
+        if self.dirty_nets.is_empty() {
+            return false;
+        }
+        self.net_stamp
+            .get(nid.0 as usize)
+            .is_some_and(|&g| g == self.net_gen)
+    }
+
+    fn record_split_edge(&mut self, cid: CompId, a: u32, b: u32) {
+        if let Some(pos) = self.comp_slot(cid) {
+            let entry = &mut self.dirty_comp_data[pos];
+            entry.seeds.push(a);
+            entry.seeds.push(b);
+            entry.disjoint_pair = false;
+            return;
+        }
+        let idx = cid.0 as usize;
+        if idx >= self.comp_stamp.len() {
+            self.comp_stamp.resize(idx + 1, (0, 0));
+        }
+        let pos = u32::try_from(self.dirty_comps.len()).expect("dirty comp count overflow");
+        self.comp_stamp[idx] = (self.comp_gen, pos);
+        self.dirty_comps.push(cid);
+        self.dirty_comp_data.push(PendingComp {
+            seeds: smallvec![a, b],
+            disjoint_pair: true,
+        });
+    }
+
+    fn add_seed_if_dirty(&mut self, cid: CompId, pt_id: u32) {
+        if let Some(pos) = self.comp_slot(cid) {
+            let entry = &mut self.dirty_comp_data[pos];
+            entry.seeds.push(pt_id);
+            entry.disjoint_pair = false;
+        }
+    }
+
+    fn clear_disjoint_if_dirty(&mut self, cid: CompId) {
+        if let Some(pos) = self.comp_slot(cid) {
+            self.dirty_comp_data[pos].disjoint_pair = false;
+        }
+    }
+
+    fn discard_comp(&mut self, cid: CompId) {
+        if let Some(pos) = self.comp_slot(cid) {
+            self.dirty_comp_data[pos].seeds.clear();
+            self.dirty_comp_data[pos].disjoint_pair = false;
+            self.comp_stamp[cid.0 as usize] = (0, 0);
+        }
+    }
+
+    fn merge_dirty_comp(&mut self, keep: CompId, drop: CompId) {
+        let Some(drop_pos) = self.comp_slot(drop) else {
+            self.clear_disjoint_if_dirty(keep);
+            return;
+        };
+        let drop_seeds = mem::take(&mut self.dirty_comp_data[drop_pos].seeds);
+        self.dirty_comp_data[drop_pos].disjoint_pair = false;
+        if let Some(keep_pos) = self.comp_slot(keep) {
+            let entry = &mut self.dirty_comp_data[keep_pos];
+            entry.seeds.extend_from_slice(&drop_seeds);
+            entry.disjoint_pair = false;
+        } else {
+            let idx = keep.0 as usize;
+            if idx >= self.comp_stamp.len() {
+                self.comp_stamp.resize(idx + 1, (0, 0));
+            }
+            let pos = u32::try_from(self.dirty_comps.len()).expect("dirty comp count overflow");
+            self.comp_stamp[idx] = (self.comp_gen, pos);
+            self.dirty_comps.push(keep);
+            self.dirty_comp_data.push(PendingComp {
+                seeds: drop_seeds,
+                disjoint_pair: false,
+            });
+        }
+    }
+
+    fn mark_net_dirty(&mut self, nid: NetId) {
+        let idx = nid.0 as usize;
+        if idx >= self.net_stamp.len() {
+            self.net_stamp.resize(idx + 1, 0);
+        }
+        if self.net_stamp[idx] != self.net_gen {
+            self.net_stamp[idx] = self.net_gen;
+            self.dirty_nets.push(nid);
+        }
     }
 }
 
@@ -457,13 +725,20 @@ pub struct Connectivity {
     live_nets: usize,
     label_nets: FxHashMap<Arc<str>, NetId>,
     visit_gen: u32,
+    point_visited: Vec<u32>,
     bfs_queue: VecDeque<Pt>,
     split_frontiers: [Vec<u32>; 2],
+    split_candidates: [Vec<(WireId, u32)>; 2],
+    pending: PendingSplits,
     delta: DeltaRecorder,
 }
 
 impl Clone for Connectivity {
     fn clone(&self) -> Self {
+        debug_assert!(
+            self.pending.is_empty(),
+            "cannot clone Connectivity with pending transaction splits"
+        );
         Self {
             wires: self.wires.clone(),
             labels: self.labels.clone(),
@@ -475,10 +750,13 @@ impl Clone for Connectivity {
             free_nets: self.free_nets.clone(),
             live_nets: self.live_nets,
             label_nets: self.label_nets.clone(),
-            visit_gen: self.visit_gen,
+            visit_gen: 0,
             // Scratch buffers stay empty on fork so cloning copies zero scratch capacity.
+            point_visited: Vec::new(),
             bfs_queue: VecDeque::new(),
             split_frontiers: [Vec::new(), Vec::new()],
+            split_candidates: [Vec::new(), Vec::new()],
+            pending: PendingSplits::default(),
             delta: DeltaRecorder::default(),
         }
     }
@@ -503,20 +781,27 @@ impl Connectivity {
         self.live_nets = 0;
         self.label_nets.clear();
         self.visit_gen = 0;
+        self.point_visited.clear();
         self.bfs_queue.clear();
         for frontier in &mut self.split_frontiers {
             frontier.clear();
         }
+        for candidates in &mut self.split_candidates {
+            candidates.clear();
+        }
+        self.pending.clear();
         self.delta.clear();
     }
 
     pub(crate) fn begin_tx(&mut self) {
         self.delta.begin_tx();
+        self.pending.reset();
     }
 
     /// Restore transaction-entry net handles after all document inverses have run.
     /// Inverses also record their touches, since they can reuse previously untouched slots.
     pub(crate) fn rollback_tx(&mut self) {
+        self.flush_pending();
         let delta = &self.delta;
         let wires = delta
             .touched_wires
@@ -579,7 +864,9 @@ impl Connectivity {
     #[inline]
     fn net_of_label(&self, id: LabelId) -> Option<NetId> {
         let entry = self.labels.get(id.0 as usize)?.as_ref()?;
-        self.net_at(entry.at)
+        let slot = &self.points.slots[entry.point_id as usize].as_ref()?.1;
+        let comp = self.comps[slot.comp.0 as usize].as_ref()?;
+        Some(comp.net)
     }
 
     #[inline]
@@ -592,6 +879,7 @@ impl Connectivity {
     /// Finalises the active transaction and builds the canonical [`NetDelta`] (`CD2`, `CINV12`).
     pub(crate) fn finish_tx(&mut self, changed_labels: Vec<LabelId>) -> NetDelta {
         debug_assert!(self.delta.active, "finish_tx without begin_tx");
+        self.flush_pending();
         self.delta.active = false;
 
         if self.delta.touched_nets.is_empty()
@@ -617,7 +905,7 @@ impl Connectivity {
         }
 
         let k = self.delta.touched_nets.len();
-        let mut stats = Vec::with_capacity(k);
+        let mut stats: SmallVec<[NetStats; 4]> = SmallVec::with_capacity(k);
         for &net in &self.delta.touched_nets {
             let pre_raw = self.delta.net_pre[net.0 as usize].1;
             let pre_count = (pre_raw != NET_NONE && pre_raw != 0).then_some(pre_raw);
@@ -641,12 +929,12 @@ impl Connectivity {
         // 1-entry hot cache (covers single-split and single-merge runs with zero hashing).
         let mut last_pair: (u32, u32) = (u32::MAX, u32::MAX);
         let mut last_count: u32 = 0;
-        let mut pair_list: Vec<(u32, u32, u32)> = Vec::new();
+        let mut pair_list: SmallVec<[(u32, u32, u32); 4]> = SmallVec::new();
         let mut pair_map: Option<FxHashMap<(u32, u32), usize>> = None;
 
         let flush_pair = |pair: (u32, u32),
                           count: u32,
-                          list: &mut Vec<(u32, u32, u32)>,
+                          list: &mut SmallVec<[(u32, u32, u32); 4]>,
                           map: &mut Option<FxHashMap<(u32, u32), usize>>| {
             if count == 0 {
                 return;
@@ -680,13 +968,25 @@ impl Connectivity {
         };
 
         // Sort touched member lists by their canonical keys so `raw_moved` is built already sorted.
-        self.delta
-            .touched_pins
-            .sort_unstable_by_key(|&(p, i)| (p.0, i));
-        self.delta.touched_wires.sort_unstable_by_key(|w| w.0);
-        self.delta.touched_labels.sort_unstable_by_key(|l| l.0);
+        if self.delta.touched_pins.len() > 1 {
+            self.delta
+                .touched_pins
+                .sort_unstable_by_key(|&(p, i)| (p.0, i));
+        }
+        if self.delta.touched_wires.len() > 1 {
+            self.delta.touched_wires.sort_unstable_by_key(|w| w.0);
+        }
+        if self.delta.touched_labels.len() > 1 {
+            self.delta.touched_labels.sort_unstable_by_key(|l| l.0);
+        }
 
         let mut raw_moved: Vec<MovedMember> = Vec::new();
+        let total_touched = self.delta.touched_pins.len()
+            + self.delta.touched_wires.len()
+            + self.delta.touched_labels.len();
+        if total_touched > 64 {
+            raw_moved.reserve(total_touched);
+        }
 
         macro_rules! record_member_transition {
             ($member:expr, $pre_raw:expr, $post:expr) => {{
@@ -736,14 +1036,25 @@ impl Connectivity {
             record_member_transition!(NetMember::Pin { part, pin }, pre_raw, post);
         }
 
-        // Pre-size `raw_moved` when a large wire split/merge occurred to avoid repeated reallocs.
-        if self.delta.touched_wires.len() > 64 {
-            raw_moved.reserve(self.delta.touched_wires.len());
-        }
+        let mut last_comp: Option<(CompId, NetId)> = None;
         for i in 0..self.delta.touched_wires.len() {
             let wid = self.delta.touched_wires[i];
             let pre_raw = self.delta.wire_pre[wid.0 as usize].1;
-            let post = self.net_of(wid);
+            let post = self
+                .wires
+                .get(wid.0 as usize)
+                .and_then(|s| *s)
+                .map(|entry| {
+                    if let Some((lc, ln)) = last_comp
+                        && lc == entry.comp
+                    {
+                        ln
+                    } else {
+                        let net = self.comps[entry.comp.0 as usize].as_ref().unwrap().net;
+                        last_comp = Some((entry.comp, net));
+                        net
+                    }
+                });
             record_member_transition!(NetMember::Wire(wid), pre_raw, post);
         }
 
@@ -756,9 +1067,9 @@ impl Connectivity {
 
         flush_pair(last_pair, last_count, &mut pair_list, &mut pair_map);
 
-        let mut is_unchanged_pre = vec![false; k];
-        let mut is_unchanged_post = vec![false; k];
-        let mut is_staying = vec![false; k];
+        let mut is_unchanged_pre: SmallVec<[bool; 4]> = smallvec![false; k];
+        let mut is_unchanged_post: SmallVec<[bool; 4]> = smallvec![false; k];
+        let mut is_staying: SmallVec<[bool; 4]> = smallvec![false; k];
 
         // Classify same-id nets (`a == b`).
         for (i, s) in stats.iter().enumerate() {
@@ -827,7 +1138,7 @@ impl Connectivity {
         created.sort_unstable();
 
         // Build `mapping`: every changed post-command net with >= 1 surviving pre-command source.
-        let mut post_sources: Vec<SmallVec<[NetId; 2]>> = vec![SmallVec::new(); k];
+        let mut post_sources: SmallVec<[SmallVec<[NetId; 2]>; 4]> = smallvec![SmallVec::new(); k];
         for (i, &stay) in is_staying.iter().enumerate() {
             if stay {
                 post_sources[i].push(stats[i].net);
@@ -863,11 +1174,13 @@ impl Connectivity {
 
     /// Number of currently live nets (including label-only single-point nets with no wires yet).
     pub fn net_count(&self) -> usize {
+        debug_assert!(self.pending.is_empty(), "query during pending transaction");
         self.live_nets
     }
 
     /// Returns the [`NetId`] of a live wire, or `None` if `wire` is not registered.
     pub fn net_of(&self, wire: WireId) -> Option<NetId> {
+        debug_assert!(self.pending.is_empty(), "query during pending transaction");
         let entry = self.wires.get(wire.0 as usize)?.as_ref()?;
         let comp = self.comps[entry.comp.0 as usize]
             .as_ref()
@@ -877,6 +1190,7 @@ impl Connectivity {
 
     /// Returns the [`NetId`] at `at` if any wire end, pin or label sits there.
     pub fn net_at(&self, at: Pt) -> Option<NetId> {
+        debug_assert!(self.pending.is_empty(), "query during pending transaction");
         let slot = self.points.get(&at)?;
         let comp = self.comps[slot.comp.0 as usize]
             .as_ref()
@@ -897,6 +1211,7 @@ impl Connectivity {
     ///
     /// Allocates nothing when `out` already has enough capacity for the result.
     pub fn net_wires(&self, net: NetId, out: &mut Vec<WireId>) {
+        debug_assert!(self.pending.is_empty(), "query during pending transaction");
         out.clear();
         let Some(Some(net_data)) = self.nets.get(net.0 as usize) else {
             return;
@@ -911,6 +1226,7 @@ impl Connectivity {
 
     /// Replaces `out` with the distinct net label texts carried by `net`. Order is unspecified.
     pub fn net_labels(&self, net: NetId, out: &mut Vec<Arc<str>>) {
+        debug_assert!(self.pending.is_empty(), "query during pending transaction");
         out.clear();
         let Some(Some(net_data)) = self.nets.get(net.0 as usize) else {
             return;
@@ -959,12 +1275,7 @@ impl Connectivity {
                 "duplicate WireId {:?} in Connectivity::rebuild",
                 id
             );
-            conn.wires[idx] = Some(WireEntry {
-                wire,
-                ends: [0; 2],
-                comp: CompId(0),
-                comp_idx: 0,
-            });
+            conn.wires[idx] = Some(WireEntry::new(wire, CompId(0), 0, false, [0; 2]));
             conn.points.get_or_insert_with(wire.a, blank).wires.push(id);
             if wire.b != wire.a {
                 conn.points.get_or_insert_with(wire.b, blank).wires.push(id);
@@ -982,14 +1293,16 @@ impl Connectivity {
                 "duplicate LabelId {:?} in Connectivity::rebuild",
                 id
             );
-            conn.labels[idx] = Some(LabelEntry {
-                at: label.at,
-                text: Arc::clone(&label.text),
-            });
             conn.points
                 .get_or_insert_with(label.at, blank)
                 .labels
                 .push(id);
+            let point_id = conn.points.index[&label.at];
+            conn.labels[idx] = Some(LabelEntry {
+                at: label.at,
+                point_id,
+                text: Arc::clone(&label.text),
+            });
         }
 
         for (id, pins) in parts {
@@ -1020,14 +1333,19 @@ impl Connectivity {
             ];
         }
 
-        // Phase 1: from-scratch BFS over the point map to discover geometric components.
-        let all_pts: Vec<Pt> = conn.points.keys().copied().collect();
+        // Phase 1: from-scratch BFS over sorted occupied points to discover geometric components
+        // deterministically and build an exact spanning tree (`in_tree`) per component (§11.1).
+        let mut all_pts: Vec<Pt> = conn.points.keys().copied().collect();
+        all_pts.sort_unstable_by_key(|p| (p.x, p.y));
+        conn.point_visited.resize(conn.points.slots.len(), 0);
         let stamp = 1u32;
         conn.visit_gen = stamp;
         let mut label_to_comps: FxHashMap<Arc<str>, Vec<CompId>> = FxHashMap::default();
+        let mut pt_queue: Vec<u32> = Vec::new();
 
-        for start in all_pts {
-            if conn.points[&start].visited == stamp {
+        for start_pt in all_pts {
+            let start_id = conn.points.index[&start_pt] as usize;
+            if conn.point_visited[start_id] == stamp {
                 continue;
             }
             let comp_id = CompId(u32::try_from(conn.comps.len()).expect("component id overflow"));
@@ -1037,16 +1355,18 @@ impl Connectivity {
             let mut comp_pin_count = 0u32;
             let mut comp_label_total = 0u32;
 
-            conn.points.get_mut(&start).unwrap().visited = stamp;
-            conn.bfs_queue.clear();
-            conn.bfs_queue.push_back(start);
+            conn.point_visited[start_id] = stamp;
+            pt_queue.clear();
+            pt_queue.push(start_id as u32);
+            let mut q_head = 0usize;
 
-            while let Some(p) = conn.bfs_queue.pop_front() {
+            while q_head < pt_queue.len() {
+                let p_id = pt_queue[q_head];
+                q_head += 1;
                 let comp_pt_idx = u32::try_from(comp_pts.len()).expect("point count overflow");
-                comp_pts.push(conn.points.index[&p]);
+                comp_pts.push(p_id);
 
-                // Temporarily inspect the slot, update its comp/comp_idx, and enqueue neighbors.
-                let slot = conn.points.get_mut(&p).unwrap();
+                let slot = &mut conn.points.slots[p_id as usize].as_mut().unwrap().1;
                 slot.comp = comp_id;
                 slot.comp_idx = comp_pt_idx;
                 comp_pin_count += u32::try_from(slot.pins.len()).expect("pin count overflow");
@@ -1056,30 +1376,23 @@ impl Connectivity {
                     inc_label_count(&mut comp_labels, text, 1);
                 }
 
-                // Collect neighbor endpoints without holding a mutable borrow on `conn.points`.
-                let mut neighbors: SmallVec<[Pt; 4]> = SmallVec::new();
                 for &wid in &slot.wires {
                     let w_entry = conn.wires[wid.0 as usize].as_mut().unwrap();
-                    if w_entry.wire.a == p {
+                    if w_entry.ends[0] == p_id {
                         let w_idx = u32::try_from(comp_wires.len()).expect("wire count overflow");
                         comp_wires.push(wid);
                         w_entry.comp = comp_id;
-                        w_entry.comp_idx = w_idx;
+                        w_entry.set_comp_idx(w_idx);
                     }
-                    let other = if w_entry.wire.a == p {
-                        w_entry.wire.b
+                    let other_id = if w_entry.ends[0] == p_id {
+                        w_entry.ends[1]
                     } else {
-                        w_entry.wire.a
+                        w_entry.ends[0]
                     };
-                    if other != p {
-                        neighbors.push(other);
-                    }
-                }
-                for other in neighbors {
-                    let neighbor_slot = conn.points.get_mut(&other).unwrap();
-                    if neighbor_slot.visited != stamp {
-                        neighbor_slot.visited = stamp;
-                        conn.bfs_queue.push_back(other);
+                    if other_id != p_id && conn.point_visited[other_id as usize] != stamp {
+                        conn.point_visited[other_id as usize] = stamp;
+                        w_entry.set_in_tree(true);
+                        pt_queue.push(other_id);
                     }
                 }
             }
@@ -1185,16 +1498,18 @@ impl Connectivity {
             self.wires.resize_with(idx + 1, || None);
         }
 
-        let comp_a = self.points.get(&wire.a).map(|s| s.comp);
-        let comp_b = if wire.b == wire.a {
-            comp_a
+        let end_a = self.points.index.get(&wire.a).copied();
+        let end_b = if wire.b == wire.a {
+            end_a
         } else {
-            self.points.get(&wire.b).map(|s| s.comp)
+            self.points.index.get(&wire.b).copied()
         };
+        let comp_a = end_a.map(|pt_id| self.points.slots[pt_id as usize].as_ref().unwrap().1.comp);
+        let comp_b = end_b.map(|pt_id| self.points.slots[pt_id as usize].as_ref().unwrap().1.comp);
 
-        let target_comp = match (comp_a, comp_b) {
+        let (target_comp, ends, in_tree) = match (comp_a, comp_b) {
             (None, None) => {
-                // Brand new component (1 or 2 points, 1 wire, 0 labels) and singleton net.
+                // Brand new component (2 points, 1 tree wire, 0 labels) and singleton net.
                 let comp_id = self.alloc_comp(Comp {
                     net: NetId(0),
                     net_idx: 0,
@@ -1211,35 +1526,37 @@ impl Connectivity {
                 });
                 self.comps[comp_id.0 as usize].as_mut().unwrap().net = net_id;
 
-                self.points.insert(
+                let a_id = self.points.insert(
                     wire.a,
                     PointSlot {
                         wires: smallvec![id],
                         ..PointSlot::new(comp_id, 0)
                     },
                 );
-                if wire.b != wire.a {
+                let b_id = if wire.b != wire.a {
                     self.points.insert(
                         wire.b,
                         PointSlot {
                             wires: smallvec![id],
                             ..PointSlot::new(comp_id, 1)
                         },
-                    );
-                }
-                self.comps[comp_id.0 as usize].as_mut().unwrap().points =
-                    smallvec![self.points.index[&wire.a], self.points.index[&wire.b]];
-                self.wires[idx] = Some(WireEntry {
-                    wire,
-                    ends: [self.points.index[&wire.a], self.points.index[&wire.b]],
-                    comp: comp_id,
-                    comp_idx: 0,
-                });
+                    )
+                } else {
+                    a_id
+                };
+                self.comps[comp_id.0 as usize].as_mut().unwrap().points = smallvec![a_id, b_id];
+                self.wires[idx] = Some(WireEntry::new(wire, comp_id, 0, true, [a_id, b_id]));
                 return;
             }
             (Some(ca), None) => {
-                // Extend `ca` with `wire.b` (which had no other wires, pins or labels).
-                self.points.get_mut(&wire.a).unwrap().wires.push(id);
+                // Extend `ca` with `wire.b` (previously unoccupied -> tree wire).
+                let a_id = end_a.unwrap();
+                self.points.slots[a_id as usize]
+                    .as_mut()
+                    .unwrap()
+                    .1
+                    .wires
+                    .push(id);
                 let comp = self.comps[ca.0 as usize].as_mut().unwrap();
                 let net_id = comp.net;
                 let pt_idx = u32::try_from(comp.points.len()).expect("point count overflow");
@@ -1248,10 +1565,11 @@ impl Connectivity {
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
                     self.delta.record_net_before(net_id, mc);
+                    self.pending.clear_disjoint_if_dirty(ca);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
 
-                self.points.insert(
+                let b_id = self.points.insert(
                     wire.b,
                     PointSlot {
                         wires: smallvec![id],
@@ -1262,18 +1580,19 @@ impl Connectivity {
                     .as_mut()
                     .unwrap()
                     .points
-                    .push(self.points.index[&wire.b]);
-                self.wires[idx] = Some(WireEntry {
-                    wire,
-                    ends: [self.points.index[&wire.a], self.points.index[&wire.b]],
-                    comp: ca,
-                    comp_idx: w_idx,
-                });
+                    .push(b_id);
+                self.wires[idx] = Some(WireEntry::new(wire, ca, w_idx, true, [a_id, b_id]));
                 return;
             }
             (None, Some(cb)) => {
-                // Extend `cb` with `wire.a`.
-                self.points.get_mut(&wire.b).unwrap().wires.push(id);
+                // Extend `cb` with `wire.a` (previously unoccupied -> tree wire).
+                let b_id = end_b.unwrap();
+                self.points.slots[b_id as usize]
+                    .as_mut()
+                    .unwrap()
+                    .1
+                    .wires
+                    .push(id);
                 let comp = self.comps[cb.0 as usize].as_mut().unwrap();
                 let net_id = comp.net;
                 let pt_idx = u32::try_from(comp.points.len()).expect("point count overflow");
@@ -1282,10 +1601,11 @@ impl Connectivity {
                 if self.delta.active {
                     let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
                     self.delta.record_net_before(net_id, mc);
+                    self.pending.clear_disjoint_if_dirty(cb);
                 }
                 self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
 
-                self.points.insert(
+                let a_id = self.points.insert(
                     wire.a,
                     PointSlot {
                         wires: smallvec![id],
@@ -1296,24 +1616,36 @@ impl Connectivity {
                     .as_mut()
                     .unwrap()
                     .points
-                    .push(self.points.index[&wire.a]);
-                self.wires[idx] = Some(WireEntry {
-                    wire,
-                    ends: [self.points.index[&wire.a], self.points.index[&wire.b]],
-                    comp: cb,
-                    comp_idx: w_idx,
-                });
+                    .push(a_id);
+                self.wires[idx] = Some(WireEntry::new(wire, cb, w_idx, true, [a_id, b_id]));
                 return;
             }
             (Some(ca), Some(cb)) => {
-                self.points.get_mut(&wire.a).unwrap().wires.push(id);
-                if wire.b != wire.a {
-                    self.points.get_mut(&wire.b).unwrap().wires.push(id);
+                let a_id = end_a.unwrap();
+                let b_id = end_b.unwrap();
+                self.points.slots[a_id as usize]
+                    .as_mut()
+                    .unwrap()
+                    .1
+                    .wires
+                    .push(id);
+                if b_id != a_id {
+                    self.points.slots[b_id as usize]
+                        .as_mut()
+                        .unwrap()
+                        .1
+                        .wires
+                        .push(id);
                 }
                 if ca == cb {
-                    ca
+                    // Closes a cycle (or bridges subtrees of a dirty component; flush promotes
+                    // if needed). Keep `in_tree = false` so `T_C` remains strictly acyclic.
+                    if self.delta.active {
+                        self.pending.clear_disjoint_if_dirty(ca);
+                    }
+                    (ca, [a_id, b_id], false)
                 } else {
-                    self.union_comps(ca, cb)
+                    (self.union_comps(ca, cb), [a_id, b_id], true)
                 }
             }
         };
@@ -1327,12 +1659,7 @@ impl Connectivity {
             self.delta.record_net_before(net_id, mc);
         }
         self.nets[net_id.0 as usize].as_mut().unwrap().member_count += 1;
-        self.wires[idx] = Some(WireEntry {
-            wire,
-            ends: [self.points.index[&wire.a], self.points.index[&wire.b]],
-            comp: target_comp,
-            comp_idx: w_idx,
-        });
+        self.wires[idx] = Some(WireEntry::new(wire, target_comp, w_idx, in_tree, ends));
     }
 
     /// Removes `id` and repairs the touched component (and logical net if split).
@@ -1340,6 +1667,8 @@ impl Connectivity {
         let entry = self.wires.get_mut(id.0 as usize)?.take()?;
         let wire = entry.wire;
         let old_comp = entry.comp;
+        let was_in_tree = entry.in_tree();
+        let [a_id, b_id] = entry.ends;
         let old_net = self.comps[old_comp.0 as usize].as_ref().unwrap().net;
         if self.delta.active {
             let mc = self.nets[old_net.0 as usize].as_ref().unwrap().member_count;
@@ -1348,15 +1677,16 @@ impl Connectivity {
         }
 
         // Remove wire from `old_comp.wires` in O(1).
-        self.remove_wire_from_comp(old_comp, entry.comp_idx);
+        self.remove_wire_from_comp(old_comp, entry.comp_idx());
         self.nets[old_net.0 as usize].as_mut().unwrap().member_count -= 1;
 
-        // Remove wire end(s) from `self.points`, pruning empty points.
-        let a_alive = self.remove_wire_end_at(wire.a, id, old_comp);
-        let b_alive = if wire.b == wire.a {
+        // Remove wire end(s) from `self.points`, pruning empty points without hash lookup unless
+        // a point becomes empty.
+        let a_alive = self.remove_wire_end_by_id(a_id, wire.a, id, old_comp);
+        let b_alive = if b_id == a_id {
             a_alive
         } else {
-            self.remove_wire_end_at(wire.b, id, old_comp)
+            self.remove_wire_end_by_id(b_id, wire.b, id, old_comp)
         };
 
         if self.comps[old_comp.0 as usize]
@@ -1390,106 +1720,49 @@ impl Connectivity {
             return Some(wire);
         }
 
+        // Spanning-forest shortcut (§11.1): a non-tree wire closes a cycle and can never split
+        // a clean component (and in a dirty component cannot create a new tree in `T_C`).
+        if !was_in_tree {
+            if self.delta.active && (!a_alive || !b_alive) {
+                self.pending.clear_disjoint_if_dirty(old_comp);
+            }
+            return Some(wire);
+        }
+
         // Leaf fast path: if one endpoint vanished completely (no wires, pins or labels left),
-        // removing this wire cannot disconnect any remaining points or alter label_counts.
-        if wire.a != wire.b && (!a_alive || !b_alive) {
-            return Some(wire);
-        }
-        if wire.a == wire.b {
-            return Some(wire);
-        }
-
-        // Search from both ends without changing memberships. A meeting proves a cycle;
-        // otherwise the first exhausted frontier is a complete disconnected piece. Alternating
-        // point expansions bounds work for very unbalanced splits (including pin-only ends).
-        let Some((piece_side, mut piece)) = self.disconnected_piece(wire.a, wire.b) else {
-            return Some(wire);
-        };
-        let new_comp = self.alloc_comp(Comp {
-            net: old_net,
-            net_idx: 0,
-            points: SmallVec::with_capacity(piece.len()),
-            wires: SmallVec::with_capacity(piece.len()),
-            label_counts: LabelCounts::new(),
-            pin_count: 0,
-            label_total: 0,
-        });
-        let mut new_pins = 0u32;
-        let mut new_labels = 0u32;
-        for &point_id in &piece {
-            let (p, slot) = self.points.slots[point_id as usize].as_mut().unwrap();
-            let p = *p;
-            let old_idx = slot.comp_idx;
-            slot.comp = new_comp;
-            let new = self.comps[new_comp.0 as usize].as_mut().unwrap();
-            slot.comp_idx = u32::try_from(new.points.len()).expect("point count overflow");
-            new.points.push(point_id);
-            new_pins += u32::try_from(slot.pins.len()).expect("pin count overflow");
-            new_labels += u32::try_from(slot.labels.len()).expect("label count overflow");
-            for &lid in &slot.labels {
-                let text = &self.labels[lid.0 as usize].as_ref().unwrap().text;
-                inc_label_count(&mut new.label_counts, text, 1);
-            }
-            // Each wire is transferred exactly once, at its a endpoint. All its endpoints
-            // belong to this piece, regardless of wire direction, parallel edges or cycles.
-            for &wid in &slot.wires {
-                let entry = self.wires[wid.0 as usize].as_ref().unwrap();
-                if entry.wire.a != p {
-                    continue;
+        // removing this tree wire cannot split a clean component. If `old_comp` already has
+        // pending splits, seed the surviving endpoint in case the vanished leaf held the sole seed
+        // of its subtree.
+        if a_id != b_id && (!a_alive || !b_alive) {
+            if self.delta.active {
+                if a_alive {
+                    self.pending.add_seed_if_dirty(old_comp, a_id);
+                } else if b_alive {
+                    self.pending.add_seed_if_dirty(old_comp, b_id);
+                } else {
+                    self.pending.clear_disjoint_if_dirty(old_comp);
                 }
-                let old_idx = entry.comp_idx;
-                let old = self.comps[old_comp.0 as usize].as_mut().unwrap();
-                old.wires.swap_remove(old_idx as usize);
-                if let Some(&moved) = old.wires.get(old_idx as usize) {
-                    self.wires[moved.0 as usize].as_mut().unwrap().comp_idx = old_idx;
-                }
-                let new = self.comps[new_comp.0 as usize].as_mut().unwrap();
-                let entry = self.wires[wid.0 as usize].as_mut().unwrap();
-                entry.comp = new_comp;
-                entry.comp_idx = u32::try_from(new.wires.len()).expect("wire count overflow");
-                new.wires.push(wid);
             }
-            self.remove_point_from_comp(old_comp, old_idx);
+            return Some(wire);
         }
-        piece.clear();
-        self.split_frontiers[piece_side] = piece;
-        let counts = {
-            let new = self.comps[new_comp.0 as usize].as_mut().unwrap();
-            new.pin_count = new_pins;
-            new.label_total = new_labels;
-            new.label_counts.clone()
-        };
-        let old = self.comps[old_comp.0 as usize].as_mut().unwrap();
-        old.pin_count -= new_pins;
-        old.label_total -= new_labels;
-        for (text, count) in &counts {
-            for _ in 0..*count {
-                dec_label_count(&mut old.label_counts, text);
-            }
-        }
-        let c1_has_labels = !old.label_counts.is_empty();
-        let c2_has_labels = !counts.is_empty();
-
-        // Temporarily attach `new_comp` to `old_net`, then repair `old_net` if needed.
-        {
-            let net = self.nets[old_net.0 as usize].as_mut().unwrap();
-            let net_idx = u32::try_from(net.comps.len()).expect("net comp overflow");
-            net.comps.push(new_comp);
-            self.comps[new_comp.0 as usize].as_mut().unwrap().net_idx = net_idx;
+        if a_id == b_id {
+            return Some(wire);
         }
 
-        if !c2_has_labels {
-            self.detach_comp_to_new_net(new_comp, old_net);
-        } else if !c1_has_labels {
-            self.detach_comp_to_new_net(old_comp, old_net);
-        } else if self.nets[old_net.0 as usize]
-            .as_ref()
-            .unwrap()
-            .label_counts
-            .len()
-            >= 2
-        {
-            self.re_flood_net(old_net);
+        // Inside a `Doc` transaction, defer split search to `flush_pending` so multi-wire edits
+        // run all unions first and execute one batched search per affected component (§11.1).
+        if self.delta.active {
+            self.pending.record_split_edge(old_comp, a_id, b_id);
+            return Some(wire);
+        }
+
+        // Immediate mode (direct `Connectivity::remove_wire` outside a `Doc` transaction):
+        // 2-ended tree-BFS with replacement promotion.
+        if let Some((piece_side, mut piece)) = self.disconnected_piece_tree(a_id, b_id, true) {
+            let new_comp = self.extract_single_piece(old_comp, &piece);
+            piece.clear();
+            self.split_frontiers[piece_side] = piece;
+            self.finish_single_comp_split(old_comp, new_comp, old_net, false);
         }
 
         Some(wire)
@@ -1516,14 +1789,16 @@ impl Connectivity {
         if idx >= self.labels.len() {
             self.labels.resize_with(idx + 1, || None);
         }
-        self.labels[idx] = Some(LabelEntry {
-            at: label.at,
-            text: Arc::clone(&label.text),
-        });
 
-        let comp_id = if let Some(slot) = self.points.get_mut(&label.at) {
+        let comp_id = if let Some((point_id, slot)) = self.points.get_mut_with_id(&label.at) {
             slot.labels.push(id);
-            slot.comp
+            let comp_id = slot.comp;
+            self.labels[idx] = Some(LabelEntry {
+                at: label.at,
+                point_id,
+                text: Arc::clone(&label.text),
+            });
+            comp_id
         } else {
             // Brand new point with only this label (no wires yet).
             let comp_id = self.alloc_comp(Comp {
@@ -1535,18 +1810,23 @@ impl Connectivity {
                 pin_count: 0,
                 label_total: 1,
             });
-            self.points.insert(
+            let point_id = self.points.insert(
                 label.at,
                 PointSlot {
                     labels: smallvec![id],
                     ..PointSlot::new(comp_id, 0)
                 },
             );
+            self.labels[idx] = Some(LabelEntry {
+                at: label.at,
+                point_id,
+                text: Arc::clone(&label.text),
+            });
             self.comps[comp_id.0 as usize]
                 .as_mut()
                 .unwrap()
                 .points
-                .push(self.points.index[&label.at]);
+                .push(point_id);
             if let Some(&existing_net) = self.label_nets.get(&label.text) {
                 if self.delta.active {
                     let mc = self.nets[existing_net.0 as usize]
@@ -1612,10 +1892,13 @@ impl Connectivity {
     /// Removes net label `id` and splits the logical net if the label was bridging components.
     pub fn remove_label(&mut self, id: LabelId) -> Option<Label> {
         let entry = self.labels.get_mut(id.0 as usize)?.take()?;
-        let LabelEntry { at, text } = entry;
+        let LabelEntry { at, point_id, text } = entry;
 
-        let comp_id = {
-            let slot = self.points.get_mut(&at).expect("label missing from points");
+        let (comp_id, pt_emptied) = {
+            let slot = &mut self.points.slots[point_id as usize]
+                .as_mut()
+                .expect("label missing from points")
+                .1;
             let pos = slot
                 .labels
                 .iter()
@@ -1623,12 +1906,16 @@ impl Connectivity {
                 .expect("label missing from point slot");
             slot.labels.swap_remove(pos);
             let comp_id = slot.comp;
-            if slot.is_empty() {
+            let emptied = slot.is_empty();
+            if emptied {
                 let removed = self.points.remove(&at).unwrap();
                 self.remove_point_from_comp(comp_id, removed.comp_idx);
             }
-            comp_id
+            (comp_id, emptied)
         };
+        if pt_emptied && self.delta.active {
+            self.pending.clear_disjoint_if_dirty(comp_id);
+        }
 
         let net_c = self.comps[comp_id.0 as usize].as_ref().unwrap().net;
         if self.delta.active {
@@ -1680,8 +1967,18 @@ impl Connectivity {
         }
 
         if comp_lost_text && !net_lost_text {
-            let net = self.nets[net_c.0 as usize].as_ref().unwrap();
-            if net.label_counts.len() == 1 {
+            let net_label_len = self.nets[net_c.0 as usize]
+                .as_ref()
+                .unwrap()
+                .label_counts
+                .len();
+            if self.delta.active
+                && (self.pending.is_comp_dirty(comp_id)
+                    || self.pending.is_net_dirty(net_c)
+                    || net_label_len >= 2)
+            {
+                self.pending.mark_net_dirty(net_c);
+            } else if net_label_len == 1 {
                 // Fast path: `text` is the only label in `net_c`, so `comp_id` now has no labels
                 // and detaches cleanly into its own net in O(1).
                 debug_assert!(
@@ -1696,6 +1993,13 @@ impl Connectivity {
                 // `net_c` carries >= 2 distinct labels and `text` still connects other components.
                 self.re_flood_net(net_c);
             }
+        } else if net_lost_text
+            && self.delta.active
+            && self.nets[net_c.0 as usize].as_ref().unwrap().comps.len() > 1
+        {
+            // Removing the last occurrence of `text` from a multi-component net (e.g. a net that
+            // already had pending splits or lost its only shared label) requires logical repair.
+            self.pending.mark_net_dirty(net_c);
         }
 
         Some(Label { at, text })
@@ -1755,7 +2059,7 @@ impl Connectivity {
                 member_count: 1,
             });
             self.comps[comp_id.0 as usize].as_mut().unwrap().net = net_id;
-            self.points.insert(
+            let point_id = self.points.insert(
                 at,
                 PointSlot {
                     pins: smallvec![pin],
@@ -1766,7 +2070,7 @@ impl Connectivity {
                 .as_mut()
                 .unwrap()
                 .points
-                .push(self.points.index[&at]);
+                .push(point_id);
         }
     }
 
@@ -1774,7 +2078,9 @@ impl Connectivity {
     ///
     /// A pin never links two points, so removing one cannot split a component: a point that
     /// keeps a wire end, label or other pin is unchanged, and a point left empty had no wire or
-    /// label, so it was a one-point unlabelled component, freed here with its net.
+    /// label. Outside deferred batches that component was a one-point unlabelled component and is
+    /// freed here with its net; inside a deferred batch the point may belong to a dirty component
+    /// whose wires were removed earlier in the same transaction.
     pub fn remove_part(&mut self, id: PartId) -> Option<Vec<Pt>> {
         self.remove_part_raw(id).map(SmallVec::into_vec)
     }
@@ -1807,11 +2113,16 @@ impl Connectivity {
             }
             let removed = self.points.remove(&at).unwrap();
             self.remove_point_from_comp(comp_id, removed.comp_idx);
+            if self.delta.active {
+                self.pending.clear_disjoint_if_dirty(comp_id);
+            }
             let comp = self.comps[comp_id.0 as usize].as_ref().unwrap();
-            debug_assert!(comp.points.is_empty() && comp.wires.is_empty());
-            debug_assert!(comp.label_counts.is_empty());
-            debug_assert_eq!(comp.member_count(), 0);
-            self.detach_and_free_empty_comp(comp_id, net);
+            if comp.points.is_empty() {
+                debug_assert!(comp.wires.is_empty());
+                debug_assert!(comp.label_counts.is_empty());
+                debug_assert_eq!(comp.member_count(), 0);
+                self.detach_and_free_empty_comp(comp_id, net);
+            }
         }
         Some(pins)
     }
@@ -1828,6 +2139,9 @@ impl Connectivity {
     }
 
     fn free_comp(&mut self, id: CompId) -> Comp {
+        if self.delta.active {
+            self.pending.discard_comp(id);
+        }
         let comp = self.comps[id.0 as usize]
             .take()
             .expect("double free of component");
@@ -1864,7 +2178,10 @@ impl Connectivity {
         let idx = comp_idx as usize;
         comp.wires.swap_remove(idx);
         if let Some(&moved_wire) = comp.wires.get(idx) {
-            self.wires[moved_wire.0 as usize].as_mut().unwrap().comp_idx = comp_idx;
+            self.wires[moved_wire.0 as usize]
+                .as_mut()
+                .unwrap()
+                .set_comp_idx(comp_idx);
         }
     }
 
@@ -1881,8 +2198,11 @@ impl Connectivity {
         }
     }
 
-    fn remove_wire_end_at(&mut self, at: Pt, id: WireId, comp_id: CompId) -> bool {
-        let slot = self.points.get_mut(&at).expect("wire end missing");
+    fn remove_wire_end_by_id(&mut self, pt_id: u32, at: Pt, id: WireId, comp_id: CompId) -> bool {
+        let slot = &mut self.points.slots[pt_id as usize]
+            .as_mut()
+            .expect("wire end missing")
+            .1;
         let pos = slot
             .wires
             .iter()
@@ -1937,8 +2257,13 @@ impl Connectivity {
             let old_mc = self.nets[old_net.0 as usize].as_ref().unwrap().member_count;
             self.delta.record_net_before(old_net, old_mc);
             let comp = self.comps[comp_id.0 as usize].as_ref().unwrap();
-            self.delta
-                .record_comp_members_before(comp, &self.points, old_net);
+            self.delta.record_comp_members_before(
+                comp,
+                &self.points,
+                old_net,
+                self.wires.len(),
+                self.labels.len(),
+            );
         }
         self.remove_comp_from_net(comp_id, old_net);
         self.nets[old_net.0 as usize].as_mut().unwrap().member_count -= comp_mc;
@@ -1977,8 +2302,16 @@ impl Connectivity {
             self.delta.record_net_before(net_drop, drop_mc);
             self.delta.record_net_before(net_keep, keep_mc);
             let drop_comp = self.comps[drop.0 as usize].as_ref().unwrap();
-            self.delta
-                .record_comp_members_before(drop_comp, &self.points, net_drop);
+            self.delta.record_comp_members_before(
+                drop_comp,
+                &self.points,
+                net_drop,
+                self.wires.len(),
+                self.labels.len(),
+            );
+        }
+        if self.delta.active {
+            self.pending.merge_dirty_comp(keep, drop);
         }
         self.remove_comp_from_net(drop, net_drop);
         let drop_comp = self.free_comp(drop);
@@ -2008,7 +2341,7 @@ impl Connectivity {
             for (offset, &wid) in drop_comp.wires.iter().enumerate() {
                 let w = self.wires[wid.0 as usize].as_mut().unwrap();
                 w.comp = keep;
-                w.comp_idx = u32::try_from(base_wires + offset).expect("wire count overflow");
+                w.set_comp_idx(u32::try_from(base_wires + offset).expect("wire count overflow"));
             }
             keep_comp.wires.extend(drop_comp.wires);
             keep_comp.pin_count += drop_comp.pin_count;
@@ -2039,11 +2372,31 @@ impl Connectivity {
             let drop_mc = self.nets[drop.0 as usize].as_ref().unwrap().member_count;
             self.delta.record_net_before(keep, keep_mc);
             self.delta.record_net_before(drop, drop_mc);
+            if self.pending.is_net_dirty(drop) {
+                self.pending.mark_net_dirty(keep);
+            }
             let drop_comps = &self.nets[drop.0 as usize].as_ref().unwrap().comps;
+            let wires_len = self.wires.len();
+            let labels_len = self.labels.len();
+            if drop_comps.len() > 8 {
+                if self.delta.wire_pre.len() < wires_len {
+                    self.delta.wire_pre.resize(wires_len, (0, NET_NONE));
+                }
+                if self.delta.label_pre.len() < labels_len {
+                    self.delta.label_pre.resize(labels_len, (0, NET_NONE));
+                }
+                self.delta.touched_wires.reserve(drop_comps.len());
+                self.delta.touched_labels.reserve(drop_comps.len());
+            }
             for &cid in drop_comps {
                 let comp = self.comps[cid.0 as usize].as_ref().unwrap();
-                self.delta
-                    .record_comp_members_before(comp, &self.points, drop);
+                self.delta.record_comp_members_before(
+                    comp,
+                    &self.points,
+                    drop,
+                    wires_len,
+                    labels_len,
+                );
             }
         }
 
@@ -2066,72 +2419,766 @@ impl Connectivity {
         keep
     }
 
-    fn next_visit_gen(&mut self) -> u32 {
-        let next = self.visit_gen.wrapping_add(1);
-        if next == 0 {
-            for slot in self.points.values_mut() {
-                slot.visited = 0;
-            }
-            self.visit_gen = 1;
-            1
-        } else {
-            self.visit_gen = next;
-            next
+    #[inline]
+    fn ensure_visit_cap(&mut self) {
+        let need = self.points.slots.len();
+        if self.point_visited.len() < need {
+            self.point_visited.resize(need, 0);
         }
     }
 
-    /// Returns a complete side of a cut, or None when the removed edge was on a cycle.
-    /// Membership indices remain untouched until a cut is proven. Frontiers retain capacity.
-    fn disconnected_piece(&mut self, a: Pt, b: Pt) -> Option<(usize, Vec<u32>)> {
-        let stamps = [self.next_visit_gen(), self.next_visit_gen()];
-        let mut cursors = [0; 2];
-        for (side, start) in [a, b].into_iter().enumerate() {
-            self.split_frontiers[side].clear();
-            self.split_frontiers[side].push(self.points.index[&start]);
-            self.points.get_mut(&start).unwrap().visited = stamps[side];
+    fn reserve_visit_gens(&mut self, count: u32) -> u32 {
+        debug_assert!(count > 0);
+        if self.visit_gen > u32::MAX - count {
+            self.point_visited.fill(0);
+            self.visit_gen = 0;
         }
-        let mut side = 0;
+        let base = self.visit_gen + 1;
+        self.visit_gen += count;
+        base
+    }
+
+    /// Resolves all deferred geometric splits and logical net repairs accumulated during the
+    /// current transaction (§11.1 batched search: all unions have already run).
+    fn flush_pending(&mut self) {
+        if self.pending.is_empty() {
+            return;
+        }
+
+        // Phase A: resolve dirty geometric components with one search per affected component.
+        let dirty_comps = mem::take(&mut self.pending.dirty_comps);
+        let mut dirty_data = mem::take(&mut self.pending.dirty_comp_data);
+
+        for (i, &cid) in dirty_comps.iter().enumerate() {
+            if self.comps[cid.0 as usize].is_none() {
+                continue;
+            }
+            let entry = &mut dirty_data[i];
+            // Keep only live points still belonging to `cid`, deduplicated deterministically.
+            entry.seeds.retain(|pt_id| {
+                self.points
+                    .slots
+                    .get(*pt_id as usize)
+                    .and_then(|s| s.as_ref())
+                    .is_some_and(|(_, slot)| slot.comp == cid)
+            });
+            if entry.seeds.len() > 1 {
+                entry.seeds.sort_unstable();
+                entry.seeds.dedup();
+            }
+            if entry.seeds.len() <= 1 {
+                // Every subtree of `T_C` holds a live seed (Theorem 2); <= 1 live seed means `T_C`
+                // already has at most one tree, so `cid` is connected and SFI holds.
+                continue;
+            }
+
+            let old_net = self.comps[cid.0 as usize].as_ref().unwrap().net;
+            if entry.seeds.len() == 2 {
+                let a = entry.seeds[0];
+                let b = entry.seeds[1];
+                if let Some((piece_side, mut piece)) =
+                    self.disconnected_piece_tree(a, b, entry.disjoint_pair)
+                {
+                    let new_comp = self.extract_single_piece(cid, &piece);
+                    piece.clear();
+                    self.split_frontiers[piece_side] = piece;
+                    self.finish_single_comp_split(cid, new_comp, old_net, true);
+                }
+            } else {
+                let pieces = self.disconnected_pieces_multi(&entry.seeds);
+                if !pieces.is_empty() {
+                    self.extract_multi_pieces_and_repair(cid, old_net, &pieces);
+                }
+            }
+        }
+
+        // Return `dirty_comps` / `dirty_data` storage to `self.pending` for reuse.
+        self.pending.dirty_comps = dirty_comps;
+        self.pending.dirty_comp_data = dirty_data;
+        self.pending.dirty_comps.clear();
+        self.pending.dirty_comp_data.clear();
+        let next_comp_gen = self.pending.comp_gen.wrapping_add(1);
+        if next_comp_gen == 0 {
+            for (g, _) in &mut self.pending.comp_stamp {
+                *g = 0;
+            }
+            self.pending.comp_gen = 1;
+        } else {
+            self.pending.comp_gen = next_comp_gen;
+        }
+
+        // Phase B: repair dirty logical nets now that all geometric components are exact.
+        let dirty_nets = mem::take(&mut self.pending.dirty_nets);
+        for &nid in &dirty_nets {
+            if self.nets[nid.0 as usize].is_some() {
+                self.re_flood_net(nid);
+            }
+        }
+        self.pending.dirty_nets = dirty_nets;
+        self.pending.dirty_nets.clear();
+        let next_net_gen = self.pending.net_gen.wrapping_add(1);
+        if next_net_gen == 0 {
+            self.pending.net_stamp.fill(0);
+            self.pending.net_gen = 1;
+        } else {
+            self.pending.net_gen = next_net_gen;
+        }
+    }
+
+    /// Two-ended BFS restricted to spanning-tree (`in_tree`) edges with replacement promotion (§11.1).
+    ///
+    /// Returns `None` if `a_id` and `b_id` stay connected (promoting one crossing non-tree wire
+    /// to `in_tree = true` when they lie in different subtrees of `T_C`), or `Some((side, piece))`
+    /// with the complete smaller disconnected component.
+    fn disconnected_piece_tree(
+        &mut self,
+        a_id: u32,
+        b_id: u32,
+        disjoint_pair: bool,
+    ) -> Option<(usize, Vec<u32>)> {
+        self.ensure_visit_cap();
+        let base = self.reserve_visit_gens(2);
+        let stamps = [base, base + 1];
+        let mut cursors = [0usize; 2];
+
+        for (side, start) in [a_id, b_id].into_iter().enumerate() {
+            self.split_frontiers[side].clear();
+            self.split_candidates[side].clear();
+            self.split_frontiers[side].push(start);
+            self.point_visited[start as usize] = stamps[side];
+        }
+
+        let mut side = 0usize;
         loop {
             if cursors[side] == self.split_frontiers[side].len() {
+                // `side` has explored its entire tree component `T_side`. Any non-tree candidate
+                // whose opposite endpoint does not bear `stamps[side]` crosses into `T_{1-side}`
+                // and restores a single spanning tree when promoted.
+                let my_stamp = stamps[side];
+                for &(wid, other) in &self.split_candidates[side] {
+                    if self.point_visited[other as usize] != my_stamp {
+                        self.wires[wid.0 as usize]
+                            .as_mut()
+                            .unwrap()
+                            .set_in_tree(true);
+                        return None;
+                    }
+                }
                 return Some((side, mem::take(&mut self.split_frontiers[side])));
             }
+
             let p = self.split_frontiers[side][cursors[side]];
             cursors[side] += 1;
-            let degree = self.points.slots[p as usize]
-                .as_ref()
-                .unwrap()
-                .1
-                .wires
-                .len();
-            for edge in 0..degree {
-                let wid = self.points.slots[p as usize].as_ref().unwrap().1.wires[edge];
+            let my_stamp = stamps[side];
+            let other_stamp = stamps[1 - side];
+            let slot = &self.points.slots[p as usize].as_ref().unwrap().1;
+
+            for &wid in &slot.wires {
                 let w = self.wires[wid.0 as usize].as_ref().unwrap();
                 let other = if w.ends[0] == p { w.ends[1] } else { w.ends[0] };
-                let slot = &mut self.points.slots[other as usize].as_mut().unwrap().1;
-                if slot.visited == stamps[1 - side] {
+                let other_vis = self.point_visited[other as usize];
+                if w.in_tree() {
+                    if other_vis == other_stamp {
+                        // Both seeds already lie in the same spanning tree; no promotion needed.
+                        debug_assert!(!disjoint_pair);
+                        return None;
+                    }
+                    if other_vis != my_stamp {
+                        self.point_visited[other as usize] = my_stamp;
+                        self.split_frontiers[side].push(other);
+                    }
+                } else if disjoint_pair && other_vis == other_stamp {
+                    // `a_id` and `b_id` were guaranteed to lie in disjoint subtrees, so `wid` is
+                    // an immediate replacement crossing edge.
+                    self.wires[wid.0 as usize]
+                        .as_mut()
+                        .unwrap()
+                        .set_in_tree(true);
                     return None;
-                }
-                if slot.visited != stamps[side] {
-                    slot.visited = stamps[side];
-                    self.split_frontiers[side].push(other);
+                } else if other_vis != my_stamp {
+                    self.split_candidates[side].push((wid, other));
                 }
             }
             side = 1 - side;
         }
     }
 
+    /// Multi-source round-robin tree-BFS with post-exhaustion replacement promotion (§11.1).
+    ///
+    /// Explores all `seeds` (`k >= 3`) simultaneously along `in_tree` edges, promoting a crossing
+    /// non-tree edge only after a group exhausts its tree frontier (guaranteeing acyclicity).
+    /// Extracts every complete smaller disconnected piece and stops as soon as only one active
+    /// group remains (which stays in `old_comp` without scanning the rest of the largest piece).
+    fn disconnected_pieces_multi(&mut self, seeds: &[u32]) -> Vec<Vec<u32>> {
+        let k = seeds.len();
+        debug_assert!(k >= 2);
+        self.ensure_visit_cap();
+        let base = self.reserve_visit_gens(u32::try_from(k).expect("seed count overflow"));
+
+        let mut frontiers: Vec<Vec<u32>> = Vec::with_capacity(k);
+        let mut cursors: Vec<usize> = vec![0; k];
+        let mut candidates: Vec<Vec<(WireId, u32)>> = Vec::with_capacity(k);
+        let mut cand_cursors: Vec<usize> = vec![0; k];
+        let mut parent: Vec<u32> = (0..k as u32).collect();
+        let mut group_pending: Vec<u32> = vec![1; k];
+        let mut group_members: Vec<SmallVec<[u32; 2]>> =
+            (0..k as u32).map(|i| smallvec![i]).collect();
+        let mut in_queue: Vec<bool> = vec![true; k];
+        let mut curr_round: Vec<u32> = (0..k as u32).collect();
+        let mut next_round: Vec<u32> = Vec::with_capacity(k);
+
+        for (i, &seed) in seeds.iter().enumerate() {
+            self.point_visited[seed as usize] = base + i as u32;
+            frontiers.push(vec![seed]);
+            candidates.push(Vec::new());
+        }
+
+        #[inline]
+        fn dsu_find(parent: &mut [u32], mut x: u32) -> u32 {
+            while parent[x as usize] != x {
+                let p = parent[x as usize];
+                parent[x as usize] = parent[p as usize];
+                x = p;
+            }
+            x
+        }
+
+        let mut active_groups = k;
+        let mut extracted_pieces: Vec<Vec<u32>> = Vec::new();
+
+        'outer: while active_groups > 1 && !curr_round.is_empty() {
+            next_round.clear();
+            for &s in &curr_round {
+                in_queue[s as usize] = false;
+                if active_groups <= 1 {
+                    break 'outer;
+                }
+                if cursors[s as usize] >= frontiers[s as usize].len() {
+                    continue;
+                }
+
+                let p = frontiers[s as usize][cursors[s as usize]];
+                cursors[s as usize] += 1;
+                let mut r = dsu_find(&mut parent, s);
+                group_pending[r as usize] -= 1;
+
+                let slot = &self.points.slots[p as usize].as_ref().unwrap().1;
+                for &wid in &slot.wires {
+                    let w = self.wires[wid.0 as usize].as_ref().unwrap();
+                    let other = if w.ends[0] == p { w.ends[1] } else { w.ends[0] };
+                    let vis = self.point_visited[other as usize];
+                    let other_src = (vis >= base).then(|| vis - base);
+
+                    if w.in_tree() {
+                        if let Some(os) = other_src {
+                            let or = dsu_find(&mut parent, os);
+                            if or != r {
+                                // Both groups lie in the same spanning tree: merge immediately.
+                                let (keep_r, drop_r) = if group_members[r as usize].len()
+                                    >= group_members[or as usize].len()
+                                {
+                                    (r, or)
+                                } else {
+                                    (or, r)
+                                };
+                                parent[drop_r as usize] = keep_r;
+                                group_pending[keep_r as usize] += group_pending[drop_r as usize];
+                                group_pending[drop_r as usize] = 0;
+                                let moved = mem::take(&mut group_members[drop_r as usize]);
+                                group_members[keep_r as usize].extend(moved);
+                                r = keep_r;
+                                active_groups -= 1;
+                                if active_groups <= 1 {
+                                    break 'outer;
+                                }
+                            }
+                        } else {
+                            self.point_visited[other as usize] = base + s;
+                            frontiers[s as usize].push(other);
+                            group_pending[r as usize] += 1;
+                        }
+                    } else if other_src.is_none_or(|os| dsu_find(&mut parent, os) != r) {
+                        candidates[s as usize].push((wid, other));
+                    }
+                }
+
+                // If group `r` exhausted all its frontiers, every vertex reachable via `in_tree`
+                // edges from `r`'s seeds is now in `r`. Either promote one crossing non-tree edge
+                // or extract `r` as a complete disconnected component.
+                if group_pending[r as usize] == 0 {
+                    let mut promoted = false;
+                    let members_len = group_members[r as usize].len();
+                    for mi in 0..members_len {
+                        let m = group_members[r as usize][mi] as usize;
+                        while cand_cursors[m] < candidates[m].len() {
+                            let (wid, other) = candidates[m][cand_cursors[m]];
+                            cand_cursors[m] += 1;
+                            let vis = self.point_visited[other as usize];
+                            if vis >= base {
+                                let or = dsu_find(&mut parent, vis - base);
+                                if or == r {
+                                    continue;
+                                }
+                                // `other` belongs to another active tree group `or != r`.
+                                self.wires[wid.0 as usize]
+                                    .as_mut()
+                                    .unwrap()
+                                    .set_in_tree(true);
+                                let (keep_r, drop_r) = if group_members[or as usize].len()
+                                    >= group_members[r as usize].len()
+                                {
+                                    (or, r)
+                                } else {
+                                    (r, or)
+                                };
+                                parent[drop_r as usize] = keep_r;
+                                group_pending[keep_r as usize] += group_pending[drop_r as usize];
+                                group_pending[drop_r as usize] = 0;
+                                let moved = mem::take(&mut group_members[drop_r as usize]);
+                                group_members[keep_r as usize].extend(moved);
+                                active_groups -= 1;
+                                promoted = true;
+                                break;
+                            } else {
+                                // `other` lies in an unvisited subtree (which has its own seed in
+                                // another active group). Promote `wid` and continue exploring.
+                                self.wires[wid.0 as usize]
+                                    .as_mut()
+                                    .unwrap()
+                                    .set_in_tree(true);
+                                self.point_visited[other as usize] = base + m as u32;
+                                frontiers[m].push(other);
+                                group_pending[r as usize] += 1;
+                                if m as u32 != s && !in_queue[m] {
+                                    in_queue[m] = true;
+                                    next_round.push(m as u32);
+                                }
+                                promoted = true;
+                                break;
+                            }
+                        }
+                        if promoted {
+                            break;
+                        }
+                    }
+
+                    if !promoted {
+                        let mut total_pts = 0usize;
+                        for &m in &group_members[r as usize] {
+                            total_pts += frontiers[m as usize].len();
+                        }
+                        let mut piece = Vec::with_capacity(total_pts);
+                        for &m in &group_members[r as usize] {
+                            piece.extend_from_slice(&frontiers[m as usize]);
+                        }
+                        extracted_pieces.push(piece);
+                        active_groups -= 1;
+                        if active_groups <= 1 {
+                            break 'outer;
+                        }
+                    } else if active_groups <= 1 {
+                        break 'outer;
+                    }
+                }
+
+                if cursors[s as usize] < frontiers[s as usize].len() && !in_queue[s as usize] {
+                    in_queue[s as usize] = true;
+                    next_round.push(s);
+                }
+            }
+            mem::swap(&mut curr_round, &mut next_round);
+        }
+
+        extracted_pieces
+    }
+
+    /// Moves `piece` out of `old_comp` into a newly allocated `Comp` (still attached to `old_net`).
+    ///
+    /// Uses O(|piece|) `swap_remove` for small splits and a single prefetch-friendly linear
+    /// compaction pass for large splits (`piece.len() * 4 >= old.points.len()`), keeping `old`
+    /// outside `PagedVec` during the loop to avoid repeated `Arc::make_mut` checks.
+    fn extract_single_piece(&mut self, old_comp: CompId, piece: &[u32]) -> CompId {
+        let mut old = self.comps[old_comp.0 as usize].take().unwrap();
+        let old_net = old.net;
+        let bulk_compact = piece.len() * 4 >= old.points.len();
+
+        let new_comp = self.alloc_comp(Comp {
+            net: old_net,
+            net_idx: 0,
+            points: SmallVec::new(),
+            wires: SmallVec::new(),
+            label_counts: LabelCounts::new(),
+            pin_count: 0,
+            label_total: 0,
+        });
+
+        let mut new_points: SmallVec<[u32; 4]> = SmallVec::with_capacity(piece.len());
+        let mut new_wires: SmallVec<[WireId; 4]> = SmallVec::with_capacity(piece.len());
+        let mut new_label_counts = LabelCounts::new();
+        let mut new_pins = 0u32;
+        let mut new_labels = 0u32;
+
+        if bulk_compact {
+            for &point_id in piece {
+                let slot = &mut self.points.slots[point_id as usize].as_mut().unwrap().1;
+                slot.comp = new_comp;
+                slot.comp_idx = u32::try_from(new_points.len()).expect("point count overflow");
+                new_points.push(point_id);
+                if !slot.pins.is_empty() {
+                    new_pins += u32::try_from(slot.pins.len()).expect("pin count overflow");
+                }
+                if !slot.labels.is_empty() {
+                    new_labels += u32::try_from(slot.labels.len()).expect("label count overflow");
+                    for &lid in &slot.labels {
+                        let text = &self.labels[lid.0 as usize].as_ref().unwrap().text;
+                        inc_label_count(&mut new_label_counts, text, 1);
+                    }
+                }
+                for &wid in &slot.wires {
+                    let entry = self.wires[wid.0 as usize].as_mut().unwrap();
+                    if entry.ends[0] != point_id {
+                        continue;
+                    }
+                    entry.comp = new_comp;
+                    entry
+                        .set_comp_idx(u32::try_from(new_wires.len()).expect("wire count overflow"));
+                    new_wires.push(wid);
+                }
+            }
+
+            // Compact `old.points` in one sequential pass; untouched prefixes do zero writes.
+            let mut write = 0usize;
+            for read in 0..old.points.len() {
+                let pt_id = old.points[read];
+                let stays = self.points.slots[pt_id as usize].as_ref().unwrap().1.comp == old_comp;
+                if stays {
+                    if write != read {
+                        old.points[write] = pt_id;
+                        self.points.slots[pt_id as usize]
+                            .as_mut()
+                            .unwrap()
+                            .1
+                            .comp_idx = write as u32;
+                    }
+                    write += 1;
+                }
+            }
+            old.points.truncate(write);
+
+            // Compact `old.wires` in one sequential pass; untouched prefixes do zero writes.
+            let mut write = 0usize;
+            for read in 0..old.wires.len() {
+                let wid = old.wires[read];
+                let stays = self.wires[wid.0 as usize].as_ref().unwrap().comp == old_comp;
+                if stays {
+                    if write != read {
+                        old.wires[write] = wid;
+                        self.wires[wid.0 as usize]
+                            .as_mut()
+                            .unwrap()
+                            .set_comp_idx(write as u32);
+                    }
+                    write += 1;
+                }
+            }
+            old.wires.truncate(write);
+        } else {
+            for &point_id in piece {
+                let slot = &mut self.points.slots[point_id as usize].as_mut().unwrap().1;
+                let old_pt_idx = slot.comp_idx;
+                slot.comp = new_comp;
+                slot.comp_idx = u32::try_from(new_points.len()).expect("point count overflow");
+                new_points.push(point_id);
+                if !slot.pins.is_empty() {
+                    new_pins += u32::try_from(slot.pins.len()).expect("pin count overflow");
+                }
+                if !slot.labels.is_empty() {
+                    new_labels += u32::try_from(slot.labels.len()).expect("label count overflow");
+                    for &lid in &slot.labels {
+                        let text = &self.labels[lid.0 as usize].as_ref().unwrap().text;
+                        inc_label_count(&mut new_label_counts, text, 1);
+                    }
+                }
+                for &wid in &slot.wires {
+                    let entry = self.wires[wid.0 as usize].as_mut().unwrap();
+                    if entry.ends[0] != point_id {
+                        continue;
+                    }
+                    let old_w_idx = entry.comp_idx();
+                    entry.comp = new_comp;
+                    entry
+                        .set_comp_idx(u32::try_from(new_wires.len()).expect("wire count overflow"));
+                    new_wires.push(wid);
+
+                    old.wires.swap_remove(old_w_idx as usize);
+                    if let Some(&moved) = old.wires.get(old_w_idx as usize) {
+                        self.wires[moved.0 as usize]
+                            .as_mut()
+                            .unwrap()
+                            .set_comp_idx(old_w_idx);
+                    }
+                }
+                old.points.swap_remove(old_pt_idx as usize);
+                if let Some(&moved_pt) = old.points.get(old_pt_idx as usize) {
+                    self.points.slots[moved_pt as usize]
+                        .as_mut()
+                        .unwrap()
+                        .1
+                        .comp_idx = old_pt_idx;
+                }
+            }
+        }
+
+        old.pin_count -= new_pins;
+        old.label_total -= new_labels;
+        for (text, count) in &new_label_counts {
+            for _ in 0..*count {
+                dec_label_count(&mut old.label_counts, text);
+            }
+        }
+
+        let net_idx = {
+            let net = self.nets[old_net.0 as usize].as_mut().unwrap();
+            let net_idx = u32::try_from(net.comps.len()).expect("net comp overflow");
+            net.comps.push(new_comp);
+            net_idx
+        };
+
+        self.comps[old_comp.0 as usize] = Some(old);
+        self.comps[new_comp.0 as usize] = Some(Comp {
+            net: old_net,
+            net_idx,
+            points: new_points,
+            wires: new_wires,
+            label_counts: new_label_counts,
+            pin_count: new_pins,
+            label_total: new_labels,
+        });
+
+        new_comp
+    }
+
+    fn finish_single_comp_split(
+        &mut self,
+        old_comp: CompId,
+        new_comp: CompId,
+        old_net: NetId,
+        defer_reflood: bool,
+    ) {
+        let c1_has_labels = !self.comps[old_comp.0 as usize]
+            .as_ref()
+            .unwrap()
+            .label_counts
+            .is_empty();
+        let c2_has_labels = !self.comps[new_comp.0 as usize]
+            .as_ref()
+            .unwrap()
+            .label_counts
+            .is_empty();
+
+        if !c2_has_labels {
+            self.detach_comp_to_new_net(new_comp, old_net);
+        } else if !c1_has_labels {
+            self.detach_comp_to_new_net(old_comp, old_net);
+        } else if self.nets[old_net.0 as usize]
+            .as_ref()
+            .unwrap()
+            .label_counts
+            .len()
+            >= 2
+        {
+            if defer_reflood {
+                self.pending.mark_net_dirty(old_net);
+            } else {
+                self.re_flood_net(old_net);
+            }
+        }
+    }
+
+    /// Extracts all disconnected pieces of a multi-source split out of `old_comp`, compacting
+    /// `old_comp` once, and detaches/repairs `old_net`.
+    fn extract_multi_pieces_and_repair(
+        &mut self,
+        old_comp: CompId,
+        old_net: NetId,
+        pieces: &[Vec<u32>],
+    ) {
+        let mut old = self.comps[old_comp.0 as usize].take().unwrap();
+        let total_moved_pts: usize = pieces.iter().map(Vec::len).sum();
+        let bulk_compact = total_moved_pts * 4 >= old.points.len();
+        let mut new_comps: SmallVec<[CompId; 4]> = SmallVec::with_capacity(pieces.len());
+
+        for piece in pieces {
+            let new_comp = self.alloc_comp(Comp {
+                net: old_net,
+                net_idx: 0,
+                points: SmallVec::new(),
+                wires: SmallVec::new(),
+                label_counts: LabelCounts::new(),
+                pin_count: 0,
+                label_total: 0,
+            });
+            let mut new_points: SmallVec<[u32; 4]> = SmallVec::with_capacity(piece.len());
+            let mut new_wires: SmallVec<[WireId; 4]> = SmallVec::with_capacity(piece.len());
+            let mut new_label_counts = LabelCounts::new();
+            let mut new_pins = 0u32;
+            let mut new_labels = 0u32;
+
+            for &point_id in piece {
+                let slot = &mut self.points.slots[point_id as usize].as_mut().unwrap().1;
+                let old_pt_idx = slot.comp_idx;
+                slot.comp = new_comp;
+                slot.comp_idx = u32::try_from(new_points.len()).expect("point count overflow");
+                new_points.push(point_id);
+                if !slot.pins.is_empty() {
+                    new_pins += u32::try_from(slot.pins.len()).expect("pin count overflow");
+                }
+                if !slot.labels.is_empty() {
+                    new_labels += u32::try_from(slot.labels.len()).expect("label count overflow");
+                    for &lid in &slot.labels {
+                        let text = &self.labels[lid.0 as usize].as_ref().unwrap().text;
+                        inc_label_count(&mut new_label_counts, text, 1);
+                    }
+                }
+                for &wid in &slot.wires {
+                    let entry = self.wires[wid.0 as usize].as_mut().unwrap();
+                    if entry.ends[0] != point_id {
+                        continue;
+                    }
+                    let old_w_idx = entry.comp_idx();
+                    entry.comp = new_comp;
+                    entry
+                        .set_comp_idx(u32::try_from(new_wires.len()).expect("wire count overflow"));
+                    new_wires.push(wid);
+                    if !bulk_compact {
+                        old.wires.swap_remove(old_w_idx as usize);
+                        if let Some(&moved) = old.wires.get(old_w_idx as usize) {
+                            self.wires[moved.0 as usize]
+                                .as_mut()
+                                .unwrap()
+                                .set_comp_idx(old_w_idx);
+                        }
+                    }
+                }
+                if !bulk_compact {
+                    old.points.swap_remove(old_pt_idx as usize);
+                    if let Some(&moved_pt) = old.points.get(old_pt_idx as usize) {
+                        self.points.slots[moved_pt as usize]
+                            .as_mut()
+                            .unwrap()
+                            .1
+                            .comp_idx = old_pt_idx;
+                    }
+                }
+            }
+
+            old.pin_count -= new_pins;
+            old.label_total -= new_labels;
+            for (text, count) in &new_label_counts {
+                for _ in 0..*count {
+                    dec_label_count(&mut old.label_counts, text);
+                }
+            }
+
+            let net_idx = {
+                let net = self.nets[old_net.0 as usize].as_mut().unwrap();
+                let net_idx = u32::try_from(net.comps.len()).expect("net comp overflow");
+                net.comps.push(new_comp);
+                net_idx
+            };
+            self.comps[new_comp.0 as usize] = Some(Comp {
+                net: old_net,
+                net_idx,
+                points: new_points,
+                wires: new_wires,
+                label_counts: new_label_counts,
+                pin_count: new_pins,
+                label_total: new_labels,
+            });
+            new_comps.push(new_comp);
+        }
+
+        if bulk_compact {
+            let mut write = 0usize;
+            for read in 0..old.points.len() {
+                let pt_id = old.points[read];
+                if self.points.slots[pt_id as usize].as_ref().unwrap().1.comp == old_comp {
+                    if write != read {
+                        old.points[write] = pt_id;
+                        self.points.slots[pt_id as usize]
+                            .as_mut()
+                            .unwrap()
+                            .1
+                            .comp_idx = write as u32;
+                    }
+                    write += 1;
+                }
+            }
+            old.points.truncate(write);
+
+            let mut write = 0usize;
+            for read in 0..old.wires.len() {
+                let wid = old.wires[read];
+                if self.wires[wid.0 as usize].as_ref().unwrap().comp == old_comp {
+                    if write != read {
+                        old.wires[write] = wid;
+                        self.wires[wid.0 as usize]
+                            .as_mut()
+                            .unwrap()
+                            .set_comp_idx(write as u32);
+                    }
+                    write += 1;
+                }
+            }
+            old.wires.truncate(write);
+        }
+
+        self.comps[old_comp.0 as usize] = Some(old);
+
+        // Detach every unlabelled piece immediately; if the net carries >= 2 distinct labels,
+        // schedule a single logical re-flood for Phase B.
+        for &nc in &new_comps {
+            if self.comps[nc.0 as usize]
+                .as_ref()
+                .unwrap()
+                .label_counts
+                .is_empty()
+            {
+                self.detach_comp_to_new_net(nc, old_net);
+            }
+        }
+        let old_unlabelled = self.comps[old_comp.0 as usize]
+            .as_ref()
+            .unwrap()
+            .label_counts
+            .is_empty();
+        if old_unlabelled && self.nets[old_net.0 as usize].as_ref().unwrap().comps.len() > 1 {
+            self.detach_comp_to_new_net(old_comp, old_net);
+        }
+        if self.nets[old_net.0 as usize]
+            .as_ref()
+            .unwrap()
+            .label_counts
+            .len()
+            >= 2
+        {
+            self.pending.mark_net_dirty(old_net);
+        }
+    }
+
+    /// Re-partitions `net_id`'s geometric components into connected logical nets using a single
+    /// union-find over the net's distinct label texts (usually `m = 2`, avoiding bipartite graph
+    /// construction, `FxHashMap` hashing and `Arc::clone` in the component loop).
     fn re_flood_net(&mut self, net_id: NetId) {
         if self.delta.active {
             let mc = self.nets[net_id.0 as usize].as_ref().unwrap().member_count;
             self.delta.record_net_before(net_id, mc);
         }
-        let all_comps = mem::take(&mut self.nets[net_id.0 as usize].as_mut().unwrap().comps);
-        self.nets[net_id.0 as usize]
-            .as_mut()
-            .unwrap()
-            .label_counts
-            .clear();
-        self.nets[net_id.0 as usize].as_mut().unwrap().member_count = 0;
+        let net_ref = self.nets[net_id.0 as usize].as_mut().unwrap();
+        let all_comps = mem::take(&mut net_ref.comps);
+        let orig_labels = mem::take(&mut net_ref.label_counts);
+        let orig_mc = net_ref.member_count;
+        net_ref.member_count = 0;
 
         if all_comps.len() <= 1 {
             let mut label_counts = LabelCounts::new();
@@ -2153,99 +3200,267 @@ impl Connectivity {
             return;
         }
 
-        // Build bipartite adjacency between `0..all_comps.len()` and `0..label_texts.len()`.
-        let n = all_comps.len();
-        let mut label_ids: FxHashMap<Arc<str>, usize> = FxHashMap::default();
-        let mut label_texts: Vec<Arc<str>> = Vec::new();
-        let mut label_adj: Vec<Vec<usize>> = Vec::new();
-        let mut comp_adj: Vec<SmallVec<[usize; 2]>> = vec![SmallVec::new(); n];
-
-        for (ci, &cid) in all_comps.iter().enumerate() {
-            let comp = self.comps[cid.0 as usize].as_ref().unwrap();
-            for (text, _) in &comp.label_counts {
-                let li = if let Some(&idx) = label_ids.get(text) {
-                    idx
-                } else {
-                    let idx = label_texts.len();
-                    label_ids.insert(Arc::clone(text), idx);
-                    label_texts.push(Arc::clone(text));
-                    label_adj.push(Vec::new());
-                    idx
+        let m = orig_labels.len();
+        if m == 0 {
+            // Every component is unlabelled: keep the largest on `net_id` and detach the rest.
+            let mut best_pos = 0usize;
+            let mut best_mc = 0u32;
+            for (pos, &cid) in all_comps.iter().enumerate() {
+                let mc = self.comps[cid.0 as usize].as_ref().unwrap().member_count();
+                if mc > best_mc {
+                    best_mc = mc;
+                    best_pos = pos;
+                }
+            }
+            let wires_len = self.wires.len();
+            let labels_len = self.labels.len();
+            let keep_cid = all_comps[best_pos];
+            {
+                let comp = self.comps[keep_cid.0 as usize].as_mut().unwrap();
+                comp.net = net_id;
+                comp.net_idx = 0;
+                let net = self.nets[net_id.0 as usize].as_mut().unwrap();
+                net.comps = smallvec![keep_cid];
+                net.label_counts = LabelCounts::new();
+                net.member_count = comp.member_count();
+            }
+            for (pos, &cid) in all_comps.iter().enumerate() {
+                if pos == best_pos {
+                    continue;
+                }
+                let mc = {
+                    let comp = self.comps[cid.0 as usize].as_ref().unwrap();
+                    if self.delta.active {
+                        self.delta.record_comp_members_before(
+                            comp,
+                            &self.points,
+                            net_id,
+                            wires_len,
+                            labels_len,
+                        );
+                    }
+                    comp.member_count()
                 };
-                label_adj[li].push(ci);
-                comp_adj[ci].push(li);
+                let new_net = self.alloc_net(Net {
+                    comps: smallvec![cid],
+                    label_counts: LabelCounts::new(),
+                    member_count: mc,
+                });
+                let comp = self.comps[cid.0 as usize].as_mut().unwrap();
+                comp.net = new_net;
+                comp.net_idx = 0;
+            }
+            return;
+        }
+
+        // Map label texts to `0..m`: linear scan with `Arc::ptr_eq` fast path for small `m`,
+        // borrowed `FxHashMap<&str, usize>` for large `m`.
+        let label_map: Option<FxHashMap<&str, usize>> = if m > 8 {
+            let mut map = FxHashMap::default();
+            map.reserve(m * 2);
+            for (i, (text, _)) in orig_labels.iter().enumerate() {
+                map.insert(text.as_ref(), i);
+            }
+            Some(map)
+        } else {
+            None
+        };
+
+        let find_label = |text: &Arc<str>| -> usize {
+            if let Some(ref map) = label_map {
+                map[text.as_ref()]
+            } else {
+                for (i, (existing, _)) in orig_labels.iter().enumerate() {
+                    if Arc::ptr_eq(existing, text) || existing.as_ref() == text.as_ref() {
+                        return i;
+                    }
+                }
+                unreachable!("component label missing from net.label_counts")
+            }
+        };
+
+        #[inline]
+        fn uf_find(parent: &mut [u32], mut x: u32) -> u32 {
+            while parent[x as usize] != x {
+                let p = parent[x as usize];
+                parent[x as usize] = parent[p as usize];
+                x = p;
+            }
+            x
+        }
+
+        let mut parent: SmallVec<[u32; 8]> = (0..m as u32).collect();
+        let mut distinct_roots = m;
+        let mut unlabelled_count = 0usize;
+
+        // Pass 1: union co-occurring label texts across `all_comps`.
+        for &cid in &all_comps {
+            let comp = self.comps[cid.0 as usize].as_ref().unwrap();
+            if comp.label_counts.is_empty() {
+                unlabelled_count += 1;
+            } else if comp.label_counts.len() >= 2 {
+                let r0 = uf_find(&mut parent, find_label(&comp.label_counts[0].0) as u32);
+                for (text, _) in &comp.label_counts[1..] {
+                    let ri = uf_find(&mut parent, find_label(text) as u32);
+                    if ri != r0 {
+                        parent[ri as usize] = r0;
+                        distinct_roots -= 1;
+                    }
+                }
             }
         }
 
-        let mut visited_comp = vec![false; n];
-        let mut visited_label = vec![false; label_texts.len()];
-        let mut queue = VecDeque::new();
-        let mut first_group = true;
+        // Fast exit: the net stayed one connected logical group.
+        if distinct_roots == 1 && unlabelled_count == 0 {
+            let net = self.nets[net_id.0 as usize].as_mut().unwrap();
+            net.comps = all_comps;
+            net.label_counts = orig_labels;
+            net.member_count = orig_mc;
+            return;
+        }
 
-        for start in 0..n {
-            if visited_comp[start] {
-                continue;
+        // Assign dense group indices `0..distinct_roots` in deterministic `orig_labels` order.
+        let mut label_group: SmallVec<[u32; 8]> = smallvec![0; m];
+        let mut root_to_group: SmallVec<[u32; 8]> = smallvec![u32::MAX; m];
+        let mut next_group = 0u32;
+        for i in 0..m {
+            let r = uf_find(&mut parent, i as u32) as usize;
+            if root_to_group[r] == u32::MAX {
+                root_to_group[r] = next_group;
+                next_group += 1;
             }
-            visited_comp[start] = true;
-            queue.clear();
-            queue.push_back(start);
+            label_group[i] = root_to_group[r];
+        }
+        debug_assert_eq!(next_group as usize, distinct_roots);
 
-            let mut group_comps: SmallVec<[CompId; 4]> = SmallVec::new();
-            let mut group_labels = LabelCounts::new();
-            let mut group_member_count = 0u32;
+        struct Group {
+            comps: SmallVec<[CompId; 4]>,
+            label_counts: LabelCounts,
+            member_count: u32,
+        }
+        let est_cap = if all_comps.len() > 8 {
+            all_comps.len() / distinct_roots + 4
+        } else {
+            0
+        };
+        let mut groups: SmallVec<[Group; 4]> = (0..distinct_roots)
+            .map(|_| Group {
+                comps: if est_cap > 4 {
+                    SmallVec::with_capacity(est_cap)
+                } else {
+                    SmallVec::new()
+                },
+                label_counts: LabelCounts::new(),
+                member_count: 0,
+            })
+            .collect();
 
-            while let Some(ci) = queue.pop_front() {
-                let cid = all_comps[ci];
-                group_comps.push(cid);
-                let comp = self.comps[cid.0 as usize].as_ref().unwrap();
-                group_member_count += comp.member_count();
-                for (text, count) in &comp.label_counts {
-                    inc_label_count(&mut group_labels, text, *count);
-                }
-                for &li in &comp_adj[ci] {
-                    if !visited_label[li] {
-                        visited_label[li] = true;
-                        for &other_ci in &label_adj[li] {
-                            if !visited_comp[other_ci] {
-                                visited_comp[other_ci] = true;
-                                queue.push_back(other_ci);
-                            }
-                        }
-                    }
-                }
+        // Pass 2: bucket components into their label group (or `unlabelled`).
+        let mut unlabelled: SmallVec<[CompId; 4]> = SmallVec::with_capacity(unlabelled_count);
+        for &cid in &all_comps {
+            let comp = self.comps[cid.0 as usize].as_ref().unwrap();
+            if comp.label_counts.is_empty() {
+                unlabelled.push(cid);
+            } else {
+                let g = label_group[find_label(&comp.label_counts[0].0)] as usize;
+                groups[g].comps.push(cid);
+                groups[g].member_count += comp.member_count();
             }
+        }
+        drop(label_map);
 
-            let target_net = if first_group {
-                first_group = false;
-                net_id
+        // Move each `(text, total_count)` from `orig_labels` once into its group (zero cloning).
+        for (i, pair) in orig_labels.into_iter().enumerate() {
+            groups[label_group[i] as usize].label_counts.push(pair);
+        }
+
+        // Keep the largest labelled group on `net_id` (tie-break lowest group index) to minimise
+        // `comp.net` writes and `DeltaRecorder` member recording.
+        let mut keep_g = 0usize;
+        for (g, grp) in groups.iter().enumerate().skip(1) {
+            if grp.member_count > groups[keep_g].member_count {
+                keep_g = g;
+            }
+        }
+
+        let wires_len = self.wires.len();
+        let labels_len = self.labels.len();
+        for (g, grp) in groups.into_iter().enumerate() {
+            if g == keep_g {
+                for (idx, &cid) in grp.comps.iter().enumerate() {
+                    let comp = self.comps[cid.0 as usize].as_mut().unwrap();
+                    comp.net = net_id;
+                    comp.net_idx = u32::try_from(idx).expect("net comp overflow");
+                }
+                let net = self.nets[net_id.0 as usize].as_mut().unwrap();
+                net.comps = grp.comps;
+                net.label_counts = grp.label_counts;
+                net.member_count = grp.member_count;
             } else {
                 if self.delta.active {
-                    for &cid in &group_comps {
+                    if grp.comps.len() > 8 {
+                        if self.delta.wire_pre.len() < wires_len {
+                            self.delta.wire_pre.resize(wires_len, (0, NET_NONE));
+                        }
+                        if self.delta.label_pre.len() < labels_len {
+                            self.delta.label_pre.resize(labels_len, (0, NET_NONE));
+                        }
+                        self.delta.touched_wires.reserve(grp.comps.len());
+                        self.delta.touched_labels.reserve(grp.comps.len());
+                    }
+                    for &cid in &grp.comps {
                         let comp = self.comps[cid.0 as usize].as_ref().unwrap();
-                        self.delta
-                            .record_comp_members_before(comp, &self.points, net_id);
+                        self.delta.record_comp_members_before(
+                            comp,
+                            &self.points,
+                            net_id,
+                            wires_len,
+                            labels_len,
+                        );
                     }
                 }
-                self.alloc_net(Net {
+                let new_net = self.alloc_net(Net {
                     comps: SmallVec::new(),
                     label_counts: LabelCounts::new(),
                     member_count: 0,
-                })
+                });
+                for (idx, &cid) in grp.comps.iter().enumerate() {
+                    let comp = self.comps[cid.0 as usize].as_mut().unwrap();
+                    comp.net = new_net;
+                    comp.net_idx = u32::try_from(idx).expect("net comp overflow");
+                }
+                for (text, _) in &grp.label_counts {
+                    self.label_nets.insert(Arc::clone(text), new_net);
+                }
+                let net = self.nets[new_net.0 as usize].as_mut().unwrap();
+                net.comps = grp.comps;
+                net.label_counts = grp.label_counts;
+                net.member_count = grp.member_count;
+            }
+        }
+
+        for cid in unlabelled {
+            let mc = {
+                let comp = self.comps[cid.0 as usize].as_ref().unwrap();
+                if self.delta.active {
+                    self.delta.record_comp_members_before(
+                        comp,
+                        &self.points,
+                        net_id,
+                        wires_len,
+                        labels_len,
+                    );
+                }
+                comp.member_count()
             };
-
-            for (idx, &cid) in group_comps.iter().enumerate() {
-                let comp = self.comps[cid.0 as usize].as_mut().unwrap();
-                comp.net = target_net;
-                comp.net_idx = u32::try_from(idx).expect("net comp overflow");
-            }
-            for (text, _) in &group_labels {
-                self.label_nets.insert(Arc::clone(text), target_net);
-            }
-
-            let net = self.nets[target_net.0 as usize].as_mut().unwrap();
-            net.comps = group_comps;
-            net.label_counts = group_labels;
-            net.member_count = group_member_count;
+            let new_net = self.alloc_net(Net {
+                comps: smallvec![cid],
+                label_counts: LabelCounts::new(),
+                member_count: mc,
+            });
+            let comp = self.comps[cid.0 as usize].as_mut().unwrap();
+            comp.net = new_net;
+            comp.net_idx = 0;
         }
     }
 }
@@ -2253,7 +3468,7 @@ impl Connectivity {
 /// Increments `text` in `counts` by `delta`. Returns `true` if `text` was newly inserted.
 fn inc_label_count(counts: &mut LabelCounts, text: &Arc<str>, delta: u32) -> bool {
     for (existing, count) in counts.iter_mut() {
-        if existing == text {
+        if Arc::ptr_eq(existing, text) || existing.as_ref() == text.as_ref() {
             *count += delta;
             return false;
         }
@@ -2264,7 +3479,10 @@ fn inc_label_count(counts: &mut LabelCounts, text: &Arc<str>, delta: u32) -> boo
 
 /// Decrements `text` in `counts` by 1. Returns `true` if `text`'s count hit 0 and was removed.
 fn dec_label_count(counts: &mut LabelCounts, text: &Arc<str>) -> bool {
-    if let Some(pos) = counts.iter().position(|(existing, _)| existing == text) {
+    if let Some(pos) = counts
+        .iter()
+        .position(|(existing, _)| Arc::ptr_eq(existing, text) || existing.as_ref() == text.as_ref())
+    {
         if counts[pos].1 > 1 {
             counts[pos].1 -= 1;
             false
@@ -2302,6 +3520,10 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn assert_invariants(c: &Connectivity) {
+        assert!(
+            c.pending.is_empty(),
+            "pending splits must be flushed before invariants hold"
+        );
         let free: BTreeSet<_> = c.points.free.iter().copied().collect();
         assert_eq!(free.len(), c.points.free.len());
         for (id, entry) in c.points.slots.iter().enumerate() {
@@ -2335,6 +3557,7 @@ pub(crate) mod tests {
                 assert!(comps.insert(cid.0));
                 let comp = c.comps[cid.0 as usize].as_ref().unwrap();
                 assert_eq!((comp.net, comp.net_idx), (NetId(ni as u32), ci as u32));
+                assert!(!comp.points.is_empty(), "live comp must have >= 1 point");
                 let mut local = LabelCounts::new();
                 let mut local_pins = 0u32;
                 let mut local_labels = 0u32;
@@ -2351,6 +3574,7 @@ pub(crate) mod tests {
                     for &id in &slot.labels {
                         let l = c.labels[id.0 as usize].as_ref().unwrap();
                         assert_eq!(at, l.at);
+                        assert_eq!(l.point_id, point_id);
                         inc_label_count(&mut local, &l.text, 1);
                         local_labels += 1;
                     }
@@ -2369,14 +3593,59 @@ pub(crate) mod tests {
                 for (text, n) in &local {
                     inc_label_count(&mut counts, text, *n);
                 }
+                let mut tree_wire_count = 0usize;
                 for (wi, &id) in comp.wires.iter().enumerate() {
                     assert!(wires.insert(id.0));
                     let w = c.wires[id.0 as usize].as_ref().unwrap();
-                    assert_eq!((w.comp, w.comp_idx), (cid, wi as u32));
+                    assert_eq!((w.comp, w.comp_idx()), (cid, wi as u32));
+                    if w.in_tree() {
+                        tree_wire_count += 1;
+                    }
                     for at in [w.wire.a, w.wire.b] {
                         assert!(c.points[&at].wires.contains(&id));
                     }
                 }
+                // Spanning-Forest Invariant (SFI): in_tree wires form a spanning tree of comp.points.
+                assert_eq!(
+                    tree_wire_count + 1,
+                    comp.points.len(),
+                    "SFI violated on comp {cid:?}: tree_wires={tree_wire_count}, points={}",
+                    comp.points.len()
+                );
+                let mut visited_pts = BTreeSet::new();
+                let mut q = VecDeque::new();
+                let root = comp.points[0];
+                visited_pts.insert(root);
+                q.push_back(root);
+                while let Some(u) = q.pop_front() {
+                    let slot = &c.points.slots[u as usize].as_ref().unwrap().1;
+                    for &wid in &slot.wires {
+                        let we = c.wires[wid.0 as usize].as_ref().unwrap();
+                        if !we.in_tree() {
+                            continue;
+                        }
+                        let v = if we.ends[0] == u {
+                            we.ends[1]
+                        } else {
+                            we.ends[0]
+                        };
+                        assert_eq!(
+                            c.points.slots[v as usize].as_ref().unwrap().1.comp,
+                            cid,
+                            "tree wire crosses component boundary"
+                        );
+                        if visited_pts.insert(v) {
+                            q.push_back(v);
+                        }
+                    }
+                }
+                assert_eq!(
+                    visited_pts.len(),
+                    comp.points.len(),
+                    "SFI violated on comp {cid:?}: tree wires do not span all {} points (visited {})",
+                    comp.points.len(),
+                    visited_pts.len()
+                );
             }
             assert_eq!(net.member_count, net_members);
             counts.sort();
@@ -2398,6 +3667,7 @@ pub(crate) mod tests {
             .filter_map(|(i, l)| l.as_ref().map(|l| (i, l)))
         {
             assert!(c.points[&l.at].labels.contains(&LabelId(i as u32)));
+            assert_eq!(l.point_id, c.points.index[&l.at]);
         }
         for (i, pins) in c
             .parts
@@ -3221,13 +4491,25 @@ pub(crate) mod tests {
         c.add_wire(WireId(1), w(10, 0, 10, 10));
         c.add_wire(WireId(2), w(10, 10, 0, 10));
         c.add_wire(WireId(3), w(0, 10, 0, 0));
+        // WireId(3) closed the cycle so it is non-tree; removing it skips search without bumping visit_gen.
+        assert!(!c.wires[3].unwrap().in_tree());
         c.visit_gen = u32::MAX - 1;
-        // Each search reserves two stamps; exercise wrapping between the two sides.
         c.remove_wire(WireId(3));
-        assert_eq!(c.visit_gen, 1);
+        assert_eq!(c.visit_gen, u32::MAX - 1);
+        // Re-add WireId(3) as non-tree chord, then remove tree wire WireId(1) so tree search runs
+        // across u32::MAX wraparound and promotes WireId(3) into the spanning forest.
+        c.add_wire(WireId(3), w(0, 10, 0, 0));
+        assert!(c.wires[1].unwrap().in_tree());
+        assert!(!c.wires[3].unwrap().in_tree());
         c.remove_wire(WireId(1));
-        assert_eq!(c.visit_gen, 3);
+        assert_eq!(c.visit_gen, 2);
+        assert!(c.wires[3].unwrap().in_tree());
+        assert_eq!(c.net_of(WireId(0)), c.net_of(WireId(2)));
+        // Removing promoted tree wire WireId(3) searches again and splits the cycle into two nets.
+        c.remove_wire(WireId(3));
+        assert_eq!(c.visit_gen, 4);
         assert_ne!(c.net_of(WireId(0)), c.net_of(WireId(2)));
+        assert_invariants(&c);
     }
 
     #[test]
@@ -3344,6 +4626,616 @@ pub(crate) mod tests {
                     parts.iter().map(|(&id,pins)|(PartId(id),pins)),
                 );
                 assert_connectivity_eq(&inc, &oracle, &all_wires, &live_wires, &live_labels);
+            }
+        }
+    }
+
+    // ---- C5.2 Spanning-forest replacement promotion & batched search (INV10 / CINV12) ----
+
+    fn capture_connectivity_partition(c: &Connectivity) -> BTreeMap<NetId, BTreeSet<NetMember>> {
+        let mut partition: BTreeMap<NetId, BTreeSet<NetMember>> = BTreeMap::new();
+        for (i, w) in c.wires.iter().enumerate() {
+            if w.is_some() {
+                let wid = WireId(i as u32);
+                let net = c.net_of(wid).expect("live wire has net");
+                partition
+                    .entry(net)
+                    .or_default()
+                    .insert(NetMember::Wire(wid));
+            }
+        }
+        for (i, l) in c.labels.iter().enumerate() {
+            if let Some(entry) = l {
+                let lid = LabelId(i as u32);
+                let net = c.net_at(entry.at).expect("live label has net");
+                partition
+                    .entry(net)
+                    .or_default()
+                    .insert(NetMember::Label(lid));
+            }
+        }
+        for (i, pins) in c.parts.iter().enumerate() {
+            if let Some(pins) = pins {
+                let pid = PartId(i as u32);
+                for (pin_idx, &at) in pins.iter().enumerate() {
+                    let net = c.net_at(at).expect("live pin has net");
+                    partition.entry(net).or_default().insert(NetMember::Pin {
+                        part: pid,
+                        pin: pin_idx as u32,
+                    });
+                }
+            }
+        }
+        assert_eq!(partition.len(), c.net_count());
+        partition
+    }
+
+    fn assert_strictly_ascending<T: Ord + std::fmt::Debug>(slice: &[T], name: &str) {
+        for pair in slice.windows(2) {
+            assert!(
+                pair[0] < pair[1],
+                "{name} must be strictly ascending & deduplicated: {pair:?}"
+            );
+        }
+    }
+
+    /// Independent CINV12 checker for a single `Connectivity` transaction (`begin_tx` -> `finish_tx`).
+    fn assert_tx_cinv12(
+        pre: &BTreeMap<NetId, BTreeSet<NetMember>>,
+        post: &BTreeMap<NetId, BTreeSet<NetMember>>,
+        delta: &NetDelta,
+    ) {
+        assert_strictly_ascending(&delta.retired, "net_delta.retired");
+        assert_strictly_ascending(&delta.created, "net_delta.created");
+        assert_strictly_ascending(
+            &delta.labels.iter().map(|id| id.0).collect::<Vec<_>>(),
+            "net_delta.labels",
+        );
+        assert_strictly_ascending(
+            &delta.renumbered.iter().map(|r| r.from).collect::<Vec<_>>(),
+            "net_delta.renumbered",
+        );
+        assert_strictly_ascending(
+            &delta.moved.iter().map(|m| m.member).collect::<Vec<_>>(),
+            "net_delta.moved",
+        );
+        assert_strictly_ascending(
+            &delta.mapping.iter().map(|m| m.net).collect::<Vec<_>>(),
+            "net_delta.mapping",
+        );
+        for m in &delta.mapping {
+            assert!(!m.from.is_empty());
+            assert_strictly_ascending(&m.from, "mapping.from");
+        }
+        for r in &delta.renumbered {
+            assert_ne!(r.from, r.to);
+        }
+        for mv in &delta.moved {
+            assert_ne!(mv.from, mv.to);
+        }
+
+        // Full CINV12 replay: applying delta to `pre` must reproduce exact `post` partition & NetIds.
+        let mut pre_of: BTreeMap<NetMember, NetId> = BTreeMap::new();
+        for (&net, members) in pre {
+            for &m in members {
+                pre_of.insert(m, net);
+            }
+        }
+        let mut post_of: BTreeMap<NetMember, NetId> = BTreeMap::new();
+        for (&net, members) in post {
+            for &m in members {
+                post_of.insert(m, net);
+            }
+        }
+        let mut sim = pre.clone();
+        // Step 1: remove removed members from their pre nets.
+        for (&m, &from) in &pre_of {
+            if !post_of.contains_key(&m) {
+                assert!(sim.get_mut(&from).unwrap().remove(&m));
+            }
+        }
+        // Step 2: lift `moved` members out of their pre nets.
+        let mut in_transit = Vec::with_capacity(delta.moved.len());
+        for &MovedMember { member, from, to } in &delta.moved {
+            assert!(pre_of.contains_key(&member) && post_of.contains_key(&member));
+            assert!(
+                sim.get_mut(&from)
+                    .unwrap_or_else(|| panic!("moved from net {from:?} missing"))
+                    .remove(&member),
+                "moved member {member:?} not in pre net {from:?}"
+            );
+            in_transit.push((member, to));
+        }
+        // Step 3: retire empty pre nets.
+        for &net in &delta.retired {
+            let members = sim
+                .remove(&net)
+                .unwrap_or_else(|| panic!("retired net {net:?} missing"));
+            assert!(members.is_empty(), "retired net {net:?} not empty");
+        }
+        // Step 4: simultaneously remap `renumbered` nets.
+        let mut renum_entries = Vec::with_capacity(delta.renumbered.len());
+        for &NetRenumber { from, to } in &delta.renumbered {
+            let members = sim
+                .remove(&from)
+                .unwrap_or_else(|| panic!("renumbered from net {from:?} missing"));
+            assert!(!members.is_empty());
+            renum_entries.push((to, members));
+        }
+        for (to, members) in renum_entries {
+            assert!(
+                sim.insert(to, members).is_none(),
+                "renumbered target {to:?} collided"
+            );
+        }
+        // Step 5: create newly allocated nets.
+        for &net in &delta.created {
+            assert!(
+                sim.insert(net, BTreeSet::new()).is_none(),
+                "created net {net:?} collided"
+            );
+        }
+        // Step 6: place `moved` and newly added members into their post nets.
+        for (member, to) in in_transit {
+            assert!(sim.get_mut(&to).unwrap().insert(member));
+        }
+        for (&m, &to) in &post_of {
+            if !pre_of.contains_key(&m) {
+                assert!(sim.get_mut(&to).unwrap().insert(m));
+            }
+        }
+        assert_eq!(
+            sim, *post,
+            "CINV12 replay must reproduce exact post partition and NetIds\ndelta={delta:?}"
+        );
+
+        // Verify exact `renumbered` and `mapping` minimality (matching `tests/net_delta.rs`).
+        let mut expected_renumbered = Vec::new();
+        let mut unchanged_post = BTreeSet::new();
+        for (&pre_id, pre_members) in pre {
+            for (&post_id, post_members) in post {
+                if pre_members == post_members {
+                    unchanged_post.insert(post_id);
+                    if pre_id != post_id {
+                        expected_renumbered.push(NetRenumber {
+                            from: pre_id,
+                            to: post_id,
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        expected_renumbered.sort_unstable_by_key(|r| r.from);
+        assert_eq!(
+            delta.renumbered, expected_renumbered,
+            "net_delta.renumbered mismatch"
+        );
+
+        let mut expected_mapping = Vec::new();
+        for (&post_id, post_members) in post {
+            if unchanged_post.contains(&post_id) {
+                continue;
+            }
+            let mut from: SmallVec<[NetId; 2]> = SmallVec::new();
+            for &m in post_members {
+                if let Some(&pre_net) = pre_of.get(&m) {
+                    from.push(pre_net);
+                }
+            }
+            if !from.is_empty() {
+                from.sort_unstable();
+                from.dedup();
+                expected_mapping.push(NetMapping { net: post_id, from });
+            }
+        }
+        expected_mapping.sort_unstable_by_key(|m| m.net);
+        assert_eq!(
+            delta.mapping, expected_mapping,
+            "net_delta.mapping mismatch"
+        );
+    }
+
+    /// C5.2 / context-plan.md §11.1: the two-delete cycle case on 4-wire cycles, long cycles,
+    /// and multi-chord parallel loops. Verifies `in_tree` bit, O(1) non-tree skip, replacement
+    /// promotion on tree-wire delete, and splitting on the second delete (INV10 + SFI).
+    #[test]
+    fn inv10_two_delete_cycle_spanning_forest_promotion() {
+        // 1. Minimal 4-wire cycle: build e0, e1, e2 (tree) + e3 (non-tree chord).
+        let mut c = Connectivity::new();
+        let (mut wires, labels, parts) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        m_add_wire(&mut c, &mut wires, 0, w(0, 0, 10, 0));
+        m_add_wire(&mut c, &mut wires, 1, w(10, 0, 10, 10));
+        m_add_wire(&mut c, &mut wires, 2, w(10, 10, 0, 10));
+        m_add_wire(&mut c, &mut wires, 3, w(0, 10, 0, 0));
+        assert!(c.wires[0].unwrap().in_tree());
+        assert!(c.wires[1].unwrap().in_tree());
+        assert!(c.wires[2].unwrap().in_tree());
+        assert!(!c.wires[3].unwrap().in_tree());
+        let probe: Vec<u32> = (0..100).collect();
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+
+        // Delete tree edge e1 first: must promote non-tree chord e3 to in_tree = true, stay 1 net.
+        m_remove_wire(&mut c, &mut wires, 1);
+        assert!(c.wires[3].unwrap().in_tree(), "chord e3 must be promoted");
+        assert_eq!(c.net_count(), 1);
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+
+        // Delete promoted edge e3 second: must split into two nets {e0} and {e2}!
+        m_remove_wire(&mut c, &mut wires, 3);
+        assert_eq!(c.net_count(), 2);
+        assert_ne!(c.net_of(WireId(0)), c.net_of(WireId(2)));
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+
+        // 2. Non-tree delete first skips search (visit_gen unchanged), then second delete splits.
+        c.clear();
+        wires.clear();
+        for (id, wire) in [
+            (0u32, w(0, 0, 10, 0)),
+            (1, w(10, 0, 10, 10)),
+            (2, w(10, 10, 0, 10)),
+            (3, w(0, 10, 0, 0)),
+        ] {
+            m_add_wire(&mut c, &mut wires, id, wire);
+        }
+        let gen_before = c.visit_gen;
+        m_remove_wire(&mut c, &mut wires, 3);
+        assert_eq!(
+            c.visit_gen, gen_before,
+            "removing non-tree edge must skip BFS"
+        );
+        assert_eq!(c.net_count(), 1);
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+        m_remove_wire(&mut c, &mut wires, 1);
+        assert_eq!(c.net_count(), 2);
+        assert_ne!(c.net_of(WireId(0)), c.net_of(WireId(2)));
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+
+        // 3. Long 64-wire ring with 2 extra chords: remove 3 tree wires one by one (promoting
+        //    the 3 chords one by one), then remove a 4th wire to trigger the split.
+        c.clear();
+        wires.clear();
+        for i in 0..63u32 {
+            m_add_wire(&mut c, &mut wires, i, w(i as i32, 0, i as i32 + 1, 0));
+        }
+        // Close ring + 2 interior chords (all 3 non-tree).
+        m_add_wire(&mut c, &mut wires, 63, w(63, 0, 0, 0));
+        m_add_wire(&mut c, &mut wires, 64, w(10, 0, 40, 0));
+        m_add_wire(&mut c, &mut wires, 65, w(20, 0, 50, 0));
+        assert!(!c.wires[63].unwrap().in_tree());
+        assert!(!c.wires[64].unwrap().in_tree());
+        assert!(!c.wires[65].unwrap().in_tree());
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+
+        for cut in [5u32, 15, 25, 35, 45, 55, 63, 64, 65] {
+            if wires.contains_key(&cut) {
+                m_remove_wire(&mut c, &mut wires, cut);
+                assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+            }
+        }
+    }
+
+    /// C5.2 / context-plan.md §11.1: two-delete cycle case through `Doc::apply`, `undo`, `redo`,
+    /// both sequentially (two Delete commands) and batched (two wires in one Delete command),
+    /// verifying `INV10` and `CINV12`.
+    #[test]
+    fn cinv12_two_delete_cycle_doc_apply_undo_redo() {
+        use crate::{Command, Doc, ItemId};
+
+        let mut doc = Doc::new();
+        let ch = doc
+            .apply(Command::AddWires(vec![
+                w(0, 0, 100, 0),
+                w(100, 0, 100, 100),
+                w(100, 100, 0, 100),
+                w(0, 100, 0, 0),
+            ]))
+            .unwrap();
+        let mut horiz = Vec::new();
+        let mut vert = Vec::new();
+        for &id in &ch.added {
+            let ItemId::Wire(wid) = id else {
+                panic!("expected wire");
+            };
+            let wire = *doc.wire(wid).unwrap();
+            if wire.a.y == wire.b.y {
+                horiz.push(wid);
+            } else {
+                vert.push(wid);
+            }
+        }
+        assert_eq!(horiz.len(), 2);
+        assert_eq!(vert.len(), 2);
+        // Pick the non-tree chord and the opposite edge from the rectangle so deleting the tree
+        // edge first promotes the chord, and deleting the promoted edge splits the two parallel
+        // remaining edges into 2 nets.
+        let (cut_tree, cut_chord, keep_a, keep_b) = {
+            let chord = [horiz[0], horiz[1], vert[0], vert[1]]
+                .into_iter()
+                .find(|&wid| !doc.connectivity.wires[wid.0 as usize].unwrap().in_tree())
+                .expect("rectangle has exactly one non-tree chord");
+            if chord == vert[0] || chord == vert[1] {
+                let other_v = if chord == vert[0] { vert[1] } else { vert[0] };
+                (other_v, chord, horiz[0], horiz[1])
+            } else {
+                let other_h = if chord == horiz[0] {
+                    horiz[1]
+                } else {
+                    horiz[0]
+                };
+                (other_h, chord, vert[0], vert[1])
+            }
+        };
+        assert!(
+            doc.connectivity.wires[cut_tree.0 as usize]
+                .unwrap()
+                .in_tree()
+        );
+        assert!(
+            !doc.connectivity.wires[cut_chord.0 as usize]
+                .unwrap()
+                .in_tree()
+        );
+        assert_eq!(doc.net_count(), 1);
+        assert_invariants(&doc.connectivity);
+
+        // Case A: sequential delete of tree edge `cut_tree` (promotes chord `cut_chord`, no split),
+        // then delete of promoted `cut_chord` (splits into 2 nets), then undo twice, redo twice.
+        let pre1 = capture_connectivity_partition(&doc.connectivity);
+        let ch1 = doc
+            .apply(Command::Delete {
+                items: vec![ItemId::Wire(cut_tree)],
+                with_wires: false,
+            })
+            .unwrap();
+        let post1 = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&pre1, &post1, &ch1.net_delta);
+        assert_eq!(doc.net_count(), 1);
+        assert!(
+            doc.connectivity.wires[cut_chord.0 as usize]
+                .unwrap()
+                .in_tree(),
+            "chord must be promoted to spanning forest"
+        );
+        assert_eq!(doc.net_of(keep_a), doc.net_of(keep_b));
+
+        let pre2 = post1;
+        let ch2 = doc
+            .apply(Command::Delete {
+                items: vec![ItemId::Wire(cut_chord)],
+                with_wires: false,
+            })
+            .unwrap();
+        let post2 = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&pre2, &post2, &ch2.net_delta);
+        assert_eq!(doc.net_count(), 2);
+        assert_ne!(doc.net_of(keep_a), doc.net_of(keep_b));
+        assert!(ch2.nets_changed);
+        assert_eq!(ch2.net_delta.created.len(), 1);
+
+        // Undo second delete -> merges back to 1 net; undo first -> all 4 wires back.
+        let pre_u1 = post2;
+        let ch_u1 = doc.undo().unwrap();
+        let post_u1 = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&pre_u1, &post_u1, &ch_u1.net_delta);
+        assert_eq!(doc.net_count(), 1);
+
+        let pre_u2 = post_u1;
+        let ch_u2 = doc.undo().unwrap();
+        let post_u2 = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&pre_u2, &post_u2, &ch_u2.net_delta);
+        assert_eq!(doc.net_count(), 1);
+
+        // Case B: single batched Delete removing BOTH opposite edges of the cycle at once.
+        let pre_b = post_u2;
+        let ch_b = doc
+            .apply(Command::Delete {
+                items: vec![ItemId::Wire(cut_tree), ItemId::Wire(cut_chord)],
+                with_wires: false,
+            })
+            .unwrap();
+        let post_b = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&pre_b, &post_b, &ch_b.net_delta);
+        assert_eq!(doc.net_count(), 2);
+        assert_ne!(doc.net_of(keep_a), doc.net_of(keep_b));
+
+        // Undo + redo of batched delete.
+        let ch_bu = doc.undo().unwrap();
+        let post_bu = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&post_b, &post_bu, &ch_bu.net_delta);
+        assert_eq!(doc.net_count(), 1);
+
+        let ch_br = doc.redo().unwrap();
+        let post_br = capture_connectivity_partition(&doc.connectivity);
+        assert_invariants(&doc.connectivity);
+        assert_tx_cinv12(&post_bu, &post_br, &ch_br.net_delta);
+        assert_eq!(doc.net_count(), 2);
+
+        // Case C: refused Batch with pending splits rolls back cleanly without altering nets.
+        let _ = doc.undo().unwrap();
+        let pre_refused = capture_connectivity_partition(&doc.connectivity);
+        let refused = doc.apply(Command::Batch(vec![
+            Command::Delete {
+                items: vec![ItemId::Wire(cut_tree), ItemId::Wire(cut_chord)],
+                with_wires: false,
+            },
+            // Missing wire id forces rollback after pending splits were recorded.
+            Command::Delete {
+                items: vec![ItemId::Wire(WireId(9999))],
+                with_wires: false,
+            },
+        ]));
+        assert!(refused.is_err());
+        assert_invariants(&doc.connectivity);
+        assert_eq!(
+            capture_connectivity_partition(&doc.connectivity),
+            pre_refused
+        );
+    }
+
+    /// C5.2: batched transactions directly on `Connectivity`: multi-wire delete on a chain,
+    /// multi-wire delete on a cycle with replacement promotion, union + delete in one tx,
+    /// leaf removal on a dirty comp, and rollback flushing pending state cleanly.
+    #[test]
+    fn inv10_cinv12_batched_tx_multi_delete_and_rollback() {
+        let probe: Vec<u32> = (0..120).collect();
+        let mut c = Connectivity::new();
+        let (mut wires, mut labels, mut parts) =
+            (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        // Build a 40-wire chain with 3 chords and labels at intervals.
+        for i in 0..40u32 {
+            m_add_wire(&mut c, &mut wires, i, w(i as i32, 0, i as i32 + 1, 0));
+        }
+        m_add_wire(&mut c, &mut wires, 40, w(5, 0, 15, 0));
+        m_add_wire(&mut c, &mut wires, 41, w(15, 0, 25, 0));
+        m_add_wire(&mut c, &mut wires, 42, w(25, 0, 35, 0));
+        m_add_label(&mut c, &mut labels, 0, lbl(0, 0, "A"));
+        m_add_label(&mut c, &mut labels, 1, lbl(20, 0, "B"));
+        m_add_label(&mut c, &mut labels, 2, lbl(40, 0, "A"));
+        m_add_part(&mut c, &mut parts, 0, vec![pt(10, 0), pt(30, 0)]);
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+
+        // Batch 1: delete 6 wires across the chain + chords AND add a bridging wire in one tx.
+        let pre = capture_connectivity_partition(&c);
+        c.begin_tx();
+        for id in [3u32, 10, 18, 22, 30, 41] {
+            m_remove_wire(&mut c, &mut wires, id);
+        }
+        m_add_wire(&mut c, &mut wires, 50, w(4, 0, 12, 0));
+        // Also remove a leaf wire from the dirty component to test leaf-seed preservation.
+        m_remove_wire(&mut c, &mut wires, 0);
+        let delta = c.finish_tx(Vec::new());
+        let post = capture_connectivity_partition(&c);
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+        assert_tx_cinv12(&pre, &post, &delta);
+
+        // Batch 2: rollback mid-transaction (removing then re-adding wires, as `Doc::apply` does
+        // on a refused batch) flushes pending state and restores original NetIds cleanly.
+        let pre_rb = capture_connectivity_partition(&c);
+        c.begin_tx();
+        let r7 = c.remove_wire(WireId(7)).unwrap();
+        let r14 = c.remove_wire(WireId(14)).unwrap();
+        let r28 = c.remove_wire(WireId(28)).unwrap();
+        c.add_wire(WireId(28), r28);
+        c.add_wire(WireId(14), r14);
+        c.add_wire(WireId(7), r7);
+        c.rollback_tx();
+        assert!(c.pending.is_empty());
+        assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+        assert_eq!(capture_connectivity_partition(&c), pre_rb);
+    }
+
+    #[derive(Debug, Clone)]
+    enum BatchOp {
+        AddWire {
+            id: u8,
+            ax: i32,
+            ay: i32,
+            len: i32,
+            horiz: bool,
+        },
+        RemoveWire(u8),
+        AddLabel {
+            id: u8,
+            at: u8,
+            name: u8,
+        },
+        RemoveLabel(u8),
+        AddPart {
+            id: u8,
+            p0: u8,
+            p1: u8,
+        },
+        RemovePart(u8),
+    }
+
+    fn batch_op_strategy() -> impl Strategy<Value = BatchOp> {
+        prop_oneof![
+            5 => (0u8..32, 0i32..5, 0i32..5, 1i32..=3, any::<bool>()).prop_map(
+                |(id, ax, ay, len, horiz)| BatchOp::AddWire {
+                    id,
+                    ax,
+                    ay,
+                    len,
+                    horiz,
+                }
+            ),
+            5 => (0u8..32).prop_map(BatchOp::RemoveWire),
+            2 => (0u8..12, 0u8..25, 0u8..5).prop_map(|(id, at, name)| BatchOp::AddLabel {
+                id,
+                at,
+                name,
+            }),
+            2 => (0u8..12).prop_map(BatchOp::RemoveLabel),
+            1 => (0u8..6, 0u8..25, 0u8..25).prop_map(|(id, p0, p1)| BatchOp::AddPart {
+                id,
+                p0,
+                p1,
+            }),
+            1 => (0u8..6).prop_map(BatchOp::RemovePart),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(crate::proptest_config(256))]
+
+        /// INV10 + CINV12: batched transactions (mixed wire/label/part adds & removes, multi-wire
+        /// deletes on cycles and chains) maintain spanning-forest invariant, match independent
+        /// oracle, and produce exact `NetDelta` transitions.
+        #[test]
+        fn inv10_cinv12_proptest_batched_transactions_and_cycles(
+            batches in prop::collection::vec(
+                prop::collection::vec(batch_op_strategy(), 1..12),
+                1..40,
+            )
+        ) {
+            let names = ["VCC", "GND", "CLK", "SDA", "SCL"];
+            let pt5 = |i: u8| pt((i % 5) as i32, (i / 5) as i32);
+            let probe: Vec<u32> = (0..32).collect();
+
+            let mut c = Connectivity::new();
+            let mut wires: BTreeMap<u32, Wire> = BTreeMap::new();
+            let mut labels: BTreeMap<u32, Label> = BTreeMap::new();
+            let mut parts: BTreeMap<u32, Vec<Pt>> = BTreeMap::new();
+
+            for ops in batches {
+                let pre = capture_connectivity_partition(&c);
+                c.begin_tx();
+                for op in ops {
+                    match op {
+                        BatchOp::AddWire { id, ax, ay, len, horiz } => {
+                            let wa = pt(ax, ay);
+                            let wb = if horiz { pt(ax + len, ay) } else { pt(ax, ay + len) };
+                            m_add_wire(&mut c, &mut wires, id as u32, Wire { a: wa, b: wb });
+                        }
+                        BatchOp::RemoveWire(id) => {
+                            m_remove_wire(&mut c, &mut wires, id as u32);
+                        }
+                        BatchOp::AddLabel { id, at, name } => {
+                            let p = pt5(at);
+                            m_add_label(&mut c, &mut labels, id as u32, lbl(p.x, p.y, names[name as usize]));
+                        }
+                        BatchOp::RemoveLabel(id) => {
+                            m_remove_label(&mut c, &mut labels, id as u32);
+                        }
+                        BatchOp::AddPart { id, p0, p1 } => {
+                            m_add_part(&mut c, &mut parts, id as u32, vec![pt5(p0), pt5(p1)]);
+                        }
+                        BatchOp::RemovePart(id) => {
+                            m_remove_part(&mut c, &mut parts, id as u32);
+                        }
+                    }
+                }
+                let delta = c.finish_tx(Vec::new());
+                let post = capture_connectivity_partition(&c);
+                assert_against_independent_model(&c, &wires, &labels, &parts, &probe);
+                assert_tx_cinv12(&pre, &post, &delta);
             }
         }
     }
