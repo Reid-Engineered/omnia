@@ -15,11 +15,9 @@ XMM1 is the instrument key target. Escape cancels a gesture before returning key
 sheet. Window deactivation or loss of capture cancels preview. S5.1 already supplies real
 current and resistance measurements and loading controls through the workspace/controller.
 The static sheet symbol and live sheet readout overlay remain separate canvas follow-up.
-S5.3 remains needs-human for Windows visual review. The pinned GPUI mouse-to-keyboard
-modality change calls `Window::refresh` before action routing (one SheetView paint observed).
-UQ15 already permits at most one such modality paint per switch, separate from the zero
-shell-caused paints. The initial S5.3 blocker was incorrect and was corrected on 2026-12-17.
-U6.5 investigates selective dependency invalidation independently. macOS checks certify no
+S5.3 remains needs-human for Windows visual review. The full-window repaint on a
+mouse-to-keyboard switch observed during S5.3 came from the earlier GPUI pin; U6.5 (PR #368)
+replaced it with selective invalidation. UQ15's allowance is unchanged. macOS checks certify no
 performance budgets. See the [S5.3 validation notes](measurements/S5.3.md).
 
 ## 1. Floating instrument and dial
