@@ -2808,3 +2808,5 @@ D4's Plan B fallback awaits the owner. Evidence: [T2.7](../measurements/T2.7.md)
                        follow-up: `tests/golden/tests/overlay.rs` (`overlay-follow-preview`,
                        `overlay-follow-refused`) will need `cargo xtask golden --update` because
                        dragged `PartId(1)` now renders its `R1`/`10k` labels in the preview.
+
+2026-12-17 U6.5 needs-human (cross-roadmap GPUI upgrade; INV13, G6, G17, UQ15) — Candidate GPUI pin is the minimal `window.rs` input-modality dependency patch `fcaf4f84a343c94057ec5d2322904f95cd96c39e` on the previous `15d136b` base; public APIs, features and other section 4 source files are unchanged. Local native-input regressions keep the independent static SheetView cached and preserve hover/focus styling. Current facts and the source/Apache-2.0 audit are updated in canvas-plan §4/§10. Standard local checks passed on non-reference macOS; no budgets are certified. The section 10 reference/golden upgrade acceptance remains pending, with evidence and prepared commands in `docs/measurements/U6.5.md`. Existing UQ15 limits remain unchanged.

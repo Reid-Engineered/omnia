@@ -183,9 +183,10 @@ All from `build-omnia.mjs` unless marked "chosen". Screen sizes are logical pixe
 
 ## 4. GPUI facts
 
-Pinned revision: Zed commit `15d136bf8e72ae43b284183ec46940c009460f5c` (2026-11-14), `gpui`
-0.2.2, Apache-2.0. After `cargo fetch` the source is at
-`%USERPROFILE%\.cargo\git\checkouts\zed-*\15d136b\crates\gpui`. GPUI changes often and is
+Pinned U6.5 candidate: `fcaf4f84a343c94057ec5d2322904f95cd96c39e` in `https://github.com/Reid-Engineered/zed`,
+a minimal patch on Zed `15d136bf8e72ae43b284183ec46940c009460f5c` (2026-11-14), `gpui`
+0.2.2, Apache-2.0. The section 10 reference/golden upgrade gate remains pending. After `cargo fetch` the source is at
+`%USERPROFILE%\.cargo\git\checkouts\zed-*\fcaf4f8\crates\gpui`. GPUI changes often and is
 thinly documented: before relying on any API, open it at this revision. If a fact below no
 longer matches the source, stop and record it in the roadmap log.
 
@@ -196,7 +197,7 @@ longer matches the source, stop and record it in the roadmap log.
 | G3 | `paint_quad` snaps bounds to device pixels. A plain rectangle is one primitive; corner radii or a border make up to five. | `window.rs` `paint_quad`, `insert_quad` | Wires are plain quads. Do not draw thousands of rounded quads. |
 | G4 | `paint_svg(bounds, key, data: Option<&[u8]>, transformation, color, cx)` rasterises an alpha mask with resvg at 2× device size, caches it in the sprite atlas by (key, size), and emits one tinted `MonochromeSprite` with a rotation and scale matrix. Sampling is linear. | `window.rs` `paint_svg`; `svg_renderer.rs` `SMOOTH_SVG_SCALE_FACTOR` | One primitive per symbol, colour from a token, orientation from the matrix, SVG bytes of our own. |
 | G5 | `window.paint_layer(f)` gives everything painted inside one draw order: one bounds-tree insert for the layer, not one per primitive. Inside a layer kinds draw in a fixed order: quads, paths, underlines, monochrome sprites, subpixel sprites, polychrome sprites. Same-kind sprites sort by atlas texture, not paint order. | `window.rs` `paint_layer`; `scene.rs` `push_layer`, `finish` | Paint the sheet in a few layers. Do not rely on paint order inside one. |
-| G6 | `AnyView::cached(style)` replays a view's primitives from the previous frame unless that entity was notified. Replay copies every primitive. | `view.rs` `cached`; `scene.rs` `replay` | Hover and instrument frames can skip the sheet's paint code. Replay cost: spike S6. |
+| G6 | `AnyView::cached(style)` replays a view's primitives when its entity is not dirty, cached bounds/mask/text style/opacity match, and the window is not explicitly refreshing. U6.5 invalidates modality readers without entity-data notifications. Replay copies every primitive. | `view.rs` `cached`; `scene.rs` `replay` | Hover and instrument frames can skip the sheet's paint code. Replay cost: spike S6. |
 | G7 | A frame is drawn only when there is demand: dirty window, next-frame callback, or scene animation. | `window.rs`, search `has_frame_demand` | B8 holds unless we leave a callback running. |
 | G8 | `canvas(prepaint, paint)` boxes two `FnOnce` closures per frame. | `elements/canvas.rs` | The sheet implements `Element` directly. |
 | G9 | `ScrollEvent { delta: ScrollDelta::{Pixels, Lines}, touch_phase, source, modifiers, .. }`; `ScrollWheelEvent` is a deprecated alias. `PinchEvent { position, delta, phase, modifiers }`. | `interactive.rs` | Use the new names. |
@@ -207,7 +208,7 @@ longer matches the source, stop and record it in the roadmap log.
 | G14 | Glyph atlas entries are keyed by font, glyph, font size, scale factor and one of 4 horizontal subpixel offsets. `paint_glyph` always uses a unit transform. | `window.rs` `paint_glyph`; `text_system.rs` `SUBPIXEL_VARIANTS_X` | Bucket font sizes (K11). Text cannot be rotated. |
 | G15 | `text_system.shape_line(text, font_size, runs, force_width) -> ShapedLine`; `ShapedLine::paint(origin, line_height, align, align_width, window, cx)`. Both Linux (`cosmic_text` `Hinting::Disabled`) and Windows (`DirectWrite` natural measuring) produce size-linear glyph offsets. | `text_system.rs`; `text_system/line.rs` | Cache one base-size `ShapedLine` per label (K8) and scale linearly to the active K11 bucket on direct glyph emission (D6). |
 | G16 | Apps start with `gpui_platform::application().run(..)`; `gpui_platform::headless()` also exists. `window.request_animation_frame()` notifies the current view on the next frame. | `gpui_platform/src/gpui_platform.rs`; `window.rs` | Entry point and animation tick. |
-| G17 | See ui-plan.md UG17 (input-modality refresh) and UQ15's answer: at most one `SheetView` paint per switch between pointer and keyboard input, counted apart from canvas-caused paints. | ui-plan.md UG17 | Tests that press a key after pointer input bound those paints by the switches (T5.2). |
+| G17 | U6.5 replaces the unconditional modality refresh with drawing-read dependency invalidation, including cached/deferred replay and prepaint rollback. UQ15's existing upper bound of one separately counted sheet paint per switch is unchanged pending reference acceptance. | `window.rs` `observe_input_modality`, `input_modality_changed`; ui-plan.md UG17 | Independent static sheet content replays on native chrome click/Escape in local tests; modality-dependent views still update. |
 
 Not settled by reading, so measured in the spike: whether the sprite atlas ever evicts,
 whether a mirrored sprite matrix renders correctly, what `ShapedLine::paint` allocates, and
@@ -1237,9 +1238,11 @@ scoped-tls 1.0.1. MIT OR Apache-2.0 OR Zlib: xkeysym 0.2.1.
 GPUI pin, in `[workspace.dependencies]` only:
 
 ```toml
-gpui = { git = "https://github.com/zed-industries/zed", rev = "15d136bf8e72ae43b284183ec46940c009460f5c" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "15d136bf8e72ae43b284183ec46940c009460f5c" }
+gpui = { git = "https://github.com/Reid-Engineered/zed", rev = "fcaf4f84a343c94057ec5d2322904f95cd96c39e" }
+gpui_platform = { git = "https://github.com/Reid-Engineered/zed", rev = "fcaf4f84a343c94057ec5d2322904f95cd96c39e" }
 ```
+
+U6.5 changes only GPUI `window.rs` plus tests and the dependency repository's required README review marker. Other section 4 source files and public signatures are unchanged. The fork retains the existing Apache-2.0 licence; no package/version is added.
 
 Upgrade routine, run about monthly or when a needed fix lands, as its own task:
 
