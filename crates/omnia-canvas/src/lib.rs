@@ -29,5 +29,5 @@ pub use selection::{RubberBand, Selection, SelectionState};
 pub use sheet::{PreparedTextCache, SheetView};
 pub use tool::{
     CanvasClipboard, CanvasNotice, FOLLOW_PREVIEW_CAP, FollowPreview, LabelEditTarget,
-    LabelGesture, LabelTarget, PasteGesture, PlaceProvider, PlaceRequest,
+    LabelGesture, LabelTarget, PasteGesture, PlacePrefixProvider, PlaceProvider, PlaceRequest,
 };

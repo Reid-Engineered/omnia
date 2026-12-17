@@ -1,6 +1,7 @@
 //! Shared PK4 numeric grammar for schematic parameter values.
 
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     fmt,
     hash::{Hash, Hasher},
@@ -150,24 +151,83 @@ fn digits_end(bytes: &[u8], start: usize) -> usize {
             .count()
 }
 
-fn suffix_exponent(suffix: &str, unit: Option<&str>) -> Result<i32, ValueError> {
-    const PREFIXES: [(&str, i32); 14] = [
-        ("meg", 6),
-        ("MEG", 6),
-        ("f", -15),
-        ("p", -12),
-        ("n", -9),
-        ("u", -6),
-        ("µ", -6),
-        ("μ", -6),
-        ("m", -3),
-        ("k", 3),
-        ("K", 3),
-        ("M", 6),
-        ("G", 9),
-        ("T", 12),
-    ];
+const PREFIXES: [(&str, i32); 14] = [
+    ("meg", 6),
+    ("MEG", 6),
+    ("f", -15),
+    ("p", -12),
+    ("n", -9),
+    ("u", -6),
+    ("µ", -6),
+    ("μ", -6),
+    ("m", -3),
+    ("k", 3),
+    ("K", 3),
+    ("M", 6),
+    ("G", 9),
+    ("T", 12),
+];
 
+/// The literal suffix shown for a declared unit (`PK4`): `ohm` and `Ohm` print as `Ω`, and
+/// `ratio` has no literal suffix (`%` is only shown when the user wrote it).
+pub fn display_unit(unit: &str) -> Option<&str> {
+    match unit {
+        "ohm" | "Ohm" => Some("Ω"),
+        "ratio" => None,
+        // A unit that starts with a digit needs a separating space: `10 1/K`, not `101/K`.
+        "1/K" => Some(" 1/K"),
+        other => Some(other),
+    }
+}
+
+/// The declared-unit suffix that turns `raw` into its display text, or `None` when `raw`
+/// already names the unit, is not a valid value, or the unit has no literal suffix (`PD6`).
+///
+/// The raw text stays exactly as entered (`PK4`); only the label gains the omitted unit, so
+/// `10` on a voltage parameter displays as `10V` while `10V` stays `10V` and `10k` on a
+/// resistance parameter displays as `10kΩ`.
+pub fn value_unit_suffix<'a>(raw: &str, unit: Option<&'a str>) -> Option<&'a str> {
+    let unit = unit?;
+    let suffix = display_unit(unit)?;
+    if parse_value(raw, Some(unit)).is_err() {
+        return None;
+    }
+    let trimmed = raw.trim();
+    let (end, _) = decimal_parts(trimmed).ok()?;
+    let rest = trimmed.split_at(end).1;
+    let written = rest.strip_prefix(' ').unwrap_or(rest);
+    if written.chars().any(char::is_whitespace) || suffix_has_unit(written, Some(unit)) {
+        return None;
+    }
+    Some(suffix)
+}
+
+/// `raw` with its declared unit appended when the text omits it (`PD6`).
+pub fn value_display_text<'a>(raw: &'a str, unit: Option<&str>) -> Cow<'a, str> {
+    match value_unit_suffix(raw, unit) {
+        Some(suffix) => Cow::Owned(format!("{raw}{suffix}")),
+        None => Cow::Borrowed(raw),
+    }
+}
+
+fn suffix_has_unit(suffix: &str, unit: Option<&str>) -> bool {
+    if suffix.is_empty() {
+        return false;
+    }
+    if suffix == "%" && unit == Some("ratio") {
+        return true;
+    }
+    if unit_matches(suffix, unit) {
+        return true;
+    }
+    PREFIXES.iter().any(|&(prefix, _)| {
+        suffix
+            .strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty() && unit_matches(rest, unit))
+    })
+}
+
+fn suffix_exponent(suffix: &str, unit: Option<&str>) -> Result<i32, ValueError> {
     if suffix == "%" && unit == Some("ratio") {
         return Ok(-2);
     }
@@ -300,6 +360,41 @@ mod tests {
             ("1_000", None),
         ] {
             assert!(parse_value(text, unit).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn pd6_display_text_appends_only_a_missing_declared_unit() {
+        for (unit, expected) in [
+            ("ohm", Some("Ω")),
+            ("Ohm", Some("Ω")),
+            ("V", Some("V")),
+            ("ratio", None),
+        ] {
+            assert_eq!(display_unit(unit), expected, "{unit}");
+        }
+        for (raw, unit, expected) in [
+            ("10", Some("V"), "10V"),
+            ("10V", Some("V"), "10V"),
+            ("10 V", Some("V"), "10 V"),
+            ("10", Some("ohm"), "10Ω"),
+            ("10k", Some("ohm"), "10kΩ"),
+            ("10 kΩ", Some("ohm"), "10 kΩ"),
+            ("10 Ohm", Some("Ohm"), "10 Ohm"),
+            ("4.7u", Some("F"), "4.7uF"),
+            ("0.5", Some("ratio"), "0.5"),
+            ("50%", Some("ratio"), "50%"),
+            ("1k", Some("Hz"), "1kHz"),
+            ("0.01", Some("1/K"), "0.01 1/K"),
+            ("10V", None, "10V"),
+            ("", Some("V"), ""),
+            ("not a number", Some("V"), "not a number"),
+        ] {
+            assert_eq!(
+                value_display_text(raw, unit),
+                expected,
+                "raw={raw:?} unit={unit:?}"
+            );
         }
     }
 

@@ -244,12 +244,31 @@ impl CachedLine {
         self.display = prepare_display(raw);
         self.line = None;
     }
+
+    fn sync_shared_text(&mut self, raw: &SharedString) {
+        if raw.is_empty() {
+            self.clear();
+            return;
+        }
+        if !self.display.is_empty() && matches_escaped(self.display.as_str(), raw.as_str()) {
+            return;
+        }
+        self.display = if needs_escape(raw.as_str()) {
+            escape_single_line(raw.as_str())
+        } else {
+            raw.clone()
+        };
+        self.line = None;
+    }
 }
 
 #[derive(Debug, Default)]
 struct PartLines {
     designator: CachedLine,
     value: CachedLine,
+    /// `PD6` display text (`Part::value` plus its declared unit when the raw text omits it),
+    /// computed once per revision so label metrics and painting use the painted string.
+    value_text: SharedString,
     placement: LabelPlacement,
     placed_world: Option<Rect>,
 }
@@ -258,6 +277,7 @@ impl PartLines {
     fn clear(&mut self) {
         self.designator.clear();
         self.value.clear();
+        self.value_text = SharedString::default();
         self.placement = LabelPlacement::default();
         self.placed_world = None;
     }
@@ -452,11 +472,28 @@ impl TextCache {
                 self.part_lines.resize_with(max_part, PartLines::default);
             }
             for (idx, slot) in self.part_lines.iter_mut().enumerate() {
-                match doc.part(PartId(idx as u32)) {
+                let part_id = PartId(idx as u32);
+                match doc.part(part_id) {
                     None => slot.clear(),
                     Some(part) => {
+                        let unit = doc.part_value_unit(part_id);
+                        let value_text_unchanged = match unit {
+                            Some(unit) => {
+                                slot.value_text.len() == part.value.len() + unit.len()
+                                    && slot.value_text.starts_with(part.value.as_ref())
+                                    && slot.value_text.ends_with(unit)
+                            }
+                            None => slot.value_text.as_str() == part.value.as_ref(),
+                        };
+                        if !value_text_unchanged {
+                            slot.value_text = match unit {
+                                Some(unit) => SharedString::from(format!("{}{unit}", part.value)),
+                                None => SharedString::from(part.value.clone()),
+                            };
+                        }
+                        let value_text = slot.value_text.clone();
                         slot.designator.sync_text(&part.designator);
-                        slot.value.sync_text(&part.value);
+                        slot.value.sync_shared_text(&value_text);
                         slot.placed_world = None;
                     }
                 }
@@ -527,9 +564,10 @@ impl TextCache {
                     continue;
                 }
             }
+            let value_text = self.part_lines[idx].value_text.clone();
             let has_both = !part.designator.is_empty() && !part.value.is_empty();
             let max_chars = flattened_char_len(&part.designator)
-                .max(flattened_char_len(&part.value))
+                .max(flattened_char_len(value_text.as_str()))
                 .max(1);
             let block_w_nm = ((max_chars as f64 * 10.5) * PX_TO_NM_100).round() as i32;
             let block_h_nm = (if has_both { 40.0 } else { 18.0 } * PX_TO_NM_100).round() as i32;
@@ -647,13 +685,17 @@ impl TextCache {
                 };
             let line_h_nm = (18.0 * PX_TO_NM_100).round() as i32;
             for (field, text) in [
-                (TextField::Designator, &part.designator),
-                (TextField::Value, &part.value),
+                (
+                    TextField::Designator,
+                    SharedString::from(part.designator.clone()),
+                ),
+                (TextField::Value, value_text),
             ] {
                 if !text.is_empty()
                     && let Some(off) = doc.part_label_offset(part_id, field)
                 {
-                    let w_nm = ((flattened_char_len(text).max(1) as f64 * 10.5) * PX_TO_NM_100)
+                    let w_nm = ((flattened_char_len(text.as_str()).max(1) as f64 * 10.5)
+                        * PX_TO_NM_100)
                         .round() as i32;
                     let origin = Pt {
                         x: part.at.x.saturating_add(off.x),
@@ -1321,6 +1363,10 @@ impl TextCache {
         if part.symbol.index() >= self.library.len() {
             return;
         }
+        let value_text = self.part_lines.get(part_id.0 as usize).map_or_else(
+            || SharedString::from(part.value.clone()),
+            |slots| slots.value_text.clone(),
+        );
         let has_desig = !part.designator.is_empty()
             && frame.hidden_part_label != Some((part_id, TextField::Designator));
         let has_value =
@@ -1347,8 +1393,9 @@ impl TextCache {
                 let desig_c = has_desig.then(|| {
                     conservative_metrics(slots.map(|s| &s.designator), &part.designator, bucket)
                 });
-                let value_c = has_value
-                    .then(|| conservative_metrics(slots.map(|s| &s.value), &part.value, bucket));
+                let value_c = has_value.then(|| {
+                    conservative_metrics(slots.map(|s| &s.value), value_text.as_str(), bucket)
+                });
                 let block_w_c = desig_c
                     .map_or(0.0, |m| m.width)
                     .max(value_c.map_or(0.0, |m| m.width));
@@ -1407,8 +1454,8 @@ impl TextCache {
             let slots = self.part_lines.get(part_id.0 as usize);
             let desig_m = has_desig
                 .then(|| line_metrics(slots.map(|s| &s.designator), &part.designator, bucket));
-            let value_m =
-                has_value.then(|| line_metrics(slots.map(|s| &s.value), &part.value, bucket));
+            let value_m = has_value
+                .then(|| line_metrics(slots.map(|s| &s.value), value_text.as_str(), bucket));
             let block_w = desig_m
                 .map_or(0.0, |m| m.width)
                 .max(value_m.map_or(0.0, |m| m.width));
@@ -1747,7 +1794,7 @@ impl TextCache {
                 let value_w = if part.value.is_empty() {
                     0.0
                 } else {
-                    line_metrics(Some(&slots.value), &part.value, c.bucket).width
+                    line_metrics(Some(&slots.value), slots.value_text.as_str(), c.bucket).width
                 };
                 let block_w = desig_w.max(value_w);
                 let m = metrics_from_shaped(line, c.bucket);
@@ -2043,17 +2090,18 @@ impl TextCache {
             TextField::Value => true,
             TextField::Label => return None,
         };
+        let slots = self.part_lines.get(part_id.0 as usize);
+        let value_text = slots.map_or(part.value.as_ref(), |s| s.value_text.as_str());
         let text = if is_value {
-            &part.value
+            value_text
         } else {
-            &part.designator
+            part.designator.as_ref()
         };
         if text.is_empty() {
             return None;
         }
         let def = self.library.get(part.symbol);
         let art = self.art_bounds[part.symbol.index()];
-        let slots = self.part_lines.get(part_id.0 as usize);
         let placement = slots.map_or(LabelPlacement::default(), |s| s.placement);
         let has_both = !part.designator.is_empty() && !part.value.is_empty();
         let desig_w = if part.designator.is_empty() {
@@ -2064,7 +2112,7 @@ impl TextCache {
         let value_w = if part.value.is_empty() {
             0.0
         } else {
-            line_metrics(slots.map(|s| &s.value), &part.value, bucket).width
+            line_metrics(slots.map(|s| &s.value), value_text, bucket).width
         };
         let m = line_metrics(
             slots.map(|s| if is_value { &s.value } else { &s.designator }),
@@ -3098,7 +3146,10 @@ mod tests {
     use super::*;
     use crate::camera::{MAX_ZOOM, MIN_ZOOM};
     use gpui::{Bounds, size};
-    use omnia_doc::{Command, Label, Orient, Part};
+    use omnia_doc::{
+        Command, EmbeddedParamSpec, EmbeddedPartDef, EmbeddedPin, EmbeddedSimBinding, FiniteF64,
+        Label, Orient, ParamKind, ParamValue, Params, Part, PinRole, PlaceDef, PrimitiveKind,
+    };
 
     fn viewport() -> Bounds<Pixels> {
         Bounds::new(point(px(0.0), px(0.0)), size(px(1280.0), px(800.0)))
@@ -4350,5 +4401,77 @@ mod tests {
             max_queried < 30 && max_queried * 10 < in_view,
             "hover queried {max_queried} items with {in_view} parts in view"
         );
+    }
+
+    /// `PD6`: an embedded part whose primary real parameter declares a unit paints the unit on
+    /// its value label while the stored `Part::value` stays the raw entered text.
+    #[test]
+    fn pd6_value_label_shows_the_declared_primary_unit() {
+        let library = SymbolLibrary::builtin();
+        let symbol = library.by_name("Source-COM-DC").unwrap();
+        let sym = library.get(symbol);
+        let def = EmbeddedPartDef {
+            source_id: "test:vsource-dc".into(),
+            content_hash: None,
+            name: "DC voltage source".into(),
+            category: "Sources".into(),
+            description: "".into(),
+            designator_prefix: "V".into(),
+            symbol,
+            local_pins: sym.pins.iter().map(|pin| pin.at).collect(),
+            local_bounds: sym.bounds,
+            pins: sym
+                .pins
+                .iter()
+                .map(|pin| EmbeddedPin {
+                    number: pin.number.into(),
+                    name: pin.number.into(),
+                    role: PinRole::Power,
+                })
+                .collect(),
+            params: vec![EmbeddedParamSpec {
+                name: "dc".into(),
+                label: "DC voltage".into(),
+                kind: ParamKind::Real {
+                    unit: Some("V".into()),
+                    min: None,
+                    max: None,
+                },
+                default: ParamValue::Real {
+                    raw: "10".into(),
+                    value: FiniteF64::new(10.0).unwrap(),
+                },
+                optional: false,
+            }],
+            primary_param: Some("dc".into()),
+            sim: EmbeddedSimBinding::Primitive {
+                kind: PrimitiveKind::VSource,
+                terminals: vec![0, 1],
+            },
+        };
+        let local_pins = def.local_pins.clone();
+        let local_bounds = def.local_bounds;
+        let mut doc = Doc::new();
+        doc.apply(Command::PlacePart {
+            part: Part {
+                symbol,
+                at: Pt::ZERO,
+                orient: Orient::IDENTITY,
+                designator: "V1".into(),
+                value: "10".into(),
+            },
+            local_pins,
+            local_bounds,
+            def: PlaceDef::Embed(std::sync::Arc::new(def)),
+            params: Params::new(),
+        })
+        .unwrap();
+
+        let mut cache = TextCache::new();
+        cache.sync(&doc);
+        let slot = &cache.part_lines[0];
+        assert_eq!(slot.value_text.as_str(), "10V");
+        assert_eq!(slot.value.display.as_str(), "10V");
+        assert_eq!(doc.part(PartId(0)).unwrap().value.as_ref(), "10");
     }
 }

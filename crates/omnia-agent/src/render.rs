@@ -5,7 +5,7 @@
 //! [`Rgba`] (`INV6`). Elements are ordered canonically by geometry and then item id (`AD8`,
 //! `AINV5`), independent of arena slot reuse, hash-map iteration, or insertion order.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use omnia_doc::{Doc, GRID_NM, ItemId, LabelId, Part, PartId, Pt, Rect, SHEET_LIMIT_NM, WireId};
 use omnia_symbols::{SymbolDef, SymbolLibrary};
@@ -152,10 +152,12 @@ fn format_rgba(c: Rgba) -> (String, Option<String>) {
     (hex, opacity)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct PartEntry<'a> {
     id: PartId,
     part: &'a Part,
+    /// `PD6` display text: `part.value` plus its declared unit when the raw text omits it.
+    value: Cow<'a, str>,
 }
 
 #[derive(Clone, Copy)]
@@ -207,7 +209,10 @@ fn collect_scene<'a>(
                 ItemId::Part(id) => {
                     if let Some(part) = doc.part(id) {
                         ensure_symbol(symbols, part.symbol)?;
-                        parts.push(PartEntry { id, part });
+                        let value = doc
+                            .part_value_display(id)
+                            .unwrap_or_else(|| Cow::Borrowed(part.value.as_ref()));
+                        parts.push(PartEntry { id, part, value });
                     }
                 }
                 ItemId::Wire(id) => {
@@ -232,7 +237,10 @@ fn collect_scene<'a>(
     } else {
         for (id, part) in doc.parts() {
             ensure_symbol(symbols, part.symbol)?;
-            parts.push(PartEntry { id, part });
+            let value = doc
+                .part_value_display(id)
+                .unwrap_or_else(|| Cow::Borrowed(part.value.as_ref()));
+            parts.push(PartEntry { id, part, value });
         }
         for (id, wire) in doc.wires() {
             wires.push(normalized_wire(id, wire.a, wire.b));
@@ -505,14 +513,14 @@ fn place_part_labels(
 
     for entry in parts {
         let part = entry.part;
-        if part.designator.is_empty() && part.value.is_empty() {
+        if part.designator.is_empty() && entry.value.is_empty() {
             out.push(None);
             continue;
         }
         let def = symbols.get(part.symbol);
-        let has_both = !part.designator.is_empty() && !part.value.is_empty();
+        let has_both = !part.designator.is_empty() && !entry.value.is_empty();
         let desig_w = est_text_width_px(&part.designator, PART_LABEL_PX);
-        let value_w = est_text_width_px(&part.value, PART_LABEL_PX);
+        let value_w = est_text_width_px(&entry.value, PART_LABEL_PX);
         let block_w_px = desig_w.max(value_w).max(PART_LABEL_PX * 0.62);
         let block_w_nm = (block_w_px * PX_TO_NM).round() as i32;
         let block_h_nm = (if has_both { 40.0 } else { 18.0 } * PX_TO_NM).round() as i32;
@@ -1084,7 +1092,7 @@ fn write_labels(
 
     let has_part_text = parts
         .iter()
-        .any(|p| !p.part.designator.is_empty() || !p.part.value.is_empty());
+        .any(|p| !p.part.designator.is_empty() || !p.value.is_empty());
     let has_pin_numbers = parts
         .iter()
         .any(|p| symbols.get(p.part.symbol).pins.len() > 1);
@@ -1119,7 +1127,7 @@ fn write_labels(
                 push_xml_escaped(out, &part.designator);
                 out.push_str("</text>");
             }
-            if !part.value.is_empty() {
+            if !entry.value.is_empty() {
                 let (lx, by) = part_label_origin_px(part, def, placed, true);
                 let _ = write!(
                     out,
@@ -1132,7 +1140,7 @@ fn write_labels(
                     let _ = write!(out, r#" fill-opacity="{op}""#);
                 }
                 out.push('>');
-                push_xml_escaped(out, &part.value);
+                push_xml_escaped(out, &entry.value);
                 out.push_str("</text>");
             }
         }

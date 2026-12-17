@@ -179,7 +179,7 @@ thresholds (`XD9`); these are added. `PB1`–`PB5` are chosen targets, to be ver
   +----------------------------------------+      |   CircuitIr, SPICE text,   |
               |                                   |   ngspice / RIS-C (XD4)    |
               v                                   +----------------------------+
-  omnia-canvas (reads Part::designator & Part::value unchanged)
+  omnia-canvas (reads Part::designator & Part::value; value-label units from Doc)
   omnia-app    (part picker, inspector, update-from-library banner)
   omnia-agent  (typed placement & param edits through the preview/apply path, XD8)
 ```
@@ -189,8 +189,9 @@ Lane separation (AGENTS.md) stays strict:
   stores plain, self-contained `EmbeddedPartDef` records and owns the one validator every
   ingress path uses (`PD10`).
 - `omnia-parts` depends on `omnia-doc` and `omnia-symbols`, never on GPUI.
-- `omnia-canvas` keeps reading `Part::designator` and `Part::value` on the hot render path; it
-  never inspects the definition table or parses TOML/SPICE while drawing.
+- `omnia-canvas` keeps reading `Part::designator` and `Part::value` on the hot render path. Its
+  value label reads the declared-unit suffix through `Doc::part_value_unit` once per document
+  revision, not while painting; it never parses TOML/SPICE.
 
 ## 6. Decisions
 
@@ -464,8 +465,12 @@ Rules enforced by the schema parser (`#[serde(deny_unknown_fields)]`):
   resistor), `Command::SetParam` on `primary_param` updates `Part::value` in the same
   transaction; and `Command::SetText { field: TextField::Value, .. }` parses and updates
   `primary_param` if valid (refusing with `CommandError::InvalidParam` if out of bounds or
-  unparseable, or falling back to display text for unmodelled parts). `omnia-canvas` keeps
-  rendering `Part::value` with zero changes.
+  unparseable, or falling back to display text for unmodelled parts). **Display units
+  (amended 2026-12-17, owner request):** a value label shows the primary real parameter's
+  declared unit when the raw text omits it (`10` on a volt parameter shows `10V`, `10k` on a
+  resistance shows `10kΩ`), through `Doc::part_value_unit` / `Doc::part_value_display`. The
+  stored `Part::value` text, file format and parameter equality stay exactly the raw text as
+  entered; `ratio` has no literal suffix, and a unit the user already wrote is not repeated.
 - Typed parameter validation is the shared predicate behind simulation `ERC003` and the context
   plan's `value.unparsed` for legacy text (`XD6`).
 
@@ -1005,6 +1010,8 @@ Additions in `crates/omnia-doc/` (no `omnia-parts` dependency):
 // ---- omnia-doc: units.rs (P1.1, XD2) ----
 pub struct FiniteF64(f64);                 // finite, -0.0 stored as 0.0, Eq by bits
 pub fn parse_value(text: &str, unit: Option<&str>) -> Result<FiniteF64, ValueError>; // PK4 grammar
+pub fn value_unit_suffix<'a>(raw: &str, unit: Option<&'a str>) -> Option<&'a str>; // PD6: missing display unit
+pub fn value_display_text<'a>(raw: &'a str, unit: Option<&str>) -> Cow<'a, str>;   // PD6: raw plus missing unit
 
 // ---- omnia-doc: spice_screen.rs (P1.2) ----
 pub fn screen_embedded(spice: &str) -> Result<(), ScreenError>;     // PK10, embedded rules
@@ -1182,8 +1189,8 @@ Each has a default. All `PQ1`–`PQ8` defaults were accepted by the owner at `HP
 | `ROADMAP.md` | Link `parts-plan.md` in the intro and Stage 2; Stage 3 cites the parts plan for definitions and bindings and the simulation plan for lowering. | P0.2 (applied; updated 2026-11-23) |
 | `canvas-plan.md` section 9 | Comments: `Part` unchanged with `def`/`params` on `StoredPart`; `PlacePart` gains `def: PlaceDef` and initial override `params: Params`; `SetParam`, `UpdatePartDef`; `Change::modified`; new `Doc` queries and equality; RON v3 with v2 migration. | P0.2 (applied; updated 2026-11-23). `P2.1`–`P2.3` turn the comments into signatures when they land. |
 | `ui-plan.md` sections 1 and 8 | Part Libraries and the inspector will consume `omnia-parts::Catalog` and the `Doc` definition queries. File > Open calls `SymbolLibrary::check_doc` after `Doc::load` (`PD8`). Whichever of `P2.3` and `U2.3` ships second wires the check and bumps `UTC-open-bad` and its app fixture from rejected `version:3` to `version:4`. | P0.2 (handoff documented 2026-11-23); P2.3 or U2.3 (implementation) |
-| `omnia-canvas` placement | Add a shell-supplied placement provider hook (for example `SheetCanvas::set_place_provider`). When `Tool::Place(symbol)` commits, use the provider's returned `Command` for the symbol and snapped point, carrying the chosen orientation and designator. | Canvas T5.3 |
-| `omnia-app` placement | Add the workspace `omnia-parts` dependency and install the provider that calls `Catalog::place_symbol` (`PD11`, `XD3`). Test that placing a generic op-amp through the picker and committing it on the canvas stores the `opamp-generic` definition with its default binding. | UI U5.2, after T5.3 and P2.4 |
+| `omnia-canvas` placement | Add a shell-supplied placement provider hook (for example `SheetCanvas::set_place_provider`) and a designator-prefix lookup (`set_place_prefix_provider`). When `Tool::Place(symbol)` commits, use the provider's returned `Command` for the symbol and snapped point, carrying the chosen orientation and designator. The prefix lookup supplies the placed definition's declared `designator_prefix` (falling back to the built-in symbol mapping when absent). | Canvas T5.3 |
+| `omnia-app` placement | Add the workspace `omnia-parts` dependency and install the provider that calls `Catalog::place_symbol` (`PD11`, `XD3`), plus the prefix lookup from `Catalog::default_for_symbol`. Test that placing a generic op-amp through the picker and committing it on the canvas stores the `opamp-generic` definition with its default binding. | UI U5.2, after T5.3 and P2.4 |
 | `omnia-agent` `place_part` | Build placement through `Catalog::place_symbol` (`XD3`). Pass the operation's `value` to `place_symbol`, which builds one `PlacePart` carrying the primary-parameter override in its `params` (empty value means the default; equal-to-default means no override; a value on a definition without a primary parameter is refused), so the placement is a single atomic command and needs no new `PartId` in advance. Several `place_part` operations in one request become one `Command::Batch`. Test preview/apply of a resistor with value `4.7k`, verifying a resistance override of 4,700 Ω and displayed text `4.7k`. Test that a refused value leaves the document unchanged. | The agent-lane task that adopts `omnia-parts`, after `P2.4` (handoff) |
 | `mcp-plan.md` section 9.2 | Note future minor schema additions (`set_param`, `list_parts`, `update_part_def`) on the existing preview/apply path (`XD8`). | P0.2 (applied; updated 2026-11-23) |
 | `docs/file-format-proposal.md` | Reserve section kind `PART_DEFS` for the definition table and per-part `def` + `params`. | P0.2 (applied) |

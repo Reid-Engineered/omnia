@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Placed parts now take the designator prefix declared by their part definition (a DC voltage source is `V1`, not `X1`), and schematic value labels show the declared unit when the entered value omits it (`10` on a voltage source shows `10V`; the stored value text is unchanged).
+
 ## [0.1.0] - TBD
 
 Initial release of Omnia — native schematic capture and circuit simulation written in Rust with GPUI.
