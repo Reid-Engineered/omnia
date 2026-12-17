@@ -1,0 +1,23 @@
+* SPDX-License-Identifier: CC0-1.0
+* Generic four-pin NPN phototransistor optocoupler macromodel (authored for Omnia)
+* Specs: infrared LED V_F about 1.2 V at 10 mA; current transfer ratio about 100 %
+* (photocurrent = 0.005 * I_F into the phototransistor base, BF = 200);
+* 1 TOhm isolation leakage between the LED and transistor sides.
+* Terminals: a = LED anode, k = LED cathode, e = emitter, c = collector.
+.model OPTO_LED D(IS=5e-14 N=1.8 RS=1 CJO=20e-12 BV=6 IBV=1e-5)
+.model OPTO_PT NPN(
++ IS=1e-14 BF=200 NF=1.0 VAF=100 IKF=0.1
++ BR=5 NR=1.0 RB=10 RC=5 RE=0.5
++ CJE=10e-12 VJE=0.75 MJE=0.35 TF=1e-9
++ CJC=20e-12 VJC=0.75 MJC=0.33 TR=1e-6)
+
+.subckt OPTO_NPN a k e c
+* Zero-volt source senses the LED forward current.
+Vsense a a1 0
+Dled a1 k OPTO_LED
+* Photocurrent from collector into the base, proportional to the LED current.
+Fph c b Vsense 0.005
+Qpt c b e OPTO_PT
+* Isolation leakage keeps both sides DC-defined when one side floats.
+Riso a e 1e12
+.ends OPTO_NPN
