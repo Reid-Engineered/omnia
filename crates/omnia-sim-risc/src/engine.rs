@@ -331,7 +331,13 @@ impl SignalBinding {
     fn eval_complex(self, sample: &risc_c::AcSample) -> Complex64 {
         match self {
             Self::Single(s) => eval_scalar_complex(sample, s),
-            Self::Negated(s) => -eval_scalar_complex(sample, s),
+            Self::Negated(s) => {
+                let c = -eval_scalar_complex(sample, s);
+                Complex64::new(
+                    if c.re == 0.0 { 0.0 } else { c.re },
+                    if c.im == 0.0 { 0.0 } else { c.im },
+                )
+            }
             Self::Diff { pos, neg } => {
                 eval_scalar_complex(sample, pos) - eval_scalar_complex(sample, neg)
             }

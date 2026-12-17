@@ -948,7 +948,12 @@ impl SignalBinding {
             Self::Single(s) => eval_scalar_complex(raw_re_im, s),
             Self::Negated(s) => {
                 let (re, im) = eval_scalar_complex(raw_re_im, s)?;
-                Ok((-re, -im))
+                let re = -re;
+                let im = -im;
+                Ok((
+                    if re == 0.0 { 0.0 } else { re },
+                    if im == 0.0 { 0.0 } else { im },
+                ))
             }
             Self::Diff { pos, neg } => {
                 let (pr, pi) = eval_scalar_complex(raw_re_im, pos)?;

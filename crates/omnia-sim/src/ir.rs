@@ -1386,9 +1386,6 @@ impl CircuitIr {
             .iter()
             .any(|p| matches!(p.target, ProbeTarget::PinCurrent { .. }))
         {
-            const PIN_PROBE_SUB_INDEX_BASE: u32 = 10_000;
-            let _ = PIN_PROBE_SUB_INDEX_BASE;
-
             #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
             struct PinSenseSortKey<'a> {
                 designator: &'a str,
