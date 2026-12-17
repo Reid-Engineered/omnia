@@ -2693,9 +2693,7 @@ impl Connectivity {
         scratch.curr_round.extend(0..k as u32);
         scratch.next_round.clear();
         if scratch.next_round.capacity() < k {
-            scratch
-                .next_round
-                .reserve(k - scratch.next_round.capacity());
+            scratch.next_round.reserve(k);
         }
 
         for (i, &seed) in seeds.iter().enumerate() {

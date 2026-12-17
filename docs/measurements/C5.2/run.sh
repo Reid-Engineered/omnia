@@ -266,18 +266,20 @@ settle_threshold="1.0"
 if (( dev_mode == 1 )); then
     settle_threshold="3.0"
 fi
-python3 -c '
+settle_line=$(python3 -c '
 import os, sys, time
 threshold = float(sys.argv[1])
 deadline = time.monotonic() + 120.0
-load1 = os.getloadavg()[0]
+start = load1 = os.getloadavg()[0]
 if load1 > threshold:
-    print(f"Waiting for post-build 1-min load ({load1:.2f}) to settle <= {threshold:.1f}...", flush=True)
+    print(f"Waiting for post-build 1-min load ({load1:.2f}) to settle <= {threshold:.1f}...", file=sys.stderr, flush=True)
     while load1 > threshold and time.monotonic() < deadline:
         time.sleep(2.0)
         load1 = os.getloadavg()[0]
-    print(f"Settled at 1-min load {load1:.2f}.", flush=True)
-' "$settle_threshold"
+state = "SETTLED" if load1 <= threshold else "NOT_SETTLED_AFTER_120S"
+print(f"LOAD_SETTLE={state} start={start:.2f} end={load1:.2f} threshold={threshold:.1f}")
+' "$settle_threshold")
+printf '%s\n' "$settle_line"
 
 base=docs/measurements/C5.2
 if (( dev_mode == 1 )); then
@@ -345,6 +347,7 @@ cand_sha_before=$(hash_cmd "$candidate_bin")
     printf '%s\n' "$repo_rustc_vv"
     printf '%s\n' "$repo_cargo_v"
     printf 'DEV_MODE=%s\n' "$dev_mode"
+    printf '%s\n' "$settle_line"
     printf 'BASELINE_REV=%s\n' "$baseline_full"
     printf 'HEAD=%s\n' "$head_before"
     printf 'BASELINE_BIN=%s\n' "$base_sha_before"
