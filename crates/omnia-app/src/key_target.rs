@@ -13,7 +13,8 @@
 //!   cannot swallow keys meant for the open menu or popover and GPUI focus never moves; while a
 //!   floating instrument frame is the key target, the router intercepts only [`Nav::Cancel`]
 //!   (`Esc`) and lets `Tab`/`Shift+Tab` (`UINV12`), `Enter`, and arrows reach focused controls
-//!   through GPUI focus, unless an instrument opts into SD4 navigation;
+//!   through GPUI focus. An instrument that opted into SD4 navigation is offered `Esc` here and
+//!   the arrows in the bubble phase, after any focused control;
 //! - an `on_action` (bubble) listener for every `Nav*` action, which runs only when capture did
 //!   not intercept the action and nothing deeper handled it. `NavCancel` calls the sheet's cancel
 //!   hook (`SheetCanvas::cancel`) and `NavNext`/`NavPrev` move focus (`UINV12`). Every other key
@@ -282,13 +283,8 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         let Some(router) = capture.upgrade() else {
             return;
         };
-        let instrument = {
-            let router = router.read(cx);
-            router.instrument_navigation.get(&router.target()).cloned()
-        };
-        if let Some(handler) = instrument
-            && handler(nav, window, cx)
-        {
+        // An opted-in instrument sees `Esc` first, to cancel a gesture in progress (SD4).
+        if nav == Nav::Cancel && offer_instrument(&router, nav, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -320,9 +316,32 @@ fn route<A: Action>(root: Div, router: &WeakEntity<KeyTargetRouter>, nav: Nav) -
         // Keyboard traversal is the one key-driven focus move (UINV12, UQ14).
         Nav::Next => window.focus_next(cx),
         Nav::Prev => window.focus_prev(cx),
+        // Nothing deeper handled the arrow: an opted-in instrument may take it (SD4).
+        Nav::Up | Nav::Down | Nav::Left | Nav::Right => {
+            let taken = bubble
+                .upgrade()
+                .is_some_and(|router| offer_instrument(&router, nav, window, cx));
+            if !taken {
+                cx.propagate();
+            }
+        }
         // Let the focused control's key-down listener see the key (Enter on a button).
-        Nav::Up | Nav::Down | Nav::Left | Nav::Right | Nav::Confirm => cx.propagate(),
+        Nav::Confirm => cx.propagate(),
     })
+}
+
+/// Offers `nav` to the key target's opted-in instrument handler; returns whether it took it.
+fn offer_instrument(
+    router: &Entity<KeyTargetRouter>,
+    nav: Nav,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let handler = {
+        let router = router.read(cx);
+        router.instrument_navigation.get(&router.target()).cloned()
+    };
+    handler.is_some_and(|handler| handler(nav, window, cx))
 }
 
 #[cfg(test)]
@@ -395,6 +414,50 @@ mod tests {
                 renders: 0,
             }
         })
+    }
+
+    /// SD4, UQ14: an instrument that opted into arrows gets only the ones no focused control
+    /// handled.
+    #[gpui::test]
+    fn sd4_instrument_arrows_yield_to_a_focused_control(cx: &mut TestAppContext) {
+        let (root, cx) = setup(cx);
+        let (router, button, sheet, log) = cx.update(|_, cx| {
+            let root = root.read(cx);
+            (
+                root.router.clone(),
+                root.button.clone(),
+                root.sheet.clone(),
+                root.button_log.clone(),
+            )
+        });
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let sink = received.clone();
+        let target = KeyTarget::Instrument(InstrumentId(0));
+        let owner = router.downgrade();
+        cx.update(|window, cx| {
+            router.update(cx, |router, _| {
+                router.open(target, owner, Rc::new(|_, _, _| {}));
+                router.set_instrument_navigation(
+                    target,
+                    Rc::new(move |nav, _, _| {
+                        sink.borrow_mut().push(nav);
+                        true
+                    }),
+                );
+            });
+            window.focus(&button, cx);
+        });
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("down");
+        assert_eq!(*log.borrow(), ["NavDown"], "the focused control keeps Down");
+        assert!(!received.borrow().contains(&Nav::Down));
+
+        cx.update(|window, cx| window.focus(&sheet, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down");
+        assert_eq!(*log.borrow(), ["NavDown"]);
+        assert!(received.borrow().contains(&Nav::Down));
     }
 
     #[gpui::test]
