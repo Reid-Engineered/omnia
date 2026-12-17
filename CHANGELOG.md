@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Placed parts now take the designator prefix declared by their part definition (a DC voltage source is `V1`, not `X1`), and schematic value labels show the declared unit when the entered value omits it (`10` on a voltage source shows `10V`; the stored value text is unchanged).
+
 ## [0.1.0] - TBD
 
 Initial release of Omnia — native schematic capture and circuit simulation written in Rust with GPUI.
@@ -33,6 +36,7 @@ Initial release of Omnia — native schematic capture and circuit simulation wri
 - `CONTRIBUTING.md`, `SECURITY.md`, `CHANGELOG.md`, and updated GitHub issue/PR templates.
 
 ### Fixed
+- The four-pin NPN optocoupler now places with a built-in simulation model (`optocoupler-npn`: LED driving an NPN phototransistor, CTR about 100 %) instead of as an unmodelled part that raised `ERC009` (`PD11`).
 - Clicks outside an open dropdown or dialog in the Create component wizard no longer reach the control underneath (`U6.4`).
 - Windows builds no longer spawn a console window on launch or during simulation runs.
 - Source labels stay clear of symbol bodies and support independent drag and inline editing.

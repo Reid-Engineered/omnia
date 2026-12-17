@@ -753,6 +753,50 @@ static PART_OPAMP_HJFET_PINS: &[BuiltinPin] = &[
 
 static PART_OPAMP_HJFET_PARAMS: &[BuiltinParamSpec] = &[];
 
+static PART_OPTOCOUPLER_HNPN_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -7_620_000,
+        y: -5_080_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 5_080_000,
+    },
+    Pt {
+        x: 7_620_000,
+        y: 5_080_000,
+    },
+    Pt {
+        x: 7_620_000,
+        y: -5_080_000,
+    },
+];
+
+static PART_OPTOCOUPLER_HNPN_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "4",
+        name: "c",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_OPTOCOUPLER_HNPN_PARAMS: &[BuiltinParamSpec] = &[];
+
 static PART_OSCILLOSCOPE_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: 3_810_000,
@@ -2377,6 +2421,47 @@ pub static BUILTINS: &[BuiltinPart] = &[
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/opamps/opamp-jfet.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "optocoupler-npn",
+        source_id: "omnia:optocoupler-npn",
+        content_hash: [
+            0x73, 0x94, 0x2a, 0x0b, 0x59, 0xb8, 0xb9, 0x07, 0x40, 0xb6, 0xf9, 0x4c, 0x59, 0xed,
+            0x78, 0x11, 0xbb, 0x76, 0x9c, 0x93, 0x41, 0x20, 0x84, 0x02, 0xb9, 0x6e, 0x29, 0x50,
+            0xb1, 0xb7, 0x1b, 0x90,
+        ],
+        name: "Optocoupler (NPN)",
+        category: "Optoelectronics",
+        description: "Generic four-pin optocoupler: infrared LED driving an NPN phototransistor",
+        tags: &["optocoupler", "isolator", "led", "phototransistor", "npn"],
+        datasheet: None,
+        designator_prefix: "U",
+        symbol: SymbolId(22),
+        symbol_default: true,
+        local_pins: PART_OPTOCOUPLER_HNPN_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_OPTOCOUPLER_HNPN_PINS,
+        params: PART_OPTOCOUPLER_HNPN_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Subckt {
+            entry: "OPTO_NPN",
+            terminals: &[0, 1, 2, 3],
+            spice: ".model OPTO_LED D(IS=5e-14 N=1.8 RS=1 CJO=20e-12 BV=6 IBV=1e-5)\n.model OPTO_PT NPN(\n+ IS=1e-14 BF=200 NF=1.0 VAF=100 IKF=0.1\n+ BR=5 NR=1.0 RB=10 RC=5 RE=0.5\n+ CJE=10e-12 VJE=0.75 MJE=0.35 TF=1e-9\n+ CJC=20e-12 VJC=0.75 MJC=0.33 TR=1e-6)\n.subckt OPTO_NPN a k e c\n* Zero-volt source senses the LED forward current.\nVsense a a1 0\nDled a1 k OPTO_LED\n* Photocurrent from collector into the base, proportional to the LED current.\nFph c b Vsense 0.005\nQpt c b e OPTO_PT\n* Isolation leakage keeps both sides DC-defined when one side floats.\nRiso a e 1e12\n.ends OPTO_NPN\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/optoelectronics/optocoupler-npn.lib"),
         }),
     },
     BuiltinPart {

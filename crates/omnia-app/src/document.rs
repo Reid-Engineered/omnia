@@ -329,6 +329,15 @@ impl Document {
                 })),
                 cx,
             );
+            canvas.set_place_prefix_provider(
+                Some(Rc::new(|symbol| {
+                    omnia_parts::Catalog::builtin()
+                        .default_for_symbol(symbol)
+                        .map(|def| def.embedded.designator_prefix.clone())
+                        .filter(|prefix| !prefix.is_empty())
+                })),
+                cx,
+            );
             canvas
         });
         tab_order::configure_sheet_focus(canvas.read(cx).focus_handle());

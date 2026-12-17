@@ -5,6 +5,7 @@ mod io;
 pub use io::UnsupportedVersionError;
 
 use std::{
+    borrow::Cow,
     fmt,
     sync::{
         Arc,
@@ -18,7 +19,7 @@ use crate::{
     Change, Command, CommandError, Connectivity, DocExt, ExtEntry, GeomError, NetId, Orient, Pt,
     Rect, SpatialIndex, TextField,
     arena::Arena,
-    part_def::{DefArena, EmbeddedPartDef, ParamValue, Params, PartDefId},
+    part_def::{DefArena, EmbeddedPartDef, ParamKind, ParamValue, Params, PartDefId},
     points::{End, Points},
     undo::History,
 };
@@ -472,6 +473,33 @@ impl Doc {
             return Some(value);
         }
         Some(&self.part_defs.get(stored.def)?.param(name)?.default)
+    }
+
+    /// The literal suffix that must be appended to [`Part::value`] for its label, or `None`
+    /// when the primary parameter declares no literal unit or the text already names it
+    /// (`PD6`, `PK4`). The stored value text is never changed.
+    pub fn part_value_unit(&self, part: PartId) -> Option<&str> {
+        let stored = self.parts.get(part.0)?;
+        let def = self.part_defs.get(stored.def)?;
+        let primary = def.primary_param.as_ref()?;
+        let ParamKind::Real {
+            unit: Some(unit), ..
+        } = &def.param(primary)?.kind
+        else {
+            return None;
+        };
+        crate::units::value_unit_suffix(&stored.part.value, Some(unit.as_ref()))
+    }
+
+    /// The canvas display text for a live part's value label: [`Part::value`] with the
+    /// declared primary-parameter unit appended when the raw text omits it (`PD6`). Borrows
+    /// the stored text when no suffix applies.
+    pub fn part_value_display(&self, part: PartId) -> Option<Cow<'_, str>> {
+        let stored = self.parts.get(part.0)?;
+        Some(match self.part_value_unit(part) {
+            Some(unit) => Cow::Owned(format!("{}{unit}", stored.part.value)),
+            None => Cow::Borrowed(&stored.part.value),
+        })
     }
 
     /// Replaces `out` with points inside `area` having at least three ends/pins.

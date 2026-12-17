@@ -49,14 +49,19 @@ jobs:
       - name: Compare real-sheet costs
         shell: pwsh
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          IS_PULL_REQUEST: ${{ github.event_name == 'pull_request' }}
         run: |
           $bench = 'target/release/omnia-bench.exe'
           New-Item -ItemType Directory -Path bench-reports | Out-Null
           $useBase = $false
-          if ($env:BASE_SHA) {
-            git cat-file -e "${env:BASE_SHA}^{commit}"
+          if ($env:IS_PULL_REQUEST -eq 'true') {
+            # The checkout is the PR merge commit; its first parent is the base it
+            # was merged onto. pull_request.base.sha can be older than that parent
+            # and is then missing from the depth-2 clone.
+            $env:BASE_SHA = git rev-parse --verify "HEAD^1^{commit}"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git rev-parse --verify --quiet "HEAD^2^{commit}" | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "HEAD is not the pull request merge commit" }
             git cat-file -e "${env:BASE_SHA}:.github/workflows/bench.yml" 2>$null
             $useBase = $LASTEXITCODE -eq 0
           }

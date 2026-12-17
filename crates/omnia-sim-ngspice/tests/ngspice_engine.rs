@@ -16,7 +16,7 @@ use omnia_doc::{
 use omnia_parts::Catalog;
 use omnia_sim::{
     AcSweep, Analysis, CircuitIr, ProbeSpec, Sample, SampleRing, SimEngine, SimError, SimState,
-    SolverOptions, Trace,
+    SolverOptions, Trace, run_erc,
 };
 use omnia_sim_ngspice::protocol::{
     Request, Response, WorkerErrorKind, read_response, write_request,
@@ -1268,4 +1268,121 @@ fn sd13_engine_unavailable_and_singular_matrix_mapping() {
         }
         other => panic!("expected SimError::SingularMatrix, got {other:?}"),
     }
+}
+
+/// `PD11` / `XD3` / `SD3` / `ERC009`: an optocoupler placed by symbol (the picker path) embeds the
+/// `optocoupler-npn` default, passes ERC with its LED cathode and emitter on ground, lowers, and
+/// transfers LED current to the collector at a CTR near 100 % on ngspice.
+#[test]
+fn pd11_optocoupler_placed_by_symbol_is_modelled_and_transfers_current() {
+    let symbols = SymbolLibrary::builtin();
+    let catalog = Catalog::builtin();
+    let mut doc = Doc::new();
+
+    let v_in = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(0, 0),
+        Orient::IDENTITY,
+        "V1",
+        Some("4.5"),
+    );
+    let r_in = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(12, 0),
+        Orient::IDENTITY,
+        "R1",
+        Some("330"),
+    );
+    let opto_sym = symbols.by_name("Optocoupler-Omnia-NPN").unwrap();
+    let cmd = catalog
+        .place_symbol(opto_sym, pt(24, 0), Orient::IDENTITY, "U1".into(), None)
+        .unwrap();
+    let opto = match doc.apply(cmd).unwrap().added.as_slice() {
+        [ItemId::Part(id)] => *id,
+        other => panic!("expected one added part, got {other:?}"),
+    };
+    let r_load = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:resistor",
+        pt(44, 0),
+        Orient::IDENTITY,
+        "R2",
+        Some("100"),
+    );
+    let v_cc = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:vsource-dc",
+        pt(56, 0),
+        Orient::IDENTITY,
+        "V2",
+        Some("5"),
+    );
+    let gnd = place_builtin(
+        &mut doc,
+        &catalog,
+        "omnia:ground",
+        pt(68, 0),
+        Orient::IDENTITY,
+        "",
+        None,
+    );
+
+    // Opto stored pins: 0 anode, 1 cathode, 2 emitter, 3 collector.
+    for (part, idx, net) in [
+        (v_in, 0, "in"),
+        (r_in, 0, "in"),
+        (r_in, 1, "a"),
+        (opto, 0, "a"),
+        (opto, 1, "ret"),
+        (opto, 2, "ret"),
+        (v_in, 1, "ret"),
+        (v_cc, 1, "ret"),
+        (gnd, 0, "ret"),
+        (v_cc, 0, "vcc"),
+        (r_load, 0, "vcc"),
+        (r_load, 1, "c"),
+        (opto, 3, "c"),
+    ] {
+        label_pin(&mut doc, part, idx, net);
+    }
+
+    let circuit = Circuit::build(&doc, &symbols);
+    let bindings = circuit.bindings(&doc).unwrap();
+    let erc = run_erc(&doc, &bindings).unwrap();
+    assert!(
+        erc.is_empty(),
+        "expected clean ERC (no ERC009), got {erc:?}"
+    );
+
+    let probes = vec![
+        ProbeSpec::net_voltage("a", "a"),
+        ProbeSpec::net_voltage("c", "c"),
+    ];
+    let (ir, _map) = CircuitIr::lower(&doc, &bindings, &Analysis::Op, &probes).unwrap();
+
+    let Some(engine) = live_engine(SolverOptions::DIFFERENTIAL) else {
+        return;
+    };
+    let res = engine
+        .start(Arc::new(ir), Analysis::Op, vec![], vec![])
+        .unwrap()
+        .wait()
+        .unwrap();
+    let op_val = |name: &str| match res.trace(name).unwrap() {
+        Trace::Real(_, pts) => pts[0].y,
+        other => panic!("expected real trace for {name}, got {other:?}"),
+    };
+    let v_f = op_val("a");
+    let i_f = (4.5 - v_f) / 330.0;
+    let i_c = (5.0 - op_val("c")) / 100.0;
+    assert!((1.1..1.3).contains(&v_f), "V_F = {v_f}");
+    assert!((9e-3..11e-3).contains(&i_f), "I_F = {i_f}");
+    let ctr = i_c / i_f;
+    assert!((0.8..1.2).contains(&ctr), "CTR = {ctr} (I_C = {i_c})");
 }

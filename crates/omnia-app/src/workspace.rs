@@ -8760,6 +8760,43 @@ mod tests {
     }
 
     #[gpui::test]
+    fn u5_2_placed_dc_source_gets_its_declared_prefix_and_unit_label(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dc_id = SymbolLibrary::builtin()
+            .by_name("Source-COM-DC")
+            .expect("builtin DC source symbol");
+
+        click_on(cx, "toolbar-place-sources");
+        click_on(cx, &format!("picker-place-{}", dc_id.0));
+        cx.update(|_, cx| {
+            assert_eq!(h.canvas.read(cx).tool(cx), Tool::Place(dc_id));
+        });
+        cx.simulate_mouse_move(SHEET_POINT, None, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_click(SHEET_POINT, gpui::Modifiers::none());
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let doc_entity = h
+                .workspace
+                .read(cx)
+                .active_document()
+                .unwrap()
+                .read(cx)
+                .doc()
+                .clone();
+            let doc = doc_entity.read(cx);
+            let (pid, part) = doc.parts().next().expect("placed DC source");
+            assert_eq!(
+                &*part.designator, "V1",
+                "placement must use the definition's declared `V` prefix"
+            );
+            assert_eq!(&*part.value, "5", "PD6 keeps the raw entered text");
+            assert_eq!(doc.part_value_display(pid).unwrap().as_ref(), "5V");
+        });
+    }
+
+    #[gpui::test]
     fn u5_2_paint_isolation_sheet_focused_vs_toolbar_focused_with_uq15_accounting(
         cx: &mut TestAppContext,
     ) {

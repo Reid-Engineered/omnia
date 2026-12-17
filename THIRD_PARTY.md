@@ -80,6 +80,8 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   operational amplifier macromodel).
 - `library/models/opamps/opamp-jfet.lib` — `CC0-1.0` (authored for Omnia; JFET-input operational
   amplifier macromodel).
+- `library/models/optoelectronics/optocoupler-npn.lib` — `CC0-1.0` (authored for Omnia; generic
+  four-pin LED and NPN phototransistor optocoupler macromodel).
 - `library/models/transistors/bjt-gp.lib` — `CC0-1.0` (authored for Omnia; generic small-signal
   NPN and PNP silicon BJT models).
 - `library/models/transistors/mosfet-enh.lib` — `CC0-1.0` (authored for Omnia; generic
