@@ -202,8 +202,9 @@ can run in parallel after their interfaces are agreed.
 - Recapture the shell goldens on Windows in both themes at 100%, 125% and 150%, with the Toolbox
   closed and open on each tab. Do not use macOS or Linux renders as golden evidence.
 - A visibility toggle paints the active sheet once; switching tabs and hovering do not paint it,
-  and moving through the project tree paints it no more than the `UG15` focus refresh allows. If a shell repaint budget is affected, run the relevant
-  benchmark campaign on the reference machine; only Orion certifies a budget.
+  and moving through the project tree paints it no more than the `UG15` focus refresh allows.
+  If a shell repaint budget is affected, run the relevant benchmark campaign on the reference
+  machine; only Orion certifies a budget.
 - Obtain independent review from a different person or model before merge.
 
 ## Proposed defaults
