@@ -438,11 +438,13 @@ pub struct Toolbar {
     /// while collapsed tracks the part picker's own "In use" handle.
     place_focus: FocusHandle,
     zoom_focus: FocusHandle,
-    /// Keyboard-highlighted row of the analysis popover (index into `AnalysisChoice::ALL`).
-    analysis_highlight: usize,
-    /// Whether the arrow keys have moved the analysis highlight since the popover opened; the
-    /// highlight ring shows only then, so a pointer-opened list shows just hover and checks.
-    analysis_keyboard: bool,
+    /// The keyboard-highlighted row of the analysis popover: the [`AnalysisChoice::ALL`] rows
+    /// first, then the two engine rows. `None` until an arrow key or Tab moves it, so a
+    /// freshly opened list shows only hover and checks and Enter chooses nothing.
+    analysis_highlight: Option<usize>,
+    /// The analysis-popover row pressed with the mouse; it is chosen on release over the same
+    /// row (UG16).
+    pressed_analysis_row: Option<usize>,
     /// How far the toolbar had given way at its last render (UD12).
     overflow: ToolbarOverflow,
     place_page: PlacePage,
@@ -537,8 +539,8 @@ impl Toolbar {
                 .focus_handle()
                 .tab_index(tab_order::TOOLBAR_ZOOM)
                 .tab_stop(true),
-            analysis_highlight: 0,
-            analysis_keyboard: false,
+            analysis_highlight: None,
+            pressed_analysis_row: None,
             overflow: ToolbarOverflow::None,
             place_page: PlacePage::Categories,
             row_highlight: None,
@@ -637,8 +639,8 @@ impl Toolbar {
         let Some(popover) = self.open_picker.take() else {
             return;
         };
-        self.analysis_highlight = 0;
-        self.analysis_keyboard = false;
+        self.analysis_highlight = None;
+        self.pressed_analysis_row = None;
         self.row_highlight = None;
         if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
             router.update(cx, |router, _| {
@@ -704,19 +706,25 @@ impl Toolbar {
         match nav {
             Nav::Cancel => self.dismiss_popover(cx),
             Nav::Up | Nav::Prev => {
-                self.analysis_highlight = (self.analysis_highlight + count - 1) % count;
-                self.analysis_keyboard = true;
+                self.analysis_highlight = Some(match self.analysis_highlight {
+                    Some(row) => (row + count - 1) % count,
+                    None => count - 1,
+                });
                 cx.notify();
             }
             Nav::Down | Nav::Next => {
-                self.analysis_highlight = (self.analysis_highlight + 1) % count;
-                self.analysis_keyboard = true;
+                self.analysis_highlight = Some(match self.analysis_highlight {
+                    Some(row) => (row + 1) % count,
+                    None => 0,
+                });
                 cx.notify();
             }
             Nav::Confirm => {
                 // Re-check `enabled` (UINV5) before dispatching.
+                let Some(row) = self.analysis_highlight else {
+                    return;
+                };
                 let state = *self.state.read(cx);
-                let row = self.analysis_highlight;
                 if row < AnalysisChoice::ALL.len() {
                     if action_spec("simulate.transient").is_some_and(|spec| (spec.enabled)(&state))
                     {
@@ -1204,8 +1212,9 @@ impl Toolbar {
             }))
     }
 
-    /// The analysis and engine dropdown, drawn like the part and ERC dropdowns (concept E): a
-    /// titled header over left-aligned rows, with a check on the current analysis and engine.
+    /// The analysis and engine dropdown, drawn like the part and ERC dropdowns (concept E):
+    /// left-aligned rows under inline "Analysis" and "Engine" section headings, with a check
+    /// on the current analysis and engine.
     fn analysis_popover(
         &self,
         state: &CommandState,
@@ -1311,8 +1320,8 @@ impl Toolbar {
             enabled,
             choose,
         } = row;
-        // The keyboard highlight shows only once the arrow keys have moved it.
-        let highlighted = enabled && self.analysis_keyboard && self.analysis_highlight == index;
+        // A disabled row never shows the highlight.
+        let highlighted = enabled && self.analysis_highlight == Some(index);
         no_pointer_focus(div().id(id))
             .debug_selector(move || id.to_owned())
             .role(Role::MenuItem)
@@ -1340,14 +1349,37 @@ impl Toolbar {
             .when(enabled, |el| {
                 el.cursor_pointer()
                     .hover(|style| style.bg(theme::color(t.bg_raised)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.pressed_analysis_row = Some(index);
+                        }),
+                    )
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| match choose {
-                            AnalysisPick::Analysis(choice) => {
-                                this.choose_analysis(choice, window, cx)
+                        cx.listener(move |this, _, window, cx| {
+                            if this.pressed_analysis_row.take() != Some(index) {
+                                return;
                             }
-                            AnalysisPick::Engine(engine) => this.choose_engine(engine, window, cx),
+                            match choose {
+                                AnalysisPick::Analysis(choice) => {
+                                    this.choose_analysis(choice, window, cx)
+                                }
+                                AnalysisPick::Engine(engine) => {
+                                    this.choose_engine(engine, window, cx)
+                                }
+                            }
+                        }),
+                    )
+                    // A release anywhere else abandons the press, so a later release over
+                    // this row cannot complete it.
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            if this.pressed_analysis_row == Some(index) {
+                                this.pressed_analysis_row = None;
+                            }
                         }),
                     )
             })
@@ -1911,7 +1943,7 @@ mod tests {
         AppContext, Context, Entity, Modifiers, Render, StyleRefinement, TestAppContext,
         VisualTestContext, size,
     };
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     /// UK3, U6.1: concept B enlarges only the placement glyphs; the buttons,
@@ -1969,12 +2001,15 @@ mod tests {
         sibling: Entity<SiblingView>,
         sheet_focus: FocusHandle,
         saves: Rc<Cell<u32>>,
+        /// Analysis and engine actions that reached the root, in order.
+        picks: Rc<RefCell<Vec<&'static str>>>,
     }
 
     impl Render for RootView {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let active = theme::theme(cx);
             let saves = self.saves.clone();
+            let [transient, ac, dc, op, engine] = std::array::from_fn(|_| self.picks.clone());
             KeyTargetRouter::attach(&self.router, div().key_context("Shell"))
                 .size_full()
                 .flex()
@@ -1983,6 +2018,13 @@ mod tests {
                 .on_action(move |_: &crate::actions::Save, _, _| {
                     saves.set(saves.get() + 1);
                 })
+                .on_action(move |_: &TransientAnalysis, _, _| {
+                    transient.borrow_mut().push("transient");
+                })
+                .on_action(move |_: &AcSweepAnalysis, _, _| ac.borrow_mut().push("ac-sweep"))
+                .on_action(move |_: &DcSweepAnalysis, _, _| dc.borrow_mut().push("dc-sweep"))
+                .on_action(move |_: &DcOpAnalysis, _, _| op.borrow_mut().push("dc-op"))
+                .on_action(move |_: &CycleSimEngine, _, _| engine.borrow_mut().push("engine"))
                 .child(
                     self.toolbar
                         .clone()
@@ -2009,6 +2051,7 @@ mod tests {
         state: Entity<CommandState>,
         sibling: Entity<SiblingView>,
         saves: Rc<Cell<u32>>,
+        picks: Rc<RefCell<Vec<&'static str>>>,
     }
 
     fn harness(
@@ -2018,6 +2061,8 @@ mod tests {
         cx.update(ActiveTheme::install);
         let saves = Rc::new(Cell::new(0));
         let saves_in_view = saves.clone();
+        let picks = Rc::new(RefCell::new(Vec::new()));
+        let picks_in_view = picks.clone();
         cx.update(|cx| cx.bind_keys(keymap::default_bindings()));
         let (root, cx) = cx.add_window_view(|window, cx| {
             let state = cx.new(|_| initial);
@@ -2029,6 +2074,7 @@ mod tests {
                 sibling: sibling.clone(),
                 sheet_focus: cx.focus_handle(),
                 saves: saves_in_view,
+                picks: picks_in_view,
             }
         });
         let sheet = cx.update(|_, cx| root.read(cx).sheet_focus.clone());
@@ -2048,6 +2094,7 @@ mod tests {
                 state,
                 sibling,
                 saves,
+                picks,
             },
             cx,
         )
@@ -2564,6 +2611,211 @@ mod tests {
         cx.update(|window, _| assert!(other.is_focused(window), "focus unchanged by keys"));
         assert_eq!(sheet(cx) - before, 0, "shell-caused sheet renders (keys)");
         assert!(modality_paints <= modality_switches);
+    }
+
+    /// A harness whose analysis and engine rows are all enabled, with GPUI focus on the sheet.
+    fn analysis_harness(cx: &mut TestAppContext) -> (Harness, &mut VisualTestContext) {
+        let state = CommandState {
+            sim: SimState::Idle,
+            ..ready_state()
+        };
+        assert!((action_spec("simulate.transient").unwrap().enabled)(&state));
+        assert!((action_spec("simulate.engine").unwrap().enabled)(&state));
+        let (h, cx) = harness(cx, state);
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        (h, cx)
+    }
+
+    fn click_analysis_trigger(cx: &mut VisualTestContext) {
+        let trigger = cx.debug_bounds("toolbar-analysis").unwrap().center();
+        cx.simulate_click(trigger, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
+        cx.simulate_keystrokes(keystrokes);
+        cx.run_until_parked();
+    }
+
+    fn analysis_highlight(h: &Harness, cx: &mut VisualTestContext) -> Option<usize> {
+        cx.update(|_, cx| h.toolbar.read(cx).analysis_highlight)
+    }
+
+    fn analysis_open(h: &Harness, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_, cx| h.toolbar.read(cx).open_picker()) == Some(ToolbarPicker::Analysis)
+    }
+
+    #[gpui::test]
+    fn analysis_pointer_open_has_no_highlight_and_enter_does_nothing(cx: &mut TestAppContext) {
+        // UQ14: Enter chooses the highlighted row, and a fresh popover has none.
+        let (h, cx) = analysis_harness(cx);
+        click_analysis_trigger(cx);
+        assert!(analysis_open(&h, cx));
+        assert_eq!(analysis_highlight(&h, cx), None);
+        keys(cx, "enter");
+        assert!(
+            analysis_open(&h, cx),
+            "Enter with no highlight must not close"
+        );
+        assert_eq!(analysis_highlight(&h, cx), None);
+        assert!(h.picks.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn analysis_first_down_highlights_transient_and_enter_chooses_it(cx: &mut TestAppContext) {
+        let (h, cx) = analysis_harness(cx);
+        click_analysis_trigger(cx);
+        keys(cx, "down");
+        assert_eq!(analysis_highlight(&h, cx), Some(0));
+        keys(cx, "enter");
+        assert!(!analysis_open(&h, cx));
+        assert_eq!(*h.picks.borrow(), ["transient"]);
+
+        click_analysis_trigger(cx);
+        assert_eq!(
+            analysis_highlight(&h, cx),
+            None,
+            "dismiss resets the highlight"
+        );
+        keys(cx, "down down enter");
+        assert_eq!(*h.picks.borrow(), ["transient", "ac-sweep"]);
+    }
+
+    #[gpui::test]
+    fn analysis_highlight_wraps_from_either_end(cx: &mut TestAppContext) {
+        let (h, cx) = analysis_harness(cx);
+        click_analysis_trigger(cx);
+        let last = AnalysisChoice::ALL.len() + 1;
+        keys(cx, "up");
+        assert_eq!(analysis_highlight(&h, cx), Some(last), "last engine row");
+        keys(cx, "up");
+        assert_eq!(analysis_highlight(&h, cx), Some(last - 1));
+        keys(cx, "down down");
+        assert_eq!(analysis_highlight(&h, cx), Some(0));
+        keys(cx, "escape");
+        assert!(!analysis_open(&h, cx));
+
+        click_analysis_trigger(cx);
+        keys(cx, "tab");
+        assert_eq!(analysis_highlight(&h, cx), Some(0), "first Next");
+        keys(cx, "escape");
+        click_analysis_trigger(cx);
+        keys(cx, "shift-tab");
+        assert_eq!(analysis_highlight(&h, cx), Some(last), "first Prev");
+        assert!(h.picks.borrow().is_empty());
+    }
+
+    #[gpui::test]
+    fn ug16_analysis_rows_choose_only_on_press_and_release_over_the_same_row(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = analysis_harness(cx);
+        click_analysis_trigger(cx);
+        let center = |cx: &mut VisualTestContext, selector: &'static str| {
+            cx.debug_bounds(selector).expect(selector).center()
+        };
+        let transient = center(cx, "toolbar-analysis-transient");
+        let ac = center(cx, "toolbar-analysis-ac-sweep");
+        let ngspice = center(cx, "toolbar-engine-ngspice");
+        let risc = center(cx, "toolbar-engine-risc");
+        let popover = cx.debug_bounds("toolbar-analysis-popover").unwrap();
+        // Inside the popover, on its top padding: no row is under it.
+        let padding = point(popover.center().x, popover.top() + px(3.0));
+        let press = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.run_until_parked();
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        };
+        let release = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+            cx.run_until_parked();
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        };
+
+        for (down, up, case) in [
+            (transient, ac, "press one analysis, release on another"),
+            (ngspice, risc, "press one engine, release on the other"),
+            (risc, transient, "press an engine, release on an analysis"),
+            (padding, ac, "release without a press on the row"),
+        ] {
+            press(cx, down);
+            release(cx, up);
+            assert!(analysis_open(&h, cx), "{case}: stays open");
+            assert!(h.picks.borrow().is_empty(), "{case}: dispatches nothing");
+        }
+
+        // A press abandoned off the row is not completed by a later release over it.
+        press(cx, ac);
+        release(cx, padding);
+        press(cx, padding);
+        release(cx, ac);
+        assert!(analysis_open(&h, cx), "abandoned press: stays open");
+        assert!(
+            h.picks.borrow().is_empty(),
+            "abandoned press: dispatches nothing"
+        );
+
+        let focused = cx.update(|window, cx| window.focused(cx));
+        assert!(focused.is_some());
+        let sheet_renders = cx.update(|_, cx| h.sibling.read(cx).renders);
+        press(cx, ac);
+        assert!(h.picks.borrow().is_empty(), "nothing on mouse-down");
+        release(cx, ac);
+        assert!(!analysis_open(&h, cx), "same-row release closes");
+        assert_eq!(*h.picks.borrow(), ["ac-sweep"]);
+        assert_eq!(
+            cx.update(|window, cx| window.focused(cx)),
+            focused,
+            "GPUI focus unchanged (UQ14)"
+        );
+        assert_eq!(
+            cx.update(|_, cx| h.sibling.read(cx).renders),
+            sheet_renders,
+            "the sheet is not rendered (UINV2)"
+        );
+
+        click_analysis_trigger(cx);
+        press(cx, risc);
+        release(cx, risc);
+        assert!(!analysis_open(&h, cx));
+        assert_eq!(*h.picks.borrow(), ["ac-sweep", "engine"]);
+    }
+
+    #[gpui::test]
+    fn uinv5_disabled_analysis_and_engine_rows_ignore_presses(cx: &mut TestAppContext) {
+        let (h, cx) = harness(cx, ready_state());
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        click_analysis_trigger(cx);
+        assert!(analysis_open(&h, cx));
+        for selector in [
+            "toolbar-analysis-transient",
+            "toolbar-analysis-ac-sweep",
+            "toolbar-analysis-dc-sweep",
+            "toolbar-analysis-dc-op",
+            "toolbar-engine-ngspice",
+            "toolbar-engine-risc",
+        ] {
+            let at = cx.debug_bounds(selector).expect(selector).center();
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(
+                cx.update(|_, cx| h.toolbar.read(cx).pressed_analysis_row),
+                None,
+                "{selector}: mouse-down records nothing"
+            );
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+            assert!(analysis_open(&h, cx), "{selector}: mouse-up does not close");
+            assert!(
+                h.picks.borrow().is_empty(),
+                "{selector}: dispatches nothing"
+            );
+        }
     }
 }
 
