@@ -6,10 +6,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use omnia_sim::{
-    AcSample, AcSweep, Analysis, CircuitIr, DeviceKind, EngineKind, LoweredAnalysisKind,
-    MAX_PROBES, NodeId, ProbeSpec, ProbeTarget, ResolvedProbe, ResolvedProbeTarget, Sample,
-    SampleRingProducer, SimEngine, SimError, SimPhase, SimResult, SimRunHandle, SimState,
-    SolverOptions, SourceMap, TraceKind, emit_netlist_with,
+    AcSample, AcSweep, Analysis, CircuitIr, DeviceKind, DeviceOrigin, EngineKind,
+    LoweredAnalysisKind, MAX_PROBES, NodeId, ProbeSpec, ProbeTarget, ResolvedProbe,
+    ResolvedProbeTarget, Sample, SampleRingProducer, SimEngine, SimError, SimPhase, SimResult,
+    SimRunHandle, SimState, SolverOptions, SourceMap, TraceKind, emit_netlist_with,
 };
 use risc_c::{CompiledCircuit, Complex64, FrequencyGrid, TransientOptions, netlist};
 
@@ -307,6 +307,7 @@ enum SignalScalar {
 #[derive(Clone, Copy)]
 enum SignalBinding {
     Single(SignalScalar),
+    Negated(SignalScalar),
     Diff {
         pos: SignalScalar,
         neg: SignalScalar,
@@ -317,6 +318,10 @@ impl SignalBinding {
     fn eval_real(self, sample: &risc_c::Sample) -> f64 {
         match self {
             Self::Single(s) => eval_scalar_real(sample, s),
+            Self::Negated(s) => {
+                let v = -eval_scalar_real(sample, s);
+                if v == 0.0 { 0.0 } else { v }
+            }
             Self::Diff { pos, neg } => {
                 eval_scalar_real(sample, pos) - eval_scalar_real(sample, neg)
             }
@@ -326,6 +331,7 @@ impl SignalBinding {
     fn eval_complex(self, sample: &risc_c::AcSample) -> Complex64 {
         match self {
             Self::Single(s) => eval_scalar_complex(sample, s),
+            Self::Negated(s) => -eval_scalar_complex(sample, s),
             Self::Diff { pos, neg } => {
                 eval_scalar_complex(sample, pos) - eval_scalar_complex(sample, neg)
             }
@@ -379,7 +385,7 @@ fn resolve_probes(
             .iter()
             .find(|rp| rp.name.eq_ignore_ascii_case(&probe.name))
         {
-            if !probe_matches_resolved(&probe.target, &found.target, source_map) {
+            if !probe_matches_resolved(&probe.target, &found.target, ir, source_map) {
                 return Err(SimError::InvalidRequest(
                     "probe target cannot be verified against lowered CircuitIr probe",
                 ));
@@ -409,6 +415,24 @@ fn resolve_probes(
                 };
                 ResolvedProbeTarget::NodeVoltage(node)
             }
+            ProbeTarget::DiffNetIdVoltage { pos, neg } => {
+                let resolve_opt = |opt: Option<omnia_doc::NetId>| -> Result<NodeId, SimError> {
+                    match opt {
+                        Some(net) => {
+                            source_map
+                                .and_then(|sm| sm.node_of_net(net))
+                                .ok_or_else(|| SimError::MissingSignal {
+                                    name: probe.name.clone(),
+                                })
+                        }
+                        None => Ok(NodeId::GROUND),
+                    }
+                };
+                ResolvedProbeTarget::DiffVoltage {
+                    pos: resolve_opt(*pos)?,
+                    neg: resolve_opt(*neg)?,
+                }
+            }
             ProbeTarget::BranchCurrent { part } => {
                 let Some(sm) = source_map else {
                     return Err(SimError::MissingSignal {
@@ -417,10 +441,13 @@ fn resolve_probes(
                 };
                 let found = sm.devices_of_part(*part).iter().find_map(|&dev_idx| {
                     let dev = ir.device(dev_idx)?;
-                    if matches!(dev.kind, DeviceKind::VSource { .. }) {
+                    if matches!(dev.kind, DeviceKind::VSource { .. })
+                        && dev.origin != DeviceOrigin::ProbeCurrentSense
+                    {
                         Some(ResolvedProbeTarget::BranchCurrent {
                             device: dev_idx,
                             spice_name: dev.spice_name.clone(),
+                            negated: false,
                         })
                     } else {
                         None
@@ -432,6 +459,28 @@ fn resolve_probes(
                     });
                 };
                 target
+            }
+            ProbeTarget::PinCurrent {
+                part,
+                pin,
+                reversed,
+            } => {
+                let Some(dev_idx) = source_map.and_then(|_| ir.pin_sense_device(*part, *pin))
+                else {
+                    return Err(SimError::MissingSignal {
+                        name: probe.name.clone(),
+                    });
+                };
+                let Some(dev) = ir.device(dev_idx) else {
+                    return Err(SimError::MissingSignal {
+                        name: probe.name.clone(),
+                    });
+                };
+                ResolvedProbeTarget::BranchCurrent {
+                    device: dev_idx,
+                    spice_name: dev.spice_name.clone(),
+                    negated: *reversed,
+                }
             }
             ProbeTarget::NetVoltage { .. } | ProbeTarget::DiffVoltage { .. } => {
                 return Err(SimError::MissingSignal {
@@ -451,6 +500,7 @@ fn resolve_probes(
 fn probe_matches_resolved(
     spec: &ProbeTarget,
     resolved: &ResolvedProbeTarget,
+    ir: &CircuitIr,
     source_map: Option<&SourceMap>,
 ) -> bool {
     match (spec, resolved) {
@@ -468,9 +518,47 @@ fn probe_matches_resolved(
             source_map.is_some_and(|sm| sm.node_of_net(*net) == Some(*node))
         }
         (
+            ProbeTarget::DiffNetIdVoltage { pos, neg },
+            ResolvedProbeTarget::DiffVoltage {
+                pos: p_node,
+                neg: n_node,
+            },
+        ) => {
+            let pos_ok = match pos {
+                Some(net) => source_map.is_some_and(|sm| sm.node_of_net(*net) == Some(*p_node)),
+                None => p_node.is_ground(),
+            };
+            let neg_ok = match neg {
+                Some(net) => source_map.is_some_and(|sm| sm.node_of_net(*net) == Some(*n_node)),
+                None => n_node.is_ground(),
+            };
+            pos_ok && neg_ok
+        }
+        (
             ProbeTarget::BranchCurrent { part },
-            ResolvedProbeTarget::BranchCurrent { device, .. },
-        ) => source_map.is_some_and(|sm| sm.devices_of_part(*part).contains(device)),
+            ResolvedProbeTarget::BranchCurrent {
+                device, negated, ..
+            },
+        ) => {
+            !*negated
+                && source_map.is_some_and(|sm| sm.devices_of_part(*part).contains(device))
+                && ir
+                    .device(*device)
+                    .is_some_and(|d| d.origin != DeviceOrigin::ProbeCurrentSense)
+        }
+        (
+            ProbeTarget::PinCurrent {
+                part,
+                pin,
+                reversed,
+            },
+            ResolvedProbeTarget::BranchCurrent {
+                device, negated, ..
+            },
+        ) => {
+            *negated == *reversed
+                && source_map.is_some_and(|_| ir.pin_sense_device(*part, *pin) == Some(*device))
+        }
         _ => false,
     }
 }
@@ -496,9 +584,18 @@ fn bind_signals(
                 pos: bind_node(compiled, *pos, &probe.name)?,
                 neg: bind_node(compiled, *neg, &probe.name)?,
             },
-            ResolvedProbeTarget::BranchCurrent { spice_name, .. } => {
+            ResolvedProbeTarget::BranchCurrent {
+                spice_name,
+                negated,
+                ..
+            } => {
                 let sig = format!("i({spice_name})");
-                SignalBinding::Single(bind_signal_name(compiled, &sig, &probe.name)?)
+                let scalar = bind_signal_name(compiled, &sig, &probe.name)?;
+                if *negated {
+                    SignalBinding::Negated(scalar)
+                } else {
+                    SignalBinding::Single(scalar)
+                }
             }
         };
         out.push(binding);

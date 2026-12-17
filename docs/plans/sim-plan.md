@@ -383,7 +383,7 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 | `ERC002` | Error | Duplicate designator under the context plan's section 9.4 rules: ASCII case folding only (`A`–`Z` to `a`–`z`, no trimming or Unicode normalisation), and a blank designator (empty, or only ASCII spaces and tabs) never joins a duplicate group. Context's `designator.blank` (a blank designator on a part that is not `Ground` or `PowerRail` class) has no ERC code. | `designator.duplicate` |
 | `ERC003` | Error | The shared parse-failure case: a typed parameter the binding needs fails the parts `PD6`/`PD10` predicate (unparseable under `PK4`, non-finite or outside its declared bounds), or a legacy unmodelled part's free text fails `PK4` (the `value.unparsed` predicate). Both `Doc::apply` and the v3 loader refuse invalid typed parameters. Test that predicate at the validation boundary and use an internal fixture for any defensive ERC branch on invalid typed data. | typed parameter validation; `value.unparsed` for legacy unmodelled parts |
 | `ERC004` | Error | Zero-resistance loop of ideal voltage sources or supply rails, or such a source shorted across itself or to ground. An `XMM` in current mode is a zero-volt ammeter edge in the same loop graph (SD10): an ammeter in a loop with ideal sources, rails or other ammeters raises `ERC004`, and one whose `+` and `-` are on the same node raises it with its own message ("Ammeter … terminals + and - are shorted to the same node"). [S5.1, `STC-erc-04`] | `source_loop`, where the predicates coincide (ammeter edges have no context counterpart) |
-| `ERC005` | Error | Document ERC reports each instrument port on a net without a circuit terminal or ground reference by instrument `PartId` and port. Such ports use `ERC005` alone. Run-request validation also checks its `ProbeSpec`s. A headless probe referencing a missing net is reported by probe name and requested net, with no `PartId`. Both cases block Run. The headless-probe check needs no instrument symbol and lands in S1.3 (`STC-erc-03`); the instrument-port check lands in S3.2 (`STC-erc-02`). It is also the resistance-mode guard (SD10): while any `XMM` is in resistance mode, an energized independent source (a nonzero `dc`, or for `sin` a nonzero `dc`, `offset` or `ampl`, for `pulse` a nonzero `dc`, `v1` or `v2`), supply rail or implicit op-amp supply raises `ERC005` naming the multimeter and the energized sources, and blocks Run. [S5.1, `STC-erc-04`] | none (simulation only) |
+| `ERC005` | Error | Document ERC reports each instrument port on a net without a circuit terminal or ground reference by instrument `PartId` and port. Such ports use `ERC005` alone. Run-request validation also checks its `ProbeSpec`s (`NetVoltage`, `DiffVoltage`, `NetIdVoltage`, `DiffNetIdVoltage`, `BranchCurrent`, `PinCurrent`). A headless probe referencing a missing net/part/pin or an unwired/non-probeable pin is reported by probe name and requested target, with no `PartId`. Both cases block Run. The headless-probe check needs no instrument symbol and lands in S1.3 (`STC-erc-03`); the instrument-port check lands in S3.2 (`STC-erc-02`). It is also the resistance-mode guard (SD10): while any `XMM` is in resistance mode, an energized independent source (a nonzero `dc`, or for `sin` a nonzero `dc`, `offset` or `ampl`, for `pulse` a nonzero `dc`, `v1` or `v2`), supply rail or implicit op-amp supply raises `ERC005` naming the multimeter and the energized sources, and blocks Run. [S5.1, `STC-erc-04`, S5.2] | none (simulation only) |
 | `ERC006` | Warning | Floating pin or single-pin net; pins whose role is `no_connect` (parts `PD5`) are exempt. | `pin.unconnected`, `net.single_pin` |
 | `ERC007` | retired | Was "bare `M` on a resistor". Retired by `XD2`: `M` is mega in every user-facing value, so the ambiguity no longer exists. | none |
 | `ERC008` | Error, or Warning when the implicit supply is used | Model-required supply check using `SupplyDecl` (`SD3`). Read roles from the embedded definition and net membership from `C1.9`. Emit Error for one connected supply pin, or neither connected without an `implicit` pair. Emit Warning when neither is connected and the `implicit` pair is used. Both connected passes. | none (context `power.undriven` stays off per `CQ2`) |
@@ -458,6 +458,12 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
     and reports `OL` (`f64::INFINITY`) when `i_dut <= 0.01 * I_test`. `ERC005` blocks Run when
     any independent source, supply rail, or implicit op-amp supply in the circuit is energized.
 - Ground is read from `omnia-circuit`'s declared ground evidence (`SK10`, `XD4`).
+- **Interactive schematic probes (`S5.2`, Omnia 5 Item 9):**
+  - **Live-`NetId` differential voltage (`ProbeTarget::DiffNetIdVoltage { pos, neg }`):** probes `V(pos) - V(neg)` using live `Option<NetId>` handles (`None` denotes reference ground `"0"`), validated against `Bindings` (`ERC005` on missing `NetId`) and lowered to `ResolvedProbeTarget::DiffVoltage`.
+  - **General component-pin / branch current (`ProbeTarget::PinCurrent { part, pin, reversed }`):**
+    - *Positive reference direction:* conventional current **entering `part` at stored pin index `pin`** (from the connected schematic net into `part`'s pin terminal). Setting `reversed = true` negates the measured current (representing current *leaving* `part` at `pin`) without altering the circuit topology.
+    - *Sensing model:* `CircuitIr::lower_with_options` splices a deterministic zero-volt DC current-sense voltage source (`V__probe_<designator>_p<pin>`, `DeviceOrigin::ProbeCurrentSense`) in series with `(part, pin)` between the schematic net's solver node (`pos`) and a dedicated internal pin solver node (`neg`) wired to that terminal of `part` (never mutating `Doc`, `SINV3`). Multiple probes targeting the same `(part, pin)` (including opposite `reversed` flags) share a single `V__probe_*` sense source and internal pin node so no parallel/duplicate voltage-source loops are introduced. Internal pin nodes and sense sources sort deterministically by component geometry/designator/pin (`SINV2`), respect `SK12` (`MAX_NODES`, `MAX_DEVICES`, `MAX_PROBES`), keep `SourceMap` complete (`SINV12`: `nets_of_node(pin_node)` maps to the pin's live `NetId`, while `node_of_net` retains the primary schematic node), and work identically on both `ngspice` and `RIS-C`. Subdividing a single wired component pin with a series `V = 0` bridge cannot introduce a new `ERC004` voltage-source loop in a valid circuit. `ERC005` blocks missing parts, out-of-range pins, non-component/unmodelled/non-terminal pins, and unwired pins.
+  - **Probe readout metrics (`omnia_sim::measure::ProbeMetrics`):** `measure::ac_rms` computes AC-coupled RMS with DC mean subtracted (`sqrt(mean((y - vavg)^2))`), and `measure::measure_probe_trace` / `measure::measure_probe_samples` summarize `reading` (DC value for `OP`/`DC`, latest sample for `TRAN`), `peak_to_peak`, `ac_rms`, `dc_component`, and `freq_hz` (when periodic). Reversing a probe negates `reading` and `dc_component` while keeping `peak_to_peak`, `ac_rms`, and `freq_hz` non-negative and unchanged; `AC`, empty, or non-finite traces yield `None` for unavailable fields.
 
 ### SD11 Live streaming & UI threading. DECIDED (extends canvas-plan.md D8; live-edit policy per SQ7, default kept at HS1 2026-11-23; stale rule per XD7)
 
@@ -698,6 +704,30 @@ pub struct CircuitIr {
     // Nodes and devices.
 }
 
+pub enum ProbeTarget {
+    NetVoltage { net: String },
+    DiffVoltage { pos: String, neg: String },
+    NetIdVoltage { net: NetId },
+    DiffNetIdVoltage { pos: Option<NetId>, neg: Option<NetId> },
+    BranchCurrent { part: PartId },
+    PinCurrent { part: PartId, pin: u32, reversed: bool },
+}
+
+pub enum ResolvedProbeTarget {
+    NodeVoltage(NodeId),
+    DiffVoltage { pos: NodeId, neg: NodeId },
+    BranchCurrent { device: DeviceIdx, spice_name: String, negated: bool },
+}
+
+pub enum DeviceOrigin {
+    Component,
+    Rail,
+    CurrentSense,
+    ProbeCurrentSense,
+    ImplicitSupplyPos,
+    ImplicitSupplyNeg,
+}
+
 pub enum MultimeterFunction {
     Voltage,
     Current,
@@ -725,6 +755,22 @@ impl CircuitIr {
         probes: &[ProbeSpec],
         options: &LowerOptions,
     ) -> Result<(Self, SourceMap), LowerError>;
+
+    pub fn pin_sense_device(&self, part: PartId, pin: u32) -> Option<DeviceIdx>;
+}
+
+pub mod measure {
+    pub struct ProbeMetrics {
+        pub reading: Option<f64>,
+        pub peak_to_peak: Option<f64>,
+        pub ac_rms: Option<f64>,
+        pub dc_component: Option<f64>,
+        pub freq_hz: Option<f64>,
+    }
+
+    pub fn ac_rms(samples: &[Sample]) -> Option<f64>;
+    pub fn measure_probe_trace(trace: &Trace, reversed: bool) -> ProbeMetrics;
+    pub fn measure_probe_samples(kind: TraceKind, samples: &[Sample], reversed: bool) -> ProbeMetrics;
 }
 
 pub struct SourceMap {
