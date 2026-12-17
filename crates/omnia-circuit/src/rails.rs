@@ -562,10 +562,17 @@ mod tests {
     /// to index sparse live NetRows with arrays sized only by the live count and panic.
     #[test]
     fn cd13_cinv3_regulator_labels_after_each_incremental_update() {
-        let (doc, circuit) = incremental_series(&[2]);
+        // Two regulators: the second one's labels push net rows past `net_count()`, the
+        // case that panicked when the working arrays were sized by the live net count.
+        let (doc, circuit) = incremental_series(&[2, 3]);
         let power = PowerGraph::build(&circuit, &doc);
-        assert_eq!(power.rails.len(), 2);
-        assert_eq!(power.regulators.len(), 1);
+        assert_eq!(power.regulators.len(), 2);
+        let rebuilt = Circuit::build(&doc, &SymbolLibrary::builtin());
+        let rebuilt_power = PowerGraph::build(&rebuilt, &doc);
+        assert_eq!(
+            graph_summary(&doc, &circuit, &power),
+            graph_summary(&doc, &rebuilt, &rebuilt_power)
+        );
     }
 
     proptest! {
