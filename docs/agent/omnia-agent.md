@@ -228,6 +228,56 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 | `set_param`, `list_parts`, `update_part_def` | Parts P2 adoption (`XD8`) | `planned` |
 | Network transport (Streamable HTTP) | A5 (gated by `HA3`) | `planned` |
 
+## Circuit findings
+
+`omnia-circuit` derives deterministic, advisory electrical and structural findings in tiers
+(`CK5`, `CK6`, `CD11`, `context-plan.md` §9.4), sorted canonically by severity (`error`,
+`warning`, `info`), then rule id, then first handle (`context-plan.md` §9.1):
+
+- **Tier 0 (`11` rules) and active Tier 1 (`3` rules)** are maintained incrementally in
+  `Circuit::update` and returned by `omnia_context`'s `findings` view (and counted in the
+  empty-`views` summary) (`implemented and tested`).
+- **`power.undriven`** (Tier 1) stays off under `CQ2` because `PD5` defines no power-source pin
+  role (`planned`).
+- **Tier 2 (`4` rules)** are implemented and tested in `omnia-circuit` via lazy per-revision
+  `Circuit::tier2_findings(&mut self, doc, symbols)` (`C3.2`, `CTC-find-05`), and are **not yet
+  wired** into `omnia_context`'s `findings` view or summary counts (`tier2: 0` on the agent
+  surface today; therefore `implemented (read in code)` in this contract until view wiring
+  lands).
+
+| Finding id | Tier | Default severity | Finding evidence (`CK6`) | ERC crosswalk (`XD6`) | Contract evidence | Rule summary |
+| --- | :---: | --- | --- | --- | --- | --- |
+| `designator.duplicate` | `0` | `error` | `declared` | `ERC002` | `implemented and tested` | Two or more non-blank part designators equal after ASCII case folding (`A`–`Z` to `a`–`z`). |
+| `designator.blank` | `0` | `warning` | `declared` | — | `implemented and tested` | Empty or ASCII whitespace-only designator on a part whose symbol class is neither `Ground` nor `PowerRail`. |
+| `ground.missing` | `0` | `warning` | `declared` | `ERC001` | `implemented and tested` | Sheet has at least one non-`Ground` part and no net carries declared ground evidence (`Ground`-class part or label `"0"`, `CK4`). |
+| `label.dangling` | `0` | `warning` | `declared` | — | `implemented and tested` | Label placed at a point that does not coincide with any wire endpoint or part pin. |
+| `names.case` | `0` | `warning` | `declared` | — | `implemented and tested` | Distinct label texts differing only by ASCII case. |
+| `names.multiple` | `0` | `warning` | `declared` | — | `implemented and tested` | Two or more distinct label texts on the same net (`CD4`). |
+| `net.single_pin` | `0` | `warning` | `declared` | `ERC006` | `implemented and tested` | Net has exactly one pin (exempts `no_connect`-role pins when roles are present). |
+| `pin.unconnected` | `0` | `warning` | `declared` | `ERC006` | `implemented and tested` | Pin alone on its net (exempts `no_connect`-role pins when roles are present). |
+| `ground.name_only` | `0` | `info` | `heuristic` | `ERC001` (`GND` hint) | `implemented and tested` | Net whose label folds to `gnd`, `agnd`, `dgnd`, `pgnd`, or `vss` without declared ground evidence (`CK4`, `CD13`). |
+| `net.no_pins` | `0` | `info` | `declared` | — | `implemented and tested` | Net with wires and/or labels but zero member pins. |
+| `value.unparsed` | `0` | `info` | `declared` | `ERC003` (legacy unmodelled only) | `implemented and tested` | Legacy unmodelled part whose free-text value fails the shared `PK4` parser; modelled parts use validated typed parameters (`PD6`, `PD10`). |
+| `output.conflict` | `1` | `error` | `declared` | — | `implemented and tested` | Two or more `output`-role pins on one net (`PD5`, `XD5`). |
+| `pin.no_connect_wired` | `1` | `error` | `declared` | — | `implemented and tested` | `no_connect`-role pin attached to a wire, label, or another pin (`PD5`, `XD5`). |
+| `input.undriven` | `1` | `warning` | `declared` | — | `implemented and tested` | Net with an `input`-role pin and no `output`, `bidir`, `passive`, or `power` pin (passive and power count as drivers, 2026-12-14 owner decision). |
+| `power.undriven` | `1` | `warning` | — (`off`, `CQ2`) | — | `planned` | Power net with no source; disabled until `CQ2` introduces a power-source role. |
+| `source_loop` | `2` | `error` | `exact` | `ERC004` (where predicates coincide) | `implemented (read in code)`¹ | Bridgeless loop of independent voltage sources (`vsource`, `rail`) with declared ground as one reference node (`Circuit::tier2_findings`). |
+| `dc_path.none` | `2` | `warning` | `exact` | — | `implemented (read in code)`¹ | Declared ground exists, and a DC component containing at least one net with `>= 2` pins has no DC path to the reference (`Circuit::tier2_findings`). |
+| `power.via_capacitor_only` | `2` | `warning` | `exact` or `heuristic` | — | `implemented (read in code)`¹ | `power`-kind net whose passive DC component holds no driver (with declared ground as a barrier), while its capacitor-closed component does (`Circuit::tier2_findings`; `heuristic` if net kind is heuristic). |
+| `ground.fragmented` | `2` | `warning` | `exact` or `heuristic` | — | `implemented (read in code)`¹ | Pin-bearing `ground`-kind nets span more than one DC component (`Circuit::tier2_findings`; `heuristic` if any named ground net is heuristic). |
+
+¹ Tier 2 has `17` automated tests in `omnia-circuit` (`--test findings_lazy`) and uses `implemented (read in code)` here specifically because it is not yet reachable through the `omnia_context` agent surface.
+
+**Relationship to `sim_erc` (`XD6`, `SD8`):** Context findings are advisory and never block a
+simulation run. `omnia_sim_erc` (see [sim.md](sim.md)) is the authoritative Run preflight gate
+(`ERC001`–`ERC006`, `ERC008`–`ERC010`; `ERC007` is retired per `XD2`). Where the crosswalk lists
+a shared predicate (`ERC001`, `ERC002`, legacy `ERC003`, ideal-source `ERC004`, `ERC006`), both
+surfaces read the same underlying circuit facts (`C1.9`, `C3.1`, `CK4`, `PK4`), while
+simulation-only checks (`ERC005` instrument/probe wiring, `ERC008` model-required supplies,
+`ERC009` missing simulation model, `ERC010` conflicting rail voltage) belong exclusively to
+`sim_erc`.
+
 ## Known limitations
 
 1. **Test-sheet file format only (`AQ12`).** `omnia_open` and `omnia_save` read and write the

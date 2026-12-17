@@ -1,0 +1,23 @@
+[package]
+name = "c3-3-runner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+omnia-circuit = { path = "../../../../crates/omnia-circuit" }
+omnia-doc = { path = "../../../../crates/omnia-doc" }
+omnia-parts = { path = "../../../../crates/omnia-parts" }
+omnia-symbols = { path = "../../../../crates/omnia-symbols" }
+
+[lib]
+name = "c3_3_generate"
+path = "../../../../crates/omnia-bench/src/generate.rs"
+test = false
+
+[[bin]]
+name = "c3-3-runner"
+path = "main.rs"
+test = false
