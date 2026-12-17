@@ -757,4 +757,58 @@ mod tests {
             assert!(!KeyTargetRouter::focus_sheet(window, cx));
         });
     }
+    #[gpui::test]
+    fn u6_5_real_escape_after_instrument_click_keeps_sheet_cached(cx: &mut TestAppContext) {
+        use crate::{
+            actions::InstrumentKind,
+            shell::test_support::{bounds, open},
+        };
+        use gpui::{Modifiers, MouseButton};
+        let (host, cx) = open(cx);
+        let (layer, overlay) = cx.update(|_, cx| {
+            (
+                host.workspace.read(cx).instrument_layer().unwrap().clone(),
+                host.canvas.read(cx).overlay().unwrap(),
+            )
+        });
+        cx.update(|window, cx| {
+            layer.update(cx, |layer, cx| {
+                layer.open(InstrumentKind::Multimeter, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        let counts = cx.update(|_, cx| {
+            (
+                overlay.read(cx).sheet_paint_count(cx),
+                overlay.read(cx).overlay_paint_count(),
+            )
+        });
+        for _ in 0..3 {
+            let at = bounds(cx, "instrument-frame-multimeter-header").center();
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            cx.update(|window, cx| {
+                assert_eq!(
+                    KeyTargetRouter::for_window(window, cx)
+                        .unwrap()
+                        .read(cx)
+                        .target(),
+                    KeyTarget::Sheet
+                );
+                assert!(host.canvas.read(cx).focus_handle().is_focused(window));
+                assert_eq!(
+                    overlay.read(cx).sheet_paint_count(cx),
+                    counts.0,
+                    "U6.5: real pointer/keyboard switches must replay SheetView"
+                );
+                // OverlayView's interactive div reads modality for its hover
+                // bookkeeping; it may redraw. The independent static sheet above
+                // must keep replaying, even on the first native keyboard event.
+            });
+        }
+    }
 }
