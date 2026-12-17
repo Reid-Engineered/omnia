@@ -144,9 +144,14 @@ other machines and at 100,000 parts are recorded and labelled, never gating.
 | CB11 | Bytes per channel per response: the text block and the serialized `structuredContent` each at most 12 KB by default and never above 32 KB (CD10) | `omnia-agent` tests over the CTC fixtures (CINV11) |
 | CB12 | Round trips: orientation in 1 call; any question in the circuit question set's local families in at most 2 calls; checking an edit needs no call beyond the edit itself (CD14) | the question-set CI proxy (section 10) |
 
-CB11 assumes roughly 4 bytes per token, so 12 KB is about 3,000 tokens and 32 KB stays under
-a reported tool-output warning threshold (10,000 tokens) [Ref31]. The ratio is a HYPOTHESIS until
-C2.4 measures it on the question set.
+CB11 assumed roughly 4 bytes per token, so 12 KB would be about 3,000 tokens and 32 KB would stay
+under a reported tool-output warning threshold (10,000 tokens) [Ref31]. C2.4 measured the ratio
+on the 77-question set (`docs/measurements/C2.4.md`, non-certifying dev machine): `lines/1` runs
+`1.536–3.750` B/tok (median `2.440`, pooled `1.891`) under a local 248k-vocab byte-level BPE
+(`qwen4`, single-digit splitting) and `1.823–3.871` B/tok (median `2.740`, pooled `2.385`) under a
+`cl100k_base` pre-tokenization upper bound, putting full 12 KB `outline`/`summary`/`findings`
+pages at `4,011–7,598` BPE tokens (`<= 10,000`) while projecting a full 32 KB `outline` page
+above 10,000 tokens; thresholds stay unchanged pending owner disposition at HC3 (CQ6).
 
 ## 4. Constants
 
@@ -1364,7 +1369,7 @@ on 2026-11-23 (owner-delegated): every default is kept; CQ9 was already answered
 | CQ3 | For `omnia_context`, put the compact lines in both result channels instead of a JSON text copy (CD10)? | Yes, for successful lines responses from this tool only. | Default kept (HC1, 2026-11-23). |
 | CQ4 | Retire or alias `omnia_inspect`, `omnia_query` and `omnia_nets` once `omnia_context` exists? | Keep them as built; decide after the HC3 run. | Default kept (HC1, 2026-11-23). |
 | CQ5 | Line syntax: `1:VCC` or `1->VCC`; designators or ids as handles? | ASCII `:`; designators and net names as handles, ids accepted in arguments. | Default kept (HC1, 2026-11-23). |
-| CQ6 | Byte budgets 12 KB default, 32 KB ceiling? | Yes; re-set from C2.4's token measurement. | Default kept (HC1, 2026-11-23). |
+| CQ6 | Byte budgets 12 KB default, 32 KB ceiling? | Yes; re-set from C2.4's token measurement. | Default kept (HC1, 2026-11-23). C2.4 measured `lines/1` at `1.536–3.750` B/tok (median `2.440`, pooled `1.891`, `qwen4` BPE; `1.823–3.871` B/tok `cl100k_base` pre-token UB) in `docs/measurements/C2.4.md` (non-certifying); thresholds unchanged pending owner disposition at HC3. |
 | CQ7 | Add the spanning-forest bit and batched search to connectivity (11.1)? | Only if C1.1 or C1.8 shows split tails, on any net with many wires, including wire-only nets that CK7's pin count does not call hubs. | Default kept (HC1, 2026-11-23). HC2 (2026-12-08) Orion campaign recorded diagnostic `CQ7` split tail on `cq7_wire_only_20k_split` (`Doc::apply` `1.930551 ms` p99; `Circuit::update` `0.114663 ms`, classified `CQ7: record`) and paired `Doc::apply` split tails on `cb1_doc_chain_20k_delete` (`2.417806 ms`; `Circuit::update` `0.190655 ms` within CB1 standard) and `cb1_doc_label_bridge_add/delete` (`1.006351` / `1.455194 ms`; `Circuit::update` `1.293018` / `1.297878 ms` within CB1 bulk); spanning-forest / batched-search refinement is deferred to optional C5.2 without blocking Milestones C2–C4. |
 | CQ8 | Hub threshold: more than 32 pins, or kind `power` or `ground`? | Yes. | Default kept (HC1, 2026-11-23). |
 | CQ9 | Does stage 3 lowering take pin-to-net bindings and the ground reference from this engine, rather than a second derivation? | **Answered 2026-11-23 by XD4** (coordinator, owner-delegated): yes. The stage 3 lowering is `omnia-sim`'s (`CircuitIr`, node ordering, device expansion, source maps, diagnostics mapping, SPICE text; sim S1.2) and consumes C1.9's revision-matched bindings and declared ground evidence. There is no parts-plan netlister: the parts plan supplies definitions (roles, terminal order, parameters) only. Ground evidence follows sim SQ3's default (CK4); CD13's heuristics never reach the bindings. | Answered by XD4; confirmed (HC1, 2026-11-23). |
