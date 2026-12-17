@@ -17,6 +17,8 @@
 01-cb1_modelled_10k_tier1_toggle
 01-cb1_modelled_10k_move_100_parts_apply
 01-cb1_modelled_10k_move_100_parts_undo
+01-cb1_connected_roles_10k_wire_add
+01-cb1_connected_roles_10k_wire_delete
 01-cb7_tier2_full_recompute_modelled_10k
 01-cb7_tier2_full_recompute_parts_10k
 01-cb7_tier2_full_recompute_ladder_10k
@@ -43,6 +45,8 @@
 02-cb1_modelled_10k_tier1_toggle
 02-cb1_modelled_10k_move_100_parts_apply
 02-cb1_modelled_10k_move_100_parts_undo
+02-cb1_connected_roles_10k_wire_add
+02-cb1_connected_roles_10k_wire_delete
 02-cb7_tier2_full_recompute_modelled_10k
 02-cb7_tier2_full_recompute_parts_10k
 02-cb7_tier2_full_recompute_ladder_10k
@@ -69,6 +73,8 @@
 03-cb1_modelled_10k_tier1_toggle
 03-cb1_modelled_10k_move_100_parts_apply
 03-cb1_modelled_10k_move_100_parts_undo
+03-cb1_connected_roles_10k_wire_add
+03-cb1_connected_roles_10k_wire_delete
 03-cb7_tier2_full_recompute_modelled_10k
 03-cb7_tier2_full_recompute_parts_10k
 03-cb7_tier2_full_recompute_ladder_10k
@@ -95,6 +101,8 @@
 04-cb1_modelled_10k_tier1_toggle
 04-cb1_modelled_10k_move_100_parts_apply
 04-cb1_modelled_10k_move_100_parts_undo
+04-cb1_connected_roles_10k_wire_add
+04-cb1_connected_roles_10k_wire_delete
 04-cb7_tier2_full_recompute_modelled_10k
 04-cb7_tier2_full_recompute_parts_10k
 04-cb7_tier2_full_recompute_ladder_10k
@@ -121,6 +129,8 @@
 05-cb1_modelled_10k_tier1_toggle
 05-cb1_modelled_10k_move_100_parts_apply
 05-cb1_modelled_10k_move_100_parts_undo
+05-cb1_connected_roles_10k_wire_add
+05-cb1_connected_roles_10k_wire_delete
 05-cb7_tier2_full_recompute_modelled_10k
 05-cb7_tier2_full_recompute_parts_10k
 05-cb7_tier2_full_recompute_ladder_10k
@@ -147,6 +157,8 @@
 06-cb1_modelled_10k_tier1_toggle
 06-cb1_modelled_10k_move_100_parts_apply
 06-cb1_modelled_10k_move_100_parts_undo
+06-cb1_connected_roles_10k_wire_add
+06-cb1_connected_roles_10k_wire_delete
 06-cb7_tier2_full_recompute_modelled_10k
 06-cb7_tier2_full_recompute_parts_10k
 06-cb7_tier2_full_recompute_ladder_10k
@@ -173,6 +185,8 @@
 07-cb1_modelled_10k_tier1_toggle
 07-cb1_modelled_10k_move_100_parts_apply
 07-cb1_modelled_10k_move_100_parts_undo
+07-cb1_connected_roles_10k_wire_add
+07-cb1_connected_roles_10k_wire_delete
 07-cb7_tier2_full_recompute_modelled_10k
 07-cb7_tier2_full_recompute_parts_10k
 07-cb7_tier2_full_recompute_ladder_10k
@@ -199,6 +213,8 @@
 08-cb1_modelled_10k_tier1_toggle
 08-cb1_modelled_10k_move_100_parts_apply
 08-cb1_modelled_10k_move_100_parts_undo
+08-cb1_connected_roles_10k_wire_add
+08-cb1_connected_roles_10k_wire_delete
 08-cb7_tier2_full_recompute_modelled_10k
 08-cb7_tier2_full_recompute_parts_10k
 08-cb7_tier2_full_recompute_ladder_10k
@@ -225,6 +241,8 @@
 09-cb1_modelled_10k_tier1_toggle
 09-cb1_modelled_10k_move_100_parts_apply
 09-cb1_modelled_10k_move_100_parts_undo
+09-cb1_connected_roles_10k_wire_add
+09-cb1_connected_roles_10k_wire_delete
 09-cb7_tier2_full_recompute_modelled_10k
 09-cb7_tier2_full_recompute_parts_10k
 09-cb7_tier2_full_recompute_ladder_10k
@@ -251,6 +269,8 @@
 10-cb1_modelled_10k_tier1_toggle
 10-cb1_modelled_10k_move_100_parts_apply
 10-cb1_modelled_10k_move_100_parts_undo
+10-cb1_connected_roles_10k_wire_add
+10-cb1_connected_roles_10k_wire_delete
 10-cb7_tier2_full_recompute_modelled_10k
 10-cb7_tier2_full_recompute_parts_10k
 10-cb7_tier2_full_recompute_ladder_10k

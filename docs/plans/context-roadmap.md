@@ -1298,25 +1298,37 @@ untouched). `run.sh` enforces strict Orion preflight (`i5-7300U`, DMI `20HES0Y90
 `performance` governor on every online CPU, clean checkout with `--untracked-files=all`) before
 creating any `attempt-*` directory, stages `rust-toolchain.toml` and `runner/Cargo.lock` with
 SHA-256 verification and builds one uninstrumented `--release --locked` binary in `/tmp`, freezes
-the 270-invocation 10-pass rotating schedule across 27 timed cases (`CB1` standard `<= 0.2 ms` and
-`HC2` bulk `<= 3.0 ms` on `Parts10k`, `20k`-chain, `5k`-bridge, and role-bearing `Modelled10k`
-including `cb1_modelled_10k_tier1_toggle` toggling `output.conflict` inside `Circuit::update`,
-with deterministic `W5.1` `select_movable_items` for `Move` cases; plus `CB7` Tier 2 full recompute
-`<= 10.0 ms` and cached repeats across `Modelled10k`, `Parts10k`, `ladder_10k`, and `cap_power_10k`
-exercising all four Tier 2 rules with 3,440 capacitors), runs the post-timing `c3_findings_counts`
-probe verifying active Tier 1 and Tier 2 rules, checks binary SHA-256 and `HEAD` preservation, and
-executes post-timing `cargo test --release --locked -p omnia-circuit` (`alloc_circuit`, `findings`,
-`findings_lazy`, full crate). Added the `## Circuit findings` section to `docs/agent/omnia-agent.md`
+the 290-invocation 10-pass rotating schedule across 29 timed cases (`CB1` standard `<= 0.2 ms` and
+`HC2` bulk `<= 3.0 ms` across unmodelled `Parts10k`, `20k`-chain, `5k`-bridge, `1`-pin
+`Modelled10k` including `cb1_modelled_10k_tier1_toggle`, and connected multi-pin role-bearing
+`connected_roles_10k` with `cb1_connected_roles_10k_wire_add` toggling `output.conflict` and
+`cb1_connected_roles_10k_wire_delete` toggling `input.undriven`, plus `W5.1`-valid `Move`
+selection; and `CB7` Tier 2 full recompute `<= 10.0 ms` and cached repeats across `Modelled10k`,
+`Parts10k`, `ladder_10k`, and `cap_power_10k` exercising all four Tier 2 rules with 3,440
+capacitors), runs the post-timing `c3_findings_counts` probe verifying active Tier 1 and Tier 2
+rules, checks binary SHA-256 and `HEAD` preservation, and executes post-timing
+`cargo test --release --locked --offline -p omnia-circuit` via `run_in_dir` (`alloc_circuit`,
+`findings`, `findings_lazy`, full crate). `summarize.py` validates Orion `i5-7300U` / `20HES0Y906`
+provenance on reference archives and rejects duplicate archive metadata members (`23` negative
+self-test rejections). Added the `## Circuit findings` section to `docs/agent/omnia-agent.md`
 covering all Tier 0 (`11` rules), Tier 1 (`3` active rules + `power.undriven` off per `CQ2`), and
-Tier 2 (`4` rules, marked `implemented (read in code)` until `view/` wiring exposes `tier2` in
-`omnia_context`), with severities, evidence tiers, and the `sim_erc` crosswalk (`XD6`). Recorded
-NON-CERTIFYING Apple M1 Max (`macOS 27.2.1`, battery power, `DEV_MODE=1`, pinned `rustc 1.98.1`)
-results and replayable `raw.tar.gz` in `docs/measurements/C3.3.md` and
-`docs/measurements/C3.3/local-dev/`: all four `CB7` full-recompute cases pass with >10× headroom
-(`0.395–0.950 ms` p99 vs `<= 10.0 ms`; cached repeats `0.000042 ms`), and 17/19 `CB1` cases pass,
-while two `CB1-standard` cases exceed `0.200 ms` on M1 Max dev and are flagged for `HC4` Orion
-triage: `cb1_modelled_10k_tier1_toggle` (`0.261188 ms` p99, `FindingTable` position shift across
-53,520 findings on `Error`-severity toggle) and `cb1_move_100_mixed_10k_undo` (`0.458021 ms` p99
-under `W5.1` disjoint 50+50 selection). Post-timing release checks passed `196/196`
-(`alloc_circuit` 6, `findings` 16, `findings_lazy` 17, full `omnia-circuit` 157). Orion run
-pending (`HC4` gated; AGENTS hard rules 3 & 4). Rule-1 scan clean.
+Tier 2 (`4` rules, marked `implemented (read in code)` with a footnote noting `17` automated
+`omnia-circuit` tests until `view/` wiring exposes `tier2` in `omnia_context`), with severities,
+evidence tiers, and the `sim_erc` crosswalk (`XD6`). Rebased onto `origin/main` (`0eece3fb`, C4.1)
+and recorded NON-CERTIFYING Apple M1 Max (`macOS 27.2.1`, battery power, `DEV_MODE=1`, pinned
+`rustc 1.98.1`) results and replayable `raw.tar.gz` in `docs/measurements/C3.3.md` and
+`docs/measurements/C3.3/local-dev/`: all four `CB7` full-recompute cases pass with ~`10×` or more
+headroom (`0.430–1.006 ms` p99 vs `<= 10.0 ms`; cached repeats `0.000042 ms`), both connected
+role-bearing multi-pin Tier 1 cases pass (`0.007458 ms` / `0.007208 ms` p99 vs `<= 0.200 ms`), and
+`19/21` `CB1` cases pass, while two `CB1-standard` cases exceed `0.200 ms` on M1 Max dev and stay
+flagged for `HC4` Orion triage: `cb1_modelled_10k_tier1_toggle` (`0.275208 ms` p99 — caused by
+general single-label net-merge work on `10k` sheets such as Tier 0 `net.single_pin`/`pin.unconnected`
+retraction rather than Tier 1 `output.conflict`) and `cb1_move_100_mixed_10k_undo` (`0.873813 ms`
+p99, `0.271251 ms` p50 — a `W5.1`-redefined workload matching `C1.8`'s `25`-paired/`25`-detached
+split via `25` parts with both attached wires plus `25` `W5.1`-valid detached parts, still
+detaching `50` wires under `detach_follow()`). Post-timing release checks passed `234/234`
+(`alloc_circuit` 6, `findings` 16, `findings_lazy` 17, full `omnia-circuit` 195). Follow-up logged
+for `omnia-bench` / `C1.7` owner (`AGENTS.md` step 4): `crates/omnia-bench/benches/circuit.rs:443-452`
+(`bench_cb1_update`) fails at runtime under `W5.1` (`Follow(NoRoute)` / `Capture`) when moving
+`PartId(0..100)`, `WireId(0..100)`, and the `C1.8` mixed list. Orion run pending (`HC4` gated;
+AGENTS hard rules 3 & 4). Rule-1 scan clean.

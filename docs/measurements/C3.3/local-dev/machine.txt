@@ -13,13 +13,13 @@ host: aarch64-apple-darwin
 release: 1.98.1
 LLVM version: 22.1.8
 cargo 1.98.1 (797e8a9bc 2026-08-05)
-STAGE_RUSTC_PATH=/Users/marcus/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/rustc
-STAGE_CARGO_PATH=/Users/marcus/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/cargo
+STAGE_RUSTC_PATH=$HOME/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/rustc
+STAGE_CARGO_PATH=$HOME/.rustup/toolchains/1.98.1-aarch64-apple-darwin/bin/cargo
 STAGE_RUST_TOOLCHAIN=887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  rust-toolchain.toml
 STAGE_RUNNER_CARGO_LOCK=c8c59b2e1b8861fb4f41473f00dc3e741154692fd7fa46577c48b0c06a2b0833  Cargo.lock
 DEV_MODE=1
-TIMING_BIN=f2a21c8d1de5e3814eb58fd180add67ea098ed1f14860ed250903c0a34adfe14  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c33-stage.11wyFXWz/target-timing/release/c3-3-runner
-HEAD=7ce1e76fb07cd42b2ac072e40ebeaa177d9a7416
+TIMING_BIN=15a23afddd46c37d5a5b9f054927e6d447920dcba866793024d1243f55cbbf24  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c33-stage.sEUFDRs2/target-timing/release/c3-3-runner
+HEAD=b0e3eea04fa7d4320dccbb2c536a778c0da14f04
 GIT_STATUS_BEFORE<<EOF
 EOF
 
@@ -34,11 +34,15 @@ ae808f1836c18024a839082795b9b86d8c0defb27fda2fd7e8eaf166366b80b9  crates/omnia-c
 d4a9cf92f555753af022e2d317a344f31b0a30361e11b6dceb3b073070b24ff8  crates/omnia-circuit/src/facts.rs
 a961f8a4fc5153a3b427c089326edd43d0a7eb07718e623a40575771ab4603cd  crates/omnia-circuit/src/findings.rs
 3f1d4b271d372186e52c4aeb3b9cbae2eb0fe173ce15209c9bbeef3a9562d9dd  crates/omnia-circuit/src/findings_lazy.rs
-1e2b26e023b7b0f17857fde79e8bb63d9e1df4f5c76e3a4a71ba8f8787c2fa74  crates/omnia-circuit/src/graph.rs
+5e6b9e7efcbd100bbe09a907220fe4254afa11784bc994a71b95047be1b488d3  crates/omnia-circuit/src/graph.rs
 20db06cb089956dca170080d0fc2bb33f7433ba250c35b6e813b20119684d4f8  crates/omnia-circuit/src/intern.rs
 d5197e0b671ec201df8bb0e016c50c8b419417d522e1fe407947dc812a5788e6  crates/omnia-circuit/src/journal.rs
 427b1e99c47bb130daad1adbc15993e605f9c73f9509980e63e6e9d698391dfb  crates/omnia-circuit/src/keys.rs
-9ae8c61404993c8f1b901af733a21e3ed4db0bf81b9e7e243931d19ecd8d2ad5  crates/omnia-circuit/src/lib.rs
+6b6cacbe9c1e31688dfafa1e46c438b7c69fe55e117da1874ae273f5fbafc2dd  crates/omnia-circuit/src/lib.rs
+8449f978c9ea3232d34815ab2870d227c86008bfa529cd4ca1b86dd76076e541  crates/omnia-circuit/src/patterns/mod.rs
+15343122ce44c1307c591a4a8c22b5f8d2fb83bfb2d4147678e7545d932b9864  crates/omnia-circuit/src/patterns/opamp.rs
+63097066236efb16b0a0601dce596d35cb6164ec9e0046ac83b5bdcca21407ae  crates/omnia-circuit/src/patterns/passive.rs
+86eb564a44a0530ed06175639b3c576b49cd119435a1585d176c317592c695ce  crates/omnia-circuit/src/recognise.rs
 5e1b2ef72de4d7a462641c16f88f3079611fe9a042e0cac4c51142c2a457e5d0  crates/omnia-circuit/src/render.rs
 9626464975aa6f9b4e531bc45a1276e58121f22b065a11c9629ff8db994dffce  crates/omnia-circuit/src/splice.rs
 1df5ddf8965422d1fa0f530699665efefced17ba23622a42b8b8e2f8ad364e2d  crates/omnia-circuit/src/stream.rs
@@ -62,6 +66,7 @@ ace668076fb25a67922bb819e31c5d657d4219fe673c5aca6ea82466983deb60  crates/omnia-c
 c2879f9bcdca019c2c9dbb16bfc2d44359577e7dc8149eae231224681ac0cfe4  crates/omnia-circuit/tests/graph.rs
 69c0471da40fe2ffeddb482c01cacf46f695eb80978baf60ef03d863a745401f  crates/omnia-circuit/tests/incremental.rs
 f5145c8ce969f37a445e83e29ac86c109b05600278003578af479b630527f286  crates/omnia-circuit/tests/invariants.rs
+53a4f465723ac722315e29ff14d79672b1a525f257f5cfba886e863dacb866e9  crates/omnia-circuit/tests/recognise.rs
 d31abf4f22c14a160bbac2e524008c658ad8293f592615a7759bb4f5f53a1b45  crates/omnia-circuit/tests/views.rs
 ae462e09bd37440b458005e97b0ccb98c21bbb052b18f8c6becec8e096422d03  crates/omnia-doc/Cargo.toml
 0ddfc82564ce1ee2b1a6a063317226dd7fd6aa344aeef3b1c35b3476c8c09319  crates/omnia-doc/proptest-regressions/clip.txt
@@ -128,6 +133,6 @@ b27f9f60638fbd76e21634dd93fff885c70ea5ed31a49eb7733c993aaabe4fb9  crates/omnia-s
 bb060d5799b496728a5f9a562674c8109cb1886a25d724cfe95ba2177029eec1  crates/omnia-bench/src/generate.rs
 365fb18575071244df11f06f3faefb3c543b062cfafec3b9ee342c4b50e96fa2  docs/measurements/C3.3/runner/Cargo.toml
 c8c59b2e1b8861fb4f41473f00dc3e741154692fd7fa46577c48b0c06a2b0833  docs/measurements/C3.3/runner/Cargo.lock
-eaf420a983255e4c5edbf7b2708f6c06264ccda6b01d270dbe26b381005085b8  docs/measurements/C3.3/runner/main.rs
-78832c0223afb0d537e4580ba834e70f2e063cf401134f0bd7317df9da6bb6fa  docs/measurements/C3.3/run.sh
-e4e9f13316f8bf4c617b707b3f077fa5036d02cb0fbb6385e2faca4d752e86c9  docs/measurements/C3.3/summarize.py
+9254bbabbc679315831f4b1b6885bc804456d3a71b42b7b921657bbf9484e549  docs/measurements/C3.3/runner/main.rs
+3c5589b60f0abab107b3011cb4399591cd5597f89f20dfcbf723df546e09125c  docs/measurements/C3.3/run.sh
+c78d9b21f38ac7ac924c775f5c10274158f8a3d5a3885d5d648af45f52c5b2db  docs/measurements/C3.3/summarize.py
