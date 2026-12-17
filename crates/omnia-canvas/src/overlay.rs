@@ -2286,6 +2286,7 @@ impl OverlayView {
     ) {
         if !self.tools.is_dragging() {
             if self.tools.tool() == tool::Tool::Select
+                && !self.is_editing_label()
                 && !self.state.is_rubber_banding()
                 && self.part_label_drag.is_none()
                 && let Some(screen_pos) = self.pointer_screen
