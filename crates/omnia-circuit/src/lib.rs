@@ -5,6 +5,7 @@
 //! (CK3) and ground evidence (CK4). Never mutates a document (CD1, CINV1).
 
 pub mod bindings;
+pub mod channels;
 mod facts;
 pub mod findings;
 mod findings_lazy;
