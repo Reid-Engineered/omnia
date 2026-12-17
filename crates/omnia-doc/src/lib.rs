@@ -55,7 +55,7 @@ pub use part_def::{
 pub mod spice_screen;
 pub use spice_screen::{ScreenError, screen_embedded, subckt_ports};
 pub mod units;
-pub use units::{FiniteF64, ValueError, parse_value};
+pub use units::{FiniteF64, ValueError, parse_value, value_display_text};
 
 /// Test-only `proptest` config that keeps `default_cases` unless `PROPTEST_CASES` raises it,
 /// so gate runs (T6.4: 10× default case count) can scale tests that declare a custom baseline

@@ -257,6 +257,9 @@ pub struct SheetCanvas {
     /// T5.3: shell-supplied placement provider (`parts-plan.md` section 14), forwarded to the
     /// attached gesture owner regardless of `set_place_provider`/`set_overlay` call order.
     place_provider: Option<tool::PlaceProvider>,
+    /// T5.3: shell-supplied designator-prefix lookup (`parts-plan.md` section 14), forwarded to
+    /// the attached gesture owner regardless of `set_place_prefix_provider`/`set_overlay` order.
+    place_prefix_provider: Option<tool::PlacePrefixProvider>,
     /// W2.3: user wiring preferences (`WD12`, `ui-plan.md` §14), forwarded to any attached or
     /// future overlay without notifying `SheetView`.
     wiring_prefs: WiringPrefs,
@@ -318,6 +321,7 @@ impl SheetCanvas {
             mount_overlay: false,
             mounted_focus: None,
             place_provider: None,
+            place_prefix_provider: None,
             wiring_prefs: WiringPrefs::default(),
             has_wiring_prefs: false,
             always_draw_sprites: false,
@@ -574,6 +578,7 @@ impl SheetCanvas {
             let wire_hops = self.wire_hops;
             let push_wire_hops = self.has_wire_hops;
             let provider = self.place_provider.clone();
+            let prefix_provider = self.place_prefix_provider.clone();
             let (adopted_wiring, adopted_sprites, adopted_hops) = overlay.update(cx, |o, cx| {
                 if push_prefs {
                     o.apply_prefs(&prefs, cx);
@@ -586,6 +591,9 @@ impl SheetCanvas {
                 }
                 if provider.is_some() {
                     o.set_place_provider(provider);
+                }
+                if prefix_provider.is_some() {
+                    o.set_place_prefix_provider(prefix_provider);
                 }
                 (o.wiring_prefs(), o.always_draw_sprites(), o.wire_hops())
             });
@@ -678,6 +686,19 @@ impl SheetCanvas {
         self.place_provider = provider.clone();
         if let Some(overlay) = self.overlay.clone() {
             overlay.update(cx, |o, _| o.set_place_provider(provider));
+        }
+    }
+
+    /// T5.3: installs or clears the shell-supplied designator-prefix lookup
+    /// (`parts-plan.md` section 14), forwarded like [`Self::set_place_provider`].
+    pub fn set_place_prefix_provider(
+        &mut self,
+        provider: Option<tool::PlacePrefixProvider>,
+        cx: &mut Context<Self>,
+    ) {
+        self.place_prefix_provider = provider.clone();
+        if let Some(overlay) = self.overlay.clone() {
+            overlay.update(cx, |o, _| o.set_place_prefix_provider(provider));
         }
     }
 

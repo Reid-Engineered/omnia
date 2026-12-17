@@ -172,7 +172,7 @@ All from `build-omnia.mjs` unless marked "chosen". Screen sizes are logical pixe
 | K5 | Wire stroke (chosen); symbol stroke | 2 px (254,000 nm) for both wires and symbols (unified 2026-11-26 from `build-omnia.mjs`'s 1.8 px wires so wire and symbol strokes match in world units; wire device-pixel width breaks exact half-pixel ties to even so 125% wires stay centred with anti-aliased pins and junctions, while odd whole-pixel widths remain quantized per D4/G3). Floor: 1 device pixel (Q1). |
 | K6 | Junction dot; grid dot | 8 px diameter (1,016,000 nm); 1.2 px, constant on screen, at least 1 device pixel |
 | K7 | Symbol art box | 150 units square. Placed size: resistor, capacitor, diode 80 px (4 grid steps); op-amp 180 px (9); ground 48 px (2.4, anchored by its pin), NPN optocoupler 120 px (6). |
-| K8 | Text | Designator and value: Inter SemiBold 17 px (Q3), stacked on a shared left edge. Net label and pin number: Inter Medium 13 px (single-pin symbols such as ground omit pin numbers; multi-pin symbols show every pin number). Secondary value text: Inter Medium 12 px (reserved for future multi-field parts; `Part` currently holds one `value` field). |
+| K8 | Text | Designator and value: Inter SemiBold 17 px (Q3), stacked on a shared left edge. The value label is `Part::value` with its declared primary-parameter unit appended when the raw text omits it (`Doc::part_value_unit`, parts-plan.md PD6: `10` on a volt parameter shows `10V`; the stored text stays raw). Net label and pin number: Inter Medium 13 px (single-pin symbols such as ground omit pin numbers; multi-pin symbols show every pin number). Secondary value text: Inter Medium 12 px (reserved for future multi-field parts; `Part` currently holds one `value` field). |
 | K9 | LOD thresholds (chosen) | Text hidden below 6.5 px font size. Pin numbers and junction dots hidden below 2.5 px. Far-zoom merged wire runs hidden below 2.5 px on-screen length once junctions are hidden (D4, T2.9). Symbol drawn as one filled quad when its box is under 8 px on dense sheets (`>= 500` parts, owner decision 2026-12-08; bypassed when the user enables "Always draw symbol sprites" in Preferences). Visible-label cap (T0.6): at most 700 labels per frame; past that, labels hide smallest first. |
 | K10 | Grid density (chosen) | Show every 2^k-th grid point with k keeping on-screen pitch in [20, 40) px. Dots about to drop fade over the top quarter of that range: while the pitch is in [35, 40) the next finer level's extra dots are drawn with alpha rising from 0 at 35 px to full at 40 px. Above 200% zoom k is negative (binary subdivisions of the grid, k = −1 being the K2 pin lattice); k runs from −5 at 3200% to 5 at 5%, every level a whole number of nm (2,540,000 = 2^5 × 79,375). (T1.4) |
 | K11 | Cache buckets (chosen) | Font size quantised to 0.5 px, capped at 128 px to bound the non-evicting glyph atlas across K4 (T3.1). Symbol sprite sizes on a ladder of ratio 2^(1/4), matching K4. |
@@ -606,6 +606,8 @@ impl Doc {
     pub fn part_def_id(&self, part: PartId) -> Option<PartDefId>;      // P2.1
     pub fn part_params(&self, part: PartId) -> Option<&Params>;        // P2.1 (parts-plan.md PD6): overrides only
     pub fn resolved_param(&self, part: PartId, name: &str) -> Option<&ParamValue>; // P2.1: override, else default
+    pub fn part_value_unit(&self, part: PartId) -> Option<&str>; // PD6: display suffix from the primary real unit
+    pub fn part_value_display(&self, part: PartId) -> Option<Cow<'_, str>>; // PD6: raw value plus a missing unit
     pub fn net_of(&self, wire: WireId) -> Option<NetId>;
     pub fn net_at(&self, at: Pt) -> Option<NetId>;
     pub fn net_wires(&self, net: NetId, out: &mut Vec<WireId>);
@@ -1014,6 +1016,7 @@ impl OverlayView {
     pub fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool;
     // T5.3 (tool/place.rs, tool/move_.rs): placement provider (parts-plan.md section 14) and delete.
     pub fn set_place_provider(&mut self, provider: Option<PlaceProvider>);
+    pub fn set_place_prefix_provider(&mut self, provider: Option<PlacePrefixProvider>);
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn select_all(&mut self, cx: &mut Context<Self>);
     pub fn has_clip(cx: &App) -> bool;                                // T7.1
@@ -1024,6 +1027,7 @@ impl OverlayView {
 // T5.3 (tool/place.rs): placement request and shell-supplied provider (parts-plan.md section 14).
 pub struct PlaceRequest { pub symbol: SymbolId, pub at: Pt, pub orient: Orient, pub designator: Arc<str> }
 pub type PlaceProvider = Rc<dyn Fn(PlaceRequest) -> Option<Command>>;
+pub type PlacePrefixProvider = Rc<dyn Fn(SymbolId) -> Option<Arc<str>>>; // placed definition's designator_prefix
 // T4.5 (camera_anim.rs): 150 ms ease-out view animations driven by `request_animation_frame` (K13, G16).
 pub const VIEW_ANIM_DURATION: Duration;                    // 150 ms (K13)
 pub const FIT_FILL_FRACTION: f64;                          // 0.9 (5% margin per side)
@@ -1084,6 +1088,7 @@ impl SheetCanvas {
     // Command used at Tool::Place(symbol) commit for the snapped point and chosen orientation;
     // defaults to SymbolLibrary::place_command when None.
     pub fn set_place_provider(&mut self, provider: Option<PlaceProvider>, cx: &mut Context<Self>); // T5.3
+    pub fn set_place_prefix_provider(&mut self, provider: Option<PlacePrefixProvider>, cx: &mut Context<Self>); // T5.3
     pub fn delete_selection(&mut self, window: &mut Window, cx: &mut Context<Self>); // T5.3 (ui-plan §14)
     pub fn select_all(&mut self, cx: &mut Context<Self>); // T5.6 (T4.3 follow-up, ui-plan §14; forwards to OverlayView::select_all)
     pub fn has_clip(cx: &App) -> bool;                   // T7.1: true when CanvasClipboard is non-empty

@@ -49,7 +49,7 @@ pub mod wire;
 pub use label::{LabelEditTarget, LabelGesture, LabelTarget, TEXT_FIELD_CONTEXT};
 pub use move_::{DragGesture, FOLLOW_PREVIEW_CAP, FollowPreview};
 pub use paste::{CanvasClipboard, PasteGesture};
-pub use place::{PlaceProvider, PlaceRequest};
+pub use place::{PlacePrefixProvider, PlaceProvider, PlaceRequest};
 pub use segment::{SegmentDragGesture, SegmentPreview};
 pub use wire::{
     SNAP_RADIUS_PX, WireGesture, choose_first_leg, is_terminating_snap, snap_radius_nm,
