@@ -20,10 +20,10 @@ fn operating_point(vin: f64) -> (f64, f64, f64) {
 #[test]
 fn sd3_optocoupler_transfers_led_current() {
     let (i_f, v_f, i_c) = operating_point(4.5);
-    assert!((8e-3..14e-3).contains(&i_f), "I_F = {i_f}");
-    assert!((1.05..1.4).contains(&v_f), "V_F = {v_f}");
+    assert!((9e-3..11e-3).contains(&i_f), "I_F = {i_f}");
+    assert!((1.1..1.3).contains(&v_f), "V_F = {v_f}");
     let ctr = i_c / i_f;
-    assert!((0.5..2.0).contains(&ctr), "CTR = {ctr} (I_C = {i_c})");
+    assert!((0.8..1.2).contains(&ctr), "CTR = {ctr} (I_C = {i_c})");
 }
 
 #[test]
