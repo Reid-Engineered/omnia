@@ -5,7 +5,7 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
-    fmt,
+    fmt::{self, Write as _},
     sync::Arc,
 };
 
@@ -310,8 +310,10 @@ pub enum DeviceOrigin {
     /// Ideal DC voltage source synthesized for a named `PowerRail` group (`SD10`).
     Rail,
     /// Zero-volt DC source synthesized to sense the controlling current of a 4-terminal
-    /// `CCCS`/`CCVS`.
+    /// `CCCS`/`CCVS` or a current-mode `XMM` ammeter.
     CurrentSense,
+    /// Zero-volt DC source spliced in series with a component pin for `ProbeTarget::PinCurrent`.
+    ProbeCurrentSense,
     /// Positive DC voltage source synthesized from `SupplyDecl::implicit` (`SD3`/`SQ8`).
     ImplicitSupplyPos,
     /// Negative DC voltage source synthesized from `SupplyDecl::implicit` (`SD3`/`SQ8`).
@@ -439,6 +441,7 @@ pub enum ResolvedProbeTarget {
     BranchCurrent {
         device: DeviceIdx,
         spice_name: String,
+        negated: bool,
     },
 }
 
@@ -839,6 +842,7 @@ pub struct CircuitIr {
     switch_models: Vec<SwitchModel>,
     analysis: LoweredAnalysis,
     probes: Vec<ResolvedProbe>,
+    pin_sense_devices: Vec<((PartId, u32), DeviceIdx)>,
     implicit_supply_parts: Vec<PartId>,
 }
 
@@ -1046,7 +1050,8 @@ impl CircuitIr {
         // prefix ties.
         let mut validated_rails: Vec<ValidatedRailGroup> = Vec::with_capacity(rail_groups.len());
         let mut ground_nets: SmallVec<[NetId; 1]> = SmallVec::new();
-        let total_nodes: usize;
+        let mut total_nodes: usize;
+        let mut total_ground_pins: usize = 0;
         let mut node_net_offsets: Vec<u32>;
         let mut node_nets: Vec<NetId>;
         let mut net_idx_to_node: Vec<NodeId> = Vec::new();
@@ -1061,6 +1066,7 @@ impl CircuitIr {
                     max_net_id = raw;
                 }
                 if bnet.is_ground_reference() {
+                    total_ground_pins += bnet.pins.len();
                     ground_nets.push(bnet.net);
                 } else {
                     let (prefix, has_nul) =
@@ -1180,6 +1186,7 @@ impl CircuitIr {
             let mut first_ground_idx: Option<usize> = None;
             for (idx, bnet) in bound_nets.iter().enumerate() {
                 if bnet.is_ground_reference() {
+                    total_ground_pins += bnet.pins.len();
                     uf.mark_ground(idx);
                     if let Some(g0) = first_ground_idx {
                         uf.union(g0, idx);
@@ -1372,6 +1379,104 @@ impl CircuitIr {
             }
         };
 
+        // Validate and allocate deterministic internal pin nodes for `ProbeTarget::PinCurrent`
+        // (SD10, SINV2, SINV12). Only runs when at least one `PinCurrent` probe is requested.
+        let mut spliced_pin_nodes: BTreeMap<(PartId, u32), NodeId> = BTreeMap::new();
+        if probes
+            .iter()
+            .any(|p| matches!(p.target, ProbeTarget::PinCurrent { .. }))
+        {
+            #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+            struct PinSenseSortKey<'a> {
+                designator: &'a str,
+                pin_number: PinNumRef<'a>,
+                world_y: i32,
+                world_x: i32,
+                symbol_raw: u16,
+                value: &'a str,
+                orient_raw: u8,
+                pin: u32,
+                part_id_raw: u32,
+            }
+
+            let mut seen_probe_names: BTreeSet<String> = BTreeSet::new();
+            let mut unique_targets: BTreeSet<(PartId, u32)> = BTreeSet::new();
+            let mut sense_entries: Vec<(PinSenseSortKey<'_>, PartId, u32, NetId)> = Vec::new();
+
+            for probe in probes {
+                if probe.name.trim().is_empty() {
+                    return Err(LowerError::InvalidProbe {
+                        probe: probe.name.clone(),
+                        reason: "probe name must not be empty".into(),
+                    });
+                }
+                if !seen_probe_names.insert(probe.name.to_ascii_lowercase()) {
+                    return Err(LowerError::InvalidProbe {
+                        probe: probe.name.clone(),
+                        reason: "duplicate probe name".into(),
+                    });
+                }
+                if let ProbeTarget::PinCurrent { part, pin, .. } = probe.target {
+                    let (p, def, bnet) = validate_pin_current_target(
+                        doc,
+                        &symbols,
+                        bindings,
+                        total_ground_pins,
+                        part,
+                        pin,
+                    )
+                    .map_err(|fault| LowerError::InvalidProbe {
+                        probe: probe.name.clone(),
+                        reason: fault.lower_reason(part, pin),
+                    })?;
+                    if unique_targets.insert((part, pin)) {
+                        let pin_pt = doc
+                            .pins(part)
+                            .and_then(|pts| pts.get(pin as usize))
+                            .copied()
+                            .unwrap_or(p.at);
+                        let pin_number = def
+                            .pins
+                            .get(pin as usize)
+                            .map_or(PinNumRef::Idx(pin), |ep| PinNumRef::Str(ep.number.as_ref()));
+                        sense_entries.push((
+                            PinSenseSortKey {
+                                designator: p.designator.as_ref(),
+                                pin_number,
+                                world_y: pin_pt.y,
+                                world_x: pin_pt.x,
+                                symbol_raw: p.symbol.raw(),
+                                value: p.value.as_ref(),
+                                orient_raw: p.orient.to_raw(),
+                                pin,
+                                part_id_raw: part.0,
+                            },
+                            part,
+                            pin,
+                            bnet.net,
+                        ));
+                    }
+                }
+            }
+
+            sense_entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            if total_nodes + sense_entries.len() > MAX_NODES {
+                return Err(LowerError::LimitExceeded {
+                    kind: "nodes",
+                    count: total_nodes + sense_entries.len(),
+                    max: MAX_NODES,
+                });
+            }
+
+            for (_, part, pin, net_id) in sense_entries {
+                let pin_node = NodeId::new(total_nodes as u32);
+                total_nodes += 1;
+                node_nets.push(net_id);
+                node_net_offsets.push(node_nets.len() as u32);
+                spliced_pin_nodes.insert((part, pin), pin_node);
+            }
+        }
+
         // Build pending devices from all component parts and rail groups.
         let mut pending: Vec<Option<PendingDevice<'_>>> =
             Vec::with_capacity(component_parts.len() + validated_rails.len());
@@ -1405,6 +1510,7 @@ impl CircuitIr {
             };
 
             let is_instrument = matches!(lowering_mode, PartLoweringMode::Instrument(_));
+            let mut part_pin_senses: SmallVec<[(u32, NodeId, NodeId); 2]> = SmallVec::new();
             let expansion = match lowering_mode {
                 PartLoweringMode::Instrument(MultimeterFunction::Voltage) => {
                     let mut devices: SmallVec<[(u32, ExpandedDevice); 3]> = SmallVec::new();
@@ -1505,10 +1611,18 @@ impl CircuitIr {
                     }
                 }
                 PartLoweringMode::Component => {
-                    // Resolve terminal nodes strictly in embedded terminals order (PD5).
+                    // Resolve terminal nodes strictly in embedded terminals order (PD5),
+                    // substituting any spliced `PinCurrent` internal node.
                     terminal_nodes.clear();
                     for &pin in def.sim.terminals() {
-                        terminal_nodes.push(node_for_pin(u32::from(pin))?);
+                        let pin_u32 = u32::from(pin);
+                        let n_net = node_for_pin(pin_u32)?;
+                        if let Some(&n_pin) = spliced_pin_nodes.get(&(part_id, pin_u32)) {
+                            terminal_nodes.push(n_pin);
+                            part_pin_senses.push((pin_u32, n_net, n_pin));
+                        } else {
+                            terminal_nodes.push(n_net);
+                        }
                     }
                     expand_component_part_cached(
                         doc,
@@ -1551,6 +1665,36 @@ impl CircuitIr {
                     is_instrument,
                     expanded,
                 }));
+            }
+            if !part_pin_senses.is_empty() {
+                const PIN_PROBE_SUB_INDEX_BASE: u32 = 10_000;
+                let zero = FiniteF64::new(0.0).expect("0.0 is finite");
+                for (pin_u32, n_net, n_pin) in part_pin_senses {
+                    pending.push(Some(PendingDevice {
+                        sort_key: DeviceSortKey {
+                            spice_prefix: 'V',
+                            designator: part.designator.as_ref(),
+                            world_y: part.at.y,
+                            world_x: part.at.x,
+                            rail_folded_name: None,
+                            symbol_raw: part.symbol.raw(),
+                            value: part.value.as_ref(),
+                            orient_raw: part.orient.to_raw(),
+                            part_id_raw: part_id.0,
+                            sub_index: PIN_PROBE_SUB_INDEX_BASE + pin_u32,
+                        },
+                        primary_part: part_id,
+                        rail_index: None,
+                        used_implicit_supply: false,
+                        is_instrument: false,
+                        expanded: ExpandedDevice::VSource {
+                            pos: n_net,
+                            neg: n_pin,
+                            spec: SourceSpec::pure_dc(zero),
+                            synthetic_role: Some(SyntheticSourceRole::ProbeCurrentSense(pin_u32)),
+                        },
+                    }));
+                }
             }
         }
 
@@ -1715,6 +1859,8 @@ impl CircuitIr {
             Vec::new()
         };
         let mut primary_source_device_by_part: BTreeMap<u32, (DeviceIdx, bool)> = BTreeMap::new();
+        let mut pin_sense_devices: Vec<((PartId, u32), DeviceIdx)> =
+            Vec::with_capacity(spliced_pin_nodes.len());
         let mut implicit_supply_parts: Vec<PartId> = Vec::new();
         let mut implicit_seen_dense: Vec<bool> = Vec::new();
         let mut implicit_seen_sparse: BTreeSet<u32> = BTreeSet::new();
@@ -1742,6 +1888,10 @@ impl CircuitIr {
                         synthetic_role: Some(SyntheticSourceRole::CurrentSense),
                         ..
                     } => DeviceOrigin::CurrentSense,
+                    ExpandedDevice::VSource {
+                        synthetic_role: Some(SyntheticSourceRole::ProbeCurrentSense(_)),
+                        ..
+                    } => DeviceOrigin::ProbeCurrentSense,
                     ExpandedDevice::VSource {
                         synthetic_role: Some(SyntheticSourceRole::ImplicitSupplyPos),
                         ..
@@ -1799,6 +1949,9 @@ impl CircuitIr {
                         && matches!(synthetic_role, Some(SyntheticSourceRole::CurrentSense))
                     {
                         sense_source_by_part.insert(item.primary_part.0, spice_name.clone());
+                    }
+                    if let Some(SyntheticSourceRole::ProbeCurrentSense(pin)) = synthetic_role {
+                        pin_sense_devices.push(((item.primary_part, pin), dev_idx));
                     }
                     if need_primary_source_map && synthetic_role.is_none() {
                         if let Some(rail_idx) = item.rail_index {
@@ -2107,6 +2260,8 @@ impl CircuitIr {
             &primary_source_device_by_part,
         )?;
 
+        pin_sense_devices.sort_unstable_by_key(|&(key, _)| key);
+
         // Build name lookup tables only when probes are actually requested.
         let resolved_probes = if probes.is_empty() {
             Vec::new()
@@ -2119,6 +2274,7 @@ impl CircuitIr {
                 &devices,
                 &primary_source_device_by_part,
                 &sense_source_by_part,
+                &pin_sense_devices,
             )?
         };
 
@@ -2131,6 +2287,7 @@ impl CircuitIr {
             switch_models,
             analysis: lowered_analysis,
             probes: resolved_probes,
+            pin_sense_devices,
             implicit_supply_parts,
         };
 
@@ -2195,6 +2352,16 @@ impl CircuitIr {
     #[inline]
     pub fn probes(&self) -> &[ResolvedProbe] {
         &self.probes
+    }
+
+    /// Look up the synthesized zero-volt current-sense [`DeviceIdx`] spliced for
+    /// [`ProbeTarget::PinCurrent`] on `(part, pin)`, if present in this lowered circuit.
+    #[inline]
+    pub fn pin_sense_device(&self, part: PartId, pin: u32) -> Option<DeviceIdx> {
+        self.pin_sense_devices
+            .binary_search_by_key(&(part, pin), |&(key, _)| key)
+            .ok()
+            .map(|idx| self.pin_sense_devices[idx].1)
     }
 
     /// Parts that fell back to their `SupplyDecl::implicit` voltages during lowering (`SD3`/`SQ8`).
@@ -2793,6 +2960,20 @@ fn base_spice_name(item: &PendingDevice<'_>) -> String {
             } else {
                 sanitize_spice_ident_into(raw_desig, &mut out);
             }
+            out
+        }
+        ExpandedDevice::VSource {
+            synthetic_role: Some(SyntheticSourceRole::ProbeCurrentSense(pin)),
+            ..
+        } => {
+            let mut out = String::with_capacity(14 + raw_desig.len().max(4));
+            out.push_str("V__probe_");
+            if is_empty {
+                out.push_str("anon");
+            } else {
+                sanitize_spice_ident_into(raw_desig, &mut out);
+            }
+            let _ = write!(out, "_p{pin}");
             out
         }
         ExpandedDevice::VSource {
@@ -3416,6 +3597,157 @@ impl ProbeLookupIndex {
     }
 }
 
+pub(crate) enum PinCurrentTargetFault {
+    MissingPart,
+    OutOfRangePin {
+        target_desc: String,
+        pin_count: usize,
+    },
+    NotProbeableComponent {
+        target_desc: String,
+    },
+    UnwiredPin {
+        target_desc: String,
+    },
+}
+
+impl PinCurrentTargetFault {
+    pub(crate) fn requested_target(&self, part: PartId, pin: u32) -> String {
+        match self {
+            Self::MissingPart => format!("part:{}:pin {pin}", part.0),
+            Self::OutOfRangePin { target_desc, .. }
+            | Self::NotProbeableComponent { target_desc }
+            | Self::UnwiredPin { target_desc } => format!("{target_desc}:pin {pin}"),
+        }
+    }
+
+    pub(crate) fn lower_reason(&self, part: PartId, pin: u32) -> String {
+        match self {
+            Self::MissingPart => format!("part:{} does not exist in the circuit", part.0),
+            Self::OutOfRangePin {
+                target_desc,
+                pin_count,
+            } => format!("pin {pin} is out of range for `{target_desc}` (pin count {pin_count})"),
+            Self::NotProbeableComponent { target_desc } => {
+                format!("`{target_desc}` pin {pin} is not a current-probeable component terminal")
+            }
+            Self::UnwiredPin { target_desc } => {
+                format!("`{target_desc}` pin {pin} is unwired")
+            }
+        }
+    }
+
+    pub(crate) fn erc_message_and_hint(
+        &self,
+        probe_name: &str,
+        part: PartId,
+        pin: u32,
+    ) -> (String, String) {
+        match self {
+            Self::MissingPart => (
+                format!(
+                    "Probe \"{probe_name}\" targets missing part:{} pin {pin}",
+                    part.0
+                ),
+                "Target a wired pin of a modelled component.".to_owned(),
+            ),
+            Self::OutOfRangePin {
+                target_desc,
+                pin_count,
+            } => (
+                format!(
+                    "Probe \"{probe_name}\" targets out-of-range pin {pin} on \"{target_desc}\" (pin count {pin_count})"
+                ),
+                "Choose a valid pin index on the target component.".to_owned(),
+            ),
+            Self::NotProbeableComponent { target_desc } => (
+                format!(
+                    "Probe \"{probe_name}\" targets \"{target_desc}\" pin {pin} which is not a current-probeable component terminal"
+                ),
+                "Pin current probes require a modelled component terminal.".to_owned(),
+            ),
+            Self::UnwiredPin { target_desc } => (
+                format!("Probe \"{probe_name}\" targets unwired pin {pin} on \"{target_desc}\""),
+                "Connect the pin to a circuit net before probing its current.".to_owned(),
+            ),
+        }
+    }
+}
+
+pub(crate) fn validate_pin_current_target<'a>(
+    doc: &'a Doc,
+    symbols: &SymbolLibrary,
+    bindings: &Bindings<'a>,
+    total_ground_pins: usize,
+    part: PartId,
+    pin: u32,
+) -> Result<
+    (
+        &'a omnia_doc::Part,
+        &'a omnia_doc::EmbeddedPartDef,
+        BoundNet<'a>,
+    ),
+    PinCurrentTargetFault,
+> {
+    let Some(p) = doc.part(part) else {
+        return Err(PinCurrentTargetFault::MissingPart);
+    };
+    let target_desc = if !p.designator.bytes().all(|b| b == b' ' || b == b'\t') {
+        p.designator.to_string()
+    } else {
+        format!("part:{}", part.0)
+    };
+    let pins = doc.pins(part);
+    let def = doc.part_def_id(part).and_then(|id| doc.part_def(id));
+    if pins.is_none_or(|ps| (pin as usize) >= ps.len()) {
+        return Err(PinCurrentTargetFault::OutOfRangePin {
+            target_desc,
+            pin_count: pins.map_or(0, <[Pt]>::len),
+        });
+    }
+    if let Some(d) = def
+        && (pin as usize) >= d.pins.len()
+    {
+        return Err(PinCurrentTargetFault::OutOfRangePin {
+            target_desc,
+            pin_count: d.pins.len(),
+        });
+    }
+    let Some(sym) = symbols.try_get(p.symbol) else {
+        return Err(PinCurrentTargetFault::NotProbeableComponent { target_desc });
+    };
+    if sym.class != SymbolClass::Component {
+        return Err(PinCurrentTargetFault::NotProbeableComponent { target_desc });
+    }
+    let Some(def) = def else {
+        return Err(PinCurrentTargetFault::NotProbeableComponent { target_desc });
+    };
+    if matches!(
+        def.sim,
+        EmbeddedSimBinding::None
+            | EmbeddedSimBinding::Primitive {
+                kind: omnia_doc::PrimitiveKind::Ground | omnia_doc::PrimitiveKind::Rail,
+                ..
+            }
+    ) {
+        return Err(PinCurrentTargetFault::NotProbeableComponent { target_desc });
+    }
+    let Ok(pin_u16) = u16::try_from(pin) else {
+        return Err(PinCurrentTargetFault::NotProbeableComponent { target_desc });
+    };
+    if !def.sim.terminals().contains(&pin_u16) {
+        return Err(PinCurrentTargetFault::NotProbeableComponent { target_desc });
+    }
+    let Some(bnet) = bindings.net_of_pin(part, pin) else {
+        return Err(PinCurrentTargetFault::UnwiredPin { target_desc });
+    };
+    let is_wired = bnet.pins.len() > 1 || (bnet.is_ground_reference() && total_ground_pins > 1);
+    if !is_wired {
+        return Err(PinCurrentTargetFault::UnwiredPin { target_desc });
+    }
+    Ok((p, def, bnet))
+}
+
 fn resolve_probes(
     probes: &[ProbeSpec],
     index: &ProbeLookupIndex,
@@ -3423,6 +3755,7 @@ fn resolve_probes(
     devices: &[Device],
     primary_source_by_part: &BTreeMap<u32, (DeviceIdx, bool)>,
     sense_source_by_part: &BTreeMap<u32, String>,
+    pin_sense_devices: &[((PartId, u32), DeviceIdx)],
 ) -> Result<Vec<ResolvedProbe>, LowerError> {
     let mut seen_names: BTreeSet<String> = BTreeSet::new();
     let mut out = Vec::with_capacity(probes.len());
@@ -3459,6 +3792,27 @@ fn resolve_probes(
                         })?;
                 ResolvedProbeTarget::NodeVoltage(node)
             }
+            ProbeTarget::DiffNetIdVoltage { pos, neg } => {
+                let resolve_opt =
+                    |opt: Option<NetId>| -> Result<NodeId, LowerError> {
+                        match opt {
+                            Some(net) => source_map.node_of_net(net).ok_or_else(|| {
+                                LowerError::InvalidProbe {
+                                    probe: probe.name.clone(),
+                                    reason: format!(
+                                        "NetId({}) does not exist in the circuit",
+                                        net.0
+                                    ),
+                                }
+                            }),
+                            None => Ok(NodeId::GROUND),
+                        }
+                    };
+                ResolvedProbeTarget::DiffVoltage {
+                    pos: resolve_opt(*pos)?,
+                    neg: resolve_opt(*neg)?,
+                }
+            }
             ProbeTarget::BranchCurrent { part } => {
                 if let Some(&(dev_idx, is_vsource)) = primary_source_by_part.get(&part.0)
                     && is_vsource
@@ -3466,6 +3820,7 @@ fn resolve_probes(
                     ResolvedProbeTarget::BranchCurrent {
                         device: dev_idx,
                         spice_name: devices[dev_idx.index()].spice_name.clone(),
+                        negated: false,
                     }
                 } else if let Some(sense_name) = sense_source_by_part.get(&part.0) {
                     let dev_idx = source_map
@@ -3480,6 +3835,7 @@ fn resolve_probes(
                     ResolvedProbeTarget::BranchCurrent {
                         device: dev_idx,
                         spice_name: sense_name.clone(),
+                        negated: false,
                     }
                 } else {
                     return Err(LowerError::InvalidProbe {
@@ -3489,6 +3845,25 @@ fn resolve_probes(
                             part.0
                         ),
                     });
+                }
+            }
+            ProbeTarget::PinCurrent {
+                part,
+                pin,
+                reversed,
+            } => {
+                let dev_idx = pin_sense_devices
+                    .binary_search_by_key(&(*part, *pin), |&(key, _)| key)
+                    .ok()
+                    .map(|i| pin_sense_devices[i].1)
+                    .ok_or_else(|| LowerError::InvalidProbe {
+                        probe: probe.name.clone(),
+                        reason: format!("part:{} pin {pin} sense source was not lowered", part.0),
+                    })?;
+                ResolvedProbeTarget::BranchCurrent {
+                    device: dev_idx,
+                    spice_name: devices[dev_idx.index()].spice_name.clone(),
+                    negated: *reversed,
                 }
             }
         };

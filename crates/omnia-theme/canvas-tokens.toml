@@ -25,3 +25,13 @@
 "stage/instrument-body" = "#FBFAF6"
 "probe/a" = "stage/select"
 "probe/b" = "#7A5AF8"
+
+# S5.3 / SD4 field meter material colours from PR #322; identical in both themes.
+"meter/housing" = "#30332F"
+"meter/glass" = "#CED9BA"
+"meter/ink" = "#242E21"
+"meter/recess" = "#171B16"
+"meter/knob" = "#60645D"
+"meter/label" = "#E8E9E2"
+"meter/index" = "#FF934E"
+"meter/segment-off" = "#B6C5A4"

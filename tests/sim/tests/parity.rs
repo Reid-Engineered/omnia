@@ -1006,3 +1006,213 @@ fn s5_1_xmm_ammeter_and_ohmmeter_dual_engine_parity() {
         );
     }
 }
+
+/// `S5.2` / `SD10` / `SINV8` / Item 9: dual-engine parity for `ProbeTarget::PinCurrent`,
+/// `ProbeTarget::DiffNetIdVoltage`, and `measure_probe_trace` across `OP`, `DC`, `TRAN`, and `AC`.
+#[test]
+fn s5_2_pin_current_diff_net_id_and_metrics_dual_engine_parity() {
+    use omnia_sim::{measure, run_erc, validate_probes};
+
+    let Some(engines) = Engines::differential() else {
+        return;
+    };
+
+    // 1. Item 9 series loop: V1 = 6 V driving R1 = 390 Ω, R2 = 560 Ω, R3 = 1.2 kΩ in series.
+    //    Expected loop current: 6 / 2150 = 2.790697674... mA (2.79 mA rounded, -2.79 mA reversed).
+    {
+        let mut fx = Fixture::new();
+        let v1 = dc_source(&mut fx, "V1", "6", "n_top", GROUND);
+        let r1 = resistor(&mut fx, "R1", "390", "n_top", "n_1");
+        let r2 = resistor(&mut fx, "R2", "560", "n_1", "n_2");
+        let r3 = resistor(&mut fx, "R3", "1.2k", "n_2", GROUND);
+
+        let symbols = omnia_symbols::SymbolLibrary::builtin();
+        let circuit = omnia_circuit::Circuit::build(&fx.doc, &symbols);
+        let bindings = circuit.bindings(&fx.doc).expect("fresh bindings");
+        let net_1 = bindings.net_of_pin(r1, 1).unwrap().net;
+        let net_2 = bindings.net_of_pin(r2, 1).unwrap().net;
+        let net_top = bindings.net_of_pin(v1, 0).unwrap().net;
+
+        let probes = [
+            ProbeSpec::pin_current("i_r1_fwd", r1, 0, false),
+            ProbeSpec::pin_current("i_r1_rev", r1, 0, true),
+            ProbeSpec::pin_current("i_r2_out", r2, 1, false),
+            ProbeSpec::pin_current("i_v1_p0", v1, 0, false),
+            ProbeSpec::pin_current("i_v1_p1", v1, 1, false),
+            ProbeSpec::pin_current("i_r3_p0", r3, 0, false),
+            ProbeSpec::diff_net_id_voltage("v_r2_diff", Some(net_1), Some(net_2)),
+            ProbeSpec::diff_net_id_voltage("v_top_gnd", Some(net_top), None),
+        ];
+
+        assert!(run_erc(&fx.doc, &bindings).unwrap().is_empty());
+        assert!(
+            validate_probes(&fx.doc, &bindings, &probes)
+                .unwrap()
+                .is_empty()
+        );
+
+        let i_loop = 6.0 / (390.0 + 560.0 + 1200.0);
+        let v_r2 = i_loop * 560.0;
+
+        let op = engines.run(&fx, &Analysis::Op, &probes);
+        let expected_op = [
+            ("i_r1_fwd", i_loop),
+            ("i_r1_rev", -i_loop),
+            ("i_r2_out", -i_loop),
+            ("i_v1_p0", -i_loop),
+            ("i_v1_p1", i_loop),
+            ("i_r3_p0", i_loop),
+            ("v_r2_diff", v_r2),
+            ("v_top_gnd", 6.0),
+        ];
+        for (name, exp) in expected_op {
+            let (r, n) = op.assert_op(Gate::Sk4, name);
+            assert_expected(Gate::Sk4, r, exp, &format!("RIS-C OP {name}"));
+            assert_expected(Gate::Sk4, n, exp, &format!("ngspice OP {name}"));
+        }
+
+        // Verify Item 9 rounded readout (2.79 mA / -2.79 mA) and steady-DC metrics on TRAN.
+        let tran = Analysis::Tran {
+            step_s: 100e-6,
+            stop_s: 2e-3,
+            start_s: 0.0,
+            max_step_s: Some(100e-6),
+            uic: false,
+        };
+        let tr = engines.run(&fx, &tran, &probes);
+        for engine_res in [&tr.risc, &tr.ngspice] {
+            let m_fwd = measure::measure_probe_trace(engine_res.trace("i_r1_fwd").unwrap(), false);
+            let m_rev = measure::measure_probe_trace(engine_res.trace("i_r1_rev").unwrap(), false);
+            let ma_fwd = (m_fwd.reading.unwrap() * 1e3 * 100.0).round() / 100.0;
+            let ma_rev = (m_rev.reading.unwrap() * 1e3 * 100.0).round() / 100.0;
+            assert_eq!(ma_fwd, 2.79);
+            assert_eq!(ma_rev, -2.79);
+            assert!(m_fwd.peak_to_peak.unwrap() < 1e-12);
+            assert!(m_fwd.ac_rms.unwrap() < 1e-12);
+            assert_eq!(m_fwd.freq_hz, None);
+            assert!(m_rev.peak_to_peak.unwrap() < 1e-12);
+            assert!(m_rev.ac_rms.unwrap() < 1e-12);
+            assert_eq!(m_rev.freq_hz, None);
+        }
+
+        // Verify DC sweep works even when V1 itself has PinCurrent probes on its pins.
+        let dc = engines.run(&fx, &dc_sweep(v1, 0.0, 6.0, 1.5), &probes);
+        let (r_dc, _) = dc.assert_dc(Gate::Sk4, "i_r1_fwd");
+        assert_eq!(r_dc.len(), 5);
+        assert_expected(Gate::Sk4, r_dc[4].y, i_loop, "DC 6 V i_r1_fwd");
+    }
+
+    // 2. AC sine with DC offset (3 V + 2 V * sin(2π * 1 kHz * t)) across TRAN and AC parity.
+    {
+        let mut fx = Fixture::new();
+        let v1 = fx.part("omnia:vsource-ac", "V1", None, &["vin", GROUND]);
+        fx.set_real(v1, "dc", "3", Some("V"));
+        fx.set_real(v1, "offset", "3", Some("V"));
+        fx.set_real(v1, "ampl", "2", Some("V"));
+        fx.set_real(v1, "freq", "1k", Some("Hz"));
+        fx.set_real(v1, "ac_mag", "2", Some("V"));
+        let r1 = resistor(&mut fx, "R1", "1k", "vin", "vout");
+        let r2 = resistor(&mut fx, "R2", "1k", "vout", GROUND);
+
+        let symbols = omnia_symbols::SymbolLibrary::builtin();
+        let circuit = omnia_circuit::Circuit::build(&fx.doc, &symbols);
+        let bindings = circuit.bindings(&fx.doc).expect("fresh bindings");
+        let net_in = bindings.net_of_pin(v1, 0).unwrap().net;
+        let net_out = bindings.net_of_pin(r2, 0).unwrap().net;
+
+        let probes = [
+            ProbeSpec::diff_net_id_voltage("v_in", Some(net_in), None),
+            ProbeSpec::diff_net_id_voltage("v_diff_r1", Some(net_in), Some(net_out)),
+            ProbeSpec::pin_current("i_r1_fwd", r1, 0, false),
+            ProbeSpec::pin_current("i_r1_rev", r1, 0, true),
+        ];
+
+        let tran = Analysis::Tran {
+            step_s: 2e-6,
+            stop_s: 5e-3,
+            start_s: 0.0,
+            max_step_s: Some(2e-6),
+            uic: false,
+        };
+        let tr = engines.run(&fx, &tran, &probes);
+        for name in ["v_in", "v_diff_r1", "i_r1_fwd", "i_r1_rev"] {
+            let (r, n) = tr.tran(name);
+            let mr = measure::measure_probe_samples(omnia_sim::TraceKind::Transient, r, false);
+            let mn = measure::measure_probe_samples(omnia_sim::TraceKind::Transient, n, false);
+            assert_gate(
+                Gate::Sk5,
+                mr.dc_component.unwrap(),
+                mn.dc_component.unwrap(),
+                &format!("TRAN dc {name}"),
+            );
+            assert_gate(
+                Gate::Sk5,
+                mr.ac_rms.unwrap(),
+                mn.ac_rms.unwrap(),
+                &format!("TRAN ac_rms {name}"),
+            );
+        }
+        let mr_vin = measure::measure_probe_trace(tr.risc.trace("v_in").unwrap(), false);
+        assert!((mr_vin.dc_component.unwrap() - 3.0).abs() < 1e-3);
+        assert!((mr_vin.peak_to_peak.unwrap() - 4.0).abs() < 1e-3);
+        assert!((mr_vin.ac_rms.unwrap() - std::f64::consts::SQRT_2).abs() < 1e-3);
+        assert!((mr_vin.freq_hz.unwrap() - 1000.0).abs() < 5.0);
+
+        let mr_ifwd = measure::measure_probe_trace(tr.risc.trace("i_r1_fwd").unwrap(), false);
+        let mr_irev = measure::measure_probe_trace(tr.risc.trace("i_r1_rev").unwrap(), false);
+        assert!((mr_ifwd.dc_component.unwrap() - 1.5e-3).abs() < 1e-5);
+        assert!((mr_irev.dc_component.unwrap() + 1.5e-3).abs() < 1e-5);
+        assert!((mr_ifwd.ac_rms.unwrap() - 1e-3 / std::f64::consts::SQRT_2).abs() < 1e-5);
+        assert_gate(
+            Gate::Sk4,
+            mr_ifwd.ac_rms.unwrap(),
+            mr_irev.ac_rms.unwrap(),
+            "rev ac_rms",
+        );
+
+        let ac = Analysis::Ac {
+            sweep: AcSweep::Dec,
+            points: 5,
+            f_start_hz: 100.0,
+            f_stop_hz: 10_000.0,
+        };
+        let ac_pair = engines.run(&fx, &ac, &probes);
+        let (ac_fwd_r, _) = ac_pair.assert_ac("i_r1_fwd");
+        let (ac_rev_r, _) = ac_pair.assert_ac("i_r1_rev");
+        ac_pair.assert_ac("v_diff_r1");
+        assert!((ac_fwd_r[0].magnitude - 1e-3).abs() < 1e-6);
+        assert!((ac_rev_r[0].magnitude - 1e-3).abs() < 1e-6);
+        assert!(((ac_fwd_r[0].phase_deg - ac_rev_r[0].phase_deg).abs() - 180.0).abs() < 1e-6);
+    }
+
+    // 3. Multi-pin BJT PinCurrent parity (collector, base, emitter KCL: I_C + I_B + I_E = 0).
+    {
+        let mut fx = Fixture::new();
+        dc_source(&mut fx, "V1", "12", "vcc", GROUND);
+        resistor(&mut fx, "R1", "47k", "vcc", "vb");
+        resistor(&mut fx, "R2", "10k", "vb", GROUND);
+        resistor(&mut fx, "RC", "2.2k", "vcc", "vc");
+        let q1 = fx.part("omnia:bjt-npn-gp", "Q1", None, &["vc", "vb", "ve"]);
+        resistor(&mut fx, "RE", "470", "ve", GROUND);
+        let probes = [
+            ProbeSpec::pin_current("ic", q1, 0, false),
+            ProbeSpec::pin_current("ib", q1, 1, false),
+            ProbeSpec::pin_current("ie", q1, 2, false),
+        ];
+        let op = engines.run(&fx, &Analysis::Op, &probes);
+        let (ic_r, ic_n) = op.assert_op(Gate::Sk5, "ic");
+        let (ib_r, ib_n) = op.assert_op(Gate::Sk5, "ib");
+        let (ie_r, ie_n) = op.assert_op(Gate::Sk5, "ie");
+        assert!(ic_r > 1e-3 && ib_r > 1e-6 && ie_r < -1e-3);
+        assert!(
+            (ic_r + ib_r + ie_r).abs() < 1e-9,
+            "RIS-C KCL mismatch: ic={ic_r}, ib={ib_r}, ie={ie_r}, sum={}",
+            ic_r + ib_r + ie_r
+        );
+        assert!(
+            (ic_n + ib_n + ie_n).abs() < 1e-9,
+            "ngspice KCL mismatch: ic={ic_n}, ib={ib_n}, ie={ie_n}, sum={}",
+            ic_n + ib_n + ie_n
+        );
+    }
+}

@@ -1,6 +1,11 @@
 //! Deterministic waveform measurements. Undefined or invalid measurements return None.
 
-use crate::{AcSample, Sample};
+use crate::{AcSample, Sample, Trace, TraceKind};
+
+#[inline]
+fn normalize_zero(value: f64) -> f64 {
+    if value == 0.0 { 0.0 } else { value }
+}
 
 fn finite(value: f64) -> Option<f64> {
     value.is_finite().then_some(value)
@@ -41,6 +46,116 @@ pub fn vavg(samples: &[Sample]) -> Option<f64> {
 /// Time-weighted RMS of the piecewise-linear trace.
 pub fn vrms(samples: &[Sample]) -> Option<f64> {
     moment(samples, true)
+}
+
+/// Time-weighted AC-coupled RMS of the piecewise-linear trace (`sqrt(mean((y - vavg)^2))`),
+/// with the DC mean subtracted. Distinct from [`vrms`], which includes the DC component.
+pub fn ac_rms(samples: &[Sample]) -> Option<f64> {
+    let (low, high) = bounds(samples)?;
+    if samples.len() == 1 {
+        return Some(0.0);
+    }
+    let span = duration(samples)?;
+    if low == high {
+        return Some(0.0);
+    }
+    let mean = vavg(samples)?;
+    let scale = (low - mean).abs().max((high - mean).abs());
+    if scale == 0.0 {
+        return Some(0.0);
+    }
+    let mut total = 0.0;
+    for pair in samples.windows(2) {
+        let dt = pair[1].t - pair[0].t;
+        if dt == 0.0 {
+            continue;
+        }
+        let a = (pair[0].y - mean) / scale;
+        let b = (pair[1].y - mean) / scale;
+        total += (dt / span) * ((a * a + a * b + b * b) / 3.0);
+    }
+    let rms = total.clamp(0.0, 1.0).sqrt() * scale;
+    finite(rms)
+}
+
+/// Summary metrics computed for a schematic probe trace (`SD4`, `SD11`, Item 9).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ProbeMetrics {
+    /// Signed readout value: the DC operating point (for `OP`/`DC`) or the latest finite
+    /// transient sample (for `TRAN`), negated when `reversed` is `true`.
+    pub reading: Option<f64>,
+    /// Peak-to-peak amplitude (`>= 0.0`): `Some(0.0)` for `OP`/`DC`, [`vpp`] for `TRAN`.
+    /// Unchanged by probe reversal.
+    pub peak_to_peak: Option<f64>,
+    /// AC-coupled RMS with the DC mean subtracted (`>= 0.0`): `Some(0.0)` for `OP`/`DC`,
+    /// [`ac_rms`] for `TRAN`. Unchanged by probe reversal.
+    pub ac_rms: Option<f64>,
+    /// DC component: the operating-point value for `OP`/`DC`, or [`vavg`] for `TRAN`, negated
+    /// when `reversed` is `true`.
+    pub dc_component: Option<f64>,
+    /// Fundamental frequency in hertz from rising midpoint crossings when periodic (`TRAN`),
+    /// else `None`. Unchanged by probe reversal.
+    pub freq_hz: Option<f64>,
+}
+
+/// Summarizes a [`Trace`] into [`ProbeMetrics`].
+///
+/// When `reversed` is `true`, signed fields (`reading`, `dc_component`) are negated while
+/// magnitude and frequency fields (`peak_to_peak`, `ac_rms`, `freq_hz`) stay non-negative and
+/// unchanged. `Trace::Ac`, empty traces, and traces with non-finite samples return all `None`.
+pub fn measure_probe_trace(trace: &Trace, reversed: bool) -> ProbeMetrics {
+    match trace {
+        Trace::Real(kind, samples) => measure_probe_samples(*kind, samples, reversed),
+        Trace::Ac(_) => ProbeMetrics::default(),
+    }
+}
+
+/// Summarizes a real-valued sample slice of [`TraceKind`] into [`ProbeMetrics`].
+pub fn measure_probe_samples(kind: TraceKind, samples: &[Sample], reversed: bool) -> ProbeMetrics {
+    let Some((low, high)) = bounds(samples) else {
+        return ProbeMetrics::default();
+    };
+    let sign = if reversed { -1.0 } else { 1.0 };
+    match kind {
+        TraceKind::OperatingPoint | TraceKind::Dc => {
+            let Some(last) = samples.last() else {
+                return ProbeMetrics::default();
+            };
+            let signed = normalize_zero(sign * last.y);
+            ProbeMetrics {
+                reading: Some(signed),
+                peak_to_peak: Some(0.0),
+                ac_rms: Some(0.0),
+                dc_component: Some(signed),
+                freq_hz: None,
+            }
+        }
+        TraceKind::Transient => {
+            if samples.windows(2).any(|pair| pair[0].t > pair[1].t) {
+                return ProbeMetrics::default();
+            }
+            let Some(last) = samples.last() else {
+                return ProbeMetrics::default();
+            };
+            let reading = Some(normalize_zero(sign * last.y));
+            let peak_to_peak = vpp(samples);
+            let ac_rms_val = ac_rms(samples);
+            let dc_component = vavg(samples).map(|v| normalize_zero(sign * v));
+            let scale = low.abs().max(high.abs());
+            let freq_hz = if peak_to_peak.is_some_and(|pp| pp > 1e-12 * scale) {
+                freq(samples)
+            } else {
+                None
+            };
+            ProbeMetrics {
+                reading,
+                peak_to_peak,
+                ac_rms: ac_rms_val,
+                dc_component,
+                freq_hz,
+            }
+        }
+    }
 }
 
 fn moment(samples: &[Sample], squared: bool) -> Option<f64> {
@@ -388,6 +503,148 @@ mod tests {
         assert_eq!(
             rise_time(&[Sample { t: 0.0, y: 1.0 }, Sample { t: 1.0, y: 0.0 }]),
             None
+        );
+    }
+
+    #[test]
+    fn s5_2_probe_metrics_dc_and_ac_offset_sine() {
+        // Steady DC across OP, DC (including downward sweep), and TRAN: peak-to-peak == 0,
+        // ac_rms == 0, freq == None; reversal negates signed values and normalizes -0.0.
+        let i_loop = 6.0 / (390.0 + 560.0 + 1200.0);
+        let op_trace = Trace::Real(
+            TraceKind::OperatingPoint,
+            vec![Sample { t: 0.0, y: i_loop }],
+        );
+        let m_op = measure_probe_trace(&op_trace, false);
+        assert_eq!(m_op.reading, Some(i_loop));
+        assert_eq!(m_op.dc_component, Some(i_loop));
+        assert_eq!(m_op.peak_to_peak, Some(0.0));
+        assert_eq!(m_op.ac_rms, Some(0.0));
+        assert_eq!(m_op.freq_hz, None);
+
+        let m_op_rev = measure_probe_trace(&op_trace, true);
+        assert_eq!(m_op_rev.reading, Some(-i_loop));
+        assert_eq!(m_op_rev.dc_component, Some(-i_loop));
+        assert_eq!(m_op_rev.peak_to_peak, Some(0.0));
+        assert_eq!(m_op_rev.ac_rms, Some(0.0));
+        assert_eq!(m_op_rev.freq_hz, None);
+
+        let dc_down = Trace::Real(
+            TraceKind::Dc,
+            vec![Sample { t: 5.0, y: 2.5e-3 }, Sample { t: 0.0, y: 0.0 }],
+        );
+        let m_dc = measure_probe_trace(&dc_down, true);
+        assert_eq!(m_dc.reading, Some(0.0));
+        assert_eq!(m_dc.reading.unwrap().to_bits(), 0.0_f64.to_bits());
+        assert_eq!(m_dc.dc_component, Some(0.0));
+        assert_eq!(m_dc.peak_to_peak, Some(0.0));
+        assert_eq!(m_dc.ac_rms, Some(0.0));
+        assert_eq!(m_dc.freq_hz, None);
+
+        let steady_tran = Trace::Real(
+            TraceKind::Transient,
+            vec![
+                Sample { t: 0.0, y: i_loop },
+                Sample { t: 1e-3, y: i_loop },
+                Sample { t: 2e-3, y: i_loop },
+            ],
+        );
+        let m_steady = measure_probe_trace(&steady_tran, false);
+        assert_eq!(m_steady.reading, Some(i_loop));
+        assert_eq!(m_steady.dc_component, Some(i_loop));
+        assert_eq!(m_steady.peak_to_peak, Some(0.0));
+        assert_eq!(m_steady.ac_rms, Some(0.0));
+        assert_eq!(m_steady.freq_hz, None);
+
+        // Even 1-ULP solver jitter on a steady DC transient must not report a spurious frequency.
+        let jitter_tran = vec![
+            Sample { t: 0.0, y: i_loop },
+            Sample {
+                t: 1e-3,
+                y: f64::from_bits(i_loop.to_bits() + 1),
+            },
+            Sample { t: 2e-3, y: i_loop },
+            Sample {
+                t: 3e-3,
+                y: f64::from_bits(i_loop.to_bits() + 1),
+            },
+        ];
+        let m_jitter = measure_probe_samples(TraceKind::Transient, &jitter_tran, false);
+        assert_eq!(m_jitter.freq_hz, None);
+
+        // AC sine with DC offset: 3 V + 2 V * sin(2π * 1 kHz * t) over 5 cycles (0..5 ms).
+        let samples: Vec<_> = (0..=5000)
+            .map(|i| {
+                let t = f64::from(i) * 1e-6;
+                Sample {
+                    t,
+                    y: 3.0 + 2.0 * (1000.0 * TAU * t).sin(),
+                }
+            })
+            .collect();
+        let tran = Trace::Real(TraceKind::Transient, samples.clone());
+        let m_fwd = measure_probe_trace(&tran, false);
+        near(m_fwd.dc_component, 3.0, 1e-9);
+        near(m_fwd.peak_to_peak, 4.0, 1e-4);
+        // AC RMS excludes the DC component: 2 / sqrt(2) ≈ 1.41421356, NOT sqrt(9 + 2) ≈ 3.3166!
+        near(m_fwd.ac_rms, SQRT_2, 1e-5);
+        near(vrms(&samples), 11.0_f64.sqrt(), 1e-5);
+        near(m_fwd.freq_hz, 1000.0, 1e-6);
+        near(m_fwd.reading, 3.0, 1e-9);
+
+        let m_rev = measure_probe_trace(&tran, true);
+        near(m_rev.dc_component, -3.0, 1e-9);
+        near(m_rev.reading, -3.0, 1e-9);
+        assert_eq!(m_rev.peak_to_peak, m_fwd.peak_to_peak);
+        assert_eq!(m_rev.ac_rms, m_fwd.ac_rms);
+        assert_eq!(m_rev.freq_hz, m_fwd.freq_hz);
+
+        // AC sweep, empty, single-point, decreasing-t, and non-finite traces.
+        let ac_trace = Trace::Ac(vec![AcSample {
+            hz: 1000.0,
+            magnitude: 1.0,
+            phase_deg: 0.0,
+        }]);
+        assert_eq!(
+            measure_probe_trace(&ac_trace, false),
+            ProbeMetrics::default()
+        );
+        assert_eq!(
+            measure_probe_samples(TraceKind::Transient, &[], false),
+            ProbeMetrics::default()
+        );
+        assert_eq!(
+            measure_probe_samples(TraceKind::OperatingPoint, &[], false),
+            ProbeMetrics::default()
+        );
+        assert_eq!(
+            measure_probe_samples(TraceKind::Transient, &[Sample { t: 0.0, y: 1.25 }], true),
+            ProbeMetrics {
+                reading: Some(-1.25),
+                peak_to_peak: Some(0.0),
+                ac_rms: Some(0.0),
+                dc_component: Some(-1.25),
+                freq_hz: None,
+            }
+        );
+        assert_eq!(
+            measure_probe_samples(
+                TraceKind::Transient,
+                &[Sample { t: 1.0, y: 1.0 }, Sample { t: 0.5, y: 2.0 }],
+                false
+            ),
+            ProbeMetrics::default()
+        );
+        assert_eq!(
+            measure_probe_samples(
+                TraceKind::Transient,
+                &[Sample {
+                    t: 0.0,
+                    y: f64::NAN
+                }],
+                false
+            ),
+            ProbeMetrics::default()
         );
     }
 }

@@ -1,22 +1,30 @@
 //! Floating Multimeter (`XMM1`) instrument view (`SD4`, `UK10`, `S3.4`).
 //!
 //! Renders a 2-terminal bench multimeter inside `U4.1`'s floating frame (`InstrumentLayer::set_content`):
-//! - Mode selector buttons: `DC V`, `AC V`, `DC I`, `AC I`, `R` (`UQ14`/`UG16`-clean via [`TextButton`]).
-//! - Auto-ranging SI numeric readout on `instrument/screen` using `omnia-theme` tokens only (`UINV1`).
+//! - Five-detent rotary selector: `DC V`, `AC V`, `DC I`, `AC I`, `R` (`UQ14`/`UG16` shared activation).
+//! - Auto-ranging SI numeric readout on `meter/glass` using `omnia-theme` tokens only (`UINV1`).
 //! - Extraction helpers for [`SimResult`] operating-point, DC sweep, and transient waveforms (`STC-lin-01`).
 
 use crate::{
+    actions::InstrumentKind,
+    key_target::{KeyTargetRouter, Nav},
     theme::{self, ThemeObserver},
-    widgets::{ButtonGroup, ButtonVariant, TextButton},
+    widgets::{
+        ButtonVariant, TextButton,
+        button::{activation, no_pointer_focus},
+    },
 };
 use gpui::{
-    Context, EventEmitter, FontWeight, IntoElement, ParentElement, Render, Role, SharedString,
-    Window, div, prelude::*, px,
+    Context, DispatchPhase, ElementId, EventEmitter, FontWeight, HitboxBehavior, HitboxId,
+    IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, PathBuilder, Pixels,
+    Point, Render, Role, SharedString, Subscription, TextRun, Window, canvas, div, font, point,
+    prelude::*, px,
 };
 use omnia_sim::{
     MultimeterFunction, Sample, SimError, SimResult, Trace, TraceKind, measure,
     ohmmeter_resistance_from_voltage,
 };
+use std::rc::Rc;
 
 /// Measurement mode for the floating multimeter (`XMM1`, `SD4`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -418,9 +426,98 @@ pub fn compute_ohmmeter_reading_from_voltage(v_diff: Option<f64>) -> MultimeterR
     }
 }
 
+/// Bounded selector state: preview never changes the electrical measurement family.
+#[derive(Clone, Copy, Debug)]
+struct DialDrag {
+    last_angle: f32,
+    angle: f32,
+    index: usize,
+    direction: i8,
+}
+
+impl DialDrag {
+    fn start(angle: f32, mode: MultimeterMode) -> Option<Self> {
+        (angle.abs() <= 142.5).then_some(Self {
+            last_angle: angle,
+            angle,
+            index: mode.index(),
+            direction: 0,
+        })
+    }
+
+    fn update(&mut self, angle: f32) -> MultimeterMode {
+        let delta = (angle - self.last_angle + 180.0).rem_euclid(360.0) - 180.0;
+        self.last_angle = angle;
+        self.angle = (self.angle + delta).clamp(-114.0, 114.0);
+        // Keep the current detent at the midpoint; 3° hysteresis prevents chatter.
+        while self.index < 4
+            && self.angle
+                > -114.0
+                    + self.index as f32 * 57.0
+                    + 28.5
+                    + if self.direction < 0 { 3.0 } else { 0.0 }
+        {
+            self.index += 1;
+            self.direction = 1;
+        }
+        while self.index > 0
+            && self.angle
+                < -114.0 + self.index as f32 * 57.0
+                    - 28.5
+                    - if self.direction > 0 { 3.0 } else { 0.0 }
+        {
+            self.index -= 1;
+            self.direction = -1;
+        }
+        MultimeterMode::ALL[self.index]
+    }
+}
+
+impl MultimeterMode {
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|mode| *mode == self).unwrap()
+    }
+
+    fn angle(self) -> f32 {
+        -114.0 + self.index() as f32 * 57.0
+    }
+
+    fn dial_label(self) -> &'static str {
+        match self {
+            Self::DcV => "V⎓",
+            Self::AcV => "V∿",
+            Self::DcI => "A⎓",
+            Self::AcI => "A∿",
+            Self::Resistance => "Ω",
+        }
+    }
+}
+
+/// Numeric AUTO range, independent of rounded display text (SD4).
+fn auto_range(value: Option<f64>) -> Option<(f64, usize)> {
+    let value = value.filter(|v| v.is_finite())?.abs();
+    if value == 0.0 {
+        return Some((1.0, 0));
+    }
+    let decade = 10.0_f64.powf(value.log10().floor());
+    let full = [1.0, 2.0, 5.0, 10.0]
+        .into_iter()
+        .map(|n| n * decade)
+        .find(|n| *n >= value && n.is_finite())?;
+    Some((
+        full,
+        (40.0 * (value / full)).round().clamp(0.0, 40.0) as usize,
+    ))
+}
+
 /// Floating Multimeter view (`XMM1`) designed to mount inside `U4.1`'s `FloatingFrame`.
 pub struct MultimeterView {
     mode: MultimeterMode,
+    preview: Option<MultimeterMode>,
+    drag: Option<DialDrag>,
+    dial_center: Point<Pixels>,
+    dial_hitbox: Option<HitboxId>,
+    activation_observer: Option<Subscription>,
     reading: MultimeterReading,
     input_config: MultimeterInputConfig,
     status_hint: Option<SharedString>,
@@ -440,6 +537,11 @@ impl MultimeterView {
     pub fn new() -> Self {
         Self {
             mode: MultimeterMode::default(),
+            preview: None,
+            drag: None,
+            dial_center: Point::default(),
+            dial_hitbox: None,
+            activation_observer: None,
             reading: MultimeterReading::default(),
             input_config: MultimeterInputConfig::default(),
             status_hint: None,
@@ -453,6 +555,7 @@ impl MultimeterView {
     }
 
     pub fn set_mode(&mut self, mode: MultimeterMode, cx: &mut Context<Self>) {
+        self.cancel_drag(cx);
         if self.mode != mode {
             self.mode = mode;
             cx.emit(MultimeterEvent::ModeChanged(mode));
@@ -463,6 +566,7 @@ impl MultimeterView {
     /// Initializes the selected mode without emitting [`MultimeterEvent::ModeChanged`] (for
     /// restoring persisted per-sheet mode when reopening the floating frame).
     pub fn set_mode_silent(&mut self, mode: MultimeterMode, cx: &mut Context<Self>) {
+        self.cancel_drag(cx);
         if self.mode != mode {
             self.mode = mode;
             cx.notify();
@@ -502,6 +606,23 @@ impl MultimeterView {
         }
     }
 
+    fn display_mode(&self) -> MultimeterMode {
+        self.preview.unwrap_or(self.mode)
+    }
+
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        self.drag = None;
+        if self.preview.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn dial_angle(&self, position: Point<Pixels>) -> Option<f32> {
+        let dx = f32::from(position.x - self.dial_center.x);
+        let dy = f32::from(position.y - self.dial_center.y);
+        (dx * dx + dy * dy >= 100.0).then(|| dx.atan2(-dy).to_degrees())
+    }
+
     /// Updates the displayed readings from a [`SimResult`], preserving `mode`.
     pub fn update_from_result(
         &mut self,
@@ -531,12 +652,16 @@ impl MultimeterView {
 
     /// Clears the measured values (for example when results become stale or reset).
     pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.cancel_drag(cx);
         self.set_reading(MultimeterReading::default(), cx);
     }
 
     /// Formatted readout for the currently selected mode.
     pub fn formatted(&self) -> FormattedReading {
-        format_reading(self.reading.value_for(self.mode), self.mode)
+        format_reading(
+            self.reading.value_for(self.display_mode()),
+            self.display_mode(),
+        )
     }
 
     /// Number of times this view has rendered.
@@ -546,41 +671,269 @@ impl MultimeterView {
 }
 
 impl Render for MultimeterView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
+        if self.activation_observer.is_none() {
+            self.activation_observer =
+                Some(cx.observe_window_activation(window, |view, window, cx| {
+                    if !window.is_window_active() {
+                        view.cancel_drag(cx);
+                        window.release_pointer();
+                    }
+                }));
+        }
         let active = self.theme_observer.theme(cx);
         let formatted = self.formatted();
         let owner = cx.weak_entity();
         let screen_readout = formatted.display();
-        let show_status = self.reading.value_for(self.mode).is_none();
-        let status_hint = show_status.then(|| self.status_hint.clone()).flatten();
+        let status_hint = self.status_hint.clone();
 
-        let mut mode_group = ButtonGroup::new("xmm1-mode-group")
-            .height(px(28.0))
-            .padding(px(2.0))
-            .gap(px(2.0))
-            .radius(px(7.0))
-            .aria_label("Multimeter mode");
-
-        for mode in MultimeterMode::ALL {
-            let selected = self.mode == mode;
+        // Register only meter navigation; all other instruments retain U4.5 routing.
+        if let Some(router) = KeyTargetRouter::for_window(window, cx) {
             let owner = owner.clone();
-            mode_group = mode_group.child(
-                TextButton::new(mode.selector(), mode.label())
-                    .variant(if selected {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Plain
-                    })
-                    .active(selected)
-                    .height(px(24.0))
-                    .padding_x(px(8.0))
-                    .radius(px(5.0))
-                    .on_click(move |_, _, cx| {
-                        owner.update(cx, |view, cx| view.set_mode(mode, cx)).ok();
+            router.update(cx, |router, _| {
+                router.set_instrument_navigation(
+                    super::layer::key_target(InstrumentKind::Multimeter),
+                    Rc::new(move |nav, window, cx| {
+                        owner
+                            .update(cx, |view, cx| match nav {
+                                Nav::Cancel if view.drag.is_some() => {
+                                    view.cancel_drag(cx);
+                                    window.release_pointer();
+                                    true
+                                }
+                                Nav::Left | Nav::Down | Nav::Right | Nav::Up => {
+                                    let index = view.mode.index() as isize
+                                        + if matches!(nav, Nav::Left | Nav::Down) {
+                                            -1
+                                        } else {
+                                            1
+                                        };
+                                    view.set_mode(
+                                        MultimeterMode::ALL[index.clamp(0, 4) as usize],
+                                        cx,
+                                    );
+                                    true
+                                }
+                                _ => false,
+                            })
+                            .unwrap_or(false)
                     }),
+                )
+            });
+        }
+        let mode = self.display_mode();
+        let mut dial = no_pointer_focus(div().id("xmm1-dial"))
+            .role(Role::Group)
+            .aria_label("Multimeter function selector")
+            .debug_selector(|| "xmm1-dial".into())
+            .absolute()
+            .left(px(174.0))
+            .top(px(25.0))
+            .w(px(144.0))
+            .h(px(130.0));
+        for choice in MultimeterMode::ALL {
+            let angle = choice.angle().to_radians();
+            let owner = owner.clone();
+            let id: ElementId = choice.selector().into();
+            let label = div()
+                .id(id.clone())
+                .debug_selector(move || choice.selector().into())
+                .role(Role::Button)
+                .aria_label(choice.screen_tag())
+                .aria_toggled(if mode == choice {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
+                .w(px(30.0))
+                .h(px(20.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .font_family("Inter")
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::color(if mode == choice {
+                    active.meter_index
+                } else {
+                    active.meter_label
+                }))
+                .cursor_pointer()
+                .child(choice.dial_label());
+            let label = activation(
+                label,
+                &id,
+                Some(Rc::new(move |_, _, cx| {
+                    owner.update(cx, |view, cx| view.set_mode(choice, cx)).ok();
+                })),
+                window,
+                cx,
+            );
+            dial = dial.child(
+                div()
+                    .absolute()
+                    .left(px(75.0 + 56.0 * angle.sin() - 15.0))
+                    .top(px(64.0 - 56.0 * angle.cos() - 10.0))
+                    .child(label),
             );
         }
+
+        let dial_owner = owner.clone();
+        let paint_owner = owner.clone();
+        dial = dial.child(
+            no_pointer_focus(div().id("xmm1-knob"))
+                .debug_selector(|| "xmm1-knob".into())
+                .absolute()
+                .left(px(37.0))
+                .top(px(26.0))
+                .size(px(76.0))
+                .rounded_full()
+                .bg(theme::color(active.meter_recess))
+                .p(px(3.0))
+                .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+                    dial_owner
+                        .update(cx, |view, _| {
+                            view.drag = view
+                                .dial_angle(event.position)
+                                .and_then(|angle| DialDrag::start(angle, view.mode));
+                            if view.drag.is_some()
+                                && let Some(hitbox) = view.dial_hitbox
+                            {
+                                window.capture_pointer(hitbox);
+                            }
+                        })
+                        .ok();
+                })
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_full()
+                        .bg(theme::color(active.meter_knob))
+                        .child(
+                            canvas(
+                                |bounds, window, _| {
+                                    window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                                },
+                                move |bounds, hitbox, window, cx| {
+                                    paint_owner
+                                        .update(cx, |view, _| {
+                                            // Hitbox ids change when this view repaints. Keep a
+                                            // live captured gesture bound to the replacement,
+                                            // without reclaiming capture after another owner took it.
+                                            if view.drag.is_some()
+                                                && view.dial_hitbox.is_some()
+                                                && window.captured_hitbox() == view.dial_hitbox
+                                            {
+                                                window.capture_pointer(hitbox.id);
+                                            }
+                                            view.dial_center = bounds.center();
+                                            view.dial_hitbox = Some(hitbox.id);
+                                        })
+                                        .ok();
+                                    let center = bounds.center();
+                                    let angle = mode.angle().to_radians();
+                                    let mut grip = PathBuilder::stroke(px(15.0));
+                                    grip.move_to(
+                                        center
+                                            - point(
+                                                px(angle.sin() * 24.0),
+                                                px(-angle.cos() * 24.0),
+                                            ),
+                                    );
+                                    grip.line_to(
+                                        center
+                                            + point(
+                                                px(angle.sin() * 24.0),
+                                                px(-angle.cos() * 24.0),
+                                            ),
+                                    );
+                                    if let Ok(path) = grip.build() {
+                                        window.paint_path(path, theme::color(active.meter_recess));
+                                    }
+                                    let mut index = PathBuilder::stroke(px(3.0));
+                                    index.move_to(
+                                        center
+                                            + point(
+                                                px(angle.sin() * 17.0),
+                                                px(-angle.cos() * 17.0),
+                                            ),
+                                    );
+                                    index.line_to(
+                                        center
+                                            + point(
+                                                px(angle.sin() * 29.0),
+                                                px(-angle.cos() * 29.0),
+                                            ),
+                                    );
+                                    if let Ok(path) = index.build() {
+                                        window.paint_path(path, theme::color(active.meter_index));
+                                    }
+                                    let move_owner = paint_owner.clone();
+                                    window.on_mouse_event(
+                                        move |event: &MouseMoveEvent, phase, window, cx| {
+                                            if phase != DispatchPhase::Capture {
+                                                return;
+                                            }
+                                            move_owner
+                                                .update(cx, |view, cx| {
+                                                    if view.drag.is_some() {
+                                                        cx.stop_propagation();
+                                                    }
+                                                    if event.pressed_button
+                                                        != Some(MouseButton::Left)
+                                                        || window.captured_hitbox()
+                                                            != view.dial_hitbox
+                                                    {
+                                                        view.cancel_drag(cx);
+                                                        return;
+                                                    }
+                                                    if let Some(angle) =
+                                                        view.dial_angle(event.position)
+                                                        && let Some(drag) = &mut view.drag
+                                                    {
+                                                        let next = drag.update(angle);
+                                                        if view.preview != Some(next) {
+                                                            view.preview = Some(next);
+                                                            cx.notify();
+                                                        }
+                                                    }
+                                                })
+                                                .ok();
+                                        },
+                                    );
+                                    let up_owner = paint_owner.clone();
+                                    window.on_mouse_event(
+                                        move |event: &MouseUpEvent, phase, window, cx| {
+                                            if phase != DispatchPhase::Capture
+                                                || event.button != MouseButton::Left
+                                            {
+                                                return;
+                                            }
+                                            up_owner
+                                                .update(cx, |view, cx| {
+                                                    if view.drag.is_some() {
+                                                        cx.stop_propagation();
+                                                        if window.captured_hitbox()
+                                                            == view.dial_hitbox
+                                                        {
+                                                            let next =
+                                                                view.preview.unwrap_or(view.mode);
+                                                            view.set_mode(next, cx);
+                                                        } else {
+                                                            view.cancel_drag(cx);
+                                                        }
+                                                    }
+                                                })
+                                                .ok();
+                                        },
+                                    );
+                                },
+                            )
+                            .size_full(),
+                        ),
+                ),
+        );
 
         let input_bar = match self.mode.function() {
             MultimeterFunction::Voltage => {
@@ -594,9 +947,9 @@ impl Render for MultimeterView {
                     )
                 };
                 let load_color = if ideal {
-                    theme::color(active.accent_mint)
+                    theme::color(active.meter_index)
                 } else {
-                    theme::color(active.text_secondary)
+                    theme::color(active.meter_label)
                 };
                 let toggle_owner = owner.clone();
                 let next_ideal = !ideal;
@@ -620,7 +973,7 @@ impl Render for MultimeterView {
                     .debug_selector(|| "xmm1-input-bar".to_owned())
                     .flex()
                     .flex_none()
-                    .h(px(22.0))
+                    .h(px(14.0))
                     .items_center()
                     .justify_between()
                     .gap(px(6.0))
@@ -642,7 +995,7 @@ impl Render for MultimeterView {
                             })
                             .active(ideal)
                             .disabled(!self.input_config.sheet_part_present)
-                            .height(px(20.0))
+                            .height(px(14.0))
                             .padding_x(px(7.0))
                             .radius(px(5.0))
                             .aria_label("Ideal open input")
@@ -661,7 +1014,7 @@ impl Render for MultimeterView {
                 .debug_selector(|| "xmm1-input-bar".to_owned())
                 .flex()
                 .flex_none()
-                .h(px(22.0))
+                .h(px(14.0))
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
@@ -671,14 +1024,14 @@ impl Render for MultimeterView {
                         .debug_selector(|| "xmm1-load-label".to_owned())
                         .font_family("Source Code Pro")
                         .text_size(px(10.0))
-                        .text_color(theme::color(active.text_secondary))
+                        .text_color(theme::color(active.meter_label))
                         .child("SHUNT  0 Ω (V = 0)"),
                 )
                 .child(
                     div()
                         .font_family("Source Code Pro")
                         .text_size(px(10.0))
-                        .text_color(theme::color(active.rail_icon))
+                        .text_color(theme::color(active.meter_label))
                         .child("SERIES"),
                 ),
             MultimeterFunction::Resistance => div()
@@ -686,7 +1039,7 @@ impl Render for MultimeterView {
                 .debug_selector(|| "xmm1-input-bar".to_owned())
                 .flex()
                 .flex_none()
-                .h(px(22.0))
+                .h(px(14.0))
                 .items_center()
                 .justify_between()
                 .gap(px(6.0))
@@ -696,119 +1049,146 @@ impl Render for MultimeterView {
                         .debug_selector(|| "xmm1-load-label".to_owned())
                         .font_family("Source Code Pro")
                         .text_size(px(10.0))
-                        .text_color(theme::color(active.text_secondary))
+                        .text_color(theme::color(active.meter_label))
                         .child("TEST  100 µA"),
                 )
                 .child(
                     div()
                         .font_family("Source Code Pro")
                         .text_size(px(10.0))
-                        .text_color(theme::color(active.rail_icon))
+                        .text_color(theme::color(active.meter_label))
                         .child("DE-ENERGIZED"),
                 ),
         };
 
-        div()
-            .id("xmm1-multimeter")
+        let value = self.reading.value_for(mode);
+        let range = auto_range(value);
+        let range_label = range
+            .map(|(full, _)| {
+                // Use the reading's prefix for both scales, including decade boundaries.
+                let unit = mode.base_unit();
+                let prefix = formatted.unit.strip_suffix(unit).unwrap_or("");
+                let scale = SI_PREFIXES
+                    .iter()
+                    .find(|(_, p)| *p == prefix)
+                    .map_or(1.0, |(s, _)| *s);
+                format!("{} {}", full / scale, formatted.unit)
+            })
+            .unwrap_or_else(|| "—".into());
+        let text: SharedString = formatted.numeric.clone().into();
+        let run = TextRun {
+            len: text.len(),
+            font: gpui::Font {
+                weight: FontWeight::SEMIBOLD,
+                ..font("Source Code Pro")
+            },
+            color: theme::color(active.meter_ink),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = window
+            .text_system()
+            .shape_line(text, px(30.0), &[run], None)
+            .width();
+        let numeric_size = (30.0 * 134.0 / f32::from(width).max(134.0)).min(30.0);
+        let status_hint = status_hint.or_else(|| value.is_none().then(|| "Run simulation".into()));
+        let screen = div()
+            .id("xmm1-screen")
+            .debug_selector(|| "xmm1-screen".into())
+            .absolute()
+            .left(px(14.0))
+            .top(px(15.0))
+            .w(px(160.0))
+            .h(px(148.0))
+            .rounded(px(4.0))
+            .border_4()
+            .border_color(theme::color(active.meter_recess))
+            .bg(theme::color(active.meter_glass))
+            .text_color(theme::color(active.meter_ink))
+            .font_family("Source Code Pro")
+            .p(px(9.0))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(px(9.0))
+                    .child("AUTO")
+                    .child(match mode {
+                        MultimeterMode::AcV | MultimeterMode::AcI => "AC RMS",
+                        MultimeterMode::Resistance => "RESISTANCE",
+                        _ => "DC",
+                    }),
+            )
+            .child(
+                div()
+                    .id("xmm1-readout")
+                    .debug_selector(|| "xmm1-readout".into())
+                    .aria_label(screen_readout)
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .child(
+                        div()
+                            .text_size(px(numeric_size))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(formatted.numeric),
+                    )
+                    .child(div().text_size(px(15.0)).child(formatted.unit)),
+            )
+            .child(
+                div()
+                    .id("xmm1-status")
+                    .debug_selector(|| "xmm1-status".into())
+                    .text_size(px(8.0))
+                    .child(status_hint.unwrap_or_default()),
+            )
+            .child(div().flex().gap(px(1.0)).children((0..40).map(|i| {
+                div().w(px(2.0)).h(px(8.0)).bg(theme::color(
+                    if range.is_some_and(|(_, count)| i < count) {
+                        active.meter_ink
+                    } else {
+                        active.meter_segment_off
+                    },
+                ))
+            })))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_size(px(8.0))
+                    .child("0")
+                    .child(range_label),
+            );
+        no_pointer_focus(div().id("xmm1-multimeter"))
             .debug_selector(|| "xmm1-multimeter".to_owned())
             .role(Role::Region)
             .aria_label("Multimeter")
             .size_full()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap(px(6.0))
-            .p(px(8.0))
-            .bg(theme::color(active.bg_panel))
+            .relative()
+            .bg(theme::color(active.meter_housing))
+            .child(screen)
+            .child(dial)
             .child(
                 div()
-                    .id("xmm1-screen")
-                    .debug_selector(|| "xmm1-screen".to_owned())
-                    .flex_1()
-                    .min_h(px(58.0))
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .px(px(10.0))
-                    .py(px(8.0))
-                    .rounded(px(6.0))
-                    .border_1()
-                    .border_color(theme::color(active.rule))
-                    .bg(theme::color(active.instrument_screen))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .font_family("Source Code Pro")
-                                    .text_size(px(10.5))
-                                    .text_color(theme::color(active.rail_icon))
-                                    .child(self.mode.screen_tag()),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Source Code Pro")
-                                    .text_size(px(10.5))
-                                    .text_color(theme::color(active.accent_mint))
-                                    .child("AUTO"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(div().when_some(status_hint, |el, hint| {
-                                el.child(
-                                    div()
-                                        .id("xmm1-status")
-                                        .debug_selector(|| "xmm1-status".to_owned())
-                                        .font_family("Source Code Pro")
-                                        .text_size(px(10.0))
-                                        .text_color(theme::color(active.rail_icon))
-                                        .child(hint),
-                                )
-                            }))
-                            .child(
-                                div()
-                                    .id("xmm1-readout")
-                                    .debug_selector(|| "xmm1-readout".to_owned())
-                                    .aria_label(SharedString::from(screen_readout))
-                                    .flex()
-                                    .items_baseline()
-                                    .justify_end()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .font_family("Source Code Pro")
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_size(px(26.0))
-                                            .text_color(theme::color(active.stage_tag_text))
-                                            .child(formatted.numeric),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family("Source Code Pro")
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_size(px(13.5))
-                                            .text_color(theme::color(active.rail_icon))
-                                            .child(formatted.unit),
-                                    ),
-                            ),
-                    ),
+                    .absolute()
+                    .left(px(210.0))
+                    .top(px(145.0))
+                    .text_size(px(8.0))
+                    .text_color(theme::color(active.meter_label))
+                    .child("F U N C T I O N"),
             )
             .child(
                 div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .child(mode_group),
+                    .absolute()
+                    .left(px(8.0))
+                    .right(px(8.0))
+                    .bottom(px(1.0))
+                    .child(input_bar),
             )
-            .child(input_bar)
     }
 }
 
@@ -924,6 +1304,33 @@ mod tests {
         fx.part("omnia:resistor", "R5", Some("3k"), &["vin", "vright"]);
         fx.part("omnia:resistor", "R6", Some("4k"), &["vright", GROUND]);
         (fx, v1)
+    }
+
+    #[test]
+    fn sd4_auto_range_uses_raw_signed_values_and_clears_invalid_data() {
+        assert_eq!(auto_range(Some(12.48)), Some((20.0, 25)));
+        assert_eq!(auto_range(Some(-0.316)), Some((0.5, 25)));
+        assert_eq!(auto_range(Some(0.0)), Some((1.0, 0)));
+        assert_eq!(auto_range(Some(5.0)), Some((5.0, 40)));
+        assert_eq!(auto_range(Some(5.00001)), Some((10.0, 20)));
+        for value in [None, Some(f64::NAN), Some(f64::INFINITY)] {
+            assert_eq!(auto_range(value), None);
+        }
+    }
+
+    #[test]
+    fn sd4_selector_end_stops_dead_sector_and_hysteresis() {
+        assert!(DialDrag::start(143.0, MultimeterMode::DcV).is_none());
+        let mut drag = DialDrag::start(-114.0, MultimeterMode::DcV).unwrap();
+        assert_eq!(drag.update(-85.5), MultimeterMode::DcV); // midpoint
+        assert_eq!(drag.update(-85.4), MultimeterMode::AcV);
+        assert_eq!(drag.update(-85.6), MultimeterMode::AcV); // reversal hysteresis
+        assert_eq!(drag.update(-88.6), MultimeterMode::DcV);
+        assert_eq!(drag.update(0.0), MultimeterMode::DcI);
+        assert_eq!(drag.update(114.0), MultimeterMode::Resistance);
+        assert_eq!(drag.update(175.0), MultimeterMode::Resistance);
+        assert_eq!(drag.update(-175.0), MultimeterMode::Resistance); // unwrap, no bottom jump
+        assert_eq!(drag.update(-140.0), MultimeterMode::Resistance);
     }
 
     #[test]
@@ -1132,6 +1539,96 @@ mod tests {
                 );
             });
         }
+
+        // SD4: pointer capture commits only on release, even outside the knob.
+        let center = bounds(cx, "xmm1-knob").center();
+        let start = center + point(px(-27.0), px(12.0));
+        let end = center + point(px(130.0), px(-85.0));
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(mm.read(cx).mode(), MultimeterMode::DcV);
+            assert_eq!(mm.read(cx).display_mode(), MultimeterMode::AcI);
+        });
+        cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| assert_eq!(mm.read(cx).mode(), MultimeterMode::AcI));
+
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay.read(cx).sheet_paint_count(cx),
+                initial_sheet_paints,
+                "drag release"
+            )
+        });
+        // Dispatch Nav actions to isolate local invalidation from GPUI's platform
+        // input-modality refresh (window.rs dispatch_event refreshes on mouse→keyboard).
+        // Escape cancels preview first; arrows then step the committed detent.
+        cx.simulate_mouse_down(
+            center + point(px(27.0), px(-12.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_move(
+            center + point(px(0.0), px(-30.0)),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        cx.update(|_, cx| {
+            assert!(mm.read(cx).drag.is_some(), "drag active before Escape");
+            assert_eq!(
+                overlay.read(cx).sheet_paint_count(cx),
+                initial_sheet_paints,
+                "before Escape"
+            );
+        });
+        cx.dispatch_action(crate::keymap::NavCancel);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(mm.read(cx).mode(), MultimeterMode::AcI);
+            assert!(mm.read(cx).preview.is_none());
+            assert_eq!(
+                overlay.read(cx).sheet_paint_count(cx),
+                initial_sheet_paints,
+                "after Escape"
+            );
+        });
+        cx.simulate_mouse_up(center, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay.read(cx).sheet_paint_count(cx),
+                initial_sheet_paints,
+                "escape release"
+            )
+        });
+        cx.dispatch_action(crate::keymap::NavRight);
+        cx.dispatch_action(crate::keymap::NavRight);
+        cx.dispatch_action(crate::keymap::NavLeft);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(mm.read(cx).mode(), MultimeterMode::AcI);
+            assert_eq!(
+                overlay.read(cx).sheet_paint_count(cx),
+                initial_sheet_paints,
+                "UB3: dial and keys paint no sheet"
+            );
+            assert_eq!(
+                overlay.read(cx).overlay_paint_count(),
+                initial_overlay_paints
+            );
+            mm.update(cx, |view, cx| view.set_mode(MultimeterMode::DcV, cx));
+        });
+
+        // Real keystrokes exercise Shell bindings as well. GPUI's input-modality
+        // change refreshes globally before routing; it is outside the local UB3 test above.
+        cx.simulate_keystrokes("left");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(mm.read(cx).mode(), MultimeterMode::DcV); // left stops at the end
+        });
 
         // Theme switch re-renders MultimeterView cleanly, and clear() resets to placeholder.
         let renders_before_theme = cx.update(|_, cx| mm.read(cx).render_count());
