@@ -10,8 +10,9 @@
 //! Tabs activate on release from their own mouse-down and mouse-up handlers, and from Enter or
 //! Space when focused, and never move GPUI focus on a pointer press (UG15, UG16, UQ14). The one
 //! exception is Hidden focus (UD22): switching away from a pane that holds GPUI focus takes the
-//! close-Toolbox path (`flush_valid_drafts`) and moves focus to the newly selected tab, so no
-//! hidden control keeps focus. That focus move is the window refresh UG15 and UQ14 allow.
+//! close-Toolbox path (`flush_and_discard_invalid_drafts`) and moves focus to the newly selected
+//! tab, so no hidden control keeps focus. That focus move is the window refresh UG15 and UQ14
+//! allow.
 //!
 //! The Project and Visibility panes show a quiet empty state until U7.3 and U7.2 build them.
 
@@ -254,8 +255,9 @@ impl ToolboxPanel {
         let mut window = window;
         if self.tab == ToolboxTab::Inspector {
             let win = window.as_deref_mut();
-            self.inspector
-                .update(cx, |inspector, cx| inspector.flush_valid_drafts(win, cx));
+            self.inspector.update(cx, |inspector, cx| {
+                inspector.flush_and_discard_invalid_drafts(win, cx)
+            });
         }
         self.tab = tab;
         if held && let Some(window) = window {
@@ -841,7 +843,8 @@ mod workspace_tests {
         assert_eq!(revision(&fx, cx), rev, "UINV16: no draft, no change");
         click_on(cx, "toolbox-tab-inspector");
 
-        // A valid draft commits as one undo step when the switch hides the focused field.
+        // A valid draft commits once as one undo step when the switch hides the focused field.
+        let rev_before_valid = revision(&fx, cx);
         cx.update(|window, cx| {
             window.focus(&field.read(cx).focus_handle(cx), cx);
             field.update(cx, |field, cx| field.set_text("4.7k", window, cx));
@@ -850,6 +853,11 @@ mod workspace_tests {
         assert_eq!(resistance(&fx, r1, cx), "10k", "not committed yet");
         click_on(cx, "toolbox-tab-visibility");
         assert_eq!(tab(&fx, cx), ToolboxTab::Visibility);
+        assert_eq!(
+            revision(&fx, cx),
+            rev_before_valid + 1,
+            "valid draft committed once"
+        );
         assert_eq!(resistance(&fx, r1, cx), "4.7k", "valid draft committed");
         assert!(
             tab_focused(&fx, ToolboxTab::Visibility, cx),
@@ -866,21 +874,21 @@ mod workspace_tests {
         cx.run_until_parked();
         assert_eq!(resistance(&fx, r1, cx), "4.7k");
 
-        // An invalid draft is dropped with the document unchanged; focus still moves.
+        // An invalid draft is dropped with the document unchanged; focus still moves, and
+        // returning to Inspector on the same unchanged part shows the canonical text again.
         click_on(cx, "toolbox-tab-inspector");
+        let slot = FieldSlot::Param("resistance".into());
         let field = cx
-            .update(|_, cx| {
-                fx.inspector
-                    .read(cx)
-                    .field(&FieldSlot::Param("resistance".into()))
-            })
+            .update(|_, cx| fx.inspector.read(cx).field(&slot))
             .expect("R1's resistance is shown");
+        assert_eq!(cx.update(|_, cx| field.read(cx).text().to_owned()), "4.7k");
         cx.update(|window, cx| {
             window.focus(&field.read(cx).focus_handle(cx), cx);
             field.update(cx, |field, cx| field.set_text("not-a-number", window, cx));
         });
         cx.run_until_parked();
         let rev = revision(&fx, cx);
+        let inspector_renders = pane_renders(&fx, cx).0;
         click_on(cx, "toolbox-tab-visibility");
         assert_eq!(
             revision(&fx, cx),
@@ -893,6 +901,209 @@ mod workspace_tests {
         assert!(
             !cx.update(|window, cx| field.read(cx).focus_handle(cx).is_focused(window)),
             "UINV15"
+        );
+        assert_eq!(
+            pane_renders(&fx, cx).0,
+            inspector_renders,
+            "UINV15: hidden Inspector renders 0 times after dropping invalid draft"
+        );
+
+        // Returning to Inspector on the same unchanged part restores canonical text and no error.
+        click_on(cx, "toolbox-tab-inspector");
+        let field = cx
+            .update(|_, cx| fx.inspector.read(cx).field(&slot))
+            .expect("R1's resistance is shown");
+        assert_eq!(revision(&fx, cx), rev, "return leaves document unchanged");
+        assert_eq!(
+            cx.update(|_, cx| field.read(cx).text().to_owned()),
+            "4.7k",
+            "UD22: canonical text restored on return"
+        );
+        assert!(
+            !cx.update(|_, cx| field.read(cx).is_invalid()),
+            "UD22: invalid styling cleared"
+        );
+        assert!(
+            cx.update(|_, cx| fx.inspector.read(cx).error(&slot).is_none()),
+            "UD22: inline error cleared"
+        );
+        assert!(
+            cx.debug_bounds("inspector-param-resistance-error")
+                .is_none(),
+            "UD22: no error banner rendered"
+        );
+    }
+
+    /// UD22 regression: leaving Inspector (tab switch or closing the Toolbox) commits valid drafts
+    /// once and drops invalid drafts so returning on the same unchanged part restores canonical
+    /// text with no error, while ordinary blur inside Inspector still keeps the invalid text and
+    /// inline error visible.
+    #[gpui::test]
+    fn ud22_leaving_inspector_drops_invalid_drafts_and_commits_valid_once(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place_r1(&fx, cx);
+        select(&fx, &[ItemId::Part(r1)], cx);
+        toggle_toolbox(&h, cx);
+        to_mouse(&h, cx);
+
+        let res_slot = FieldSlot::Param("resistance".into());
+        let des_slot = FieldSlot::Designator;
+        let res_field = cx
+            .update(|_, cx| fx.inspector.read(cx).field(&res_slot))
+            .expect("resistance field");
+        let des_field = cx
+            .update(|_, cx| fx.inspector.read(cx).field(&des_slot))
+            .expect("designator field");
+
+        // 1. Ordinary blur inside Inspector keeps invalid text and shows the inline error.
+        let rev = revision(&fx, cx);
+        cx.update(|window, cx| {
+            window.focus(&res_field.read(cx).focus_handle(cx), cx);
+            res_field.update(cx, |field, cx| field.set_text("not-a-number", window, cx));
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.focus(&des_field.read(cx).focus_handle(cx), cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(revision(&fx, cx), rev, "ordinary blur leaves Doc alone");
+        assert_eq!(
+            cx.update(|_, cx| res_field.read(cx).text().to_owned()),
+            "not-a-number",
+            "ordinary blur preserves invalid text"
+        );
+        assert!(cx.update(|_, cx| res_field.read(cx).is_invalid()));
+        assert!(cx.update(|_, cx| fx.inspector.read(cx).error(&res_slot).is_some()));
+        assert!(
+            cx.debug_bounds("inspector-param-resistance-error")
+                .is_some(),
+            "ordinary blur renders inline error banner"
+        );
+
+        // 2. With that errored field plus a valid padded draft on Designator, switching tabs
+        // commits Designator once and drops the invalid resistance draft and its error.
+        cx.update(|window, cx| {
+            des_field.update(cx, |field, cx| field.set_text(" R2 ", window, cx));
+        });
+        cx.run_until_parked();
+        click_on(cx, "toolbox-tab-visibility");
+        assert_eq!(tab(&fx, cx), ToolboxTab::Visibility);
+        assert_eq!(
+            revision(&fx, cx),
+            rev + 1,
+            "valid draft committed exactly once"
+        );
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(r1).unwrap().designator.to_string()),
+            "R2"
+        );
+        assert_eq!(resistance(&fx, r1, cx), "10k");
+
+        // Switching back to Inspector restores canonical text for both fields with no error.
+        click_on(cx, "toolbox-tab-inspector");
+        assert_eq!(
+            cx.update(|_, cx| des_field.read(cx).text().to_owned()),
+            "R2",
+            "valid padded draft normalized to canonical text"
+        );
+        assert_eq!(
+            cx.update(|_, cx| res_field.read(cx).text().to_owned()),
+            "10k",
+            "UD22: errored invalid draft restored to canonical text on return"
+        );
+        assert!(!cx.update(|_, cx| res_field.read(cx).is_invalid()));
+        assert!(cx.update(|_, cx| fx.inspector.read(cx).error(&res_slot).is_none()));
+        assert!(
+            cx.debug_bounds("inspector-param-resistance-error")
+                .is_none()
+        );
+
+        // One undo step reverts R2 -> R1 (proving blur after flush did not double-commit).
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.undo(window, cx)));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).part(r1).unwrap().designator.to_string()),
+            "R1"
+        );
+
+        // 3. Closing and reopening the Toolbox with Ctrl+1 on the same unchanged part also drops
+        // an invalid draft and restores canonical text.
+        let rev = revision(&fx, cx);
+        cx.update(|window, cx| {
+            window.focus(&res_field.read(cx).focus_handle(cx), cx);
+            res_field.update(cx, |field, cx| field.set_text("bad-on-close", window, cx));
+        });
+        cx.run_until_parked();
+        toggle_toolbox(&h, cx);
+        assert!(cx.debug_bounds("dock-toolbox").is_none());
+        assert_eq!(revision(&fx, cx), rev);
+        assert!(h.sheet_focused(cx));
+        toggle_toolbox(&h, cx);
+        assert!(cx.debug_bounds("dock-toolbox").is_some());
+        assert_eq!(revision(&fx, cx), rev);
+        assert_eq!(
+            cx.update(|_, cx| res_field.read(cx).text().to_owned()),
+            "10k",
+            "UD22: close-Toolbox path restores canonical text on reopen"
+        );
+        assert!(!cx.update(|_, cx| res_field.read(cx).is_invalid()));
+        assert!(cx.update(|_, cx| fx.inspector.read(cx).error(&res_slot).is_none()));
+        assert!(
+            cx.debug_bounds("inspector-param-resistance-error")
+                .is_none()
+        );
+
+        // 4. Dropping an already-errored invalid draft while focus is outside the Inspector pane
+        // paints the sheet 0 times (UINV2), renders the hidden Inspector 0 times (UINV15), and
+        // restores canonical text when returning on the same unchanged part.
+        let rev = revision(&fx, cx);
+        cx.update(|window, cx| {
+            window.focus(&res_field.read(cx).focus_handle(cx), cx);
+            res_field.update(cx, |field, cx| field.set_text("still-invalid", window, cx));
+        });
+        cx.run_until_parked();
+        keys(cx, "enter");
+        assert!(cx.update(|_, cx| fx.inspector.read(cx).error(&res_slot).is_some()));
+        assert!(
+            cx.debug_bounds("inspector-param-resistance-error")
+                .is_some()
+        );
+        cx.update(|window, cx| {
+            let _ = crate::key_target::KeyTargetRouter::focus_sheet(window, cx);
+        });
+        cx.run_until_parked();
+        to_mouse(&h, cx);
+        assert!(h.sheet_focused(cx));
+        let sheet_before = h.sheet_paints(cx);
+        let inspector_before = pane_renders(&fx, cx).0;
+        click_on(cx, "toolbox-tab-project");
+        assert_eq!(tab(&fx, cx), ToolboxTab::Project);
+        assert_eq!(revision(&fx, cx), rev);
+        assert_eq!(
+            h.sheet_paints(cx) - sheet_before,
+            0,
+            "UINV2: dropping an errored draft on pointer switch with sheet focused paints 0 times"
+        );
+        assert_eq!(
+            pane_renders(&fx, cx).0,
+            inspector_before,
+            "UINV15: hidden Inspector renders 0 times after clearing error"
+        );
+        click_on(cx, "toolbox-tab-inspector");
+        assert_eq!(revision(&fx, cx), rev);
+        assert_eq!(
+            cx.update(|_, cx| res_field.read(cx).text().to_owned()),
+            "10k",
+            "UD22: canonical text restored on return"
+        );
+        assert!(!cx.update(|_, cx| res_field.read(cx).is_invalid()));
+        assert!(cx.update(|_, cx| fx.inspector.read(cx).error(&res_slot).is_none()));
+        assert!(
+            cx.debug_bounds("inspector-param-resistance-error")
+                .is_none()
         );
     }
 

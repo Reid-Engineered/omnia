@@ -451,6 +451,37 @@ impl PartInspector {
         }
     }
 
+    /// Commits valid pending drafts to the document, then drops any remaining invalid or
+    /// refused drafts by restoring every field to its canonical displayed text and clearing
+    /// inline errors (`UD22` Hidden focus, close-Toolbox path).
+    pub fn flush_and_discard_invalid_drafts(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_valid_drafts(window.as_deref_mut(), cx);
+        let Some(panel) = self.panel.as_mut() else {
+            return;
+        };
+        let win_ref = window.as_deref();
+        let mut cleared_error = false;
+        cleared_error |= discard_draft_in(&mut panel.designator, win_ref, cx);
+        if let Some(value) = panel.value.as_mut() {
+            cleared_error |= discard_draft_in(value, win_ref, cx);
+        }
+        for row in &mut panel.params {
+            if let ParamControl::Field(state) = &mut row.control {
+                cleared_error |= discard_draft_in(state, win_ref, cx);
+            }
+        }
+        if panel.variant_error.take().is_some() {
+            cleared_error = true;
+        }
+        if cleared_error {
+            cx.notify();
+        }
+    }
+
     fn current_key(&self, cx: &App) -> Option<SyncKey> {
         let document = self.document.as_ref()?;
         let d = document.read(cx);
@@ -848,7 +879,7 @@ impl PartInspector {
                     continue;
                 }
                 if let ParamControl::Field(state) = &mut row.control {
-                    discard_draft(state, window, cx);
+                    discard_draft_in(state, Some(window), cx);
                 }
             }
         }
@@ -1459,15 +1490,21 @@ fn ac_stimulus_active(def: &EmbeddedPartDef, params: &Params) -> bool {
 }
 
 /// Restores a field to the document's text and clears its error (the `Esc` behaviour).
-fn discard_draft(state: &mut FieldState, window: &mut Window, cx: &mut Context<PartInspector>) {
+/// Returns whether an inline error was cleared.
+fn discard_draft_in(
+    state: &mut FieldState,
+    window: Option<&Window>,
+    cx: &mut Context<PartInspector>,
+) -> bool {
     let displayed = state.displayed.clone();
-    state.error = None;
+    let had_error = state.error.take().is_some();
     state.field.update(cx, |field, cx| {
         if field.text() != displayed.as_ref() {
-            field.set_text(&displayed, window, cx);
+            field.set_text_in(&displayed, window, cx);
         }
         field.set_invalid(false, cx);
     });
+    had_error
 }
 
 /// Groups an independent voltage/current source's parameters into `(primary, advanced)` row

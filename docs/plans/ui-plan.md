@@ -974,7 +974,7 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   closed, switches to Inspector, then focuses the primary field (UD12). A plain selection
   change while Project or Visibility is active does not switch tabs (UQ26).
 - **Hidden focus.** Switching away from a pane that holds GPUI focus takes the close-Toolbox
-  path (`flush_valid_drafts`), moves focus to the newly selected tab (chosen) and never leaves
+  path (`flush_and_discard_invalid_drafts`), moves focus to the newly selected tab (chosen) and never leaves
   a hidden text field focused. Closing the Toolbox (Ctrl+1) while GPUI focus is on one of its
   tabs or pane controls returns focus to the sheet, so the keyboard stays alive (chosen, U7.1,
   UINV12). The flush is the Inspector's existing edit commit (UD12): a

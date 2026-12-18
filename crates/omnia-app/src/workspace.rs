@@ -3486,9 +3486,9 @@ impl Workspace {
         });
         if panel == Panel::Toolbox {
             if !docks.toolbox {
-                sheet
-                    .inspector
-                    .update(cx, |inspector, cx| inspector.flush_valid_drafts(None, cx));
+                sheet.inspector.update(cx, |inspector, cx| {
+                    inspector.flush_and_discard_invalid_drafts(None, cx)
+                });
             }
             // Selection-target events flow only while the inspector can show them: the
             // Toolbox open on Inspector (UB5, UD22).
