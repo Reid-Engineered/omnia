@@ -770,7 +770,7 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
     band. The starters are the three release examples in `examples/circuits/` (`RC low-pass`,
     `Resistor bridge`, `Wien bridge oscillator`, embedded and checked by `release_examples.rs`)
     rather than the mockup's diode clipper and inverting amplifier, which do not ship; their
-    previews are built the first time they are drawn (`UB1`). The `Home · first use tips` overlay
+    previews are built the first time they are drawn (`UB1`). Home previews retain compiled symbol artwork and placement orientation alongside the capped wire runs (owner request 2026-12-18, `U4.6`); old persisted summaries without artwork retain their box fallback until the document is opened or saved again. The `Home · first use tips` overlay
     is not built in 0.1.
   - Returning / first design (`Home · first design`, `Home · returning`): compact top bar (no slogan
     line) with `+ New design ⌘N`, `Open file… ⌘O`, chirp wave, `Recent | Examples`, search, and
@@ -1548,6 +1548,8 @@ impl ModalLayer {
 }
 
 // ---- home/mod.rs, home/sidebar.rs, home/cards.rs, home/preview.rs ----
+// Home summaries retain optional symbol identity, center, size and orientation per box.
+// New previews paint compiled monochrome artwork; old summaries retain box fallback (2026-12-18).
 pub const MAX_PREVIEW_PRIMITIVES: usize = 2_000;                          // UD15, U4.6
 pub struct PreviewBox { pub min_x: i32, pub min_y: i32, pub max_x: i32, pub max_y: i32 }
 impl PreviewBox { pub const fn from_rect(rect: Rect) -> Self; }

@@ -2044,6 +2044,7 @@ mod tests {
         let dir = HomeTempDir::new("u3_8_home_20");
         let recent_path = dir.path.join("recent.ron");
         let big_preview = preview::PreviewSummary {
+            symbols: std::sync::Arc::from([]),
             bounds: preview::PreviewBox {
                 min_x: 0,
                 min_y: 0,
