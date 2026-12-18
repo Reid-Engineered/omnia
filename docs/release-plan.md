@@ -9,9 +9,10 @@ are not used anywhere else in the repository.
 Stage 5 is **not complete**. It is complete only when every `RC` item below holds with linked
 evidence. All six owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 and all required
 performance gates (`RC2`, ending with `U5.6`/`UH4`) closed on 2026-12-14; the remaining open items
-(`RC3`–`RC12`) are committing the Windows golden baselines (`RC3`), CI/Orion release-bundle runs
-(`RC4`, `RC5`, `RC8`), licence, compatibility, documentation and macOS hygiene verification
-(`RC6`, `RC7`, `RC10`, `RC12`), manual clean installs (`RC9`) and final tagging/publication (`RC11`).
+(`RC3`–`RC13`) are committing the Windows golden baselines (`RC3`), CI/Orion release-bundle runs
+(`RC4`, `RC5`, `RC8`), licence, compatibility, documentation, macOS hygiene and repository
+PII/secrets scrub verification (`RC6`, `RC7`, `RC10`, `RC12`, `RC13`), manual clean installs (`RC9`)
+and final tagging/publication (`RC11`).
 
 Sources this plan relies on: `sim-plan.md` `SD12` and `SINV11` (bundled ngspice licensing and
 build hygiene), `sim-roadmap.md` `S4.2` and `HS2` (bundle packaging, signed 2026-12-08 with
@@ -188,6 +189,7 @@ closes.
 | `RC9` | Clean install on each platform | Owner | **Open:** Section 8 completed on a Windows desktop (`.msi`), on a Linux Wayland desktop (Orion, `.tar.gz`), on Apple silicon macOS (`arm64` `.dmg`) and on Intel macOS (`x86_64` `.dmg`), from the candidate packages, with notes recorded |
 | `RC10` | Documentation matches the packages | Agent | **Updated (verify on final candidate):** README.md, QUICKSTART.md, this plan's limitations (section 9) and the examples README describe what `0.1.0` ships |
 | `RC12` | macOS release hygiene | Agent, owner (`RQ3`/`RQ4`) | **Implemented (verify in CI):** `libngspice.dylib` install name set to `@loader_path/libngspice.dylib` (checked by `smoke-test-release.sh`), `Omnia.app` + `.dmg` built for both `arm64` and `x86_64` with `MACOSX_DEPLOYMENT_TARGET=13.0` and `brand/omnia.icns`, `-psn_*` ignored in `omnia-app`, and unsigned/unnotarised status documented under `RQ3` |
+| `RC13` | Repository PII, Tailscale & secrets scrub | Agent, owner | **Open:** Scrub all personal and potentially secret information from tracked files and measurement archives (`docs/measurements/`, `docs/canvas-report.md`, `docs/plans/canvas-roadmap.md`): personal email addresses, Tailscale SSH arguments / remote user / overlay IPs / daemon command lines, persistent host IDs (`machine-id`, hardware/battery serials, session socket/xauth paths), personal machine hostnames, local OS usernames & home paths (`/home/*`, `/Users/*`, `C:\Users\*`), `tar` archive `uname`/`gname` headers, and browser/tool CLI arguments (OAuth URLs, local agent/tunnel args). Harden measurement scripts (no `ps` `args`, `uname -srm`, numeric-zero `tar` owners), add a CI PII/secrets guard, and decide whether to also rewrite Git history (`git filter-repo`) + purge GitHub caches |
 | `RC11` | Version, tag and publication | Owner | **Open:** Version `0.1.0` confirmed in `Cargo.toml` (`RQ5`), tag `v0.1.0` pushed, draft release reviewed (`.msi`, `.dmg`, `.zip`, `.tar.gz`, `SHA256SUMS.txt`, notes) and published by the owner |
 
 ## 7. Reference circuits
@@ -393,3 +395,9 @@ Newest last.
   `Doc::save` with document- and part-level `ext` metadata), asserting expected part/net counts,
   designators/labels and migration round-trips. Recorded the `RQ5` compatibility promise in
   `CHANGELOG.md` `[0.1.0]`; `RC7` set to Implemented (verify in CI).
+- **2026-12-18 · `RC13` added (repository PII, Tailscale & secrets scrub):** Added pre-release
+  checklist item `RC13` following a repository-wide PII audit to track scrubbing personal and
+  potentially sensitive data (including Tailscale SSH/IP/daemon details, personal emails, host
+  `machine-id`s, local home paths/usernames, personal hostnames, tar archive owner headers, and
+  process CLI arguments), hardening measurement scripts against future capture, and adding a CI
+  guard.
