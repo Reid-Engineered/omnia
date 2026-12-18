@@ -460,9 +460,10 @@ pub struct Toolbar {
     /// The analysis-popover row pressed with the mouse; it is chosen on release over the same
     /// row (UG16).
     pressed_analysis_row: Option<usize>,
-    /// The overflow-popover row pressed with the mouse; it is chosen on release over the same
-    /// row (UG16).
-    pressed_overflow_row: Option<usize>,
+    /// The id of the overflow-popover row pressed with the mouse; it is chosen on release over
+    /// the same row (UG16). Held by id, not position, and cleared when the page changes, so a
+    /// press can never complete on a different row that took its place.
+    pressed_overflow_row: Option<String>,
     /// How far the toolbar had given way at its last render (UD12).
     overflow: ToolbarOverflow,
     place_page: PlacePage,
@@ -949,6 +950,7 @@ impl Toolbar {
     /// Shows a page of the "Place" popover; by keyboard its first enabled row is highlighted.
     fn show_page(&mut self, page: PlacePage, keyboard: bool, cx: &mut Context<Self>) {
         self.place_page = page;
+        self.pressed_overflow_row = None;
         self.row_highlight = None;
         self.row_scroll.set_offset(point(px(0.0), px(0.0)));
         if keyboard {
@@ -967,6 +969,7 @@ impl Toolbar {
             PlacePage::InUse => PLACE_CATEGORIES.len(),
         };
         self.place_page = PlacePage::Categories;
+        self.pressed_overflow_row = None;
         self.row_highlight = keyboard.then_some(from);
         self.row_scroll.set_offset(point(px(0.0), px(0.0)));
         if keyboard {
@@ -1565,6 +1568,7 @@ impl Toolbar {
             t.text_secondary
         };
         let selector = id.clone();
+        let (pressed_id, released_id, abandoned_id) = (id.clone(), id.clone(), id.clone());
         let aria: SharedString = match &trailing {
             Some(trailing) => format!("{label} · {trailing}").into(),
             None => label.clone().into(),
@@ -1613,13 +1617,13 @@ impl Toolbar {
                         MouseButton::Left,
                         cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.pressed_overflow_row = Some(index);
+                            this.pressed_overflow_row = Some(pressed_id.clone());
                         }),
                     )
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
-                            if this.pressed_overflow_row.take() == Some(index) {
+                            if this.pressed_overflow_row.take().as_ref() == Some(&released_id) {
                                 this.activate_row(action, false, window, cx);
                             }
                         }),
@@ -1628,7 +1632,7 @@ impl Toolbar {
                     .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, _| {
-                            if this.pressed_overflow_row == Some(index) {
+                            if this.pressed_overflow_row.as_ref() == Some(&abandoned_id) {
                                 this.pressed_overflow_row = None;
                             }
                         }),
@@ -3463,6 +3467,52 @@ mod utc_small {
         );
         keys(cx, "escape");
         assert_eq!(parts(cx), 1);
+    }
+
+    /// UG16: a press on an overflow row completes only on release over that same row. A
+    /// keyboard page change while the button is held must not let the row that takes the
+    /// pressed row's place on the new page complete it (#381 review).
+    #[gpui::test]
+    fn utc_small_overflow_press_does_not_survive_a_page_change(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        resize(cx, 960.0, 600.0);
+        to_mouse(&h, cx);
+        let resistor = SymbolLibrary::builtin()
+            .by_name("Resistor-IEEE-Standard")
+            .expect("builtin resistor");
+        click_on(cx, "toolbar-place");
+        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::Place));
+
+        // Hold the mouse on "Basic" (row 1 of the categories).
+        let basic = bounds(cx, "toolbar-place-row-basic").center();
+        cx.simulate_mouse_move(basic, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_down(basic, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        // Open "Basic" by keyboard: row 1 of its page is now the resistor.
+        keys(cx, "down");
+        keys(cx, "down");
+        keys(cx, "right");
+        let symbol = format!("toolbar-place-symbol-{}", resistor.0);
+        let over = bounds(cx, &symbol).center();
+
+        // Releasing over the resistor completes nothing: it was never pressed.
+        cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::Place));
+        assert!(drawn(cx, "toolbar-place-row-back").is_some());
+        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Select);
+
+        // A real press and release on the resistor still places it.
+        click_on(cx, &symbol);
+        assert_eq!(open_popover(&h, cx), None);
+        assert_eq!(
+            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
+            Tool::Place(resistor)
+        );
     }
 
     /// At the first step the "In use" picker is still its own button beside "Place".
