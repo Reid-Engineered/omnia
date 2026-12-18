@@ -42,7 +42,8 @@ use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::keymap;
 use crate::parts::PartPicker;
 use crate::parts::picker::{
-    PART_PICKER_WIDTH, PICKER_POPOVER_RADIUS, PICKER_ROW_HEIGHT, PickerPopover, in_use_label,
+    PART_PICKER_WIDTH, PICKER_HEADER_HEIGHT, PICKER_POPOVER_RADIUS, PICKER_ROW_HEIGHT,
+    PICKER_ROW_HEIGHT_COMPACT, PICKER_SYMBOL_SIZE, PickerPopover,
 };
 use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{
@@ -52,10 +53,10 @@ use crate::widgets::{
     ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton,
 };
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, MouseButton, OperatingSystem, Pixels, Render, Role, ScrollHandle,
-    SharedString, Size, Stateful, StyleRefinement, Subscription, WeakEntity, Window, canvas, div,
-    point, prelude::*, px,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, MouseButton, OperatingSystem, Pixels, Render, Role, ScrollHandle, SharedString,
+    Size, Stateful, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, point,
+    prelude::*, px, svg,
 };
 use omnia_doc::SymbolId;
 use omnia_symbols::SymbolLibrary;
@@ -345,12 +346,26 @@ enum RowAction {
     Registry(&'static ActionSpec),
 }
 
+/// The glyph at the start of an overflow row (concept E rows).
+#[derive(Clone, Copy)]
+enum RowGlyph {
+    /// A named UI icon, such as a place-category or zoom glyph.
+    Icon(&'static str),
+    /// A part's own library symbol thumbnail.
+    Symbol(&'static str),
+    /// The "Back" arrow.
+    Back,
+}
+
 /// One row of an overflow popover.
 struct OverflowRow {
     id: String,
     label: String,
     enabled: bool,
     action: RowAction,
+    glyph: Option<RowGlyph>,
+    /// Quiet text after the label, such as an "In use" count.
+    trailing: Option<String>,
 }
 
 /// Moves a row highlight one step through the enabled rows, wrapping; `None` when no row is
@@ -445,6 +460,9 @@ pub struct Toolbar {
     /// The analysis-popover row pressed with the mouse; it is chosen on release over the same
     /// row (UG16).
     pressed_analysis_row: Option<usize>,
+    /// The overflow-popover row pressed with the mouse; it is chosen on release over the same
+    /// row (UG16).
+    pressed_overflow_row: Option<usize>,
     /// How far the toolbar had given way at its last render (UD12).
     overflow: ToolbarOverflow,
     place_page: PlacePage,
@@ -541,6 +559,7 @@ impl Toolbar {
                 .tab_stop(true),
             analysis_highlight: None,
             pressed_analysis_row: None,
+            pressed_overflow_row: None,
             overflow: ToolbarOverflow::None,
             place_page: PlacePage::Categories,
             row_highlight: None,
@@ -641,6 +660,7 @@ impl Toolbar {
         };
         self.analysis_highlight = None;
         self.pressed_analysis_row = None;
+        self.pressed_overflow_row = None;
         self.row_highlight = None;
         if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
             router.update(cx, |router, _| {
@@ -827,13 +847,17 @@ impl Toolbar {
             label: "Back".to_owned(),
             enabled: true,
             action: RowAction::Back,
+            glyph: Some(RowGlyph::Back),
+            trailing: None,
         };
         let in_use_rows = || {
             picker.in_use().iter().map(move |entry| OverflowRow {
                 id: format!("toolbar-in-use-symbol-{}", entry.symbol.0),
-                label: format!("{} · {}", entry.label, entry.count),
+                label: entry.label.to_owned(),
                 enabled: place_enabled,
                 action: RowAction::Place(entry.symbol),
+                glyph: Some(RowGlyph::Symbol(entry.name)),
+                trailing: Some(format!("× {}", entry.count)),
             })
         };
         match (self.open_picker, self.place_page) {
@@ -846,14 +870,18 @@ impl Toolbar {
                         label: category.label.to_owned(),
                         enabled: !picker.category(index).is_empty(),
                         action: RowAction::Category(index),
+                        glyph: Some(RowGlyph::Icon(category.icon)),
+                        trailing: None,
                     })
                     .collect();
                 if self.overflow >= ToolbarOverflow::InUsePicker {
                     rows.push(OverflowRow {
                         id: "toolbar-place-row-in-use".to_owned(),
-                        label: in_use_label(picker.in_use_total()),
+                        label: "In use".to_owned(),
                         enabled: picker.in_use_total() > 0,
                         action: RowAction::InUseList,
+                        glyph: Some(RowGlyph::Icon("stack-2")),
+                        trailing: Some(picker.in_use_total().to_string()),
                     });
                 }
                 rows
@@ -864,6 +892,8 @@ impl Toolbar {
                     label: entry.label.to_owned(),
                     enabled: place_enabled,
                     action: RowAction::Place(entry.symbol),
+                    glyph: Some(RowGlyph::Symbol(entry.name)),
+                    trailing: None,
                 }))
                 .collect(),
             (Some(ToolbarPicker::Place), PlacePage::InUse) => {
@@ -877,6 +907,8 @@ impl Toolbar {
                     label: spec.label.to_owned(),
                     enabled: (spec.enabled)(state),
                     action: RowAction::Registry(spec),
+                    glyph: spec.icon.map(RowGlyph::Icon),
+                    trailing: None,
                 })
                 .collect(),
             (Some(ToolbarPicker::Analysis) | None, _) => Vec::new(),
@@ -1422,15 +1454,15 @@ impl Toolbar {
             .into_any_element()
     }
 
-    /// The popover of an overflow button: a title over a list that scrolls when it is taller
-    /// than [`OVERFLOW_LIST_MAX_HEIGHT`].
+    /// The popover of an overflow button, styled as a part dropdown (concept E): a header with
+    /// the title over a list that scrolls when it is taller than [`OVERFLOW_LIST_MAX_HEIGHT`].
     fn overflow_popover(
         &self,
         popover: ToolbarPicker,
         id: &'static str,
         cx: &mut Context<Self>,
     ) -> Popover {
-        let active = theme::theme(cx);
+        let t = theme::theme(cx);
         let title: SharedString = match (popover, self.place_page) {
             (ToolbarPicker::Place, PlacePage::Category(index)) => PLACE_CATEGORIES[index].label,
             (ToolbarPicker::Place, PlacePage::InUse) | (ToolbarPicker::InUse, _) => "In use",
@@ -1439,46 +1471,41 @@ impl Toolbar {
             (ToolbarPicker::Analysis, _) => "Analysis",
         }
         .into();
+        let rows = self.overflow_rows(cx);
+        // Part lists show their part count beside the title, as the part dropdowns do.
+        // "In use" counts parts, not kinds, like the "In use" dropdown.
+        let count = match (popover, self.place_page) {
+            (ToolbarPicker::Place, PlacePage::InUse) | (ToolbarPicker::InUse, _) => {
+                self.picker.read(cx).in_use_total()
+            }
+            _ => rows
+                .iter()
+                .filter(|row| matches!(row.action, RowAction::Place(_)))
+                .count(),
+        };
+        let count_label = match count {
+            0 => None,
+            1 => Some("1 part".to_owned()),
+            n => Some(format!("{n} parts")),
+        };
         let mut list = div()
             .id("toolbar-overflow-rows")
             .debug_selector(|| "toolbar-overflow-rows".to_owned())
             .flex()
             .flex_col()
+            .py(px(6.0))
             .max_h(px(OVERFLOW_LIST_MAX_HEIGHT))
             .overflow_y_scroll()
             .track_scroll(&self.row_scroll);
-        for (index, row) in self.overflow_rows(cx).into_iter().enumerate() {
-            let highlighted = self.row_highlight == Some(index);
-            let action = row.action;
-            list = list.child(
-                div()
-                    .flex_none()
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(theme::color(if highlighted {
-                        active.focus_ring
-                    } else {
-                        active.bg_card
-                    }))
-                    .child(
-                        TextButton::new(row.id, row.label.clone())
-                            .full_width()
-                            .role(Role::MenuItem)
-                            .aria_label(row.label)
-                            .active(highlighted)
-                            .tab_stop(false)
-                            .disabled(!row.enabled)
-                            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                let keyboard = matches!(event, ClickEvent::Keyboard(_));
-                                this.activate_row(action, keyboard, window, cx);
-                            })),
-                    ),
-            );
+        for (index, row) in rows.into_iter().enumerate() {
+            list = list.child(self.overflow_row(index, row, cx));
         }
         Popover::new(id)
             .aria_label(title.clone())
             .role(Role::Menu)
             .width(px(OVERFLOW_POPOVER_WIDTH))
+            .radius(px(PICKER_POPOVER_RADIUS))
+            .padding(px(0.0))
             .offset(point(px(0.0), px(4.0)))
             .on_close(
                 cx.listener(move |this, event: &PopoverCloseEvent, window, cx| {
@@ -1487,15 +1514,164 @@ impl Toolbar {
             )
             .child(
                 div()
-                    .px(px(8.0))
-                    .py(px(4.0))
-                    .font_family("Inter")
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(11.0))
-                    .text_color(theme::color(active.text_secondary))
-                    .child(title),
+                    .flex_none()
+                    .h(px(PICKER_HEADER_HEIGHT))
+                    .px(px(16.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(theme::color(t.rule))
+                    .child(
+                        div()
+                            .font_family("Inter")
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.0))
+                            .text_color(theme::color(t.text_primary))
+                            .child(title),
+                    )
+                    .when_some(count_label, |header, count| {
+                        header.child(
+                            div()
+                                .font_family("Inter")
+                                .text_size(px(11.0))
+                                .text_color(theme::color(t.text_secondary))
+                                .child(count),
+                        )
+                    }),
             )
             .child(list)
+    }
+
+    /// One row of an overflow popover, styled as a one-line part-dropdown row (concept E):
+    /// glyph, label, quiet trailing text and, for a row that opens a list, a chevron. Rows take
+    /// no focus and activate on mouse-down/up, not `on_click` (UQ14, UG16).
+    fn overflow_row(&self, index: usize, row: OverflowRow, cx: &mut Context<Self>) -> AnyElement {
+        let t = theme::theme(cx);
+        let OverflowRow {
+            id,
+            label,
+            enabled,
+            action,
+            glyph,
+            trailing,
+        } = row;
+        // A disabled row never shows the highlight.
+        let highlighted = enabled && self.row_highlight == Some(index);
+        let opens_list = matches!(action, RowAction::Category(_) | RowAction::InUseList);
+        let ink = if enabled {
+            t.text_primary
+        } else {
+            t.text_secondary
+        };
+        let selector = id.clone();
+        let aria: SharedString = match &trailing {
+            Some(trailing) => format!("{label} · {trailing}").into(),
+            None => label.clone().into(),
+        };
+        let glyph_el = glyph.map(|glyph| match glyph {
+            RowGlyph::Icon(name) => Icon::new(name)
+                .size(px(PICKER_SYMBOL_SIZE))
+                .color(ink)
+                .into_any_element(),
+            RowGlyph::Back => Icon::new("chevron-left")
+                .size(px(16.0))
+                .color(t.text_secondary)
+                .into_any_element(),
+            RowGlyph::Symbol(name) => svg()
+                .path(crate::assets::symbol_thumb_path(name))
+                .size(px(PICKER_SYMBOL_SIZE))
+                .text_color(theme::color(ink))
+                .into_any_element(),
+        });
+        no_pointer_focus(div().id(SharedString::from(id)))
+            .debug_selector(move || selector)
+            .role(Role::MenuItem)
+            .aria_label(aria)
+            .when(!enabled, |row| row.aria_description("unavailable"))
+            .flex_none()
+            .mx(px(6.0))
+            .h(px(PICKER_ROW_HEIGHT_COMPACT))
+            .pl(px(11.0))
+            .pr(px(10.0))
+            .rounded(px(7.0))
+            .flex()
+            .items_center()
+            .gap(px(12.0))
+            // The border is always drawn so a keyboard highlight never shifts the row.
+            .border_1()
+            .border_color(theme::color(if highlighted {
+                t.focus_ring
+            } else {
+                t.bg_card
+            }))
+            .when(highlighted, |row| row.bg(theme::color(t.bg_raised)))
+            .when(enabled, |el| {
+                el.cursor_pointer()
+                    .hover(|style| style.bg(theme::color(t.bg_raised)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.pressed_overflow_row = Some(index);
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if this.pressed_overflow_row.take() == Some(index) {
+                                this.activate_row(action, false, window, cx);
+                            }
+                        }),
+                    )
+                    // A release anywhere else abandons the press.
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            if this.pressed_overflow_row == Some(index) {
+                                this.pressed_overflow_row = None;
+                            }
+                        }),
+                    )
+            })
+            .child(
+                div()
+                    .size(px(PICKER_SYMBOL_SIZE))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(glyph_el),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_family("Inter")
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(13.0))
+                    .text_color(theme::color(ink))
+                    .child(label),
+            )
+            .when_some(trailing, |row, trailing| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .font_family("Inter")
+                        .text_size(px(11.5))
+                        .text_color(theme::color(t.text_secondary))
+                        .child(trailing),
+                )
+            })
+            .when(opens_list, |row| {
+                row.child(
+                    Icon::new("chevron-right")
+                        .size(px(14.0))
+                        .color(t.text_secondary),
+                )
+            })
+            .into_any_element()
     }
 
     /// An overflow button with its popover while open.
