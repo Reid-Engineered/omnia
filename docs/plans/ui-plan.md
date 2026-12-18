@@ -1902,7 +1902,7 @@ kept every default and approved section 14 as written.
 | UQ25 | Does the active Toolbox tab survive relaunch? | No. It belongs to the window and defaults to Inspector. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ26 | Does selecting a part switch the Toolbox to Inspector? | Only `PartActivated` (double-click) switches to Inspector and focuses the field. A plain selection does not. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ27 | What is the Project tab's Instruments count? | Placed parts of the Instrument symbol class in the document, not open floating instrument frames. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
-| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | Open (raised by the roadmap entries, 2026-12-17). |
+| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. |
 
 ## 14. Changes to the canvas and wiring plans
 
