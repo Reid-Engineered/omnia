@@ -1,0 +1,33 @@
+Darwin Marcuss-MacBook-Pro.local 27.2.0 Darwin Kernel Version 27.2.0: Thu Oct 15 00:02:46 PDT 2026; root:xnu-13432.41.4~25/RELEASE_ARM64_T6000 arm64
+Apple M1 Max
+10
+34359738368
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+rustc 1.98.1 (48a229cea 2026-09-01)
+binary: rustc
+commit-hash: 48a229ceaefd4985c50990b14116b6d856af0985
+commit-date: 2026-09-01
+host: aarch64-apple-darwin
+release: 1.98.1
+LLVM version: 22.1.8
+cargo 1.98.1 (797e8a9bc 2026-08-05)
+DEV_MODE=1
+BASELINE_REV=7af19c31d6d86855a0fd92800500e6f7426c88dc
+HEAD=4c8963f8ceb8c65920bb4ba6c7a711c34a3b6229
+BASELINE_BIN=2e58704eb75884466801f7b7eeab4ecce207adc14a1b6088b3f1d41cb011b0ae  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c52-stage.nTjXTdPn/target-baseline/release/c5-2-runner
+CANDIDATE_BIN=aafb6f53c704bf79cf2610f5669d5095096013865f0639cf32cc4ac2996bab93  /var/folders/w_/lmcc0n697dn7tj83lfvb69sr0000gn/T//omnia-c52-stage.nTjXTdPn/target-candidate/release/c5-2-runner
+GIT_STATUS_BEFORE<<EOF
+EOF
+
+Source hashes:
+3e4039e04259575b4da8c8f247f333477eae6cde731f62aefdf30c7c10de5d0e  Cargo.toml
+3c41089399502da5ad3aded2297a053c1f90811dbfe72de7de0b426c41088f23  Cargo.lock
+887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  rust-toolchain.toml
+5110c58de187eb097d22723ca5a146070b88700ebbcd040428f6ce09e6b803ef  crates/omnia-doc/src/connectivity.rs
+81ea82355c78d969429b9abe9939ce89b7a9c050342d75f70de472077268fafd  docs/measurements/C5.2/runner/Cargo.toml
+5ce2b6ef60e3c59c92d0013687493e42d4356931a1832796f550bedd109ffb7b  docs/measurements/C5.2/runner/Cargo.lock
+5363b106151bf482ee0a33acb1a4efdd7313a1c84ccea0fe4f2bde789090b156  docs/measurements/C5.2/runner/main.rs
+7b5538f015dac71eaae0388a96d5fe4a7225929197c208e765c3756a3872df0b  docs/measurements/C5.2/run.sh
+9e67cf8d460b935257df4e4fcd52ad1101b3739e2aad58ed3b794974a3c2fe28  docs/measurements/C5.2/summarize.py
