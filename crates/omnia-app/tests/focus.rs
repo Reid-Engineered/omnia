@@ -1,5 +1,6 @@
 //! Headless keyboard-reach, tab-order, focus-restoration, and accessibility tests (`U4.5`: `UINV12`,
-//! `UINV3`, `UQ14`, `UD20`, `UG8`, `UG9`, `UQ6`).
+//! `UINV3`, `UQ14`, `UD20`, `UG8`, `UG9`, `UQ6`; `U7.1`: the Toolbox tabs and pane, `UD22`,
+//! `UINV15`).
 
 use gpui::{
     Action, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -29,7 +30,7 @@ use omnia_app::{
     instruments::strip::item_selector,
     key_target::{KeyTarget, KeyTargetRouter},
     keymap,
-    panels::Panel,
+    panels::{Panel, toolbox::ToolboxTab},
     parts::picker::{PickerPopover, part_menu},
     shell::Screen,
     theme::{ActiveTheme, ThemeChoice},
@@ -425,6 +426,120 @@ fn uinv12_tab_and_shift_tab_cycle_workspace_in_order(cx: &mut TestAppContext) {
     assert!(h.focused(&undo_focus, cx));
     tab_until(cx, &h, &run_focus, total + 8);
     assert!(h.focused(&run_focus, cx));
+}
+
+/// `UINV12`, `UD22`, `UINV15` (U7.1): with the Toolbox open, Tab goes from the toolbar to the
+/// Inspector, Project and Visibility tabs, then to the active pane's stops, then to the sheet;
+/// Shift+Tab walks back. A hidden pane contributes no stop.
+#[gpui::test]
+fn uinv12_toolbox_tabs_then_active_pane_between_toolbar_and_sheet(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    cx.update(|_, cx| {
+        h.workspace
+            .update(cx, |ws, cx| ws.toggle_panel(Panel::Toolbox, cx))
+    });
+    cx.run_until_parked();
+    let (toolbox, inspector, analysis) = cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        (
+            ws.toolbox().expect("toolbox").clone(),
+            ws.inspector().expect("inspector").clone(),
+            ws.toolbar()
+                .expect("toolbar")
+                .read(cx)
+                .analysis_focus()
+                .clone(),
+        )
+    });
+    let tab = |tab: ToolboxTab, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| toolbox.read(cx).tab_focus(tab).clone())
+    };
+    let tabs = [
+        tab(ToolboxTab::Inspector, cx),
+        tab(ToolboxTab::Project, cx),
+        tab(ToolboxTab::Visibility, cx),
+    ];
+    let in_pane = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| inspector.read(cx).holds_focus(window, cx))
+    };
+
+    // 1. An empty Inspector has no stops: toolbar, the three tabs, then the sheet.
+    cx.update(|window, cx| window.focus(&analysis, cx));
+    cx.run_until_parked();
+    let mut reached = false;
+    for _ in 0..20 {
+        press(cx, "tab");
+        assert!(!h.sheet_focused(cx), "the Toolbox comes before the sheet");
+        if h.focused(&tabs[0], cx) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab from the toolbar reaches the Inspector tab");
+    for handle in &tabs[1..] {
+        press(cx, "tab");
+        assert!(h.focused(handle, cx));
+    }
+    press(cx, "tab");
+    assert!(
+        h.sheet_focused(cx),
+        "after the last tab and an empty pane, the sheet"
+    );
+    press(cx, "shift-tab");
+    assert!(h.focused(&tabs[2], cx));
+
+    // 2. With a part shown, Tab after the last tab enters the Inspector pane.
+    let (doc, overlay) = cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        let document = ws.active_document().unwrap().read(cx);
+        (
+            document.doc().clone(),
+            h.canvas.read(cx).overlay().expect("overlay"),
+        )
+    });
+    cx.update(|_, cx| {
+        let part = doc.update(cx, |doc, cx| {
+            let command = Catalog::builtin()
+                .place_command_with_value(
+                    "omnia:resistor",
+                    Pt::ZERO,
+                    omnia_doc::Orient::IDENTITY,
+                    "R1".into(),
+                    Some("10k"),
+                )
+                .expect("part places");
+            let change = doc.apply(command).expect("part applies");
+            cx.notify();
+            change.added[0]
+        });
+        overlay.update(cx, |overlay, cx| overlay.set_selection(vec![part], cx));
+    });
+    cx.run_until_parked();
+    press(cx, "tab");
+    assert!(in_pane(cx), "the active pane's first stop follows the tabs");
+    press(cx, "shift-tab");
+    assert!(h.focused(&tabs[2], cx));
+
+    // 3. On Project (a pointer switch), the hidden Inspector exposes no stop.
+    click_on(cx, "toolbox-tab-project");
+    assert!(
+        h.focused(&tabs[2], cx),
+        "a pointer tab switch moves no focus"
+    );
+    press(cx, "tab");
+    assert!(
+        h.sheet_focused(cx),
+        "UINV15: the hidden Inspector has no stop"
+    );
+    assert!(!in_pane(cx));
+    for _ in 0..3 {
+        press(cx, "shift-tab");
+        assert!(
+            !in_pane(cx),
+            "UINV15: Shift+Tab never lands in the hidden pane"
+        );
+    }
+    assert!(h.focused(&tabs[0], cx));
 }
 
 #[gpui::test]
