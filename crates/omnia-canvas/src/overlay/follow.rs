@@ -345,6 +345,7 @@ pub(super) fn paint_follow_preview(
                         sheet_ink: full_ink,
                         stationary_ink: ink_secondary,
                         theme: params.theme,
+                        layers: params.layers,
                     },
                     window,
                     |work| run_gpui(params.scope, work),
@@ -988,6 +989,7 @@ mod tests {
                                     sheet_ink,
                                     stationary_ink: ink,
                                     theme,
+                                    layers: crate::LayerVisibility::ALL,
                                 },
                                 window,
                                 |work| work(),
@@ -1027,6 +1029,7 @@ mod tests {
                                     sheet_ink,
                                     stationary_ink: ink,
                                     theme,
+                                    layers: crate::LayerVisibility::ALL,
                                 },
                                 window,
                                 |work| work(),
@@ -1055,6 +1058,7 @@ mod tests {
                                     sheet_ink,
                                     stationary_ink: ink,
                                     theme,
+                                    layers: crate::LayerVisibility::ALL,
                                 },
                                 window,
                                 |work| work(),
@@ -1065,6 +1069,45 @@ mod tests {
                                 (vec![], vec![last_sheet_lbl]),
                                 "K9: higher-priority sheet label must win over lower-priority follow label without sheet repaint"
                             );
+
+                            // 5. T8.2 / D5: with net names hidden the overlay reserves no cap
+                            // place, the sheet draws no net label, and the follow text paints
+                            // nothing, moved or stationary.
+                            let hidden = crate::LayerVisibility {
+                                net_names: false,
+                                ..crate::LayerVisibility::ALL
+                            };
+                            let mut cache = TextCache::new();
+                            let sheet_hidden = cache.paint_sheet_layers_for_test(
+                                &dense_doc,
+                                (&[ItemId::Label(follow_lbl)], 0, hidden),
+                                (&camera, viewport),
+                                (sheet_ink, ink, theme),
+                                window,
+                            );
+                            assert_eq!(sheet_hidden, 0);
+                            for refused in [false, true] {
+                                let follow_hidden = cache.paint_follow_net_labels(
+                                    FollowLabelPaint {
+                                        doc: &dense_doc,
+                                        camera: &camera,
+                                        viewport,
+                                        scale_factor: 1.0,
+                                        affected_labels: &[follow_lbl],
+                                        plan_labels_sorted: &[(follow_lbl, pt(-17, -11))],
+                                        is_refused: refused,
+                                        moved_ink: ink,
+                                        invalid_ink: ink,
+                                        sheet_ink,
+                                        stationary_ink: ink,
+                                        theme,
+                                        layers: hidden,
+                                    },
+                                    window,
+                                    |work| work(),
+                                );
+                                assert_eq!(follow_hidden, 0, "hidden follow text paints nothing");
+                            }
                             ran.set(true);
                         },
                     )
