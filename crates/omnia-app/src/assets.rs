@@ -99,6 +99,7 @@ tabler_icons!(
     "search",
     "settings",
     "square",
+    "stack-2",
     "stopwatch",
     "table",
     "tag",
