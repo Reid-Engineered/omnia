@@ -2160,7 +2160,7 @@ mod tests {
             });
         }
 
-        // F10 + Right/Left cycles strictly between File and Help; Alt+H opens Help.
+        // F10 + Right/Left cycles strictly between File and Help (armed and open); Alt+H opens Help.
         keys(cx, "f10");
         cx.update(|_, cx| {
             assert_eq!(
@@ -2180,6 +2180,48 @@ mod tests {
             assert_eq!(
                 menu.read(cx).mode(),
                 MenuBarMode::Armed(crate::actions::TopMenu::File)
+            );
+        });
+        keys(cx, "left");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Armed(crate::actions::TopMenu::Help)
+            );
+        });
+        keys(cx, "left");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Armed(crate::actions::TopMenu::File)
+            );
+        });
+        keys(cx, "down");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Open(crate::actions::TopMenu::File)
+            );
+        });
+        keys(cx, "right");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Open(crate::actions::TopMenu::Help)
+            );
+        });
+        keys(cx, "right");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Open(crate::actions::TopMenu::File)
+            );
+        });
+        keys(cx, "left");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Open(crate::actions::TopMenu::Help)
             );
         });
         keys(cx, "escape");
@@ -2210,7 +2252,7 @@ mod tests {
             "editor title bar renders title-logo"
         );
 
-        // Clicking the Omnia globe logo in the editor title bar returns to Home.
+        // 1. Ordinary click from sheet focus returns to Home.
         click_on(cx, "title-logo");
         cx.update(|_, cx| {
             assert!(matches!(
@@ -2218,5 +2260,72 @@ mod tests {
                 crate::shell::Screen::Home(_)
             ));
         });
+
+        // 2. Clicking title-logo while a top-level menu is open closes it and returns to Home.
+        cx.update(|window, cx| shell.update(cx, |s, cx| s.show_workspace(window, cx)));
+        cx.run_until_parked();
+        keys(cx, "alt-f");
+        cx.update(|_, cx| {
+            let ws = shell.read(cx).workspace_entity();
+            assert_eq!(
+                ws.read(cx).menu_bar().unwrap().read(cx).mode(),
+                MenuBarMode::Open(crate::actions::TopMenu::File)
+            );
+        });
+        click_on(cx, "title-logo");
+        cx.update(|_, cx| {
+            assert!(matches!(
+                shell.read(cx).screen(),
+                crate::shell::Screen::Home(_)
+            ));
+            let ws = shell.read(cx).workspace_entity();
+            assert_eq!(
+                ws.read(cx).menu_bar().unwrap().read(cx).mode(),
+                MenuBarMode::Closed
+            );
+        });
+
+        // 3. Clicking title-logo with non-sheet (toolbar/chrome) focus still returns to Home.
+        cx.update(|window, cx| shell.update(cx, |s, cx| s.show_workspace(window, cx)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let ws = shell.read(cx).workspace_entity();
+            let menu_focus = ws
+                .read(cx)
+                .menu_bar()
+                .unwrap()
+                .read(cx)
+                .focus_handle()
+                .clone();
+            window.focus(&menu_focus, cx);
+        });
+        cx.run_until_parked();
+        click_on(cx, "title-logo");
+        cx.update(|_, cx| {
+            assert!(matches!(
+                shell.read(cx).screen(),
+                crate::shell::Screen::Home(_)
+            ));
+        });
+
+        // 4. An open modal dialog occludes title-logo so clicking its position stays on Workspace.
+        cx.update(|window, cx| shell.update(cx, |s, cx| s.show_workspace(window, cx)));
+        cx.run_until_parked();
+        let logo_center = cx
+            .debug_bounds("title-logo")
+            .expect("title-logo bounds")
+            .center();
+        keys(cx, "ctrl-,");
+        cx.update(|_, cx| assert!(shell.read(cx).has_open_modal(cx)));
+        cx.simulate_click(logo_center, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(shell.read(cx).has_open_modal(cx));
+            assert!(matches!(
+                shell.read(cx).screen(),
+                crate::shell::Screen::Workspace(_)
+            ));
+        });
+        keys(cx, "escape");
     }
 }
