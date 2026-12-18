@@ -689,12 +689,12 @@ of the `canvas` lane.
   group drags (default and `K15` offsets), zoom visibility, Escape cancel, undo/redo, near
   misses, and overlapping-label body preference plus explicit override.
 
-### T8.2 Layer visibility · todo
+### T8.2 Layer visibility · done
 - Lane: canvas · Depends: T8.1 · Read: D5 (layer visibility), D7, K9, K14, INV6, INV7, INV11,
   B10, [ui-plan.md](ui-plan.md) UD22 and UK15, `docs/design-toolbox-plan.md` section 2, and
   `design/omnia-toolbox-variations.figcraft`
-- Owns: `crates/omnia-canvas/src/{lib.rs,input.rs,sheet.rs,sheet/text.rs,selection.rs,overlay.rs,overlay/follow.rs,overlay/ghosts.rs,tool/label.rs}`,
-  `docs/plans/canvas-plan.md`, `docs/plans/canvas-roadmap.md`
+- Owns: `crates/omnia-canvas/src/{lib.rs,input.rs,sheet.rs,sheet/text.rs,selection.rs,overlay.rs,overlay/follow.rs,overlay/ghosts.rs,tool.rs,tool/label.rs}`,
+  `docs/plans/canvas-plan.md`, `docs/plans/canvas-roadmap.md` (`tool.rs` widened for PR #380 review fix)
 - Do: add `LayerVisibility` (D5) and `SheetCanvas::set_layer_visibility` /
   `layer_visibility`, threaded through `OverlayView` to the live, follow, drag, paste and cached
   `SheetView`s the way `set_wire_hops` travels, push-before-attach included. Filter the grid in
@@ -2839,3 +2839,32 @@ D4's Plan B fallback awaits the owner. Evidence: [T2.7](../measurements/T2.7.md)
 layer-visibility rules, K9 and K14 say hidden labels take no cap place and are never hit, and
 section 9 sketches `LayerVisibility` and `SheetCanvas::set_layer_visibility`. The shell side is
 ui-roadmap.md U7.2 (ui-plan.md UD22, section 14). Nothing built or measured.
+
+2026-12-17 T8.2 done (D5, K9, K14, INV6, INV7, INV11, B10; ui-plan UD22, UK15) — Added
+                       `LayerVisibility` (lib.rs; five public flags, `ALL` = `Default`) and
+                       `SheetCanvas`/`OverlayView::set_layer_visibility`/`layer_visibility`, pushed
+                       before attach and adopted like `set_wire_hops`, through `CachedSheet`, the
+                       live `SheetView` (`with_layer_visibility`) and the overlay's ghost/follow/
+                       drag/paste text. Grid off skips the dots in `draw_background`; the four label
+                       kinds are dropped from `sheet/text.rs` candidates before K9's cap and from
+                       `hit_test_part_label`, with a hidden designator or value still sizing (and
+                       shaped for) its part's label block so visible labels never move. Hidden net
+                       labels leave the selection and are skipped by click, hover, rubber band,
+                       select-all and `set_selection` (`selection::hit_test_visible`); hover, part-
+                       label drag, a move drag carrying a net label and an inline edit on a hidden
+                       label are cleared or cancelled. One change notifies and paints `SheetView`
+                       once and never moves the revision. Tests: `t8_2_*` in sheet.rs, text.rs,
+                       selection.rs, overlay.rs, input.rs and the follow K9 test (step 5); the
+                       position test fails with the sibling shaping removed. Warm `SheetView`
+                       paints with every layer combination at three zooms allocate 0 (B10/INV7).
+                       Checks on macOS (non-reference; no budget certified): see the pull request.
+                       For U7.2: the type is plain fields plus `ALL`, recorded in canvas-plan §9;
+                       map the five prefs fields one to one and call `set_layer_visibility` on every
+                       open canvas. PR #380 review fix (2026-12-18): widened **Owns** to include
+                       `tool.rs` and added `ToolMachine::{net_labels_hidden,set_net_labels_hidden}`
+                       so `Tool::Select` picks via `selection::hit_test_visible` and `Tool::Label`
+                       skips hidden labels directly, removing the `overlay.rs` workaround that
+                       blocked dragging a visible part or wire behind a closer hidden label within
+                       K14's 4 px radius (regression tests in `overlay.rs` and `tool.rs`). Known gap
+                       outside T8.2's files: agent-preview ghost labels (`overlay/agent.rs`) ignore
+                       `net_names`.
