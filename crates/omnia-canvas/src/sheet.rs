@@ -27,6 +27,7 @@ use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 pub use text::PreparedTextCache;
 
+use crate::LayerVisibility;
 use crate::camera::Camera;
 use crate::snap_px::{centered_square, stroke_device_px};
 use gpui::{
@@ -576,6 +577,8 @@ pub struct SheetView {
     always_draw_sprites: bool,
     /// WK11 user preference: visual wire hops at crossings (off by default).
     wire_hops: bool,
+    /// D5 / T8.2 render-only layer flags (grid and the four label kinds).
+    layers: LayerVisibility,
 }
 
 impl SheetView {
@@ -590,6 +593,7 @@ impl SheetView {
             reserved_follow_labels: 0,
             always_draw_sprites: false,
             wire_hops: false,
+            layers: LayerVisibility::ALL,
         }
     }
 
@@ -604,6 +608,7 @@ impl SheetView {
             reserved_follow_labels: 0,
             always_draw_sprites: false,
             wire_hops: false,
+            layers: LayerVisibility::ALL,
         }
     }
 
@@ -616,6 +621,12 @@ impl SheetView {
     /// Enables or disables visual wire hops at crossings (`WK11`, off by default).
     pub fn with_wire_hops(mut self, hops: bool) -> Self {
         self.wire_hops = hops;
+        self
+    }
+
+    /// Sets the render-only layer flags (canvas-plan D5, T8.2; every flag on by default).
+    pub fn with_layer_visibility(mut self, layers: LayerVisibility) -> Self {
+        self.layers = layers;
         self
     }
 
@@ -745,6 +756,7 @@ impl SheetView {
                             hidden,
                             hidden_part_label: self.hidden_part_label,
                             reserved_follow_labels: self.reserved_follow_labels,
+                            layers: self.layers,
                             camera: &camera,
                             viewport: bounds,
                             scale_factor,
@@ -786,6 +798,10 @@ impl SheetView {
         assert!(scale_factor.is_finite() && scale_factor > 0.0);
         sink(bounds, gpui_color(self.theme.stage_paper), None);
 
+        // D5 / T8.2: grid off skips the dots; the paper above stays.
+        if !self.layers.grid {
+            return;
+        }
         let mut camera = self.camera.clone();
         camera.set_viewport(bounds);
         if self.document.is_some()
@@ -2188,5 +2204,39 @@ mod tests {
             assert_eq!(count_layers(&dense, true), (0, lod::MIN_LOD_BOX_PARTS));
         }
         assert_eq!(ALLOCS.replace(None), Some(0));
+    }
+
+    /// T8.2 / D5: grid off paints only the paper; the other layers never touch the background.
+    #[test]
+    fn t8_2_grid_off_paints_only_the_paper() {
+        let (view, bounds) = sheet(1.0, (0.25, -0.5));
+        let count = |view: SheetView| {
+            let mut quads = Vec::new();
+            view.paint_quads(bounds, 1.0, |q| quads.push(q));
+            quads
+        };
+        let all = count(view.clone());
+        assert!(all.len() > 1);
+        let off = count(view.clone().with_layer_visibility(LayerVisibility {
+            grid: false,
+            ..LayerVisibility::ALL
+        }));
+        assert_eq!(off.len(), 1, "grid off leaves only the paper");
+        assert_eq!(off[0].bounds, bounds);
+        assert!(
+            off[0].background == Background::from(gpui_color(omnia_theme::GRAPHITE.stage_paper))
+        );
+        let labels_off = count(view.with_layer_visibility(LayerVisibility {
+            grid: true,
+            designators: false,
+            values: false,
+            net_names: false,
+            pin_numbers: false,
+        }));
+        assert_eq!(
+            labels_off.len(),
+            all.len(),
+            "label layers leave the grid alone"
+        );
     }
 }

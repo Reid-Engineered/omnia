@@ -18,6 +18,7 @@
 //! [`SheetView`] and feeds it events. It is notified only when the camera changes (D7);
 //! cursor movement only emits [`CanvasEvent::Status`], which the status bar view observes.
 
+use crate::LayerVisibility;
 use crate::camera::Camera;
 use crate::camera_anim::{
     CameraAnimation, ViewAnimation, fit_area_camera, fit_rect_camera, fit_sheet_camera,
@@ -275,6 +276,10 @@ pub struct SheetCanvas {
     wire_hops: bool,
     /// Tracks whether `set_wire_hops` was called before an overlay attached.
     has_wire_hops: bool,
+    /// D5 / T8.2 render-only layer flags, forwarded to any attached or future overlay.
+    layers: LayerVisibility,
+    /// Tracks whether `set_layer_visibility` was called before an overlay attached.
+    has_layers: bool,
     /// W2.3: latest status notice forwarded from the active overlay under C2 (`WD11`, `UD11`).
     last_notice: Option<SharedString>,
     focus: FocusHandle,
@@ -328,6 +333,8 @@ impl SheetCanvas {
             has_always_draw_sprites: false,
             wire_hops: false,
             has_wire_hops: false,
+            layers: LayerVisibility::ALL,
+            has_layers: false,
             last_notice: None,
             focus: cx.focus_handle(),
             pointer: None,
@@ -577,26 +584,37 @@ impl SheetCanvas {
             let push_always_draw_sprites = self.has_always_draw_sprites;
             let wire_hops = self.wire_hops;
             let push_wire_hops = self.has_wire_hops;
+            let layers = self.layers;
+            let push_layers = self.has_layers;
             let provider = self.place_provider.clone();
             let prefix_provider = self.place_prefix_provider.clone();
-            let (adopted_wiring, adopted_sprites, adopted_hops) = overlay.update(cx, |o, cx| {
-                if push_prefs {
-                    o.apply_prefs(&prefs, cx);
-                }
-                if push_always_draw_sprites {
-                    o.set_always_draw_sprites(always_draw_sprites, cx);
-                }
-                if push_wire_hops {
-                    o.set_wire_hops(wire_hops, cx);
-                }
-                if provider.is_some() {
-                    o.set_place_provider(provider);
-                }
-                if prefix_provider.is_some() {
-                    o.set_place_prefix_provider(prefix_provider);
-                }
-                (o.wiring_prefs(), o.always_draw_sprites(), o.wire_hops())
-            });
+            let (adopted_wiring, adopted_sprites, adopted_hops, adopted_layers) =
+                overlay.update(cx, |o, cx| {
+                    if push_prefs {
+                        o.apply_prefs(&prefs, cx);
+                    }
+                    if push_always_draw_sprites {
+                        o.set_always_draw_sprites(always_draw_sprites, cx);
+                    }
+                    if push_wire_hops {
+                        o.set_wire_hops(wire_hops, cx);
+                    }
+                    if push_layers {
+                        o.set_layer_visibility(layers, cx);
+                    }
+                    if provider.is_some() {
+                        o.set_place_provider(provider);
+                    }
+                    if prefix_provider.is_some() {
+                        o.set_place_prefix_provider(prefix_provider);
+                    }
+                    (
+                        o.wiring_prefs(),
+                        o.always_draw_sprites(),
+                        o.wire_hops(),
+                        o.layer_visibility(),
+                    )
+                });
             if !push_prefs {
                 self.wiring_prefs = adopted_wiring;
             }
@@ -605,6 +623,9 @@ impl SheetCanvas {
             }
             if !push_wire_hops {
                 self.wire_hops = adopted_hops;
+            }
+            if !push_layers {
+                self.layers = adopted_layers;
             }
         }
     }
@@ -661,6 +682,28 @@ impl SheetCanvas {
         self.wire_hops = hops;
         if let Some(overlay) = self.overlay.clone() {
             overlay.update(cx, |o, cx| o.set_wire_hops(hops, cx));
+        } else if !self.mount_overlay {
+            cx.notify();
+        }
+    }
+
+    /// Render-only layer flags (canvas-plan D5, T8.2; every flag on by default).
+    pub fn layer_visibility(&self) -> LayerVisibility {
+        self.layers
+    }
+
+    /// Updates the render-only layer flags (canvas-plan D5, T8.2; ui-plan UD22), forwarding to
+    /// any attached or future overlay the way `set_wire_hops` does. A change paints the shown
+    /// sheet once and never changes the document or its revision (INV11); an unchanged value
+    /// does nothing.
+    pub fn set_layer_visibility(&mut self, layers: LayerVisibility, cx: &mut Context<Self>) {
+        self.has_layers = true;
+        if self.layers == layers {
+            return;
+        }
+        self.layers = layers;
+        if let Some(overlay) = self.overlay.clone() {
+            overlay.update(cx, |o, cx| o.set_layer_visibility(layers, cx));
         } else if !self.mount_overlay {
             cx.notify();
         }
@@ -1126,8 +1169,11 @@ impl Render for SheetCanvas {
                 SheetView::with_document(self.camera.clone(), self.theme, document.clone())
                     .with_always_draw_sprites(self.always_draw_sprites)
                     .with_wire_hops(self.wire_hops)
+                    .with_layer_visibility(self.layers)
             }
-            None => SheetView::new(self.camera.clone(), self.theme),
+            None => {
+                SheetView::new(self.camera.clone(), self.theme).with_layer_visibility(self.layers)
+            }
         };
         root.child(CanvasInput {
             sheet,
@@ -1726,5 +1772,71 @@ mod tests {
                 1
             );
         });
+    }
+
+    /// T8.2 / D5: a value set before an overlay attaches is pushed to it, later changes are
+    /// forwarded, and a canvas that never set one adopts the attached overlay's value (the way
+    /// `set_wire_hops` travels).
+    #[gpui::test]
+    fn t8_2_layer_visibility_pushes_before_attach_and_forwards_after(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let hidden = LayerVisibility {
+            designators: false,
+            grid: false,
+            ..LayerVisibility::ALL
+        };
+        let (canvas, vcx) = cx.add_window_view(move |_window, cx| {
+            let doc = cx.new(|_| Doc::new());
+            let mut canvas = SheetCanvas::new(make_camera(1.0), &omnia_theme::GRAPHITE, cx);
+            canvas.set_doc(Some(doc.clone()), cx);
+            assert_eq!(canvas.layer_visibility(), LayerVisibility::ALL);
+            canvas.set_layer_visibility(hidden, cx);
+            let overlay =
+                cx.new(|cx| OverlayView::new(doc, make_camera(1.0), &omnia_theme::GRAPHITE, cx));
+            canvas.set_overlay(Some(overlay), cx);
+            canvas
+        });
+        let overlay_layers = |vcx: &mut gpui::VisualTestContext| {
+            vcx.update(|_, cx| {
+                canvas
+                    .read(cx)
+                    .overlay
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .layer_visibility()
+            })
+        };
+        assert_eq!(overlay_layers(vcx), hidden, "pushed before attach");
+        let shown = LayerVisibility {
+            net_names: false,
+            ..LayerVisibility::ALL
+        };
+        vcx.update(|_, cx| canvas.update(cx, |c, cx| c.set_layer_visibility(shown, cx)));
+        assert_eq!(overlay_layers(vcx), shown, "forwarded after attach");
+        assert_eq!(
+            vcx.update(|_, cx| canvas.read(cx).layer_visibility()),
+            shown
+        );
+
+        // A canvas that never set a value adopts the attached overlay's.
+        let (adopter, vcx) = cx.add_window_view(move |_window, cx| {
+            let doc = cx.new(|_| Doc::new());
+            let overlay = cx.new(|cx| {
+                let mut o =
+                    OverlayView::new(doc.clone(), make_camera(1.0), &omnia_theme::GRAPHITE, cx);
+                o.set_layer_visibility(hidden, cx);
+                o
+            });
+            let mut canvas = SheetCanvas::new(make_camera(1.0), &omnia_theme::GRAPHITE, cx);
+            canvas.set_doc(Some(doc), cx);
+            canvas.set_overlay(Some(overlay), cx);
+            canvas
+        });
+        assert_eq!(
+            vcx.update(|_, cx| adopter.read(cx).layer_visibility()),
+            hidden
+        );
     }
 }

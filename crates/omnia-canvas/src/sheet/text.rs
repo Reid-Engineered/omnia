@@ -36,6 +36,7 @@ use omnia_doc::{
 use omnia_symbols::{SymbolDef, SymbolLibrary};
 
 use crate::{
+    LayerVisibility,
     camera::Camera,
     sheet::{SheetPaintScope, lod},
     snap_px::snap_logical,
@@ -62,6 +63,8 @@ pub(crate) struct FollowLabelPaint<'a> {
     pub(crate) sheet_ink: Hsla,
     pub(crate) stationary_ink: Hsla,
     pub(crate) theme: &'static omnia_theme::Theme,
+    /// D5 / T8.2: hidden net names paint no follow text and take no cap place.
+    pub(crate) layers: LayerVisibility,
 }
 
 /// Target parameters for [`TextCache::paint_drag_item_labels`] (`T8.1`, `B10`, `INV6`).
@@ -76,6 +79,8 @@ pub(crate) struct DragLabelPaint<'a> {
     pub(crate) camera: &'a Camera,
     pub(crate) viewport: Bounds<Pixels>,
     pub(crate) scale_factor: f32,
+    /// D5 / T8.2: hidden label kinds paint no drag text.
+    pub(crate) layers: LayerVisibility,
 }
 
 /// Target parameters for [`TextCache::paint_paste_item_labels`] (`T8.1`, `B10`, `INV6`).
@@ -89,6 +94,8 @@ pub(crate) struct PasteLabelPaint<'a> {
     pub(crate) camera: &'a Camera,
     pub(crate) viewport: Bounds<Pixels>,
     pub(crate) scale_factor: f32,
+    /// D5 / T8.2: hidden label kinds paint no paste text.
+    pub(crate) layers: LayerVisibility,
 }
 
 struct FnScope<'a, F: FnMut(&mut dyn FnMut())>(&'a std::cell::RefCell<F>);
@@ -276,6 +283,9 @@ fn overlay_priority_key(c: &OverlayCandidate) -> (Reverse<u16>, i32, i32, u32, u
     }
 }
 
+/// A candidate ready to draw: line, colour, optional rail background, logical left and baseline.
+type ResolvedLabel<'a> = (&'a ShapedLine, Hsla, Option<Hsla>, f64, f64);
+
 struct EmitCtx<'a> {
     doc: &'a Doc,
     camera: &'a Camera,
@@ -395,6 +405,8 @@ pub(super) struct TextFrame<'a> {
     /// Single part designator or value label hidden on the sheet while dragged in the overlay.
     pub(super) hidden_part_label: Option<(PartId, TextField)>,
     pub(super) reserved_follow_labels: usize,
+    /// D5 / T8.2: hidden label kinds are dropped before K9's cap and never drawn.
+    pub(super) layers: LayerVisibility,
     pub(super) camera: &'a Camera,
     pub(super) viewport: Bounds<Pixels>,
     pub(super) scale_factor: f32,
@@ -960,7 +972,8 @@ impl TextCache {
         if budget == 0 {
             return 0;
         }
-        let net_bucket = FontBucket::from_logical(NET_LABEL_PX * target.camera.zoom());
+        let net_bucket = FontBucket::from_logical(NET_LABEL_PX * target.camera.zoom())
+            .filter(|_| target.layers.net_names);
         if net_bucket.is_none() && self.sheet_displaced.is_empty() {
             return 0;
         }
@@ -1191,6 +1204,24 @@ impl TextCache {
         inks: (Hsla, Hsla, &'static omnia_theme::Theme),
         window: &mut Window,
     ) -> usize {
+        self.paint_sheet_layers_for_test(
+            doc,
+            (hidden, reserved_follow_labels, LayerVisibility::ALL),
+            view,
+            inks,
+            window,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn paint_sheet_layers_for_test(
+        &mut self,
+        doc: &Doc,
+        (hidden, reserved_follow_labels, layers): (&[ItemId], usize, LayerVisibility),
+        view: (&Camera, Bounds<Pixels>),
+        inks: (Hsla, Hsla, &'static omnia_theme::Theme),
+        window: &mut Window,
+    ) -> usize {
         let mut parts = Vec::new();
         let mut labels = Vec::new();
         for (id, _) in doc.parts() {
@@ -1206,6 +1237,7 @@ impl TextCache {
             hidden,
             hidden_part_label: None,
             reserved_follow_labels,
+            layers,
             camera: view.0,
             viewport: view.1,
             scale_factor: 1.0,
@@ -1420,8 +1452,13 @@ impl TextCache {
         let has_value =
             !part.value.is_empty() && frame.hidden_part_label != Some((part_id, TextField::Value));
         let full_has_both = !part.designator.is_empty() && !part.value.is_empty();
+        // D5 / T8.2: a hidden kind is never a candidate, but its metrics still enter the shared
+        // block layout below so a visible sibling keeps its position.
+        let show_desig = frame.layers.designators;
+        let show_value = frame.layers.values;
         if let Some(bucket) = buckets.part
             && (has_desig || has_value)
+            && (show_desig || show_value)
         {
             let slots = self.part_lines.get(part_id.0 as usize);
             let placement = slots.map_or(LabelPlacement::default(), |s| s.placement);
@@ -1512,7 +1549,7 @@ impl TextCache {
                 .map_or(0.0, |m| m.width)
                 .max(value_m.map_or(0.0, |m| m.width));
 
-            if let Some(m) = desig_m {
+            if show_desig && let Some(m) = desig_m {
                 let layout = PartLabelLayout {
                     placement,
                     is_value: false,
@@ -1548,7 +1585,7 @@ impl TextCache {
                     );
                 }
             }
-            if let Some(m) = value_m {
+            if show_value && let Some(m) = value_m {
                 let layout = PartLabelLayout {
                     placement,
                     is_value: true,
@@ -1628,6 +1665,9 @@ impl TextCache {
         window: Option<&Window>,
         scope: &impl SheetPaintScope,
     ) {
+        if !frame.layers.pin_numbers {
+            return;
+        }
         let Some(part) = frame.doc.part(part_id) else {
             return;
         };
@@ -1692,6 +1732,9 @@ impl TextCache {
         window: Option<&Window>,
         scope: &impl SheetPaintScope,
     ) {
+        if !frame.layers.net_names {
+            return;
+        }
         let Some(label) = frame.doc.label(label_id) else {
             return;
         };
@@ -1762,13 +1805,18 @@ impl TextCache {
     ) {
         match c.kind {
             LabelKind::Designator | LabelKind::Value => {
-                self.ensure_part_slot_shaped(
-                    PartId(c.id),
-                    c.kind == LabelKind::Value,
-                    frame.ink,
-                    window,
-                    scope,
-                );
+                let is_value = c.kind == LabelKind::Value;
+                self.ensure_part_slot_shaped(PartId(c.id), is_value, frame.ink, window, scope);
+                // D5 / T8.2: the shared block width reads both lines, so a hidden sibling is
+                // shaped too and the visible label lands where it does with every layer on.
+                let sibling_hidden = if is_value {
+                    !frame.layers.designators
+                } else {
+                    !frame.layers.values
+                };
+                if c.extra != 0 && sibling_hidden {
+                    self.ensure_part_slot_shaped(PartId(c.id), !is_value, frame.ink, window, scope);
+                }
             }
             LabelKind::NetLabel => {
                 self.ensure_label_slot_shaped(LabelId(c.id), frame.ink_secondary, window, scope);
@@ -1827,31 +1875,42 @@ impl TextCache {
         window: &mut Window,
         scope: &impl SheetPaintScope,
     ) -> bool {
-        let zoom = ctx.camera.zoom();
         let view = GlyphEmitView {
             camera: ctx.camera,
             viewport: ctx.viewport,
             scale_factor: ctx.scale_factor,
         };
+        let Some((line, color, rail_bg, left_x, baseline_y)) = self.resolve_candidate(c, ctx)
+        else {
+            return false;
+        };
+        emit_glyph_line(
+            line,
+            c.bucket,
+            (left_x, baseline_y),
+            (color, rail_bg),
+            view,
+            window,
+            scope,
+        )
+    }
 
+    /// The shaped line, colours and logical `(left, baseline)` origin `emit_candidate` draws `c`
+    /// at, or `None` when it has nothing to draw.
+    fn resolve_candidate(&self, c: Candidate, ctx: &EmitCtx<'_>) -> Option<ResolvedLabel<'_>> {
+        let zoom = ctx.camera.zoom();
         let mut rail_bg = None;
         let (line, color, left_x, baseline_y) = match c.kind {
             LabelKind::Designator | LabelKind::Value => {
-                let Some(part) = ctx.doc.part(PartId(c.id)) else {
-                    return false;
-                };
-                let Some(slots) = self.part_lines.get(c.id as usize) else {
-                    return false;
-                };
+                let part = ctx.doc.part(PartId(c.id))?;
+                let slots = self.part_lines.get(c.id as usize)?;
                 let is_value = c.kind == LabelKind::Value;
                 let slot = if is_value {
                     &slots.value
                 } else {
                     &slots.designator
                 };
-                let Some(line) = slot.line.as_ref() else {
-                    return false;
-                };
+                let line = slot.line.as_ref()?;
                 let def = self.library.get(part.symbol);
                 let art = self.art_bounds[part.symbol.index()];
                 let (desig_w, value_w) = part_slot_widths(part, slots, c.bucket);
@@ -1886,28 +1945,19 @@ impl TextCache {
                 (line, color, left_x, baseline_y)
             }
             LabelKind::NetLabel => {
-                let Some(label) = ctx.doc.label(LabelId(c.id)) else {
-                    return false;
-                };
-                let Some(line) = self
+                let label = ctx.doc.label(LabelId(c.id))?;
+                let line = self
                     .label_lines
                     .get(c.id as usize)
-                    .and_then(|s| s.line.as_ref())
-                else {
-                    return false;
-                };
+                    .and_then(|s| s.line.as_ref())?;
                 let anchor = ctx.camera.world_to_screen(label.at);
                 (line, ctx.ink_secondary, anchor.x + 2.0 * zoom, anchor.y)
             }
             LabelKind::PinNumber => {
-                let Some(part) = ctx.doc.part(PartId(c.id)) else {
-                    return false;
-                };
+                let part = ctx.doc.part(PartId(c.id))?;
                 let pin_idx = usize::from(c.extra);
                 let slot_idx = self.pin_offsets[c.symbol.index()] + pin_idx;
-                let Some(line) = self.pin_lines[slot_idx].line.as_ref() else {
-                    return false;
-                };
+                let line = self.pin_lines[slot_idx].line.as_ref()?;
                 let def = self.library.get(part.symbol);
                 let (left_x, baseline_y) = self.pin_origin(
                     part,
@@ -1928,16 +1978,7 @@ impl TextCache {
                 (line, ink, left_x, baseline_y)
             }
         };
-
-        emit_glyph_line(
-            line,
-            c.bucket,
-            (left_x, baseline_y),
-            (color, rail_bg),
-            view,
-            window,
-            scope,
-        )
+        Some((line, color, rail_bg, left_x, baseline_y))
     }
 
     /// World rect that must be queried to find every part whose designator or value label can
@@ -1977,7 +2018,8 @@ impl TextCache {
     /// is `false`, any pin or wire within `priority_radius_nm` OR any part's visible stroke/closed
     /// body beats overlapping label text. When `prefer_label` is `true` (`Ctrl` / `Cmd` override),
     /// the overlapping label stays selectable/draggable directly. Reuses `query_buf` so warm calls
-    /// allocate nothing (`B10`). Excludes fixed power-rail value pills.
+    /// allocate nothing (`B10`). Excludes fixed power-rail value pills. A label on a layer that
+    /// `layers` hides is never hit (`D5`, `T8.2`).
     pub(crate) fn hit_test_part_label(
         &mut self,
         doc: &Doc,
@@ -1985,8 +2027,11 @@ impl TextCache {
         screen_pos: gpui::Point<f64>,
         scale_factor: f32,
         priority_radius_nm: i32,
-        prefer_label: bool,
+        (prefer_label, layers): (bool, LayerVisibility),
     ) -> Option<PartLabelHit> {
+        if !layers.designators && !layers.values {
+            return None;
+        }
         self.sync(doc);
         let bucket = FontBucket::from_logical(PART_LABEL_PX * camera.zoom())?;
         let world = camera.screen_to_world(screen_pos);
@@ -2008,6 +2053,14 @@ impl TextCache {
             let def = self.library.get(part.symbol);
             for field in [TextField::Designator, TextField::Value] {
                 if field == TextField::Value && def.class == omnia_symbols::SymbolClass::PowerRail {
+                    continue;
+                }
+                // D5 / K14 / T8.2: a label on a hidden layer is never hit.
+                let shown = match field {
+                    TextField::Designator => layers.designators,
+                    _ => layers.values,
+                };
+                if !shown {
                     continue;
                 }
                 let Some((bounds, world_origin)) =
@@ -2457,6 +2510,7 @@ impl TextCache {
                             slots,
                             placement,
                             offsets: (desig_offset, value_offset),
+                            shown: (paint.layers.designators, paint.layers.values),
                             bucket,
                             style: (paint.valid_ink, paint.invalid_ink, valid, paint.theme),
                             view,
@@ -2466,7 +2520,7 @@ impl TextCache {
                     );
                 }
                 ItemId::Label(label_id) => {
-                    let Some(bucket) = net_bucket else {
+                    let Some(bucket) = net_bucket.filter(|_| paint.layers.net_names) else {
                         continue;
                     };
                     let Some(label) = paint.doc.label(label_id) else {
@@ -2588,6 +2642,7 @@ impl TextCache {
                         slots,
                         placement,
                         offsets: (desig_offset, value_offset),
+                        shown: (paint.layers.designators, paint.layers.values),
                         bucket,
                         style: (paint.valid_ink, paint.invalid_ink, in_bounds, paint.theme),
                         view,
@@ -2598,7 +2653,7 @@ impl TextCache {
             }
         }
 
-        if let Some(bucket) = net_bucket {
+        if let Some(bucket) = net_bucket.filter(|_| paint.layers.net_names) {
             let needed = paint.clip.labels().len();
             if self.paste_net_lines.len() < needed {
                 self.paste_net_lines
@@ -3814,6 +3869,8 @@ struct PartSlotPaint<'a> {
     slots: &'a PartLines,
     placement: LabelPlacement,
     offsets: (Option<Pt>, Option<Pt>),
+    /// D5 / T8.2: `(designator, value)` layer flags; a hidden line still sizes the block.
+    shown: (bool, bool),
     bucket: FontBucket,
     style: (Hsla, Hsla, bool, &'static omnia_theme::Theme),
     view: GlyphEmitView<'a>,
@@ -3875,6 +3932,7 @@ fn paint_part_slots(spec: PartSlotPaint<'_>, window: &mut Window, scope: &impl S
         slots,
         placement,
         offsets,
+        shown,
         bucket,
         style: (valid_ink, invalid_ink, valid, theme),
         view,
@@ -3883,10 +3941,13 @@ fn paint_part_slots(spec: PartSlotPaint<'_>, window: &mut Window, scope: &impl S
     let (desig_w, value_w) = part_slot_widths(moved_part, slots, bucket);
     let block_w = desig_w.max(value_w);
 
-    for (is_value, slot, manual_offset) in [
-        (false, &slots.designator, offsets.0),
-        (true, &slots.value, offsets.1),
+    for (is_value, slot, manual_offset, show) in [
+        (false, &slots.designator, offsets.0, shown.0),
+        (true, &slots.value, offsets.1, shown.1),
     ] {
+        if !show {
+            continue;
+        }
         let Some(line) = slot.line.as_ref() else {
             continue;
         };
@@ -4302,6 +4363,7 @@ mod tests {
             hidden: &[],
             hidden_part_label: None,
             reserved_follow_labels: 0,
+            layers: LayerVisibility::ALL,
             camera: &camera,
             viewport: bounds,
             scale_factor: 1.0,
@@ -4497,6 +4559,7 @@ mod tests {
                 hidden: &[],
                 hidden_part_label: None,
                 reserved_follow_labels: 0,
+                layers: LayerVisibility::ALL,
                 camera: &camera_initial,
                 viewport: bounds,
                 scale_factor: 1.0,
@@ -4553,6 +4616,7 @@ mod tests {
                 hidden: &[],
                 hidden_part_label: None,
                 reserved_follow_labels: 0,
+                layers: LayerVisibility::ALL,
                 camera: &camera,
                 viewport: bounds,
                 scale_factor: 1.0,
@@ -4598,6 +4662,7 @@ mod tests {
                 hidden: &[],
                 hidden_part_label: None,
                 reserved_follow_labels: 0,
+                layers: LayerVisibility::ALL,
                 camera: &camera,
                 viewport: bounds,
                 scale_factor: 1.0,
@@ -4677,6 +4742,7 @@ mod tests {
                     hidden: &[],
                     hidden_part_label: None,
                     reserved_follow_labels: 0,
+                    layers: LayerVisibility::ALL,
                     camera: cam,
                     viewport: bounds,
                     scale_factor: sf,
@@ -5128,7 +5194,14 @@ mod tests {
             screen_pt(r - 0.5, b - 0.5),
         ] {
             let hit = cache
-                .hit_test_part_label(&doc, &camera, inside, 1.0, tol, false)
+                .hit_test_part_label(
+                    &doc,
+                    &camera,
+                    inside,
+                    1.0,
+                    tol,
+                    (false, LayerVisibility::ALL),
+                )
                 .expect("inside the box");
             assert_eq!((hit.part, hit.field), (ids[0], TextField::Designator));
         }
@@ -5140,7 +5213,14 @@ mod tests {
             screen_pt((l + r) / 2.0, b + 2.0),
         ] {
             assert_eq!(
-                cache.hit_test_part_label(&doc, &camera, outside, 1.0, tol, false),
+                cache.hit_test_part_label(
+                    &doc,
+                    &camera,
+                    outside,
+                    1.0,
+                    tol,
+                    (false, LayerVisibility::ALL)
+                ),
                 None,
                 "{outside:?} is outside the label box"
             );
@@ -5174,7 +5254,14 @@ mod tests {
             "fixture: the label box must cover the pin"
         );
         assert_eq!(
-            cache.hit_test_part_label(&doc, &camera, at_pin, 1.0, tol, false),
+            cache.hit_test_part_label(
+                &doc,
+                &camera,
+                at_pin,
+                1.0,
+                tol,
+                (false, LayerVisibility::ALL)
+            ),
             None,
             "a pin under the pointer wins"
         );
@@ -5185,7 +5272,7 @@ mod tests {
             "fixture: probe must be inside the box"
         );
         let hit = cache
-            .hit_test_part_label(&doc, &camera, away, 1.0, tol, false)
+            .hit_test_part_label(&doc, &camera, away, 1.0, tol, (false, LayerVisibility::ALL))
             .expect("inside the box and clear of the pin");
         assert_eq!((hit.part, hit.field), (ids[0], TextField::Designator));
 
@@ -5223,7 +5310,14 @@ mod tests {
                 .y,
         );
         assert_eq!(
-            cache.hit_test_part_label(&doc, &camera, on_wire, 1.0, tol, false),
+            cache.hit_test_part_label(
+                &doc,
+                &camera,
+                on_wire,
+                1.0,
+                tol,
+                (false, LayerVisibility::ALL)
+            ),
             None,
             "a wire under the pointer wins"
         );
@@ -5268,7 +5362,14 @@ mod tests {
             .unwrap();
         let centre = screen_pt(f64::from(bounds.center().x), f64::from(bounds.center().y));
         let hit = cache
-            .hit_test_part_label(&doc, &camera, centre, 1.0, tol, false)
+            .hit_test_part_label(
+                &doc,
+                &camera,
+                centre,
+                1.0,
+                tol,
+                (false, LayerVisibility::ALL),
+            )
             .unwrap();
         assert_eq!(hit.part, ids[0], "identical boxes: lowest id wins");
 
@@ -5289,7 +5390,14 @@ mod tests {
         let probe = screen_pt(f64::from(b1.center().x), f64::from(b1.center().y));
         assert!(probe.x <= f64::from(bounds.right()), "fixture: inside both");
         let hit = cache
-            .hit_test_part_label(&doc, &camera, probe, 1.0, tol, false)
+            .hit_test_part_label(
+                &doc,
+                &camera,
+                probe,
+                1.0,
+                tol,
+                (false, LayerVisibility::ALL),
+            )
             .unwrap();
         assert_eq!(hit.part, ids[1], "closer box centre beats lower id");
     }
@@ -5343,7 +5451,7 @@ mod tests {
                 screen_pt(100.0 + f64::from(i) * 17.0, 300.0 + f64::from(i % 5) * 13.0),
                 1.0,
                 tol,
-                false,
+                (false, LayerVisibility::ALL),
             );
         }
         let prev = crate::sheet::replace_alloc_counter(Some(0));
@@ -5358,7 +5466,7 @@ mod tests {
                 ),
                 1.0,
                 tol,
-                false,
+                (false, LayerVisibility::ALL),
             );
             max_queried = max_queried.max(cache.query_buf.len());
         }
@@ -5525,7 +5633,7 @@ mod tests {
                 .unwrap();
             let c = screen_pt(f64::from(b.center().x), f64::from(b.center().y));
             let hit = cache
-                .hit_test_part_label(&doc, &camera, c, 1.0, tol, false)
+                .hit_test_part_label(&doc, &camera, c, 1.0, tol, (false, LayerVisibility::ALL))
                 .expect("default label clear of visible body must still hit directly");
             assert_eq!((hit.part, hit.field), (id, field));
         }
@@ -5566,13 +5674,27 @@ mod tests {
             "fixture: designator must overlap resistor center"
         );
         assert_eq!(
-            cache.hit_test_part_label(&doc, &camera, on_resistor_body, 1.0, tol, false),
+            cache.hit_test_part_label(
+                &doc,
+                &camera,
+                on_resistor_body,
+                1.0,
+                tol,
+                (false, LayerVisibility::ALL)
+            ),
             None,
             "overlapping visible resistor stroke must prefer part body by default"
         );
         assert_eq!(
             cache
-                .hit_test_part_label(&doc, &camera, on_resistor_body, 1.0, tol, true)
+                .hit_test_part_label(
+                    &doc,
+                    &camera,
+                    on_resistor_body,
+                    1.0,
+                    tol,
+                    (true, LayerVisibility::ALL)
+                )
                 .map(|h| (h.part, h.field)),
             Some((r_id, TextField::Designator)),
             "explicit prefer_label override must target overlapping resistor label"
@@ -5584,13 +5706,27 @@ mod tests {
             y: 0,
         });
         assert_eq!(
-            cache.hit_test_part_label(&doc, &camera, on_circle_interior, 1.0, tol, false),
+            cache.hit_test_part_label(
+                &doc,
+                &camera,
+                on_circle_interior,
+                1.0,
+                tol,
+                (false, LayerVisibility::ALL)
+            ),
             None,
             "inside closed source circle must prefer part body by default"
         );
         assert_eq!(
             cache
-                .hit_test_part_label(&doc, &camera, on_circle_interior, 1.0, tol, true)
+                .hit_test_part_label(
+                    &doc,
+                    &camera,
+                    on_circle_interior,
+                    1.0,
+                    tol,
+                    (true, LayerVisibility::ALL)
+                )
                 .map(|h| (h.part, h.field)),
             Some((s_id, TextField::Designator)),
             "explicit prefer_label override must target label inside closed source circle"
@@ -5605,7 +5741,7 @@ mod tests {
                 zoomed_out.world_to_screen(Pt::ZERO),
                 1.0,
                 crate::selection::hit_tolerance_nm(&zoomed_out),
-                true,
+                (true, LayerVisibility::ALL),
             ),
             None
         );
@@ -5613,13 +5749,484 @@ mod tests {
         // Warm zero-allocation check (B10) for both modes.
         let prev = crate::sheet::replace_alloc_counter(Some(0));
         for prefer in [false, true] {
-            let _ = cache.hit_test_part_label(&doc, &camera, on_resistor_body, 1.0, tol, prefer);
-            let _ = cache.hit_test_part_label(&doc, &camera, on_circle_interior, 1.0, tol, prefer);
+            let _ = cache.hit_test_part_label(
+                &doc,
+                &camera,
+                on_resistor_body,
+                1.0,
+                tol,
+                (prefer, LayerVisibility::ALL),
+            );
+            let _ = cache.hit_test_part_label(
+                &doc,
+                &camera,
+                on_circle_interior,
+                1.0,
+                tol,
+                (prefer, LayerVisibility::ALL),
+            );
         }
         assert_eq!(
             crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
             0,
             "warm K14 body vs label checks must not allocate (B10)"
+        );
+    }
+
+    type DrawnKey = (LabelKind, u32, u16);
+
+    /// T8.2: collects, shapes and resolves every label `SheetView` would draw for `doc` under
+    /// `layers`, returning each one's logical `(left, baseline)` origin in draw order.
+    fn t8_2_drawn(
+        cache: &mut TextCache,
+        doc: &Doc,
+        layers: LayerVisibility,
+        camera: &Camera,
+        window: &Window,
+    ) -> Vec<(DrawnKey, (f64, f64))> {
+        let parts: Vec<_> = doc.parts().map(|(id, _)| ItemId::Part(id)).collect();
+        let labels: Vec<_> = doc.labels().map(|(id, _)| ItemId::Label(id)).collect();
+        let ink = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink);
+        let ink2 = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink_secondary);
+        let frame = TextFrame {
+            doc,
+            parts: &parts,
+            labels: &labels,
+            hidden: &[],
+            hidden_part_label: None,
+            reserved_follow_labels: 0,
+            layers,
+            camera,
+            viewport: viewport(),
+            scale_factor: 1.0,
+            ink,
+            ink_secondary: ink2,
+            theme: &omnia_theme::GRAPHITE,
+        };
+        let buckets = Buckets {
+            part: FontBucket::from_logical(PART_LABEL_PX * camera.zoom()),
+            net: FontBucket::from_logical(NET_LABEL_PX * camera.zoom()),
+            pin: pin_number_bucket(camera),
+        };
+        cache.sync(doc);
+        cache.collect_candidates(&frame, buckets, Some(window), &());
+        cache.shape_missing(&frame, window, &());
+        let ctx = EmitCtx {
+            doc,
+            camera,
+            viewport: viewport(),
+            scale_factor: 1.0,
+            ink,
+            ink_secondary: ink2,
+            theme: &omnia_theme::GRAPHITE,
+        };
+        cache
+            .candidates
+            .iter()
+            .filter_map(|&c| {
+                let (_, _, _, x, y) = cache.resolve_candidate(c, &ctx)?;
+                Some(((c.kind, c.id, c.extra), (x, y)))
+            })
+            .collect()
+    }
+
+    fn t8_2_doc() -> (Doc, Vec<PartId>, LabelId) {
+        let g = GRID_NM;
+        let (mut doc, ids) = resistors_at(&[Pt::ZERO, Pt { x: 14 * g, y: 0 }]);
+        // R2's designator sits at a custom K15 offset; its value keeps the default block.
+        set_offset(
+            &mut doc,
+            ids[1],
+            TextField::Designator,
+            Pt { x: 0, y: -7 * g },
+        );
+        let ItemId::Label(label) = doc
+            .apply(Command::AddLabel(Label {
+                at: Pt { x: 4 * g, y: 6 * g },
+                text: "VCC".into(),
+            }))
+            .unwrap()
+            .added[0]
+        else {
+            unreachable!()
+        };
+        (doc, ids, label)
+    }
+
+    /// T8.2 / D5: each hidden label kind is neither drawn nor hit, every other label keeps its
+    /// exact origin (layout runs on the full label set, a hidden sibling still sizes the part's
+    /// block), and K9/D5 zoom thresholds still apply to what remains.
+    #[test]
+    fn t8_2_hidden_label_kinds_are_not_drawn_and_visible_labels_keep_positions() {
+        let (doc, ids, label) = t8_2_doc();
+        let mut app = gpui::TestApp::new();
+        let mut window = app.open_window_with_options(
+            gpui::WindowOptions {
+                window_bounds: Some(gpui::WindowBounds::Windowed(viewport())),
+                ..Default::default()
+            },
+            |_, _| gpui::Empty,
+        );
+        let camera = Camera::new(
+            Pt {
+                x: 7 * GRID_NM,
+                y: 0,
+            },
+            1.0,
+            viewport(),
+        );
+        window.update(|_, window, _| {
+            let all = t8_2_drawn(
+                &mut TextCache::new(),
+                &doc,
+                LayerVisibility::ALL,
+                &camera,
+                window,
+            );
+            for kind in [
+                LabelKind::Designator,
+                LabelKind::Value,
+                LabelKind::NetLabel,
+                LabelKind::PinNumber,
+            ] {
+                assert!(
+                    all.iter().any(|(k, _)| k.0 == kind),
+                    "fixture draws {kind:?} with every layer on"
+                );
+            }
+            let cases = [
+                (
+                    LabelKind::Designator,
+                    LayerVisibility {
+                        designators: false,
+                        ..LayerVisibility::ALL
+                    },
+                ),
+                (
+                    LabelKind::Value,
+                    LayerVisibility {
+                        values: false,
+                        ..LayerVisibility::ALL
+                    },
+                ),
+                (
+                    LabelKind::NetLabel,
+                    LayerVisibility {
+                        net_names: false,
+                        ..LayerVisibility::ALL
+                    },
+                ),
+                (
+                    LabelKind::PinNumber,
+                    LayerVisibility {
+                        pin_numbers: false,
+                        ..LayerVisibility::ALL
+                    },
+                ),
+            ];
+            for (hidden_kind, layers) in cases {
+                // A fresh cache: the hidden sibling has never been shaped by an earlier frame.
+                let drawn = t8_2_drawn(&mut TextCache::new(), &doc, layers, &camera, window);
+                assert!(
+                    drawn.iter().all(|(k, _)| k.0 != hidden_kind),
+                    "{hidden_kind:?} hidden must not be drawn"
+                );
+                let expected: Vec<_> = all
+                    .iter()
+                    .filter(|(k, _)| k.0 != hidden_kind)
+                    .copied()
+                    .collect();
+                assert_eq!(
+                    drawn, expected,
+                    "hiding {hidden_kind:?} must leave every other label where it was"
+                );
+            }
+            let none = t8_2_drawn(
+                &mut TextCache::new(),
+                &doc,
+                LayerVisibility {
+                    designators: false,
+                    values: false,
+                    net_names: false,
+                    pin_numbers: false,
+                    grid: true,
+                },
+                &camera,
+                window,
+            );
+            assert!(none.is_empty(), "every label kind hidden draws no text");
+
+            // K9/D5 still apply: at 45% net labels are below MIN_TEXT_PX even with net names on,
+            // while values and pin numbers remain; hidden designators stay hidden.
+            let far = Camera::new(
+                Pt {
+                    x: 7 * GRID_NM,
+                    y: 0,
+                },
+                0.45,
+                viewport(),
+            );
+            let drawn = t8_2_drawn(
+                &mut TextCache::new(),
+                &doc,
+                LayerVisibility {
+                    designators: false,
+                    ..LayerVisibility::ALL
+                },
+                &far,
+                window,
+            );
+            assert!(drawn.iter().any(|(k, _)| k.0 == LabelKind::Value));
+            assert!(drawn.iter().any(|(k, _)| k.0 == LabelKind::PinNumber));
+            assert!(
+                drawn
+                    .iter()
+                    .all(|(k, _)| k.0 != LabelKind::NetLabel && k.0 != LabelKind::Designator)
+            );
+        });
+
+        // Hit: hidden part text is never hit; the other field, the part, its pins and the
+        // wires still are. A hidden net label is never picked.
+        let mut cache = TextCache::new();
+        let tol = crate::selection::hit_tolerance_nm(&camera);
+        for (field, layers) in [
+            (
+                TextField::Designator,
+                LayerVisibility {
+                    designators: false,
+                    ..LayerVisibility::ALL
+                },
+            ),
+            (
+                TextField::Value,
+                LayerVisibility {
+                    values: false,
+                    ..LayerVisibility::ALL
+                },
+            ),
+        ] {
+            for &part in &ids {
+                let (bounds, _) = cache
+                    .part_label_screen_bounds(&doc, part, field, &camera, 1.0)
+                    .unwrap();
+                let centre = bounds.center();
+                let at = screen_pt(f64::from(centre.x), f64::from(centre.y));
+                let shown = cache
+                    .hit_test_part_label(&doc, &camera, at, 1.0, tol, (true, LayerVisibility::ALL))
+                    .expect("visible label is hit");
+                assert_eq!((shown.part, shown.field), (part, field));
+                for prefer in [false, true] {
+                    let hit =
+                        cache.hit_test_part_label(&doc, &camera, at, 1.0, tol, (prefer, layers));
+                    assert!(
+                        hit.is_none_or(|h| h.field != field),
+                        "hidden {field:?} of {part:?} must not be hit"
+                    );
+                }
+                let other = if field == TextField::Designator {
+                    TextField::Value
+                } else {
+                    TextField::Designator
+                };
+                let (bounds, _) = cache
+                    .part_label_screen_bounds(&doc, part, other, &camera, 1.0)
+                    .unwrap();
+                let centre = bounds.center();
+                let at = screen_pt(f64::from(centre.x), f64::from(centre.y));
+                let hit = cache
+                    .hit_test_part_label(&doc, &camera, at, 1.0, tol, (true, layers))
+                    .expect("the visible sibling still hits");
+                assert_eq!((hit.part, hit.field), (part, other));
+            }
+        }
+        let mut scratch = Vec::new();
+        let library = SymbolLibrary::builtin();
+        for &part in &ids {
+            let p = doc.part(part).unwrap();
+            let pins: Vec<Pt> = library
+                .get(p.symbol)
+                .pins
+                .iter()
+                .map(|pin| p.at + p.orient.apply(pin.at))
+                .collect();
+            for at in std::iter::once(p.at).chain(pins) {
+                assert_eq!(
+                    crate::selection::hit_test_visible(&doc, at, tol, true, &mut scratch)
+                        .map(|h| h.item),
+                    Some(ItemId::Part(part)),
+                    "the part and its pins still hit with every label hidden"
+                );
+            }
+        }
+        let anchor = doc.label(label).unwrap().at;
+        assert_eq!(
+            crate::selection::hit_test_visible(&doc, anchor, tol, false, &mut scratch)
+                .map(|h| h.item),
+            Some(ItemId::Label(label))
+        );
+        assert_eq!(
+            crate::selection::hit_test_visible(&doc, anchor, tol, true, &mut scratch),
+            None,
+            "a hidden net label is never picked"
+        );
+    }
+
+    /// T8.2 / K9: hidden labels are removed before the 700-label cap, so they take no place
+    /// under it and the cap's size-then-geometry order applies to what remains.
+    #[test]
+    fn t8_2_hidden_labels_take_no_place_under_the_k9_cap() {
+        let library = SymbolLibrary::builtin();
+        let resistor = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut doc = Doc::new();
+        // 400 parts: 400 designators + 400 values (17 px) + 800 pin numbers (13 px); 200 net
+        // labels (13 px). Every part label outranks every 13 px label under the cap.
+        for i in 0..400 {
+            let at = Pt {
+                x: (i % 20 - 10) * 6 * GRID_NM,
+                y: (i / 20 - 10) * 6 * GRID_NM,
+            };
+            doc.apply(library.place_command(
+                resistor,
+                at,
+                Orient::IDENTITY,
+                format!("R{i}").into(),
+                format!("{i}k").into(),
+            ))
+            .unwrap();
+        }
+        for i in 0..200 {
+            doc.apply(Command::AddLabel(Label {
+                at: Pt {
+                    x: (i % 20 - 10) * 6 * GRID_NM,
+                    y: (i / 20 - 5) * 6 * GRID_NM + 3 * GRID_NM,
+                },
+                text: format!("N{i}").into(),
+            }))
+            .unwrap();
+        }
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(4000.0), px(4000.0)));
+        let camera = Camera::new(Pt::ZERO, 1.0, bounds);
+        let mut items = Vec::new();
+        doc.query(camera.visible(), &mut items);
+        items.sort_unstable_by_key(|&id| crate::selection::item_sort_key(id));
+        let parts_end = items.partition_point(|id| matches!(id, ItemId::Part(_)));
+        let wires_end = items.partition_point(|id| !matches!(id, ItemId::Label(_)));
+        let ink = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink);
+        let buckets = Buckets {
+            part: FontBucket::from_logical(PART_LABEL_PX),
+            net: FontBucket::from_logical(NET_LABEL_PX),
+            pin: pin_number_bucket(&camera),
+        };
+        let kept = |layers: LayerVisibility| {
+            let frame = TextFrame {
+                doc: &doc,
+                parts: &items[..parts_end],
+                labels: &items[wires_end..],
+                hidden: &[],
+                hidden_part_label: None,
+                reserved_follow_labels: 0,
+                layers,
+                camera: &camera,
+                viewport: bounds,
+                scale_factor: 1.0,
+                ink,
+                ink_secondary: ink,
+                theme: &omnia_theme::GRAPHITE,
+            };
+            let mut cache = TextCache::new();
+            cache.sync(&doc);
+            cache.collect_candidates(&frame, buckets, None, &());
+            let count = |kind| cache.candidates.iter().filter(|c| c.kind == kind).count();
+            (
+                cache.candidates.len(),
+                count(LabelKind::Designator),
+                count(LabelKind::Value),
+                count(LabelKind::NetLabel),
+                count(LabelKind::PinNumber),
+            )
+        };
+        // Every layer on: the 800 part labels fill all 700 places.
+        assert_eq!(kept(LayerVisibility::ALL), (700, 350, 350, 0, 0));
+        // Designators hidden: they take no place; 400 values then 300 13 px labels fill it.
+        let (len, d, v, n, p) = kept(LayerVisibility {
+            designators: false,
+            ..LayerVisibility::ALL
+        });
+        assert_eq!((len, d, v), (700, 0, 400));
+        assert_eq!(n + p, 300);
+        // Designators and values hidden: 1,000 13 px labels compete for the 700 places.
+        let (len, d, v, n, p) = kept(LayerVisibility {
+            designators: false,
+            values: false,
+            ..LayerVisibility::ALL
+        });
+        assert_eq!((len, d, v), (700, 0, 0));
+        assert!(n > 0 && p > 0 && n + p == 700);
+        // Only net names shown: all 200 fit under the cap.
+        assert_eq!(
+            kept(LayerVisibility {
+                designators: false,
+                values: false,
+                pin_numbers: false,
+                ..LayerVisibility::ALL
+            }),
+            (200, 0, 0, 200, 0)
+        );
+    }
+
+    /// T8.2 / B10: warm part-label hit tests with layers hidden allocate nothing.
+    #[test]
+    fn t8_2_hidden_layer_hit_tests_allocate_nothing_once_warm() {
+        let (doc, ids, _) = t8_2_doc();
+        let mut cache = TextCache::new();
+        let camera = Camera::new(
+            Pt {
+                x: 7 * GRID_NM,
+                y: 0,
+            },
+            1.0,
+            viewport(),
+        );
+        let tol = crate::selection::hit_tolerance_nm(&camera);
+        let (bounds, _) = cache
+            .part_label_screen_bounds(&doc, ids[0], TextField::Designator, &camera, 1.0)
+            .unwrap();
+        let centre = bounds.center();
+        let at = screen_pt(f64::from(centre.x), f64::from(centre.y));
+        let variants = [
+            LayerVisibility {
+                designators: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                values: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                designators: false,
+                values: false,
+                net_names: false,
+                pin_numbers: false,
+                grid: false,
+            },
+        ];
+        let mut scratch = Vec::new();
+        for layers in variants {
+            let _ = cache.hit_test_part_label(&doc, &camera, at, 1.0, tol, (false, layers));
+            let _ = crate::selection::hit_test_visible(&doc, Pt::ZERO, tol, true, &mut scratch);
+        }
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        for _ in 0..50 {
+            for layers in variants {
+                let _ = cache.hit_test_part_label(&doc, &camera, at, 1.0, tol, (false, layers));
+                let _ = cache.hit_test_part_label(&doc, &camera, at, 1.0, tol, (true, layers));
+                let _ = crate::selection::hit_test_visible(&doc, Pt::ZERO, tol, true, &mut scratch);
+            }
+        }
+        assert_eq!(
+            crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
+            0,
+            "warm hidden-layer hit tests must not allocate (B10)"
         );
     }
 }
