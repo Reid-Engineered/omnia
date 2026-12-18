@@ -2425,4 +2425,28 @@ mod tests {
         });
         keys(cx, "escape");
     }
+
+    #[gpui::test]
+    fn home_bare_title_bar_omits_drawn_window_title(cx: &mut TestAppContext) {
+        let (_shell, home, cx) = open_on_home(cx, RecentFiles::new(), None);
+
+        // UK2 / UD1: on Home the sidebar already displays the Omnia wordmark, so the bare title
+        // bar omits the drawn centred title slot while keeping the OS window title as "Omnia".
+        assert!(
+            cx.debug_bounds("window-title").is_none(),
+            "bare Home title bar must not draw window-title text"
+        );
+        cx.update(|_, cx| {
+            let title_bar = home.read(cx).title_bar().read(cx);
+            assert!(title_bar.is_bare());
+            assert_eq!(title_bar.title().as_ref(), "Omnia");
+        });
+
+        // Opening a design switches to the editor, which draws the centred title slot.
+        keys(cx, "ctrl-n");
+        assert!(
+            cx.debug_bounds("window-title").is_some(),
+            "editor title bar must draw window-title"
+        );
+    }
 }
