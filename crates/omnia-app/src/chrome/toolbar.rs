@@ -3471,7 +3471,7 @@ mod utc_small {
 
     /// UG16: a press on an overflow row completes only on release over that same row. A
     /// keyboard page change while the button is held must not let the row that takes the
-    /// pressed row's place on the new page complete it (#381 review).
+    /// pressed row's place on the new page complete it (review of PR 381).
     #[gpui::test]
     fn utc_small_overflow_press_does_not_survive_a_page_change(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);
