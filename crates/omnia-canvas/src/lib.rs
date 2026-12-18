@@ -31,3 +31,40 @@ pub use tool::{
     CanvasClipboard, CanvasNotice, FOLLOW_PREVIEW_CAP, FollowPreview, LabelEditTarget,
     LabelGesture, LabelTarget, PasteGesture, PlacePrefixProvider, PlaceProvider, PlaceRequest,
 };
+
+/// Render-only layer flags (canvas-plan D5, T8.2; ui-plan UD22, UK15).
+///
+/// A rendering preference, never document data: it does not reach `Doc`, never creates a
+/// command and never changes the revision (INV11). Hidden label kinds are neither drawn nor
+/// hit; their layout is still computed for the full label set, so visible labels never move.
+/// `Default` is every flag on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayerVisibility {
+    /// Part designators (`R1`).
+    pub designators: bool,
+    /// Part values (`10k`).
+    pub values: bool,
+    /// Net label text; a hidden net label is also unselectable.
+    pub net_names: bool,
+    /// Pin numbers.
+    pub pin_numbers: bool,
+    /// Grid dots; the paper stays.
+    pub grid: bool,
+}
+
+impl LayerVisibility {
+    /// Every layer shown (the default).
+    pub const ALL: Self = Self {
+        designators: true,
+        values: true,
+        net_names: true,
+        pin_numbers: true,
+        grid: true,
+    };
+}
+
+impl Default for LayerVisibility {
+    fn default() -> Self {
+        Self::ALL
+    }
+}

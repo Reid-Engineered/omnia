@@ -60,9 +60,10 @@ use crate::keymap::{
     Cancel, Delete, MirrorHorizontal, MirrorVertical, PlaceWire, Redo, Rotate, SHEET_CONTEXT, Undo,
 };
 use crate::overlay::{GestureEndReason, OverlayView};
+use crate::selection::hit_test_visible;
 use gpui::{App, Context, Div, Entity, InteractiveElement, SharedString, Window};
 use omnia_doc::{
-    Change, Clip, Command, CommandError, Doc, ItemId, Orient, Pt, Rect, SymbolId, hit_test,
+    Change, Clip, Command, CommandError, Doc, ItemId, Orient, Pt, Rect, SymbolId,
     prefs::WiringPrefs,
 };
 use std::{rc::Weak, sync::Arc};
@@ -275,6 +276,9 @@ pub struct ToolMachine {
     tool: Tool,
     state: ToolState,
     prefs: WiringPrefs,
+    /// D5 / T8.2: net labels are hidden, so `Tool::Select` skips them when picking and
+    /// `Tool::Label` ignores existing labels to target wire/pin attachments beneath.
+    net_labels_hidden: bool,
     scratch: Vec<ItemId>,
     segment_scratch: omnia_doc::route::SegmentDragScratch,
     follow_scratch: omnia_doc::FollowScratch,
@@ -313,6 +317,21 @@ impl ToolMachine {
     /// (WD10), so a change made mid-gesture applies to the next edit, never a preview.
     pub fn set_prefs(&mut self, prefs: WiringPrefs) {
         self.prefs = prefs;
+    }
+
+    /// Whether net labels are hidden for picking (`D5`, `T8.2`).
+    pub fn net_labels_hidden(&self) -> bool {
+        self.net_labels_hidden
+    }
+
+    /// Hides or shows net labels for picking (`D5`, `T8.2`). While hidden, `Tool::Select` picks
+    /// visible items only (`selection::hit_test_visible`), never hovering or dragging a hidden
+    /// label, and `Tool::Label` ignores existing labels so it targets the wire or pin beneath.
+    pub fn set_net_labels_hidden(&mut self, hidden: bool) {
+        self.net_labels_hidden = hidden;
+        if hidden && matches!(self.state, ToolState::Hovering(ItemId::Label(_))) {
+            self.state = ToolState::Idle;
+        }
     }
 
     /// A pointer-driven drag holds the pointer until release.
@@ -412,9 +431,13 @@ impl ToolMachine {
         radii: PointerRadii,
     ) -> bool {
         match &mut self.state {
-            ToolState::Labeling(label) => {
-                label.update_cursor(Some(doc), raw_at, radii, &mut self.scratch)
-            }
+            ToolState::Labeling(label) => label.update_cursor_with_visibility(
+                Some(doc),
+                raw_at,
+                radii,
+                self.net_labels_hidden,
+                &mut self.scratch,
+            ),
             _ => false,
         }
     }
@@ -427,13 +450,16 @@ impl ToolMachine {
         }
     }
 
-    /// Resolves an existing label near `raw_at` reusing `self.scratch` (T7.2).
+    /// Resolves an existing label near `raw_at` reusing `self.scratch` (T7.2, D5/T8.2).
     pub(crate) fn find_existing_label(
         &mut self,
         doc: &Doc,
         raw_at: Pt,
         hit_tol: i32,
     ) -> Option<(omnia_doc::LabelId, Pt)> {
+        if self.net_labels_hidden {
+            return None;
+        }
         label::find_existing_label(doc, raw_at, hit_tol, &mut self.scratch)
     }
 
@@ -534,6 +560,8 @@ impl ToolMachine {
         {
             return ToolOutcome::default();
         }
+        let item =
+            item.filter(|item| !(self.net_labels_hidden && matches!(item, ItemId::Label(_))));
         let next = item.map_or(ToolState::Idle, ToolState::Hovering);
         let changed = self.state != next;
         self.state = next;
@@ -609,9 +637,21 @@ impl ToolMachine {
             ToolState::Idle | ToolState::Hovering(_) => {
                 if self.tool != Tool::Select || modifiers.shift {
                     ToolOutcome::default()
-                } else if let Some(hit) = hit_test(doc, at, radii.hit, &mut self.scratch) {
-                    let items = if selection.contains(&hit.item) {
-                        selection.to_vec()
+                } else if let Some(hit) = hit_test_visible(
+                    doc,
+                    at,
+                    radii.hit,
+                    self.net_labels_hidden,
+                    &mut self.scratch,
+                ) {
+                    let items: Vec<ItemId> = if selection.contains(&hit.item) {
+                        selection
+                            .iter()
+                            .copied()
+                            .filter(|item| {
+                                !(self.net_labels_hidden && matches!(item, ItemId::Label(_)))
+                            })
+                            .collect()
                     } else {
                         vec![hit.item]
                     };
@@ -688,7 +728,14 @@ impl ToolMachine {
                 }
             }
             ToolState::Labeling(label) => {
-                let (edit, changed) = label.click(doc, doc_key, at, radii, &mut self.scratch);
+                let (edit, changed) = label.click_with_visibility(
+                    doc,
+                    doc_key,
+                    at,
+                    radii,
+                    self.net_labels_hidden,
+                    &mut self.scratch,
+                );
                 ToolOutcome {
                     handled: true,
                     preview_changed: changed,
@@ -882,7 +929,13 @@ impl ToolMachine {
                 }
             }
             ToolState::Labeling(label) => {
-                let changed = label.update_cursor(doc, at, radii, &mut self.scratch);
+                let changed = label.update_cursor_with_visibility(
+                    doc,
+                    at,
+                    radii,
+                    self.net_labels_hidden,
+                    &mut self.scratch,
+                );
                 ToolOutcome {
                     handled: true,
                     preview_changed: changed,
@@ -9593,5 +9646,189 @@ mod tests {
         up(&overlay, rig.cx, pt(-5, 2));
         let committed = rig.cx.update(|_, cx| w2_3_doc_wires(doc.read(cx)));
         assert_eq!(preview, committed, "WINV5 (TC-move-17)");
+    }
+
+    /// T8.2 / D5 / K14: `ToolMachine` honours `net_labels_hidden` consistently for both
+    /// `Tool::Select` (picking visible parts/wires behind a closer hidden label, never dragging or
+    /// hovering hidden labels) and `Tool::Label` (skipping hidden labels to target the wire
+    /// beneath).
+    #[test]
+    fn t8_2_tool_machine_skips_hidden_net_labels_and_picks_visible_items() {
+        let g = GRID_NM;
+        let parts = [(
+            Part {
+                symbol: SymbolId(0),
+                at: Pt { x: 0, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            vec![Pt { x: -2 * g, y: 0 }, Pt { x: 2 * g, y: 0 }],
+            Rect {
+                min: Pt { x: -g, y: -g },
+                max: Pt { x: g, y: g },
+            },
+        )];
+        let wires = [Wire {
+            a: Pt {
+                x: -4 * g,
+                y: 10 * g,
+            },
+            b: Pt {
+                x: 4 * g,
+                y: 10 * g,
+            },
+        }];
+        let labels = [
+            Label {
+                at: Pt { x: 0, y: 2 * g },
+                text: "NEAR_PART".into(),
+            },
+            Label {
+                at: Pt { x: 0, y: 11 * g },
+                text: "NEAR_WIRE".into(),
+            },
+            Label {
+                at: Pt {
+                    x: -16 * g,
+                    y: -16 * g,
+                },
+                text: "ALONE".into(),
+            },
+            Label {
+                at: Pt { x: 0, y: 10 * g },
+                text: "ON_WIRE".into(),
+            },
+        ];
+        let doc = Doc::from_items(parts, wires, labels).unwrap();
+        let r1 = ItemId::Part(omnia_doc::PartId(0));
+        let w0 = ItemId::Wire(omnia_doc::WireId(0));
+        let l0 = ItemId::Label(omnia_doc::LabelId(0));
+        let l1 = ItemId::Label(omnia_doc::LabelId(1));
+        let l2 = ItemId::Label(omnia_doc::LabelId(2));
+        let near_part = Pt { x: 0, y: 2 * g };
+        let tol = 3 * g / 2;
+        let radii = PointerRadii {
+            hit: tol,
+            snap: 2 * g,
+        };
+
+        // Precondition: unfiltered hit_test picks the closer hidden label at both points.
+        let mut scratch = Vec::new();
+        assert_eq!(
+            omnia_doc::hit_test(&doc, near_part, tol, &mut scratch).map(|h| h.item),
+            Some(l0)
+        );
+        assert_eq!(
+            omnia_doc::hit_test(&doc, Pt { x: 0, y: 11 * g }, tol, &mut scratch).map(|h| h.item),
+            Some(l1)
+        );
+
+        let mut m = ToolMachine::new();
+        assert!(!m.net_labels_hidden());
+        m.hover(Some(l0));
+        assert_eq!(m.state(), &ToolState::Hovering(l0));
+
+        // Hiding net labels clears label hover and blocks future label hovers.
+        m.set_net_labels_hidden(true);
+        assert!(m.net_labels_hidden());
+        assert_eq!(m.state(), &ToolState::Idle);
+        m.hover(Some(l0));
+        assert_eq!(m.state(), &ToolState::Idle);
+
+        // Press on L0 (0 away) near R1 (1*g away, inside tol): drags R1, drops L0 even if passed
+        // in selection.
+        let out = m.pointer_down_with_radii(&doc, 1, near_part, radii, &[r1, l0], false);
+        assert!(out.handled && out.capture);
+        match m.state() {
+            ToolState::Dragging(drag) => {
+                assert_eq!(drag.pressed, r1);
+                assert_eq!(drag.items, vec![r1]);
+            }
+            other => panic!("expected part drag, got {other:?}"),
+        }
+        m.cancel();
+
+        // Press on L1 (0 away) near W0 (1*g away, inside tol): starts segment drag of W0.
+        let out = m.pointer_down_with_radii(&doc, 1, Pt { x: 0, y: 11 * g }, radii, &[], false);
+        assert!(out.handled && out.capture);
+        assert!(
+            matches!(m.state(), ToolState::DraggingSegment(seg) if seg.wire == omnia_doc::WireId(0)),
+            "expected segment drag, got {:?}",
+            m.state()
+        );
+        m.cancel();
+
+        // Press on isolated hidden label L2: unhandled (no drag started).
+        let out = m.pointer_down_with_radii(
+            &doc,
+            1,
+            Pt {
+                x: -16 * g,
+                y: -16 * g,
+            },
+            radii,
+            &[l2],
+            false,
+        );
+        assert!(!out.handled && !out.capture);
+        assert_eq!(m.state(), &ToolState::Idle);
+
+        // Tool::Label skips hidden existing labels: targets wire attachment on wire, None on alone.
+        m.set_tool(Tool::Label);
+        m.pointer_move_with_radii(&doc, Pt { x: 0, y: 10 * g }, radii, false);
+        assert!(matches!(
+            m.state(),
+            ToolState::Labeling(LabelGesture {
+                target: Some(LabelTarget::Attach(_)),
+                ..
+            })
+        ));
+        let out = m.pointer_down_with_radii(&doc, 1, Pt { x: 0, y: 10 * g }, radii, &[], false);
+        assert!(matches!(
+            out.request,
+            Some(ToolRequest::OpenLabelEditor {
+                target: LabelEditTarget::New { at },
+                ..
+            }) if at == Pt { x: 0, y: 10 * g }
+        ));
+        m.clear_label_editing();
+        m.pointer_move_with_radii(
+            &doc,
+            Pt {
+                x: -16 * g,
+                y: -16 * g,
+            },
+            radii,
+            false,
+        );
+        assert!(matches!(
+            m.state(),
+            ToolState::Labeling(LabelGesture { target: None, .. })
+        ));
+        let out = m.pointer_down_with_radii(
+            &doc,
+            1,
+            Pt {
+                x: -16 * g,
+                y: -16 * g,
+            },
+            radii,
+            &[],
+            false,
+        );
+        assert_eq!(out.request, None);
+
+        // Showing net labels again restores picking L0 directly.
+        m.set_net_labels_hidden(false);
+        m.set_tool(Tool::Select);
+        let out = m.pointer_down_with_radii(&doc, 1, near_part, radii, &[], false);
+        assert!(out.handled && out.capture);
+        assert!(
+            matches!(m.state(), ToolState::Dragging(drag) if drag.pressed == l0 && drag.items == vec![l0]),
+            "expected label drag once visible again, got {:?}",
+            m.state()
+        );
+        let _ = w0;
     }
 }

@@ -139,6 +139,8 @@ pub(super) struct GhostPaintParams<'a> {
     pub text_cache: Option<&'a std::cell::RefCell<crate::sheet::text::TextCache>>,
     pub scope: Option<&'a dyn OverlayPaintScope>,
     pub use_lod_boxes: bool,
+    /// D5 / T8.2: hidden label kinds paint no drag, follow or paste text.
+    pub layers: crate::LayerVisibility,
 }
 
 /// Result of transforming a world point by an [`Isometry`] or offset without overflowing `i32`.
@@ -897,6 +899,7 @@ pub(super) fn paint_drag_items_fg(
                 camera: params.camera,
                 viewport: params.bounds,
                 scale_factor: params.sf,
+                layers: params.layers,
             },
             window,
             |work| run_gpui(params.scope, work),
@@ -1129,6 +1132,7 @@ pub(super) fn paint_ghosts(
                                 camera: params.camera,
                                 viewport: params.bounds,
                                 scale_factor: params.sf,
+                                layers: params.layers,
                             },
                             window,
                             |work| run_gpui(params.scope, work),
@@ -1653,6 +1657,7 @@ mod tests {
                 text_cache: None,
                 scope: Some(self.scope.as_ref()),
                 use_lod_boxes: lod::use_symbol_boxes_for_doc(&self.doc, false),
+                layers: crate::LayerVisibility::ALL,
             };
             let preview = match &self.preview {
                 OwnedPreview::None => GhostPreview::None,
@@ -1911,6 +1916,7 @@ mod tests {
                             text_cache: None,
                             scope: Some(self.scope.as_ref()),
                             use_lod_boxes: lod::use_symbol_boxes_for_doc(&self.doc, false),
+                            layers: crate::LayerVisibility::ALL,
                         };
                         let preview = match &self.preview {
                             OwnedPreview::None => GhostPreview::None,
@@ -2432,6 +2438,7 @@ mod tests {
                             text_cache: None,
                             scope: Some(self.scope.as_ref()),
                             use_lod_boxes: lod::use_symbol_boxes_for_doc(&self.doc, false),
+                            layers: crate::LayerVisibility::ALL,
                         };
                         let preview = match &self.preview {
                             OwnedPreview::Paste { clip, at, orient } => GhostPreview::Paste {
