@@ -14,6 +14,7 @@ pub mod intern;
 pub mod journal;
 pub mod keys;
 mod patterns;
+pub mod rails;
 pub mod recognise;
 pub mod render;
 mod splice;
