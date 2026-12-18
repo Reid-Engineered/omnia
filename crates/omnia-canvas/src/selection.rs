@@ -373,19 +373,6 @@ impl SelectionState {
             .map(|hit| hit.item)
     }
 
-    /// Whether the unfiltered K14 pick at `world` is a net label hidden by D5 (T8.2), so a tool
-    /// press there must not start a drag of hidden text.
-    pub fn hit_is_hidden_label(&mut self, doc: &Doc, camera: &Camera, world: Pt) -> bool {
-        self.net_labels_hidden
-            && matches!(
-                hit_test(doc, world, hit_tolerance_nm(camera), &mut self.scratch),
-                Some(Hit {
-                    item: ItemId::Label(_),
-                    ..
-                })
-            )
-    }
-
     /// Whether net labels are hidden (D5, T8.2) and therefore unselectable.
     pub fn net_labels_hidden(&self) -> bool {
         self.net_labels_hidden
@@ -1295,15 +1282,6 @@ mod tests {
             ),
             None
         );
-        assert!(state.hit_is_hidden_label(
-            &doc,
-            &cam,
-            Pt {
-                x: -6 * g,
-                y: 5 * g
-            }
-        ));
-        assert!(!state.hit_is_hidden_label(&doc, &cam, Pt::ZERO));
         let started = state.mouse_down(&doc, &cam, &down(label_at, false));
         assert!(
             started.started_drag,

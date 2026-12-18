@@ -693,8 +693,8 @@ of the `canvas` lane.
 - Lane: canvas · Depends: T8.1 · Read: D5 (layer visibility), D7, K9, K14, INV6, INV7, INV11,
   B10, [ui-plan.md](ui-plan.md) UD22 and UK15, `docs/design-toolbox-plan.md` section 2, and
   `design/omnia-toolbox-variations.figcraft`
-- Owns: `crates/omnia-canvas/src/{lib.rs,input.rs,sheet.rs,sheet/text.rs,selection.rs,overlay.rs,overlay/follow.rs,overlay/ghosts.rs,tool/label.rs}`,
-  `docs/plans/canvas-plan.md`, `docs/plans/canvas-roadmap.md`
+- Owns: `crates/omnia-canvas/src/{lib.rs,input.rs,sheet.rs,sheet/text.rs,selection.rs,overlay.rs,overlay/follow.rs,overlay/ghosts.rs,tool.rs,tool/label.rs}`,
+  `docs/plans/canvas-plan.md`, `docs/plans/canvas-roadmap.md` (`tool.rs` widened for PR #380 review fix)
 - Do: add `LayerVisibility` (D5) and `SheetCanvas::set_layer_visibility` /
   `layer_visibility`, threaded through `OverlayView` to the live, follow, drag, paste and cached
   `SheetView`s the way `set_wire_hops` travels, push-before-attach included. Filter the grid in
@@ -2860,7 +2860,11 @@ ui-roadmap.md U7.2 (ui-plan.md UD22, section 14). Nothing built or measured.
                        Checks on macOS (non-reference; no budget certified): see the pull request.
                        For U7.2: the type is plain fields plus `ALL`, recorded in canvas-plan §9;
                        map the five prefs fields one to one and call `set_layer_visibility` on every
-                       open canvas. Known gaps outside T8.2's files: `tool.rs` still picks a hidden
-                       label on a `Tool::Select` press (the overlay skips the tool there, so a part or
-                       wire farther than the label but inside 4 px is selected without a drag), and
-                       agent-preview ghost labels (`overlay/agent.rs`) ignore `net_names`.
+                       open canvas. PR #380 review fix (2026-12-18): widened **Owns** to include
+                       `tool.rs` and added `ToolMachine::{net_labels_hidden,set_net_labels_hidden}`
+                       so `Tool::Select` picks via `selection::hit_test_visible` and `Tool::Label`
+                       skips hidden labels directly, removing the `overlay.rs` workaround that
+                       blocked dragging a visible part or wire behind a closer hidden label within
+                       K14's 4 px radius (regression tests in `overlay.rs` and `tool.rs`). Known gap
+                       outside T8.2's files: agent-preview ghost labels (`overlay/agent.rs`) ignore
+                       `net_names`.

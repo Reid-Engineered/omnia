@@ -365,10 +365,12 @@ returns a `Change` that the views use to decide what to repaint.
     not shown takes the value when the shell next sets it and paints when it is next shown.
   - As built (T8.2): a hidden designator or value still sizes its part's shared label block,
     and is shaped when its visible sibling paints, so the sibling lands exactly where it does
-    with every layer on. With net names off, `Tool::Label` ignores existing labels (it targets the
-    wire or pin under them and places a new label), and a `Tool::Select` press whose K14 pick is
-    a hidden label starts no tool drag; selection resolves it against visible items. A move drag
-    that carries a net label is cancelled when net names turn off.
+    with every layer on. `ToolMachine::set_net_labels_hidden` keeps tool picking aligned with
+    `SelectionState`: with net names off, `Tool::Select` resolves presses through
+    `selection::hit_test_visible` (so a visible part or wire within K14's 4 px behind a closer
+    hidden label is picked and dragged, while an isolated hidden label starts no tool drag), and
+    `Tool::Label` ignores existing labels (targeting the wire or pin under them to place a new
+    label). A move drag that carries a net label is cancelled when net names turn off.
 
 ### D6 Text: cached shaped lines, bucketed sizes. DECIDED
 
@@ -903,6 +905,8 @@ impl ToolMachine {
     pub(crate) fn has_pending_press(&self) -> bool;             // T7.1: Placing or Pasting with pressed=true
     pub fn start_paste(&mut self, clip: Arc<Clip>, raw_cursor: Option<Pt>) -> ToolOutcome; // T7.1
     pub fn set_tool(&mut self, tool: Tool) -> ToolOutcome;  // cancels any gesture first
+    pub fn net_labels_hidden(&self) -> bool;                // T8.2 (D5)
+    pub fn set_net_labels_hidden(&mut self, hidden: bool);  // T8.2 (D5): Select picks visible items; Label skips existing labels
     pub fn document_replaced(&mut self) -> ToolOutcome;     // drops every gesture, keeps the tool
     pub fn pointer_lost(&mut self) -> ToolOutcome;          // window deactivated
     pub fn hover(&mut self, item: Option<ItemId>) -> ToolOutcome;

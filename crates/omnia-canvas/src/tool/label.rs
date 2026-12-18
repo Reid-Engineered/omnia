@@ -158,7 +158,27 @@ impl LabelGesture {
         radii: PointerRadii,
         scratch: &mut Vec<ItemId>,
     ) -> bool {
-        let next = doc.and_then(|doc| find_label_target(doc, raw_at, radii, scratch));
+        self.update_cursor_with_visibility(doc, raw_at, radii, false, scratch)
+    }
+
+    /// Like [`Self::update_cursor`], honouring D5 net-label visibility (`T8.2`): when
+    /// `net_labels_hidden` is `true`, existing labels are ignored and only wire/pin attachment
+    /// targets resolve. Allocates nothing once `scratch` has capacity (B10).
+    pub(crate) fn update_cursor_with_visibility(
+        &mut self,
+        doc: Option<&Doc>,
+        raw_at: Pt,
+        radii: PointerRadii,
+        net_labels_hidden: bool,
+        scratch: &mut Vec<ItemId>,
+    ) -> bool {
+        let next = doc.and_then(|doc| {
+            if net_labels_hidden {
+                find_attach_target(doc, raw_at, radii, scratch)
+            } else {
+                find_label_target(doc, raw_at, radii, scratch)
+            }
+        });
         let changed = self.target != next;
         self.target = next;
         changed
@@ -174,8 +194,27 @@ impl LabelGesture {
         radii: PointerRadii,
         scratch: &mut Vec<ItemId>,
     ) -> (Option<(LabelEditTarget, DocStamp)>, bool) {
+        self.click_with_visibility(doc, doc_key, raw_at, radii, false, scratch)
+    }
+
+    /// Like [`Self::click`], honouring D5 net-label visibility (`T8.2`): when `net_labels_hidden`
+    /// is `true`, existing labels are ignored so clicking over one targets the wire or pin
+    /// beneath and places a new label.
+    pub(crate) fn click_with_visibility(
+        &mut self,
+        doc: &Doc,
+        doc_key: u64,
+        raw_at: Pt,
+        radii: PointerRadii,
+        net_labels_hidden: bool,
+        scratch: &mut Vec<ItemId>,
+    ) -> (Option<(LabelEditTarget, DocStamp)>, bool) {
         let prev_target = self.target;
-        let resolved = find_label_target(doc, raw_at, radii, scratch);
+        let resolved = if net_labels_hidden {
+            find_attach_target(doc, raw_at, radii, scratch)
+        } else {
+            find_label_target(doc, raw_at, radii, scratch)
+        };
         self.target = resolved;
         let preview_changed = self.target != prev_target;
         let Some(target) = resolved else {

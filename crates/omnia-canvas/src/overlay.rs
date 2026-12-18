@@ -497,9 +497,6 @@ pub struct OverlayView {
     wire_hops: bool,
     /// D5 / T8.2 render-only layer flags, shared with the cached sheet and overlay text.
     layers: LayerVisibility,
-    /// T8.2: reusable query buffer for the `Tool::Label` attach-only target while net labels
-    /// are hidden (B10).
-    label_scratch: Vec<ItemId>,
     /// A `Tool::Select` double-press on a regular (non-instrument) part, waiting for its
     /// release: [`OverlayEvent::PartActivated`] is emitted only when that press ends as a click,
     /// never when it lifts into a drag or is cancelled (`t7_2_quick_select_then_drag...`).
@@ -561,7 +558,6 @@ impl OverlayView {
             always_draw_sprites: false,
             wire_hops: false,
             layers: LayerVisibility::ALL,
-            label_scratch: Vec::new(),
             pending_activation: None,
             hovered_part_label: None,
             part_label_drag: None,
@@ -893,6 +889,7 @@ impl OverlayView {
             return;
         }
         self.layers = layers;
+        self.tools.set_net_labels_hidden(!layers.net_names);
         let field_hidden = |field: omnia_doc::TextField| match field {
             omnia_doc::TextField::Designator => !layers.designators,
             omnia_doc::TextField::Value => !layers.values,
@@ -918,8 +915,8 @@ impl OverlayView {
                 tool::LabelEditTarget::PartField { field, .. } => field_hidden(field),
                 tool::LabelEditTarget::New { .. } => false,
             });
-        if edit_hidden && self.close_label_editor(Some(cx)) {
-            self.refresh_label_target(cx);
+        if edit_hidden {
+            self.close_label_editor(Some(cx));
         }
         if !layers.net_names
             && let tool::ToolState::Dragging(drag) = self.tools.state()
@@ -931,7 +928,7 @@ impl OverlayView {
         {
             self.end_gesture(GestureEndReason::Cancel, None, Some(cx));
         }
-        self.mask_hidden_label_target(cx);
+        self.refresh_label_target(cx);
         let update = self.state.set_net_labels_hidden(!layers.net_names);
         if update.visual_changed || update.selection_changed {
             self.sync_net_highlight(cx);
@@ -945,35 +942,6 @@ impl OverlayView {
         });
         self.sync_hidden_items(cx);
         cx.notify();
-    }
-
-    /// T8.2: with net labels hidden, replaces a `Tool::Label` target on an existing (hidden) label
-    /// with the wire or pin attachment under the pointer, so hidden text never shows a hover
-    /// target or opens an edit. Allocates nothing once `label_scratch` is warm (B10).
-    fn mask_hidden_label_target(&mut self, cx: &App) -> bool {
-        if self.layers.net_names {
-            return false;
-        }
-        let tool::ToolState::Labeling(label) = self.tools.state() else {
-            return false;
-        };
-        let Some(tool::LabelTarget::ExistingLabel { at, .. }) = label.target else {
-            return false;
-        };
-        let editing = label.editing.clone();
-        let raw = self
-            .pointer_screen
-            .map(|p| self.camera.screen_to_world(p))
-            .unwrap_or(at);
-        let target = tool::label::find_attach_target(
-            self.doc.read(cx),
-            raw,
-            self.pointer_radii(),
-            &mut self.label_scratch,
-        );
-        self.tools
-            .set_label_preview(tool::LabelGesture { target, editing });
-        true
     }
 
     fn sync_net_highlight(&mut self, cx: &App) -> bool {
@@ -1342,10 +1310,8 @@ impl OverlayView {
             return false;
         };
         let radii = self.pointer_radii();
-        let changed = self
-            .tools
-            .refresh_label_target(self.doc.read(cx), raw_world, radii);
-        self.mask_hidden_label_target(cx) || changed
+        self.tools
+            .refresh_label_target(self.doc.read(cx), raw_world, radii)
     }
 
     fn close_label_editor(&mut self, cx: Option<&mut Context<Self>>) -> bool {
@@ -2144,25 +2110,14 @@ impl OverlayView {
         } else {
             None
         };
-        // D5 / T8.2: a press whose pick is a hidden net label never starts a tool drag of that
-        // text; selection resolves it against visible items only (a rubber band on empty space).
-        let hidden_label_press = self.tools.tool() == tool::Tool::Select
-            && !event.modifiers.shift
-            && self
-                .state
-                .hit_is_hidden_label(self.doc.read(cx), &self.camera, world);
-        let outcome = if hidden_label_press {
-            tool::ToolOutcome::default()
-        } else {
-            self.tools.pointer_down_with_radii_and_modifiers(
-                self.doc.read(cx),
-                tool::doc_key(&self.doc),
-                world,
-                radii,
-                self.state.selection(),
-                event.modifiers,
-            )
-        };
+        let outcome = self.tools.pointer_down_with_radii_and_modifiers(
+            self.doc.read(cx),
+            tool::doc_key(&self.doc),
+            world,
+            radii,
+            self.state.selection(),
+            event.modifiers,
+        );
         if outcome.handled {
             let pressed = match self.tools.state() {
                 tool::ToolState::Dragging(drag) => Some(drag.pressed),
@@ -2318,10 +2273,6 @@ impl OverlayView {
                     event.modifiers.alt,
                 )
             });
-            let mut outcome = outcome;
-            if run_omnia(scope.as_deref(), || self.mask_hidden_label_target(cx)) {
-                outcome.preview_changed = true;
-            }
             run_gpui(scope.as_deref(), || {
                 tool::finish(self, outcome, cx);
             });
@@ -2557,32 +2508,6 @@ impl ToolHost for OverlayView {
                 }
             }
             ToolRequest::OpenLabelEditor { target, base } => {
-                // D5 / T8.2: a hidden net label never opens an edit; the click acts as if it were
-                // absent and places a new label on the wire or pin under it.
-                if !self.layers.net_names
-                    && let tool::LabelEditTarget::Existing { at, .. } = target
-                {
-                    let raw = self
-                        .pointer_screen
-                        .map(|p| self.camera.screen_to_world(p))
-                        .unwrap_or(at);
-                    let attach = tool::label::find_attach_target(
-                        self.doc.read(cx),
-                        raw,
-                        self.pointer_radii(),
-                        &mut self.label_scratch,
-                    );
-                    let editing = attach.map(|t| tool::LabelEditTarget::New { at: t.at() });
-                    self.tools.set_label_preview(tool::LabelGesture {
-                        target: attach,
-                        editing: editing.clone(),
-                    });
-                    if let Some(edit) = editing {
-                        self.open_label_editor(edit, base, cx);
-                    }
-                    cx.notify();
-                    return;
-                }
                 self.open_label_editor(target, base, cx);
             }
             ToolRequest::ReorientSelection(by) => {
@@ -7658,5 +7583,210 @@ mod tests {
             Some(0),
             "warm SheetView paints with hidden layers must not allocate (B10, INV7)"
         );
+    }
+
+    /// T8.2 / D5 / K14 regression: when a hidden net label is closer to the pointer than a
+    /// visible part or wire that still lies within K14's 4 px hit tolerance, pressing and
+    /// dragging must select and drag the visible part or wire rather than blocking the tool,
+    /// while leaving the hidden net label untouched.
+    #[gpui::test]
+    fn t8_2_hidden_net_label_does_not_block_dragging_visible_item(cx: &mut TestAppContext) {
+        let g = GRID_NM;
+        let parts = [(
+            Part {
+                symbol: omnia_doc::SymbolId(0),
+                at: Pt { x: 0, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            vec![Pt { x: -2 * g, y: 0 }, Pt { x: 2 * g, y: 0 }],
+            Rect {
+                min: Pt { x: -g, y: -g },
+                max: Pt { x: g, y: g },
+            },
+        )];
+        let wires = [Wire {
+            a: Pt {
+                x: -4 * g,
+                y: 10 * g,
+            },
+            b: Pt {
+                x: 4 * g,
+                y: 10 * g,
+            },
+        }];
+        // Label 0 sits 1 grid step below R1's body (off both pins so moving R1 must not carry it);
+        // Label 1 sits 1 grid step below the wire; Label 2 is isolated in empty space.
+        let labels = [
+            Label {
+                at: Pt { x: 0, y: 2 * g },
+                text: "NEAR_PART".into(),
+            },
+            Label {
+                at: Pt { x: 0, y: 11 * g },
+                text: "NEAR_WIRE".into(),
+            },
+            Label {
+                at: Pt {
+                    x: -16 * g,
+                    y: -16 * g,
+                },
+                text: "ALONE".into(),
+            },
+        ];
+        let initial = Doc::from_items(parts, wires, labels).unwrap();
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        // At zoom 0.15, 1 GRID_NM is 3 logical px (inside K14's 4 px tolerance), so pressing on
+        // a hidden label's anchor is closer to the hidden label (0 px) than to the adjacent part
+        // or wire (3 px), while both remain within K14 tolerance.
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 0.15, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &GRAPHITE, cx);
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+
+        let hidden = LayerVisibility {
+            net_names: false,
+            ..LayerVisibility::ALL
+        };
+        cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(hidden, cx)));
+
+        let r1 = ItemId::Part(PartId(0));
+        let w0 = ItemId::Wire(WireId(0));
+        let near_part = Pt { x: 0, y: 2 * g };
+        let near_wire = Pt { x: 0, y: 11 * g };
+        let alone = Pt {
+            x: -16 * g,
+            y: -16 * g,
+        };
+
+        // Precondition: unfiltered K14 hit_test picks the hidden net label at both points, while
+        // visible hit_test picks the part/wire.
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            let tol = crate::selection::hit_tolerance_nm(overlay.read(cx).camera());
+            let mut scratch = Vec::new();
+            assert_eq!(
+                omnia_doc::hit_test(d, near_part, tol, &mut scratch).map(|h| h.item),
+                Some(ItemId::Label(LabelId(0)))
+            );
+            assert_eq!(
+                crate::selection::hit_test_visible(d, near_part, tol, true, &mut scratch)
+                    .map(|h| h.item),
+                Some(r1)
+            );
+            assert_eq!(
+                omnia_doc::hit_test(d, near_wire, tol, &mut scratch).map(|h| h.item),
+                Some(ItemId::Label(LabelId(1)))
+            );
+            assert_eq!(
+                crate::selection::hit_test_visible(d, near_wire, tol, true, &mut scratch)
+                    .map(|h| h.item),
+                Some(w0)
+            );
+        });
+
+        // 1. Pressing on the hidden label near R1 selects AND drags R1 without moving Label 0.
+        let part_press = screen_of(&overlay, cx, near_part);
+        let part_drop = screen_of(&overlay, cx, Pt { x: 6 * g, y: 4 * g });
+        cx.simulate_mouse_down(part_press, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.selection(), &[r1]);
+            assert!(
+                matches!(
+                    v.tools.state(),
+                    tool::ToolState::Dragging(drag) if drag.pressed == r1 && drag.items == vec![r1]
+                ),
+                "expected part drag, got {:?}",
+                v.tools.state()
+            );
+        });
+        cx.simulate_mouse_move(part_drop, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(part_drop, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_ne!(
+                d.part(PartId(0)).unwrap().at,
+                Pt::ZERO,
+                "R1 must have moved"
+            );
+            assert_eq!(
+                d.label(LabelId(0)).unwrap().at,
+                near_part,
+                "hidden net label near R1 must not move"
+            );
+        });
+
+        // 2. Pressing on the hidden label near W0 selects AND drags the wire segment without
+        // moving Label 1.
+        let wire_press = screen_of(&overlay, cx, near_wire);
+        let wire_drop = screen_of(&overlay, cx, Pt { x: 0, y: 15 * g });
+        cx.simulate_mouse_down(wire_press, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.selection(), &[w0]);
+            assert!(
+                matches!(
+                    v.tools.state(),
+                    tool::ToolState::DraggingSegment(seg) if seg.wire == WireId(0)
+                ),
+                "expected wire segment drag, got {:?}",
+                v.tools.state()
+            );
+        });
+        cx.simulate_mouse_move(wire_drop, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(wire_drop, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            let moved_wire = d.wire(WireId(0)).unwrap();
+            assert_ne!(moved_wire.a.y, 10 * g, "wire segment must have moved");
+            assert_eq!(
+                d.label(LabelId(1)).unwrap().at,
+                near_wire,
+                "hidden net label near wire must not move"
+            );
+        });
+
+        // 3. Pressing on an isolated hidden net label starts no tool drag and leaves it untouched.
+        let rev_before = cx.update(|_, cx| doc.read(cx).revision());
+        let alone_press = screen_of(&overlay, cx, alone);
+        let alone_drop = screen_of(
+            &overlay,
+            cx,
+            Pt {
+                x: -12 * g,
+                y: -12 * g,
+            },
+        );
+        cx.simulate_mouse_down(alone_press, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert!(
+                !v.tools.is_dragging(),
+                "isolated hidden label must not drag"
+            );
+            assert!(v.state.is_rubber_banding(), "falls back to rubber band");
+        });
+        cx.simulate_mouse_move(alone_drop, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(alone_drop, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.revision(), rev_before);
+            assert_eq!(d.label(LabelId(2)).unwrap().at, alone);
+            assert!(
+                !overlay
+                    .read(cx)
+                    .selection()
+                    .contains(&ItemId::Label(LabelId(2)))
+            );
+        });
     }
 }
