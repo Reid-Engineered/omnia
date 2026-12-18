@@ -4,7 +4,7 @@
 //! [`MAX_PREVIEW_PRIMITIVES`] (2,000) part boxes and merged axis-aligned wire runs in world
 //! nanometres, ordered deterministically by geometry so insertion or ID order never affects the
 //! result. On Home cards, [`HomePreviewElement`] paints those primitives as device-pixel-snapped
-//! quads using `omnia-theme` `stage/ink` on `stage/paper`.
+//! quads and compiled symbol sprites using `omnia-theme` `stage/ink` on `stage/paper`.
 
 use crate::persist::PersistError;
 use gpui::{
@@ -161,9 +161,22 @@ impl PreviewWire {
     }
 }
 
+/// Artwork placement associated with a canonical preview box (UD15).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewSymbol {
+    pub box_index: usize,
+    pub symbol: u16,
+    pub center: [i32; 2],
+    pub side_nm: i32,
+    pub matrix: [i32; 4],
+}
+
 /// Deterministic, bounded schematic summary stored with [`crate::persist::RecentEntry`] (`UD15`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviewSummary {
+    /// Optional artwork for boxes; absent in summaries written by older versions.
+    #[serde(default)]
+    pub symbols: Arc<[PreviewSymbol]>,
     pub bounds: PreviewBox,
     #[serde(with = "boxes_base64")]
     pub boxes: Arc<[PreviewBox]>,
@@ -177,14 +190,38 @@ impl PreviewSummary {
     pub fn from_doc(doc: &Doc) -> Option<Self> {
         let mut doc_bounds: Option<Rect> = None;
         let mut boxes = Vec::with_capacity(doc.part_count());
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let mut art = Vec::new();
 
-        for (id, _) in doc.parts() {
+        for (id, part) in doc.parts() {
             if let Some(body) = doc.part_body(id)
                 && body.min.x < body.max.x
                 && body.min.y < body.max.y
             {
                 union_rect(&mut doc_bounds, body);
-                boxes.push(PreviewBox::from_rect(body));
+                let preview_box = PreviewBox::from_rect(body);
+                boxes.push(preview_box);
+                if let Some(def) = library.try_get(part.symbol) {
+                    let mid = omnia_doc::Orient::apply(
+                        part.orient,
+                        Pt {
+                            x: def.bounds.min.x.midpoint(def.bounds.max.x),
+                            y: def.bounds.min.y.midpoint(def.bounds.max.y),
+                        },
+                    );
+                    let u = omnia_doc::Orient::apply(part.orient, Pt { x: 1, y: 0 });
+                    let v = omnia_doc::Orient::apply(part.orient, Pt { x: 0, y: 1 });
+                    art.push((
+                        preview_box,
+                        PreviewSymbol {
+                            box_index: 0,
+                            symbol: part.symbol.raw(),
+                            center: [part.at.x + mid.x, part.at.y + mid.y],
+                            side_nm: def.bounds.max.x - def.bounds.min.x,
+                            matrix: [u.x, v.x, u.y, v.y],
+                        },
+                    ));
+                }
             }
             if let Some(pins) = doc.pins(id) {
                 for &pin in pins {
@@ -223,7 +260,34 @@ impl PreviewSummary {
             }
         }
 
+        art.sort_unstable_by_key(|(b, s)| {
+            (
+                b.min_y, b.min_x, b.max_y, b.max_x, s.symbol, s.center, s.matrix,
+            )
+        });
+        let mut art = art.into_iter().peekable();
+        let symbols = boxes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, b)| {
+                let key = |b: &PreviewBox| (b.min_y, b.min_x, b.max_y, b.max_x);
+                while art
+                    .peek()
+                    .is_some_and(|(candidate, _)| key(candidate) < key(b))
+                {
+                    art.next();
+                }
+                if art.peek().is_some_and(|(candidate, _)| candidate == b) {
+                    let (_, mut symbol) = art.next()?;
+                    symbol.box_index = index;
+                    Some(symbol)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
         Some(Self {
+            symbols: Arc::from(symbols),
             bounds,
             boxes: Arc::from(boxes),
             wires: Arc::from(wires),
@@ -233,6 +297,30 @@ impl PreviewSummary {
     /// Validates bounds, coordinate limits, and the [`MAX_PREVIEW_PRIMITIVES`] cap.
     pub fn validate(&self) -> Result<(), PersistError> {
         self.bounds.validate_envelope("preview bounds")?;
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let mut previous = None;
+        for symbol in self.symbols.iter() {
+            let [a, b, c, d] = symbol.matrix;
+            if symbol.box_index >= self.boxes.len()
+                || previous.is_some_and(|p| p >= symbol.box_index)
+                || library
+                    .try_get(omnia_doc::SymbolId(symbol.symbol))
+                    .is_none()
+                || symbol.side_nm <= 0
+                || symbol.side_nm > SHEET_LIMIT_NM
+                || !symbol.center.iter().all(|&v| Pt::in_bounds_coord(v))
+                || !(-1..=1).contains(&a)
+                || !(-1..=1).contains(&b)
+                || !(-1..=1).contains(&c)
+                || !(-1..=1).contains(&d)
+                || a * a + c * c != 1
+                || b * b + d * d != 1
+                || a * b + c * d != 0
+            {
+                return Err(PersistError::InvalidRecent("invalid preview symbol".into()));
+            }
+            previous = Some(symbol.box_index);
+        }
         let total = self.boxes.len().saturating_add(self.wires.len());
         if total > MAX_PREVIEW_PRIMITIVES {
             return Err(PersistError::InvalidRecent(format!(
@@ -256,6 +344,71 @@ impl PreviewSummary {
     /// Whether this summary has no boxes or wire runs to paint.
     pub fn is_empty(&self) -> bool {
         self.boxes.is_empty() && self.wires.is_empty()
+    }
+
+    fn paint_symbols(
+        &self,
+        bounds: Bounds<Pixels>,
+        sf: f32,
+        ink: Hsla,
+        window: &mut Window,
+        cx: &App,
+    ) {
+        let vw = f64::from(bounds.size.width);
+        let vh = f64::from(bounds.size.height);
+        if vw <= 2.0 || vh <= 2.0 {
+            return;
+        }
+        let w = (i64::from(self.bounds.max_x) - i64::from(self.bounds.min_x)) as f64;
+        let h = (i64::from(self.bounds.max_y) - i64::from(self.bounds.min_y)) as f64;
+        let scale = ((vw - 2.0 * (vw * 0.08).clamp(4.0, 14.0)) / w.max(1.0))
+            .min((vh - 2.0 * (vh * 0.08).clamp(4.0, 14.0)) / h.max(1.0))
+            .min(BASE_SCALE * MAX_THUMBNAIL_ZOOM);
+        let world_x = (i64::from(self.bounds.min_x) + i64::from(self.bounds.max_x)) as f64 * 0.5;
+        let world_y = (i64::from(self.bounds.min_y) + i64::from(self.bounds.max_y)) as f64 * 0.5;
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        for symbol in self.symbols.iter() {
+            let Some(def) = library.try_get(omnia_doc::SymbolId(symbol.symbol)) else {
+                continue;
+            };
+            let side = f64::from(symbol.side_nm) * scale;
+            let x = f64::from(bounds.origin.x)
+                + vw * 0.5
+                + (f64::from(symbol.center[0]) - world_x) * scale;
+            let y = f64::from(bounds.origin.y)
+                + vh * 0.5
+                + (f64::from(symbol.center[1]) - world_y) * scale;
+            let raster = (side * f64::from(sf)).ceil().clamp(1.0, 1024.0) as u32;
+            let half = f64::from(raster) / 2.0;
+            let left = (x * f64::from(sf) - half).round();
+            let top = (y * f64::from(sf) - half).round();
+            let ratio = (side * f64::from(sf) / f64::from(raster)) as f32;
+            let [a, b, c, d] = symbol.matrix.map(|v| v as f32 * ratio);
+            let center_x = (left + half) as f32;
+            let center_y = (top + half) as f32;
+            let matrix = gpui::TransformationMatrix {
+                rotation_scale: [[a, b], [c, d]],
+                translation: [
+                    x as f32 * sf - a * center_x - b * center_y,
+                    y as f32 * sf - c * center_x - d * center_y,
+                ],
+            };
+            let mut svg = Vec::new();
+            let stroke = (WIRE_WIDTH_NM / f64::from(symbol.side_nm))
+                .max(1.0 / (side * f64::from(sf)).max(1.0));
+            def.art
+                .write_svg((stroke * f64::from(def.art.view_box_size)) as f32, &mut svg);
+            if let Err(error) = window.paint_svg(
+                device_rect(left, top, raster, raster, sf),
+                format!("home-symbol-{}-{raster}", symbol.symbol).into(),
+                Some(&svg),
+                matrix,
+                ink,
+                cx,
+            ) {
+                eprintln!("Home symbol preview: {error}");
+            }
+        }
     }
 
     /// Emits device-pixel-snapped quads representing all wire runs and part boxes (`D4`, `D5`)
@@ -337,7 +490,14 @@ impl PreviewSummary {
             }
         }
 
-        for b in self.boxes.iter() {
+        for (index, b) in self.boxes.iter().enumerate() {
+            if self
+                .symbols
+                .binary_search_by_key(&index, |s| s.box_index)
+                .is_ok()
+            {
+                continue;
+            }
             let logical_w = (i64::from(b.max_x) - i64::from(b.min_x)) as f64 * scale;
             let logical_h = (i64::from(b.max_y) - i64::from(b.min_y)) as f64 * scale;
             let x0 = snap(map_x(b.min_x));
@@ -438,12 +598,13 @@ impl Element for HomePreviewElement {
         _request_layout: &mut Self::RequestLayoutState,
         _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) {
         let sf = window.scale_factor();
         window.paint_layer(|window| {
             self.summary
                 .paint_quads(bounds, sf, self.ink, |quad| window.paint_quad(quad));
+            self.summary.paint_symbols(bounds, sf, self.ink, window, cx);
         });
     }
 }
@@ -791,6 +952,29 @@ mod tests {
     }
 
     #[test]
+    fn u4_6_examples_retain_actual_symbols_and_rotations() {
+        let library = SymbolLibrary::builtin();
+        for template in crate::home::bundled_examples() {
+            let doc = crate::files::load_doc_from_bytes(template.bytes, &library).unwrap();
+            let summary = PreviewSummary::from_doc(&doc).unwrap();
+            summary.validate().unwrap();
+            assert_eq!(summary.symbols.len(), doc.part_count());
+            for (_, part) in doc.parts() {
+                let u = omnia_doc::Orient::apply(part.orient, Pt { x: 1, y: 0 });
+                let v = omnia_doc::Orient::apply(part.orient, Pt { x: 0, y: 1 });
+                assert!(
+                    summary
+                        .symbols
+                        .iter()
+                        .any(|s| s.symbol == part.symbol.raw() && s.matrix == [u.x, v.x, u.y, v.y])
+                );
+            }
+            let encoded = ron::to_string(&summary).unwrap();
+            assert_eq!(summary, ron::from_str::<PreviewSummary>(&encoded).unwrap());
+        }
+    }
+
+    #[test]
     fn empty_doc_produces_no_preview_and_small_doc_preserves_all_primitives() {
         let empty = Doc::new();
         assert!(PreviewSummary::from_doc(&empty).is_none());
@@ -965,6 +1149,7 @@ mod tests {
             });
         }
         let oversized = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -977,6 +1162,7 @@ mod tests {
         assert!(oversized.validate().is_err());
 
         let inverted_wire = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -1005,6 +1191,7 @@ mod tests {
 
         // Single horizontal wire (h_nm == 0) must still produce a valid positive-area quad.
         let line_only = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -1028,12 +1215,23 @@ mod tests {
         // Box >= 8 logical px emits 4 outline quads; box < 8 logical px emits 1 solid quad (D5/K9).
         let mut doc = Doc::new();
         doc.apply(place_resistor("R1", 0, 0)).unwrap();
-        let small_circuit = PreviewSummary::from_doc(&doc).unwrap();
+        let mut small_circuit = PreviewSummary::from_doc(&doc).unwrap();
+        assert_eq!(small_circuit.symbols.len(), 1);
+        let encoded = ron::to_string(&small_circuit).unwrap();
+        let decoded: PreviewSummary = ron::from_str(&encoded).unwrap();
+        assert_eq!(small_circuit, decoded);
+        // New summaries suppress the bounding box in favor of artwork.
+        let mut artwork_quads = Vec::new();
+        small_circuit.paint_quads(small_bounds, 1.0, ink, |q| artwork_quads.push(q.bounds));
+        assert!(artwork_quads.is_empty());
+        // Legacy summaries retain the old box fallback.
+        small_circuit.symbols = Arc::from([]);
         let mut outline_quads = Vec::new();
         small_circuit.paint_quads(small_bounds, 1.0, ink, |q| outline_quads.push(q.bounds));
         assert_eq!(outline_quads.len(), 4);
 
         let far_circuit = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -1087,6 +1285,7 @@ mod tests {
 
         // (b) PreviewSummary::validate rejects zero-width and zero-height boxes in `boxes`.
         let zero_width = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -1104,6 +1303,7 @@ mod tests {
         assert!(zero_width.validate().is_err());
 
         let zero_height = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -1165,6 +1365,7 @@ mod tests {
     #[test]
     fn u4_6_base64_visitor_matches_decoder_and_preserves_rejections() {
         let max_summary = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,
@@ -1199,6 +1400,7 @@ mod tests {
 
         // Odd byte counts for wires (13 bytes, 26 bytes) exercise both `=` and `==` padding paths.
         let one_wire = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: -1_000,
@@ -1257,6 +1459,7 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let summary = PreviewSummary {
+            symbols: Arc::from([]),
             bounds: PreviewBox {
                 min_x: 0,
                 min_y: 0,

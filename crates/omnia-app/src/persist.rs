@@ -1621,6 +1621,7 @@ mod tests {
         let dir = TempDir::new("preview-rt");
         let path = dir.path().join(RECENT_FILE_NAME);
         let summary = PreviewSummary {
+            symbols: std::sync::Arc::from([]),
             bounds: PreviewBox {
                 min_x: -5_080_000,
                 min_y: -2_540_000,
@@ -1681,6 +1682,7 @@ mod tests {
             zoom: 1.0,
             parts: 2001,
             preview: Some(PreviewSummary {
+                symbols: std::sync::Arc::from([]),
                 bounds: PreviewBox {
                     min_x: 0,
                     min_y: 0,
@@ -1719,6 +1721,7 @@ mod tests {
                 zoom: 1.0,
                 parts: 1,
                 preview: Some(PreviewSummary {
+                    symbols: std::sync::Arc::from([]),
                     bounds: PreviewBox {
                         min_x: 0,
                         min_y: 0,
@@ -1745,6 +1748,7 @@ mod tests {
             zoom: 1.0,
             parts: 0,
             preview: Some(PreviewSummary {
+                symbols: std::sync::Arc::from([]),
                 bounds: PreviewBox {
                     min_x: 0,
                     min_y: 0,
