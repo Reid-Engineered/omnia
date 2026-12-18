@@ -363,6 +363,12 @@ returns a `Change` that the views use to decide what to repaint.
     and a hover, drag or edit on a label whose layer turns off is cleared or cancelled.
   - A change notifies `SheetView` once (one repaint of the shown sheet, D7). A canvas that is
     not shown takes the value when the shell next sets it and paints when it is next shown.
+  - As built (T8.2): a hidden designator or value still sizes its part's shared label block,
+    and is shaped when its visible sibling paints, so the sibling lands exactly where it does
+    with every layer on. With net names off, `Tool::Label` ignores existing labels (it targets the
+    wire or pin under them and places a new label), and a `Tool::Select` press whose K14 pick is
+    a hidden label starts no tool drag; selection resolves it against visible items. A move drag
+    that carries a net label is cancelled when net names turn off.
 
 ### D6 Text: cached shaped lines, bucketed sizes. DECIDED
 
@@ -750,9 +756,12 @@ impl Camera {
 }
 pub enum Tool { Select, Wire, Place(SymbolId), Label, ZoomArea } // T5.2 (tool.rs); ZoomArea delivered in T5.6
 // T8.2 (lib.rs): render-only layer flags (D5, ui-plan UD22); Default is every flag on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// Shape chosen by T8.2 with U7.2 not yet started (logged for U7.2): plain public fields, Copy,
+// Hash, and `ALL` (= Default) so the shell can map its five prefs fields one to one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayerVisibility { pub designators: bool, pub values: bool, pub net_names: bool,
                              pub pin_numbers: bool, pub grid: bool }
+impl LayerVisibility { pub const ALL: Self; }             // every flag on; Default returns it
 pub enum ToolPhase { Idle, Hovering, Dragging, Placing, Pasting, Wiring, Labeling, ZoomingArea }
 // T5.2 (tool.rs): pure tool state machine. One gesture owner, OverlayView, holds it; the owner
 // applies a gesture's one Command only to the document and revision it was planned on (INV5).
@@ -955,6 +964,7 @@ pub struct SheetView { /* camera, theme, optional SheetDocument */ }  // impleme
 impl SheetView {
     pub fn new(camera: Camera, theme: &'static Theme) -> Self;
     pub fn with_document(camera: Camera, theme: &'static Theme, document: SheetDocument) -> Self;
+    pub fn with_layer_visibility(self, layers: LayerVisibility) -> Self; // T8.2 (D5)
     pub fn paint_quads(&self, bounds: Bounds<Pixels>, scale_factor: f32, sink: impl FnMut(PaintQuad));
     pub fn paint_with_scope(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App,
                            scope: &impl SheetPaintScope);
@@ -972,6 +982,10 @@ pub struct Selection { /* canonical sorted, deduplicated ItemIds */ }
 pub struct RubberBand { pub anchor: Pt, pub current: Pt, pub mode: SelectMode, pub additive: bool }
 pub struct SelectionState { /* selection, hovered, rubber_band, SelectMode (WQ3 default Intersecting) */ }
 // SelectionState::from_prefs(&WiringPrefs), SelectionState::apply_prefs(&WiringPrefs)
+// T8.2 (D5): SelectionState::set_net_labels_hidden(bool) -> SelectionUpdate drops selected and
+// hovered net labels; hidden labels are then skipped by click, hover, rubber band, select_all and
+// set_selection. selection::hit_test_visible(doc, at, tol, net_labels_hidden, scratch) is
+// omnia_doc::hit_test without labels when they are hidden (same order, allocation-free warm).
 pub struct NetHighlight { /* resolved NetIds and deduplicated WireIds */ }
 pub enum OverlayEvent { SelectionChanged }
 pub struct CachedSheet { /* SheetView wrapper with paint/render counters (D7, INV11) */ }
@@ -993,6 +1007,8 @@ impl OverlayView {
     pub fn rubber_band(&self) -> Option<RubberBand>;
     pub fn select_mode(&self) -> SelectMode;
     pub fn wiring_prefs(&self) -> WiringPrefs;           // W2.3
+    pub fn layer_visibility(&self) -> LayerVisibility;   // T8.2
+    pub fn set_layer_visibility(&mut self, layers: LayerVisibility, cx: &mut Context<Self>); // T8.2 (D5)
     pub fn last_notice(&self) -> Option<&str>;           // W2.3: latest refusal notice
     pub fn sheet_entity(&self) -> &Entity<CachedSheet>;
     pub fn sheet_paint_count(&self, cx: &App) -> u64;

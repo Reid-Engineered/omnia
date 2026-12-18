@@ -17,7 +17,7 @@
 use crate::camera::Camera;
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, point};
 use omnia_doc::{
-    Doc, ItemId, Pt, Rect, hit_test,
+    Doc, Hit, ItemId, Pt, Rect, SHEET_LIMIT_NM, hit_test,
     prefs::{SelectMode, WiringPrefs},
 };
 
@@ -67,6 +67,60 @@ pub fn query_rubber_band(doc: &Doc, area: Rect, mode: SelectMode, out: &mut Vec<
     }
     out.sort_unstable_by_key(|&item| item_sort_key(item));
     out.dedup();
+}
+
+/// K14 pick that honours D5 layer visibility (T8.2): with net labels hidden, labels are skipped
+/// and the nearest part or wire wins under the same distance-then-`(kind, id)` order as
+/// [`hit_test`]. Allocates nothing once `scratch` has capacity (B10).
+pub fn hit_test_visible(
+    doc: &Doc,
+    at: Pt,
+    tolerance: i32,
+    net_labels_hidden: bool,
+    scratch: &mut Vec<ItemId>,
+) -> Option<Hit> {
+    if !net_labels_hidden {
+        return hit_test(doc, at, tolerance, scratch);
+    }
+    assert!(at.is_in_bounds() && tolerance >= 0);
+    let limit = i64::from(SHEET_LIMIT_NM);
+    let coord = |v: i32, delta: i64| (i64::from(v) + delta).clamp(-limit, limit) as i32;
+    let r = i64::from(tolerance);
+    let area = Rect {
+        min: Pt {
+            x: coord(at.x, -r),
+            y: coord(at.y, -r),
+        },
+        max: Pt {
+            x: coord(at.x, r),
+            y: coord(at.y, r),
+        },
+    };
+    let closest = |area: Rect| Pt {
+        x: at.x.clamp(area.min.x, area.max.x),
+        y: at.y.clamp(area.min.y, area.max.y),
+    };
+    doc.query(area, scratch);
+    scratch
+        .iter()
+        .filter_map(|&item| {
+            let nearest = match item {
+                ItemId::Part(id) => closest(doc.part_body(id)?),
+                ItemId::Wire(id) => {
+                    let wire = doc.wire(id)?;
+                    closest(Rect::from_points(wire.a, wire.b).ok()?)
+                }
+                ItemId::Label(_) => return None,
+            };
+            let distance = at.distance_sq(nearest);
+            (distance <= r * r).then_some((
+                distance,
+                item_sort_key(item),
+                Hit { item, at: nearest },
+            ))
+        })
+        .min_by_key(|&(distance, key, _)| (distance, key))
+        .map(|(_, _, hit)| hit)
 }
 
 /// Returns whether `item` currently exists in `doc`.
@@ -202,6 +256,14 @@ impl Selection {
         true
     }
 
+    /// Drops every selected net label (D5, T8.2: a hidden net label is unselectable).
+    /// Returns whether anything changed.
+    pub fn remove_labels(&mut self) -> bool {
+        let before = self.items.len();
+        self.items.retain(|item| !matches!(item, ItemId::Label(_)));
+        self.items.len() != before
+    }
+
     /// Drops any selected items that are no longer live in `doc`. Returns whether anything changed.
     pub fn prune(&mut self, doc: &Doc) -> bool {
         let before = self.items.len();
@@ -265,6 +327,8 @@ pub struct SelectionState {
     rubber_band: Option<RubberBand>,
     mode: SelectMode,
     scratch: Vec<ItemId>,
+    /// D5 / T8.2: net labels are hidden, so they are never hit, hovered or selected.
+    net_labels_hidden: bool,
 }
 
 impl Default for SelectionState {
@@ -281,6 +345,7 @@ impl SelectionState {
             rubber_band: None,
             mode,
             scratch: Vec::new(),
+            net_labels_hidden: false,
         }
     }
 
@@ -304,7 +369,48 @@ impl SelectionState {
     /// Nearest item hit at `world` under K14 tolerance, reusing `self.scratch`.
     pub fn hit_test_at(&mut self, doc: &Doc, camera: &Camera, world: Pt) -> Option<ItemId> {
         let tol = hit_tolerance_nm(camera);
-        hit_test(doc, world, tol, &mut self.scratch).map(|hit| hit.item)
+        hit_test_visible(doc, world, tol, self.net_labels_hidden, &mut self.scratch)
+            .map(|hit| hit.item)
+    }
+
+    /// Whether the unfiltered K14 pick at `world` is a net label hidden by D5 (T8.2), so a tool
+    /// press there must not start a drag of hidden text.
+    pub fn hit_is_hidden_label(&mut self, doc: &Doc, camera: &Camera, world: Pt) -> bool {
+        self.net_labels_hidden
+            && matches!(
+                hit_test(doc, world, hit_tolerance_nm(camera), &mut self.scratch),
+                Some(Hit {
+                    item: ItemId::Label(_),
+                    ..
+                })
+            )
+    }
+
+    /// Whether net labels are hidden (D5, T8.2) and therefore unselectable.
+    pub fn net_labels_hidden(&self) -> bool {
+        self.net_labels_hidden
+    }
+
+    /// Hides or shows net labels for picking (D5, T8.2). Hiding drops selected net labels and a
+    /// hovered net label; the returned update says what changed.
+    pub fn set_net_labels_hidden(&mut self, hidden: bool) -> SelectionUpdate {
+        let mut update = SelectionUpdate::default();
+        if self.net_labels_hidden == hidden {
+            return update;
+        }
+        self.net_labels_hidden = hidden;
+        if !hidden {
+            return update;
+        }
+        if matches!(self.hovered, Some(ItemId::Label(_))) {
+            self.hovered = None;
+            update.visual_changed = true;
+        }
+        if self.selection.remove_labels() {
+            update.selection_changed = true;
+            update.visual_changed = true;
+        }
+        update
     }
 
     pub fn rubber_band(&self) -> Option<RubberBand> {
@@ -342,6 +448,8 @@ impl SelectionState {
     }
 
     pub fn set_hovered(&mut self, item: Option<ItemId>) -> bool {
+        let item =
+            item.filter(|item| !(self.net_labels_hidden && matches!(item, ItemId::Label(_))));
         if self.hovered == item {
             return false;
         }
@@ -350,7 +458,12 @@ impl SelectionState {
     }
 
     pub fn set_selection(&mut self, items: impl IntoIterator<Item = ItemId>) -> bool {
-        self.selection.set(items)
+        let hidden = self.net_labels_hidden;
+        self.selection.set(
+            items
+                .into_iter()
+                .filter(|item| !(hidden && matches!(item, ItemId::Label(_)))),
+        )
     }
 
     pub fn clear_selection(&mut self) -> bool {
@@ -358,7 +471,12 @@ impl SelectionState {
     }
 
     pub fn select_all(&mut self, doc: &Doc) -> bool {
-        self.selection.select_all(doc)
+        let before = self.selection.clone();
+        self.selection.select_all(doc);
+        if self.net_labels_hidden {
+            self.selection.remove_labels();
+        }
+        self.selection != before
     }
 
     /// Sets a programmatic rubber-band box directly in world coordinates (INV8-clean: no lossy
@@ -418,7 +536,7 @@ impl SelectionState {
         let screen = to_f64(event.position);
         let world = camera.screen_to_world(screen);
         let tol = hit_tolerance_nm(camera);
-        let hit = hit_test(doc, world, tol, &mut self.scratch);
+        let hit = hit_test_visible(doc, world, tol, self.net_labels_hidden, &mut self.scratch);
         let mut update = SelectionUpdate::default();
         if let Some(hit) = hit {
             self.rubber_band = None;
@@ -498,7 +616,8 @@ impl SelectionState {
         }
         let world = camera.screen_to_world(screen);
         let tol = hit_tolerance_nm(camera);
-        let next = hit_test(doc, world, tol, &mut self.scratch).map(|h| h.item);
+        let next = hit_test_visible(doc, world, tol, self.net_labels_hidden, &mut self.scratch)
+            .map(|h| h.item);
         if self.hovered != next {
             self.hovered = next;
             update.visual_changed = true;
@@ -555,6 +674,10 @@ impl SelectionState {
             }
         } else {
             query_rubber_band(doc, band.world_rect(), band.mode, &mut self.scratch);
+            if self.net_labels_hidden {
+                self.scratch
+                    .retain(|item| !matches!(item, ItemId::Label(_)));
+            }
             let changed = if additive {
                 self.selection.add(self.scratch.iter().copied())
             } else {
@@ -567,8 +690,14 @@ impl SelectionState {
         }
 
         // Refresh hover under the release position so the cursor immediately reflects what is beneath it.
-        let next_hover =
-            hit_test(doc, world, hit_tolerance_nm(camera), &mut self.scratch).map(|h| h.item);
+        let next_hover = hit_test_visible(
+            doc,
+            world,
+            hit_tolerance_nm(camera),
+            self.net_labels_hidden,
+            &mut self.scratch,
+        )
+        .map(|h| h.item);
         if self.hovered != next_hover {
             self.hovered = next_hover;
             update.visual_changed = true;
@@ -1106,5 +1235,140 @@ mod tests {
                 prop_assert_eq!(r1, oracle);
             }
         }
+    }
+
+    /// T8.2 / D5: hiding net labels drops a selected or hovered net label, and while hidden a
+    /// net label is never clicked, hovered, banded, selected by select-all or set_selection.
+    /// Showing them again restores nothing on its own: the user reselects.
+    #[test]
+    fn t8_2_hidden_net_labels_leave_the_selection_and_are_never_picked() {
+        let doc = sample_doc();
+        let cam = camera();
+        let g = GRID_NM;
+        let label = ItemId::Label(LabelId(0));
+        let part = ItemId::Part(PartId(0));
+        let label_at = screen_of(
+            &cam,
+            Pt {
+                x: -6 * g,
+                y: 5 * g,
+            },
+        );
+        let mut state = SelectionState::default();
+
+        state.mouse_move(&doc, &cam, &moved(label_at, None, false));
+        assert_eq!(state.hovered(), Some(label));
+        state.mouse_down(&doc, &cam, &down(label_at, false));
+        state.mouse_up(&doc, &cam, &up(label_at, false));
+        state.set_selection([part, label]);
+        assert_eq!(state.selection(), &[part, label]);
+
+        let update = state.set_net_labels_hidden(true);
+        assert!(update.selection_changed && update.visual_changed);
+        assert_eq!(
+            state.selection(),
+            &[part],
+            "the selected net label left the selection"
+        );
+        assert_eq!(
+            state.hovered(),
+            None,
+            "the hovered net label lost its hover"
+        );
+        assert_eq!(
+            state.set_net_labels_hidden(true),
+            SelectionUpdate::default(),
+            "an unchanged flag changes nothing"
+        );
+
+        // Never hovered or clicked: a press on its anchor starts a rubber band instead.
+        state.mouse_move(&doc, &cam, &moved(label_at, None, false));
+        assert_eq!(state.hovered(), None);
+        assert_eq!(
+            state.hit_test_at(
+                &doc,
+                &cam,
+                Pt {
+                    x: -6 * g,
+                    y: 5 * g
+                }
+            ),
+            None
+        );
+        assert!(state.hit_is_hidden_label(
+            &doc,
+            &cam,
+            Pt {
+                x: -6 * g,
+                y: 5 * g
+            }
+        ));
+        assert!(!state.hit_is_hidden_label(&doc, &cam, Pt::ZERO));
+        let started = state.mouse_down(&doc, &cam, &down(label_at, false));
+        assert!(
+            started.started_drag,
+            "empty-looking space starts a rubber band"
+        );
+        // A band over everything selects every part and wire but no label.
+        let far = screen_of(
+            &cam,
+            Pt {
+                x: 14 * g,
+                y: 8 * g,
+            },
+        );
+        state.mouse_move(&doc, &cam, &moved(far, Some(MouseButton::Left), false));
+        state.mouse_up(&doc, &cam, &up(far, false));
+        let start = screen_of(
+            &cam,
+            Pt {
+                x: -10 * g,
+                y: -4 * g,
+            },
+        );
+        state.mouse_down(&doc, &cam, &down(start, false));
+        state.mouse_move(&doc, &cam, &moved(far, Some(MouseButton::Left), false));
+        state.mouse_up(&doc, &cam, &up(far, false));
+        assert!(!state.selection().is_empty());
+        assert!(
+            state
+                .selection()
+                .iter()
+                .all(|i| !matches!(i, ItemId::Label(_)))
+        );
+
+        assert!(state.select_all(&doc) || !state.selection().is_empty());
+        assert_eq!(
+            state.selection(),
+            &[
+                ItemId::Part(PartId(0)),
+                ItemId::Part(PartId(1)),
+                ItemId::Wire(WireId(0))
+            ]
+        );
+        state.set_selection([label]);
+        assert!(
+            state.selection().is_empty(),
+            "set_selection drops hidden labels"
+        );
+        assert!(!state.set_hovered(Some(label)));
+        assert_eq!(state.hovered(), None);
+
+        // Shown again: the label is pickable once more.
+        assert_eq!(
+            state.set_net_labels_hidden(false),
+            SelectionUpdate::default()
+        );
+        assert_eq!(
+            state.hit_test_at(
+                &doc,
+                &cam,
+                Pt {
+                    x: -6 * g,
+                    y: 5 * g
+                }
+            ),
+            Some(label)
+        );
     }
 }

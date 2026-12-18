@@ -276,6 +276,25 @@ pub fn find_label_target(
     Some(LabelTarget::Attach(snapped))
 }
 
+/// Resolves only a wire or pin attachment target at `raw_at`, ignoring existing labels: the
+/// `Tool::Label` target while net labels are hidden (canvas-plan D5, T8.2), so hidden text never
+/// starts a hover or an inline edit. Allocates nothing once `scratch` has capacity (`B10`).
+pub fn find_attach_target(
+    doc: &Doc,
+    raw_at: Pt,
+    radii: PointerRadii,
+    scratch: &mut Vec<ItemId>,
+) -> Option<LabelTarget> {
+    let snapped = snap(
+        doc,
+        clamp_in_bounds(raw_at),
+        GRID_NM,
+        radii.snap.max(0),
+        scratch,
+    );
+    is_valid_label_snap(snapped).then_some(LabelTarget::Attach(snapped))
+}
+
 /// Converts committed inline editor text into one [`Command`], or `None` when cancelled (`INV5`).
 ///
 /// Empty/whitespace-only input and unchanged existing-label text both return `None` so no
