@@ -10196,6 +10196,7 @@ mod tests {
                 zoom: 1.0,
                 parts,
                 preview: Some(PreviewSummary {
+                    symbols: std::sync::Arc::from([]),
                     bounds: PreviewBox {
                         min_x: 0,
                         min_y: 0,
