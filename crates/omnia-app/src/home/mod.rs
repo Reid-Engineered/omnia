@@ -191,6 +191,8 @@ pub struct HomeScreen {
     view_mode: HomeViewMode,
     selected_project: Option<PathBuf>,
     recent_entries: Vec<RecentCardData>,
+    recent_preview_generation: u64,
+    recent_preview_task: Option<gpui::Task<()>>,
     projects: Vec<ProjectFolder>,
     recovery_entries: Vec<RecoveryCardData>,
     templates: Vec<TemplateItem>,
@@ -264,6 +266,8 @@ impl HomeScreen {
             view_mode: HomeViewMode::Grid,
             selected_project: None,
             recent_entries: Vec::new(),
+            recent_preview_generation: 0,
+            recent_preview_task: None,
             projects: Vec::new(),
             recovery_entries: Vec::new(),
             templates: Vec::new(),
@@ -505,7 +509,7 @@ impl HomeScreen {
         }
     }
 
-    fn refresh_from_globals(&mut self, cx: &App) {
+    fn refresh_from_globals(&mut self, cx: &mut Context<Self>) {
         let now = SystemTime::now();
         let raw_recent = cx
             .try_global::<RecentFiles>()
@@ -532,6 +536,62 @@ impl HomeScreen {
             .into_iter()
             .map(|entry| build_recovery_card(entry, now))
             .collect();
+        self.refresh_legacy_recent_previews(cx);
+    }
+
+    /// Upgrade old box-only summaries off the UI thread (U4.6, UB1). Failed reads retain
+    /// the cached preview; a generation check prevents an older refresh replacing new state.
+    fn refresh_legacy_recent_previews(&mut self, cx: &mut Context<Self>) {
+        self.recent_preview_generation += 1;
+        let generation = self.recent_preview_generation;
+        self.recent_preview_task = None;
+        let paths: Vec<_> = self
+            .recent_entries
+            .iter()
+            .filter(|card| {
+                !card.missing
+                    && card.preview.as_ref().is_none_or(|preview| {
+                        !preview.boxes.is_empty() && preview.symbols.is_empty()
+                    })
+            })
+            .map(|card| card.path.clone())
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let read = cx.background_executor().spawn(async move {
+            let library = SymbolLibrary::builtin();
+            paths
+                .into_iter()
+                .filter_map(|path| {
+                    let doc = crate::files::load_doc(&path, &library).ok()?;
+                    Some((path, preview::PreviewSummary::from_doc(&doc)))
+                })
+                .collect::<Vec<_>>()
+        });
+        self.recent_preview_task = Some(cx.spawn(async move |this, cx| {
+            let previews = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.recent_preview_generation != generation {
+                    return;
+                }
+                let mut changed = false;
+                for (path, preview) in previews {
+                    if let Some(card) = this
+                        .recent_entries
+                        .iter_mut()
+                        .find(|card| card.path == path)
+                        && card.preview != preview
+                    {
+                        card.preview = preview;
+                        changed = true;
+                    }
+                }
+                if changed {
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     /// Returns filtered `(recovery_cards, recent_cards)` according to section, view mode, search
@@ -1056,6 +1116,42 @@ mod tests {
             });
         }
         recent
+    }
+
+    #[gpui::test]
+    fn u4_6_legacy_recents_refresh_artwork_without_opening_or_changing_files(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = HomeTempDir::new("legacy-preview");
+        let path = dir.path.join("circuit.omnia");
+        write_sample_omnia(&path, 2);
+        let bytes_before = fs::read(&path).unwrap();
+        let doc = files::load_doc(&path, &SymbolLibrary::builtin()).unwrap();
+        let mut legacy = preview::PreviewSummary::from_doc(&doc).unwrap();
+        legacy.symbols = std::sync::Arc::from([]);
+        let unreadable = dir.path.join("invalid.omnia");
+        fs::write(&unreadable, b"invalid circuit").unwrap();
+        let mut recent = RecentFiles::new();
+        for path in [&path, &unreadable] {
+            recent.record(RecentEntry {
+                path: path.clone(),
+                opened: SystemTime::now(),
+                center: (0, 0),
+                zoom: 1.0,
+                parts: 2,
+                preview: Some(legacy.clone()),
+            });
+        }
+        let (_shell, home, cx) = open_on_home(cx, recent, None);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let entries = home.read(cx).recent_entries();
+            let upgraded = entries.iter().find(|card| card.path == path).unwrap();
+            assert_eq!(upgraded.preview.as_ref().unwrap().symbols.len(), 2);
+            let failed = entries.iter().find(|card| card.path == unreadable).unwrap();
+            assert_eq!(failed.preview.as_ref(), Some(&legacy));
+        });
+        assert_eq!(fs::read(path).unwrap(), bytes_before);
     }
 
     /// UK8 Option B: one sidebar that collapses into the compact icon rail and expands again;

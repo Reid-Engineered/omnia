@@ -770,7 +770,7 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
     band. The starters are the three release examples in `examples/circuits/` (`RC low-pass`,
     `Resistor bridge`, `Wien bridge oscillator`, embedded and checked by `release_examples.rs`)
     rather than the mockup's diode clipper and inverting amplifier, which do not ship; their
-    previews are built the first time they are drawn (`UB1`). Home previews retain compiled symbol artwork and placement orientation alongside the capped wire runs (owner request 2026-12-18, `U4.6`); old persisted summaries without artwork retain their box fallback until the document is opened or saved again. The `Home · first use tips` overlay
+    previews are built the first time they are drawn (`UB1`). Home previews retain compiled symbol artwork and placement orientation alongside the capped wire runs (owner request 2026-12-18, `U4.6`); old persisted summaries without artwork refresh from readable saved circuit files in the background when Home refreshes; missing or unreadable files retain their cached fallback. File reads and parsing stay off the UI thread (`UB1`), and stale refresh results cannot replace newer Home state. The `Home · first use tips` overlay
     is not built in 0.1.
   - Returning / first design (`Home · first design`, `Home · returning`): compact top bar (no slogan
     line) with `+ New design ⌘N`, `Open file… ⌘O`, chirp wave, `Recent | Examples`, search, and
