@@ -37,7 +37,9 @@ use crate::{
     },
     key_target::KeyTargetRouter,
     panels::{
-        BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel, inspector::PartInspector,
+        BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel,
+        inspector::PartInspector,
+        toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
     },
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
@@ -208,6 +210,14 @@ pub struct Workspace {
     renders: u64,
 }
 
+impl Sheet {
+    /// Whether the Toolbox is open with its Inspector tab active, the only state in which the
+    /// inspector is fed and rendered (UB5, UD22).
+    fn inspector_live(&self, cx: &App) -> bool {
+        self.docks.toolbox && self.toolbox.read(cx).tab() == ToolboxTab::Inspector
+    }
+}
+
 /// The workspace's views, each a separately cached entity (UD4, D7).
 struct Sheet {
     documents: Vec<Entity<Document>>,
@@ -240,8 +250,11 @@ struct Sheet {
     last_pref_engine: EngineChoice,
     erc_bar: Entity<ErcBar>,
     results_panel: Entity<ResultsPanel>,
-    /// The Toolbox dock's part inspector; fed only while the Toolbox is open (UB5).
+    /// The Toolbox dock's part inspector, the Toolbox's Inspector pane; fed only while the
+    /// Toolbox is open on Inspector (UB5, UD22).
     inspector: Entity<PartInspector>,
+    /// The Toolbox dock's content: header, tabs and one pane (UD22).
+    toolbox: Entity<ToolboxPanel>,
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
     last_erc_version: Option<u64>,
@@ -279,6 +292,7 @@ struct Sheet {
     _sim_subscription: Subscription,
     _erc_subscription: Subscription,
     _results_subscription: Subscription,
+    _toolbox_subscription: Subscription,
     history_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
     _theme_subscription: Subscription,
@@ -412,11 +426,18 @@ impl Workspace {
         panels[Panel::Results as usize].update(cx, |panel, cx| {
             panel.set_content(results_panel.clone(), cx);
         });
-        // The part inspector replaces the Toolbox placeholder (`ui-plan.md` Toolbox inspector).
+        // The Toolbox panel replaces the Toolbox placeholder; the part inspector is its
+        // Inspector pane (UD22).
         let inspector = cx.new(|_| PartInspector::new());
+        let toolbox = cx.new(|cx| ToolboxPanel::new(inspector.clone(), cx));
         panels[Panel::Toolbox as usize].update(cx, |panel, cx| {
-            panel.set_content(inspector.clone(), cx);
+            panel.set_content(toolbox.clone(), cx);
         });
+        let toolbox_subscription =
+            cx.subscribe(&toolbox, |this, _toolbox, event: &ToolboxEvent, cx| {
+                let ToolboxEvent::TabChanged(_) = event;
+                this.apply_inspector_feed(cx);
+            });
         status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
         let sim_subscription = cx.subscribe(
             &sim_controller,
@@ -535,6 +556,7 @@ impl Workspace {
             erc_bar,
             results_panel,
             inspector,
+            toolbox,
             last_erc_version: None,
             scope_view: None,
             multimeter_view: None,
@@ -558,6 +580,7 @@ impl Workspace {
             _sim_subscription: sim_subscription,
             _erc_subscription: erc_subscription,
             _results_subscription: results_subscription,
+            _toolbox_subscription: toolbox_subscription,
             history_subscription: None,
             _clipboard_subscription: clipboard_subscription,
             _theme_subscription: theme_subscription,
@@ -820,7 +843,7 @@ impl Workspace {
                 this.on_document_event(emitter, event, Some(window), cx);
             },
         );
-        let track = sheet.docks.toolbox;
+        let track = sheet.inspector_live(cx);
         document.update(cx, |document, cx| {
             document.set_track_selection_target(track, cx)
         });
@@ -2459,14 +2482,15 @@ impl Workspace {
         self.sync_instruments_from_controller(false, true, false, cx);
     }
 
-    /// Hands the active document to the Toolbox inspector. Does nothing while the Toolbox is
-    /// closed, so a closed inspector never renders (UB5); opening it syncs. If a closed tab
-    /// was still held by the inspector, its handle is released without notifying.
+    /// Hands the active document to the Toolbox inspector. Does nothing unless the Toolbox is
+    /// open on Inspector, so a closed or hidden inspector never renders (UB5, UD22); opening
+    /// it or switching to Inspector syncs. If a closed tab was still held by the inspector,
+    /// its handle is released without notifying.
     fn sync_inspector(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if !sheet.docks.toolbox {
+        if !sheet.inspector_live(cx) {
             let docs = &sheet.documents;
             sheet.inspector.update(cx, |inspector, _| {
                 inspector.release_closed_documents(docs);
@@ -2482,23 +2506,45 @@ impl Workspace {
             .update(cx, |inspector, cx| inspector.set_document(document, cx));
     }
 
-    /// Opens the Toolbox (when closed), shows `part` in the inspector and focuses its primary
-    /// parameter, or its designator when it has none.
+    /// Turns the Inspector feed on or off to match the Toolbox: selection-target events flow
+    /// and the inspector is synced only while the Toolbox is open on Inspector (UB5, UD22).
+    fn apply_inspector_feed(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let live = sheet.inspector_live(cx);
+        for document in sheet.documents.clone() {
+            document.update(cx, |document, cx| {
+                document.set_track_selection_target(live, cx);
+            });
+        }
+        self.sync_inspector(cx);
+    }
+
+    /// Opens the Toolbox (when closed), switches it to Inspector (UD22), shows `part` in the
+    /// inspector and focuses its primary parameter, or its designator when it has none.
     fn inspect_part(
         &mut self,
         part: omnia_doc::PartId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(toolbox) = self.sheet.as_ref().map(|sheet| sheet.toolbox.clone()) else {
+            return;
+        };
+        toolbox.update(cx, |toolbox, cx| {
+            toolbox.set_tab(ToolboxTab::Inspector, Some(window), cx);
+        });
         let open = self.sheet.as_ref().is_some_and(|sheet| sheet.docks.toolbox);
         if !open {
             self.toggle_panel(Panel::Toolbox, cx);
+        } else {
+            self.apply_inspector_feed(cx);
         }
-        self.sync_inspector(cx);
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if !sheet.docks.toolbox {
+        if !sheet.inspector_live(cx) {
             return;
         }
         sheet.inspector.update(cx, |inspector, cx| {
@@ -2509,6 +2555,11 @@ impl Workspace {
     /// The Toolbox part inspector (tests and the agent host read it).
     pub fn inspector(&self) -> Option<&Entity<PartInspector>> {
         self.sheet.as_ref().map(|sheet| &sheet.inspector)
+    }
+
+    /// The Toolbox dock's content (UD22; tests read its tab and panes).
+    pub fn toolbox(&self) -> Option<&Entity<ToolboxPanel>> {
+        self.sheet.as_ref().map(|sheet| &sheet.toolbox)
     }
 
     fn action_enabled(&self, id: &str, cx: &App) -> bool {
@@ -3439,13 +3490,9 @@ impl Workspace {
                     .inspector
                     .update(cx, |inspector, cx| inspector.flush_valid_drafts(None, cx));
             }
-            // Selection-target events flow only while the inspector can show them (UB5).
-            for document in sheet.documents.clone() {
-                document.update(cx, |document, cx| {
-                    document.set_track_selection_target(docks.toolbox, cx);
-                });
-            }
-            self.sync_inspector(cx);
+            // Selection-target events flow only while the inspector can show them: the
+            // Toolbox open on Inspector (UB5, UD22).
+            self.apply_inspector_feed(cx);
         }
         cx.notify();
     }
@@ -5122,8 +5169,16 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, action: &ToggleInstrument, window, cx| {
                 this.toggle_instrument(action.kind, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &ToggleToolbox, _, cx| {
+            .on_action(cx.listener(|this, _: &ToggleToolbox, window, cx| {
+                // Closing the Toolbox while focus is on one of its tabs or pane controls hands
+                // focus back to the sheet, so the keyboard stays alive (UINV12, UD22).
+                let refocus = this.sheet.as_ref().is_some_and(|sheet| {
+                    sheet.docks.toolbox && sheet.toolbox.read(cx).holds_focus(window, cx)
+                });
                 this.toggle_panel(Panel::Toolbox, cx);
+                if refocus {
+                    let _ = KeyTargetRouter::focus_sheet(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ToggleSpreadsheet, _, cx| {
                 this.toggle_panel(Panel::Spreadsheet, cx);

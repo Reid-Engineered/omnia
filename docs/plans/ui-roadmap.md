@@ -712,7 +712,7 @@ existing Theme tokens, and shows no invented rows, sheets or counts. U7.2 and U7
 `panels/toolbox.rs`, the Toolbox wiring in `workspace.rs` and `tests/focus.rs`: one owner at a
 time (AGENTS.md), so whichever starts second waits for the first to merge.
 
-### U7.1 Toolbox shell and Inspector tab · todo
+### U7.1 Toolbox shell and Inspector tab · done
 - Lane: shell · Depends: U1.7, U4.5 · Read: UD22, UD12, UK11, UK15, UB3, UB5, UINV2, UINV12,
   UINV15, UINV16, UG15, UG16, UQ11, UQ14, UQ15, UQ25, UQ26, UQ28,
   `docs/design-toolbox-plan.md` section 1 and the study
@@ -1171,3 +1171,33 @@ UINV16 and UD22 now name the Inspector draft commit on a tab switch as the one a
 change; the zero-paint checks exclude the hidden-pane focus move, which is counted as the
 UG15/UQ14 refresh, and the focus destination is marked chosen; UD22 lists the Toolbox, Project
 and Visibility selectors, referenced from U7.1–U7.3. Docs only; nothing built or measured.
+
+2026-12-17 U7.1 done (UD22, UK15, UINV12, UINV15, UINV16, UB3, UB5, UQ14, UQ25, UQ26) —
+`panels/toolbox.rs` adds `ToolboxPanel`, the Toolbox `StubPanel`'s content: the "Toolbox"
+header with the live `view.toolbox` chip, a `Role::TabList` of three `Role::Tab`s and one
+mounted pane (`Role::TabPanel`), with `ToolboxTab` window state defaulting to Inspector. Tabs
+activate through the shared `activation` helper (mouse-down/up and Enter/Space, no pointer
+focus). The Toolbox is an id-less tab group at `tab_order::TOOLBOX_BASE` (2_700, between
+`TOOLBAR_SIM` and `SHEET`): its three tabs, then a nested pane group, so Tab goes toolbar →
+tabs → the active pane's stops → sheet. Only the active pane is mounted (`.cached()`); Project
+and Visibility are `PendingPane` views with a quiet empty state and no stop until U7.3 and
+U7.2. `PartInspector` loses its title, rule and 12 px padding (the Toolbox draws the inset 16
+padding) and gains `holds_focus`. Workspace: `Sheet::inspector_live` (open and on Inspector)
+gates `sync_inspector` and `set_track_selection_target` through one `apply_inspector_feed`,
+run on dock toggles and on `ToolboxEvent::TabChanged`; `inspect_part` switches to Inspector
+before opening the dock and focusing the field. Leaving Inspector flushes valid drafts (the
+close-Toolbox path) and, only when the pane held focus, focuses the new tab. Chosen beyond the
+plan, recorded in UD22: closing the Toolbox with Ctrl+1 while focus is on a Toolbox tab or pane
+control returns focus to the sheet (`KeyTargetRouter::focus_sheet`), so Ctrl+1 reopens it
+(UTC-toolbox-tabs needs this; before U7.1 a focused inspector field lost the keyboard the same
+way). UQ1 substitutions recorded in UK15: the chip and unselected tab labels take `text/primary`
+on `bg/inset` (Gray `text/secondary` there is 4.43:1). Tests (headless): `utc_toolbox_tabs`,
+`utc_toolbox_activate`, `uinv15_hidden_panes_render_zero_and_expose_no_stops`, the UK15
+geometry and contrast, and `tests/focus.rs`
+`uinv12_toolbox_tabs_then_active_pane_between_toolbar_and_sheet`. Measured with the test
+platform's counters on Apple M1 Max/macOS (not a budget): pointer tab switches and header and
+tab hover 0 `SheetView` paints; dock toggles at most 1; a no-draft hidden-focus switch at most
+1 (the UG15 refresh); keyboard tab walks at most one paint per focus move. Existing inspector
+tests pass unchanged. The UINV1 scan walks `src/` recursively, so it covers the new file. Not
+built here: U7.2, U7.3, goldens (U7.4). Per UQ28's default the PR merges after the `0.1.0` tag.
+Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable_prefs_launches_with_defaults_and_expires_after_8s`.

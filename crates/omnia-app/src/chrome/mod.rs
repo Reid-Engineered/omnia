@@ -12,8 +12,8 @@ pub use tab_strip::TabStrip;
 pub use title_bar::TitleBar;
 pub use toolbar::Toolbar;
 
-/// Window-wide `tab_index` stops in `UINV12` order (`menu bar, toolbar, sheet,
-/// instrument frames, strip, tabs, toggles, status bar`).
+/// Window-wide `tab_index` stops in `UINV12` order (`menu bar, toolbar, the open Toolbox,
+/// sheet, instrument frames, strip, tabs, toggles, status bar`).
 pub mod tab_order {
     /// Menu bar labels row (`UINV12` stop 1).
     pub const MENU_BAR: isize = 1_000;
@@ -31,6 +31,9 @@ pub mod tab_order {
     pub const TOOLBAR_ANALYSIS: isize = 2_500;
     /// Simulation toolbar group (`UINV12` stop 2).
     pub const TOOLBAR_SIM: isize = 2_600;
+    /// The open Toolbox dock's tab group: its tabs, then the active pane's stops (`UINV12`,
+    /// `UD22`). Between the toolbar and the sheet, its place on screen.
+    pub const TOOLBOX_BASE: isize = 2_700;
     /// Active schematic sheet (`UINV12` stop 3).
     pub const SHEET: isize = 3_000;
     /// Base `tab_index` for floating instrument frames (`UINV12` stop 4).

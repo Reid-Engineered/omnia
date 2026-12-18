@@ -1,9 +1,10 @@
 //! The Toolbox dock's part inspector: designator, typed parameters, the fallback value and the
 //! catalog variant of the one selected part (`ui-plan.md` Toolbox inspector, `PD6`, `PD8`).
 //!
-//! The inspector is its own cached view (UD4) mounted with [`super::StubPanel::set_content`].
-//! `Workspace` hands it the active [`Document`] only while the Toolbox is open
-//! ([`PartInspector::set_document`]); the inspector reads the document and its selection at
+//! The inspector is its own cached view (UD4), the Inspector pane of
+//! [`super::toolbox::ToolboxPanel`] (UD22): the Toolbox draws the header, the tab bar and the
+//! pane's outer padding, so the inspector draws only its body. `Workspace` hands it the active
+//! [`Document`] only while the Toolbox is open on Inspector ([`PartInspector::set_document`]); the inspector reads the document and its selection at
 //! render and rebuilds its fields only when the part or its definition changes, so a new
 //! revision of the same part keeps the field entities, their focus and any unsaved draft.
 //!
@@ -311,6 +312,33 @@ impl PartInspector {
     /// How many times this view has rendered.
     pub fn render_count(&self) -> u64 {
         self.renders
+    }
+
+    /// Whether GPUI focus is on one of the inspector's controls: a field, a switch, an enum
+    /// pill, a reset button, the `Advanced` toggle or a variant pill. The Toolbox asks before
+    /// it hides this pane, so no hidden control keeps focus (UD22 Hidden focus, UINV15).
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(panel) = self.panel.as_ref() else {
+            return false;
+        };
+        let field = |state: &FieldState| state.field.read(cx).focus_handle(cx).is_focused(window);
+        field(&panel.designator)
+            || panel.value.as_ref().is_some_and(field)
+            || panel.advanced_focus.is_focused(window)
+            || panel
+                .variants
+                .iter()
+                .any(|row| row.focus.is_focused(window))
+            || panel.params.iter().any(|row| {
+                row.reset_focus.is_focused(window)
+                    || match &row.control {
+                        ParamControl::Field(state) => field(state),
+                        ParamControl::Bool { focus, .. } => focus.is_focused(window),
+                        ParamControl::Enum { variants, .. } => {
+                            variants.iter().any(|(_, focus)| focus.is_focused(window))
+                        }
+                    }
+            })
     }
 
     /// What the inspector showed at its last sync.
@@ -2246,20 +2274,6 @@ impl Render for PartInspector {
             self.sync(window, cx);
         }
         let active = self.theme_observer.theme(cx);
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-                // UK7: panel headers in Chakra Petch SemiBold.
-                div()
-                    .font_family(crate::fonts::HEADER)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.5))
-                    .text_color(theme::color(active.text_primary))
-                    .child("Inspector"),
-            );
         let centred = |title: SharedString, hint: &'static str| {
             div()
                 .flex_1()
@@ -2315,11 +2329,7 @@ impl Render for PartInspector {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .p(px(12.0))
             .bg(theme::color(active.bg_panel))
-            .child(header)
-            .child(rule(active))
             .child(body)
     }
 }
