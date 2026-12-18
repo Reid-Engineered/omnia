@@ -1,9 +1,10 @@
 //! The Toolbox dock's part inspector: designator, typed parameters, the fallback value and the
 //! catalog variant of the one selected part (`ui-plan.md` Toolbox inspector, `PD6`, `PD8`).
 //!
-//! The inspector is its own cached view (UD4) mounted with [`super::StubPanel::set_content`].
-//! `Workspace` hands it the active [`Document`] only while the Toolbox is open
-//! ([`PartInspector::set_document`]); the inspector reads the document and its selection at
+//! The inspector is its own cached view (UD4), the Inspector pane of
+//! [`super::toolbox::ToolboxPanel`] (UD22): the Toolbox draws the header, the tab bar and the
+//! pane's outer padding, so the inspector draws only its body. `Workspace` hands it the active
+//! [`Document`] only while the Toolbox is open on Inspector ([`PartInspector::set_document`]); the inspector reads the document and its selection at
 //! render and rebuilds its fields only when the part or its definition changes, so a new
 //! revision of the same part keeps the field entities, their focus and any unsaved draft.
 //!
@@ -313,6 +314,33 @@ impl PartInspector {
         self.renders
     }
 
+    /// Whether GPUI focus is on one of the inspector's controls: a field, a switch, an enum
+    /// pill, a reset button, the `Advanced` toggle or a variant pill. The Toolbox asks before
+    /// it hides this pane, so no hidden control keeps focus (UD22 Hidden focus, UINV15).
+    pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        let Some(panel) = self.panel.as_ref() else {
+            return false;
+        };
+        let field = |state: &FieldState| state.field.read(cx).focus_handle(cx).is_focused(window);
+        field(&panel.designator)
+            || panel.value.as_ref().is_some_and(field)
+            || panel.advanced_focus.is_focused(window)
+            || panel
+                .variants
+                .iter()
+                .any(|row| row.focus.is_focused(window))
+            || panel.params.iter().any(|row| {
+                row.reset_focus.is_focused(window)
+                    || match &row.control {
+                        ParamControl::Field(state) => field(state),
+                        ParamControl::Bool { focus, .. } => focus.is_focused(window),
+                        ParamControl::Enum { variants, .. } => {
+                            variants.iter().any(|(_, focus)| focus.is_focused(window))
+                        }
+                    }
+            })
+    }
+
     /// What the inspector showed at its last sync.
     pub fn mode(&self) -> InspectorMode {
         self.mode
@@ -420,6 +448,37 @@ impl PartInspector {
                     cx.notify();
                 }
             }
+        }
+    }
+
+    /// Commits valid pending drafts to the document, then drops any remaining invalid or
+    /// refused drafts by restoring every field to its canonical displayed text and clearing
+    /// inline errors (`UD22` Hidden focus, close-Toolbox path).
+    pub fn flush_and_discard_invalid_drafts(
+        &mut self,
+        mut window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
+        self.flush_valid_drafts(window.as_deref_mut(), cx);
+        let Some(panel) = self.panel.as_mut() else {
+            return;
+        };
+        let win_ref = window.as_deref();
+        let mut cleared_error = false;
+        cleared_error |= discard_draft_in(&mut panel.designator, win_ref, cx);
+        if let Some(value) = panel.value.as_mut() {
+            cleared_error |= discard_draft_in(value, win_ref, cx);
+        }
+        for row in &mut panel.params {
+            if let ParamControl::Field(state) = &mut row.control {
+                cleared_error |= discard_draft_in(state, win_ref, cx);
+            }
+        }
+        if panel.variant_error.take().is_some() {
+            cleared_error = true;
+        }
+        if cleared_error {
+            cx.notify();
         }
     }
 
@@ -820,7 +879,7 @@ impl PartInspector {
                     continue;
                 }
                 if let ParamControl::Field(state) = &mut row.control {
-                    discard_draft(state, window, cx);
+                    discard_draft_in(state, Some(window), cx);
                 }
             }
         }
@@ -1431,15 +1490,21 @@ fn ac_stimulus_active(def: &EmbeddedPartDef, params: &Params) -> bool {
 }
 
 /// Restores a field to the document's text and clears its error (the `Esc` behaviour).
-fn discard_draft(state: &mut FieldState, window: &mut Window, cx: &mut Context<PartInspector>) {
+/// Returns whether an inline error was cleared.
+fn discard_draft_in(
+    state: &mut FieldState,
+    window: Option<&Window>,
+    cx: &mut Context<PartInspector>,
+) -> bool {
     let displayed = state.displayed.clone();
-    state.error = None;
+    let had_error = state.error.take().is_some();
     state.field.update(cx, |field, cx| {
         if field.text() != displayed.as_ref() {
-            field.set_text(&displayed, window, cx);
+            field.set_text_in(&displayed, window, cx);
         }
         field.set_invalid(false, cx);
     });
+    had_error
 }
 
 /// Groups an independent voltage/current source's parameters into `(primary, advanced)` row
@@ -2246,20 +2311,6 @@ impl Render for PartInspector {
             self.sync(window, cx);
         }
         let active = self.theme_observer.theme(cx);
-        let header = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .child(
-                // UK7: panel headers in Chakra Petch SemiBold.
-                div()
-                    .font_family(crate::fonts::HEADER)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.5))
-                    .text_color(theme::color(active.text_primary))
-                    .child("Inspector"),
-            );
         let centred = |title: SharedString, hint: &'static str| {
             div()
                 .flex_1()
@@ -2315,11 +2366,7 @@ impl Render for PartInspector {
             .size_full()
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .p(px(12.0))
             .bg(theme::color(active.bg_panel))
-            .child(header)
-            .child(rule(active))
             .child(body)
     }
 }

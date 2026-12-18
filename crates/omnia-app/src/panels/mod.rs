@@ -10,8 +10,11 @@
 //! [`DockLayout::drag_bottom`], clamped the same way.
 //!
 //! The panels are stubs until their owning tasks fill them: each is its own cached view (UD4).
+//! The Toolbox holds [`toolbox::ToolboxPanel`] (UD22), whose Inspector pane is
+//! [`inspector::PartInspector`]; Results holds the simulation results panel.
 
 pub mod inspector;
+pub mod toolbox;
 
 use crate::{
     actions::KeyContext,
