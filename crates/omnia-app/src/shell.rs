@@ -16,8 +16,8 @@
 
 use crate::{
     actions::{
-        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, SetTheme, ShowShortcuts,
-        action_spec,
+        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, SetTheme, ShowHome,
+        ShowShortcuts, action_spec,
     },
     agent_host::AgentHost,
     approval::{AGENT_DIALOG_MARGIN_PX, AGENT_SHEET_TOP_OFFSET_PX, AgentApprovalDialog},
@@ -1450,6 +1450,11 @@ impl Render for Shell {
                 }))
                 .on_action(cx.listener(|this, action: &SetTheme, _, cx| {
                     this.set_theme_choice(action.choice, cx);
+                }))
+                .on_action(cx.listener(|this, _: &ShowHome, _, cx| {
+                    if matches!(this.screen, Screen::Workspace(_)) {
+                        this.workspace.update(cx, |ws, cx| ws.show_home(cx));
+                    }
                 }));
         }
         let screen = match &self.screen {

@@ -13,7 +13,7 @@ pub mod sidebar;
 
 use crate::{
     actions::{CommandState, KeyContext, NewDocument, Open, OpenRecent},
-    chrome::{MenuBar, TitleBar, title_bar::TITLE_BAR_HEIGHT},
+    chrome::{MenuBar, TitleBar, menu_bar::HOME_MENUS, title_bar::TITLE_BAR_HEIGHT},
     key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId},
     persist::{RECENT_FILES_MAX, RecentEntry, RecentFiles},
     recovery::{self, RecoveryDir, RecoveryEntry, RecoveryOrigin},
@@ -224,7 +224,7 @@ impl HomeScreen {
     ) -> Self {
         let library = SymbolLibrary::builtin();
         let library_count = library.len();
-        let menu_bar = cx.new(|cx| MenuBar::new(command_state, library, cx));
+        let menu_bar = cx.new(|cx| MenuBar::new(command_state, library, cx).with_menus(HOME_MENUS));
         let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()).bare());
         let search_field =
             cx.new(|cx| TextField::new("Search designs", "Search\u{2026}", cx).chromeless());
@@ -2119,6 +2119,104 @@ mod tests {
             let s = shell.read(cx);
             assert!(matches!(s.screen(), crate::shell::Screen::Workspace(_)));
             assert_eq!(s.workspace_entity().read(cx).documents().len(), 1);
+        });
+    }
+
+    #[gpui::test]
+    fn home_menu_bar_shows_only_file_and_help_and_ignores_hidden_access_keys(
+        cx: &mut TestAppContext,
+    ) {
+        let (_shell, home, cx) = open_on_home(cx, RecentFiles::new(), None);
+        let menu = cx.update(|_, cx| home.read(cx).menu_bar().clone());
+
+        assert!(cx.debug_bounds("menu-file").is_some(), "File shown on Home");
+        assert!(cx.debug_bounds("menu-help").is_some(), "Help shown on Home");
+        for hidden in [
+            "menu-edit",
+            "menu-view",
+            "menu-place",
+            "menu-simulate",
+            "menu-tools",
+            "menu-reports",
+            "menu-window",
+        ] {
+            assert!(
+                cx.debug_bounds(hidden).is_none(),
+                "{hidden} must be hidden on Home"
+            );
+        }
+
+        // Alt+letter shortcuts for omitted menus are ignored on Home.
+        for key in [
+            "alt-e", "alt-v", "alt-p", "alt-s", "alt-t", "alt-r", "alt-w",
+        ] {
+            keys(cx, key);
+            cx.update(|_, cx| {
+                assert_eq!(
+                    menu.read(cx).mode(),
+                    MenuBarMode::Closed,
+                    "{key} must not open a menu on Home"
+                );
+            });
+        }
+
+        // F10 + Right/Left cycles strictly between File and Help; Alt+H opens Help.
+        keys(cx, "f10");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Armed(crate::actions::TopMenu::File)
+            );
+        });
+        keys(cx, "right");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Armed(crate::actions::TopMenu::Help)
+            );
+        });
+        keys(cx, "right");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Armed(crate::actions::TopMenu::File)
+            );
+        });
+        keys(cx, "escape");
+        keys(cx, "alt-h");
+        cx.update(|_, cx| {
+            assert_eq!(
+                menu.read(cx).mode(),
+                MenuBarMode::Open(crate::actions::TopMenu::Help)
+            );
+        });
+        keys(cx, "escape");
+    }
+
+    #[gpui::test]
+    fn clicking_editor_title_logo_returns_to_home(cx: &mut TestAppContext) {
+        let (shell, _home, cx) = open_on_home(cx, RecentFiles::new(), None);
+
+        // Open a new design so we are in the Workspace editor.
+        keys(cx, "ctrl-n");
+        cx.update(|_, cx| {
+            assert!(matches!(
+                shell.read(cx).screen(),
+                crate::shell::Screen::Workspace(_)
+            ));
+        });
+        assert!(
+            cx.debug_bounds("title-logo").is_some(),
+            "editor title bar renders title-logo"
+        );
+
+        // Clicking the Omnia globe logo in the editor title bar returns to Home.
+        click_on(cx, "title-logo");
+        cx.update(|_, cx| {
+            assert!(matches!(
+                shell.read(cx).screen(),
+                crate::shell::Screen::Home(_)
+            ));
         });
     }
 }
