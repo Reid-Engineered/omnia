@@ -45,6 +45,8 @@ pub const MENU_ROW_HEIGHT: f32 = 26.0;
 pub const MENU_PANEL_MIN_WIDTH: f32 = 220.0;
 /// `deferred` priority of the top-level panel; each submenu level draws one above.
 pub const MENU_PANEL_PRIORITY: usize = 2;
+/// Top-level menus shown on the Home screen (`UK2`, `UD2`, `UD15`): editor-only menus are omitted.
+pub const HOME_MENUS: &[TopMenu] = &[TopMenu::File, TopMenu::Help];
 
 /// One entry of a drawn menu, built from the registry when the menu opens.
 #[derive(Clone)]
@@ -246,6 +248,7 @@ pub enum MenuBarMode {
 pub struct MenuBar {
     state: Entity<CommandState>,
     library: Arc<SymbolLibrary>,
+    menus: &'static [TopMenu],
     in_use: Vec<crate::parts::picker::InUseEntry>,
     armed: Option<usize>,
     open: Option<OpenState>,
@@ -279,6 +282,7 @@ impl MenuBar {
             theme_observer: ThemeObserver::default(),
             state,
             library,
+            menus: &TopMenu::ALL,
             in_use: Vec::new(),
             armed: None,
             open: None,
@@ -294,6 +298,18 @@ impl MenuBar {
             renders: 0,
             _state_subscription: subscription,
         }
+    }
+
+    /// Restricts this bar to `menus` (e.g. [`HOME_MENUS`] on Home).
+    pub fn with_menus(mut self, menus: &'static [TopMenu]) -> Self {
+        assert!(!menus.is_empty(), "MenuBar requires at least one top menu");
+        self.menus = menus;
+        self
+    }
+
+    /// Top-level menus shown by this bar.
+    pub fn menus(&self) -> &'static [TopMenu] {
+        self.menus
     }
 
     /// Shared bounds of the rendered top-level menu labels (`menu-bar-labels`), recorded at
@@ -324,8 +340,8 @@ impl MenuBar {
     /// Whether the bar is closed, armed or open, and on which menu.
     pub fn mode(&self) -> MenuBarMode {
         match (&self.open, self.armed) {
-            (Some(open), _) => MenuBarMode::Open(TopMenu::ALL[open.menu]),
-            (None, Some(index)) => MenuBarMode::Armed(TopMenu::ALL[index]),
+            (Some(open), _) => MenuBarMode::Open(self.menus[open.menu]),
+            (None, Some(index)) => MenuBarMode::Armed(self.menus[index]),
             (None, None) => MenuBarMode::Closed,
         }
     }
@@ -355,7 +371,7 @@ impl MenuBar {
         if entries != self.in_use {
             self.in_use = entries;
             if let Some(open) = &mut self.open
-                && TopMenu::ALL[open.menu] == TopMenu::Place
+                && self.menus[open.menu] == TopMenu::Place
             {
                 open.entries = Rc::new(menu_entries(TopMenu::Place, &self.library, &self.in_use));
                 open.levels.truncate(1);
@@ -400,11 +416,7 @@ impl MenuBar {
     }
 
     fn open_menu(&mut self, index: usize, first: Option<bool>, cx: &mut Context<Self>) {
-        let entries = Rc::new(menu_entries(
-            TopMenu::ALL[index],
-            &self.library,
-            &self.in_use,
-        ));
+        let entries = Rc::new(menu_entries(self.menus[index], &self.library, &self.in_use));
         let state = *self.state.read(cx);
         let highlight = first.and_then(|forward| step(&entries, None, forward, &state));
         self.armed = None;
@@ -435,8 +447,11 @@ impl MenuBar {
     }
 
     /// Alt+letter: opens `menu` with its first enabled item highlighted (UD2).
+    /// Ignored when `menu` is not present in this bar (for example editor-only menus on Home).
     pub fn open_by_keyboard(&mut self, menu: TopMenu, window: &mut Window, cx: &mut Context<Self>) {
-        let index = TopMenu::ALL.iter().position(|m| *m == menu).unwrap_or(0);
+        let Some(index) = self.menus.iter().position(|m| *m == menu) else {
+            return;
+        };
         self.take_key_target(window, cx);
         self.keyboard = true;
         self.open_menu(index, Some(true), cx);
@@ -530,7 +545,7 @@ impl MenuBar {
 
     /// A navigation key while the menu bar is the key target (UD2, UD3, UQ14).
     fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        let count = TopMenu::ALL.len();
+        let count = self.menus.len();
         if let Some(armed) = self.armed {
             match nav {
                 Nav::Left | Nav::Prev => self.armed = Some((armed + count - 1) % count),
@@ -923,13 +938,13 @@ impl Render for MenuBar {
             .on_action(cx.listener(|this, _: &NavConfirm, window, cx| {
                 if this.open.is_none() && this.armed.is_none() {
                     cx.stop_propagation();
-                    this.open_by_keyboard(TopMenu::ALL[0], window, cx);
+                    this.open_by_keyboard(this.menus[0], window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NavDown, window, cx| {
                 if this.open.is_none() && this.armed.is_none() {
                     cx.stop_propagation();
-                    this.open_by_keyboard(TopMenu::ALL[0], window, cx);
+                    this.open_by_keyboard(this.menus[0], window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NavRight, window, cx| {
@@ -941,7 +956,7 @@ impl Render for MenuBar {
             .on_action(cx.listener(|this, _: &NavLeft, window, cx| {
                 if this.open.is_none() && this.armed.is_none() {
                     cx.stop_propagation();
-                    this.arm_menu(TopMenu::ALL.len() - 1, window, cx);
+                    this.arm_menu(this.menus.len() - 1, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &NavCancel, window, cx| {
@@ -961,7 +976,7 @@ impl Render for MenuBar {
                     && this.armed.is_none()
                 {
                     cx.stop_propagation();
-                    this.open_by_keyboard(TopMenu::ALL[0], window, cx);
+                    this.open_by_keyboard(this.menus[0], window, cx);
                 }
             }))
             .relative()
@@ -978,7 +993,7 @@ impl Render for MenuBar {
                 .size_full(),
             )
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.press_outside(window, cx)));
-        for (index, menu) in TopMenu::ALL.iter().enumerate() {
+        for (index, menu) in self.menus.iter().enumerate() {
             labels = labels.child(self.label(index, *menu, window, cx));
         }
         if focus_visible {
