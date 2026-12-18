@@ -19,8 +19,10 @@
 //! from theme tokens only (UINV1).
 
 use super::menu_bar::MenuBar;
+use crate::actions::ShowHome;
+use crate::keymap;
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::{BrandMark, Icon};
+use crate::widgets::{BrandMark, Icon, Tooltip, button, tooltip::TOOLTIP_DELAY};
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Decorations, Div, Element, ElementId, Entity,
     GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, Pixels, Point,
@@ -389,22 +391,42 @@ impl Render for TitleBar {
         let mut row = if self.bare {
             row.child(div().w(px(BARE_MENU_INSET)).flex_none())
         } else {
+            let logo_id = ElementId::Name("title-logo".into());
+            let home_shortcut = keymap::shortcut_label("file.home").map(SharedString::from);
+            // UK2 (0.1): the bare globe mark, 20x19.4 in foreground ink with no tile, centred in
+            // the 22x22 logo slot; clicking it returns to Home (`ShowHome`) without moving GPUI
+            // focus (`UQ14`, `UG15`, `UG16`, `UINV12`).
+            let logo = div()
+                .id(logo_id.clone())
+                .debug_selector(|| "title-logo".to_owned())
+                .role(Role::Button)
+                .aria_label("Home")
+                .when_some(home_shortcut.clone(), |this, keys| {
+                    this.aria_keyshortcuts(keys)
+                })
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(LOGO_SIZE))
+                .rounded(px(LOGO_RADIUS))
+                .tab_stop(false)
+                .cursor_pointer()
+                .hover(|style| style.bg(theme::color(active.bg_raised)))
+                .tooltip_show_delay(TOOLTIP_DELAY)
+                .tooltip(Tooltip::builder("Home", home_shortcut))
+                .child(BrandMark::new(active.text_primary));
+            let logo = button::activation(
+                logo,
+                &logo_id,
+                Some(Rc::new(|_, window, cx| {
+                    window.dispatch_action(Box::new(ShowHome), cx);
+                })),
+                window,
+                cx,
+            );
             row.child(div().w(px(logo_x(window))).flex_none())
-                .child(
-                    // UK2 (0.1): the bare globe mark, 20x19.4 in foreground ink with no tile,
-                    // centred in the 22x22 logo slot.
-                    div()
-                        .id("title-logo")
-                        .debug_selector(|| "title-logo".to_owned())
-                        .role(Role::Image)
-                        .aria_label(APP_NAME)
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(LOGO_SIZE))
-                        .child(BrandMark::new(active.text_primary)),
-                )
+                .child(logo)
                 .child(div().w(px(MENU_BAR_X - LOGO_X - LOGO_SIZE)).flex_none())
         };
         row = row

@@ -25,6 +25,7 @@ pub use net::NetHighlight;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use crate::{
+    LayerVisibility,
     camera::Camera,
     camera_anim::{
         CameraAnimation, ViewAnimation, fit_area_camera, fit_rect_camera, fit_sheet_camera,
@@ -155,6 +156,8 @@ pub struct CachedSheet {
     always_draw_sprites: bool,
     /// WK11 user preference: draw visual hops at wire crossings.
     wire_hops: bool,
+    /// D5 / T8.2 render-only layer flags.
+    layers: LayerVisibility,
     paints: Rc<Cell<u64>>,
     renders: u64,
 }
@@ -170,6 +173,7 @@ impl CachedSheet {
             reserved_follow_labels: 0,
             always_draw_sprites: false,
             wire_hops: false,
+            layers: LayerVisibility::ALL,
             paints: Rc::new(Cell::new(0)),
             renders: 0,
         }
@@ -223,8 +227,11 @@ impl Render for CachedSheet {
                     .with_reserved_follow_labels(self.reserved_follow_labels)
                     .with_always_draw_sprites(self.always_draw_sprites)
                     .with_wire_hops(self.wire_hops)
+                    .with_layer_visibility(self.layers)
             }
-            None => SheetView::new(self.camera.clone(), self.theme),
+            None => {
+                SheetView::new(self.camera.clone(), self.theme).with_layer_visibility(self.layers)
+            }
         };
         CountedSheet {
             view,
@@ -488,6 +495,8 @@ pub struct OverlayView {
     always_draw_sprites: bool,
     /// WK11 user preference: draw visual hops at wire crossings.
     wire_hops: bool,
+    /// D5 / T8.2 render-only layer flags, shared with the cached sheet and overlay text.
+    layers: LayerVisibility,
     /// A `Tool::Select` double-press on a regular (non-instrument) part, waiting for its
     /// release: [`OverlayEvent::PartActivated`] is emitted only when that press ends as a click,
     /// never when it lifts into a drag or is cancelled (`t7_2_quick_select_then_drag...`).
@@ -548,6 +557,7 @@ impl OverlayView {
             external_sheet: false,
             always_draw_sprites: false,
             wire_hops: false,
+            layers: LayerVisibility::ALL,
             pending_activation: None,
             hovered_part_label: None,
             part_label_drag: None,
@@ -635,7 +645,8 @@ impl OverlayView {
                 tool::ToolState::Dragging(drag)
                     if drag.is_lifted() && !drag.hidden_items().is_empty() =>
                 {
-                    let reserved = if drag.items.is_empty() {
+                    // D5 / T8.2: hidden net names take no place under K9's shared cap.
+                    let reserved = if drag.items.is_empty() || !self.layers.net_names {
                         0
                     } else {
                         drag.affected_labels().len()
@@ -861,6 +872,75 @@ impl OverlayView {
             sheet.wire_hops = hops;
             cx.notify();
         });
+        cx.notify();
+    }
+
+    /// Render-only layer flags (canvas-plan D5, T8.2).
+    pub fn layer_visibility(&self) -> LayerVisibility {
+        self.layers
+    }
+
+    /// Updates the layer flags (canvas-plan D5, T8.2). An unchanged value does nothing. A change
+    /// notifies the cached sheet once (one `SheetView` paint) and never touches the document or
+    /// its revision (INV11). A hover, drag or inline edit on a label whose layer turned off is
+    /// cleared or cancelled, and hidden net labels leave the selection.
+    pub fn set_layer_visibility(&mut self, layers: LayerVisibility, cx: &mut Context<Self>) {
+        if self.layers == layers {
+            return;
+        }
+        self.layers = layers;
+        self.tools.set_net_labels_hidden(!layers.net_names);
+        let field_hidden = |field: omnia_doc::TextField| match field {
+            omnia_doc::TextField::Designator => !layers.designators,
+            omnia_doc::TextField::Value => !layers.values,
+            omnia_doc::TextField::Label => !layers.net_names,
+        };
+        if self
+            .hovered_part_label
+            .is_some_and(|(_, field)| field_hidden(field))
+        {
+            self.hovered_part_label = None;
+        }
+        if self
+            .part_label_drag
+            .is_some_and(|drag| field_hidden(drag.field))
+        {
+            self.end_gesture(GestureEndReason::Cancel, None, Some(cx));
+        }
+        let edit_hidden = self
+            .label_editor
+            .as_ref()
+            .is_some_and(|active| match active.target {
+                tool::LabelEditTarget::Existing { .. } => !layers.net_names,
+                tool::LabelEditTarget::PartField { field, .. } => field_hidden(field),
+                tool::LabelEditTarget::New { .. } => false,
+            });
+        if edit_hidden {
+            self.close_label_editor(Some(cx));
+        }
+        if !layers.net_names
+            && let tool::ToolState::Dragging(drag) = self.tools.state()
+            && (matches!(drag.pressed, ItemId::Label(_))
+                || drag
+                    .items
+                    .iter()
+                    .any(|item| matches!(item, ItemId::Label(_))))
+        {
+            self.end_gesture(GestureEndReason::Cancel, None, Some(cx));
+        }
+        self.refresh_label_target(cx);
+        let update = self.state.set_net_labels_hidden(!layers.net_names);
+        if update.visual_changed || update.selection_changed {
+            self.sync_net_highlight(cx);
+        }
+        if update.selection_changed {
+            cx.emit(OverlayEvent::SelectionChanged);
+        }
+        self.sheet.update(cx, |sheet, cx| {
+            sheet.layers = layers;
+            cx.notify();
+        });
+        self.sync_hidden_items(cx);
         cx.notify();
     }
 
@@ -1557,7 +1637,7 @@ impl OverlayView {
             screen_pos,
             scale_factor,
             hit_tolerance_nm(&self.camera),
-            prefer_label,
+            (prefer_label, self.layers),
         )
     }
 
@@ -1914,6 +1994,7 @@ impl OverlayView {
         if self.tools.tool() == tool::Tool::Select
             && event.click_count == 2
             && !event.modifiers.shift
+            && self.layers.net_names
             && let Some((id, at)) =
                 self.tools
                     .find_existing_label(self.doc.read(cx), world, radii.hit)
@@ -2838,6 +2919,7 @@ impl Element for OverlayLayer {
                     hops: sheet.drawn_hops(),
                     scope,
                     always_draw_sprites: view.always_draw_sprites,
+                    layers: view.layers,
                 };
                 paint_overlay(
                     &view.state,
@@ -3489,6 +3571,8 @@ struct OverlayPaintContext<'a> {
     hops: Option<&'a std::cell::RefCell<crate::sheet::wires::HopIndex>>,
     scope: Option<&'a dyn OverlayPaintScope>,
     always_draw_sprites: bool,
+    /// D5 / T8.2 layer flags for follow, drag and paste text.
+    layers: LayerVisibility,
 }
 
 struct OverlayPreviews<'a> {
@@ -3531,6 +3615,7 @@ fn paint_overlay(
         hops,
         scope,
         always_draw_sprites,
+        layers,
     } = *ctx;
     // W5.2: a wire-tool refusal reuses the Segment ghost but hides nothing on the sheet, so it
     // must not suppress selection, hover or net highlights the way a real drag does.
@@ -4037,6 +4122,7 @@ fn paint_overlay(
                     text_cache,
                     scope,
                     use_lod_boxes,
+                    layers,
                 };
                 agent::paint_agent_ghosts(agent_ghost, &ghost_params, window, cx);
             }
@@ -4057,6 +4143,7 @@ fn paint_overlay(
                     text_cache,
                     scope,
                     use_lod_boxes,
+                    layers,
                 };
                 ghosts::paint_ghosts(ghost_preview, &ghost_params, window, cx);
             }
@@ -6693,6 +6780,7 @@ mod tests {
                     camera: v.camera(),
                     viewport: v.viewport(),
                     scale_factor: 1.0,
+                    layers: LayerVisibility::ALL,
                 },
                 window,
                 |work| {
@@ -6889,6 +6977,816 @@ mod tests {
             let p = doc.read(cx).part(r1).unwrap();
             assert_eq!(p.at, Pt::ZERO);
             assert_eq!(p.designator.as_ref(), "R99");
+        });
+    }
+
+    fn t8_2_variants() -> [LayerVisibility; 7] {
+        [
+            LayerVisibility {
+                designators: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                values: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                net_names: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                pin_numbers: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                grid: false,
+                ..LayerVisibility::ALL
+            },
+            LayerVisibility {
+                designators: false,
+                values: false,
+                net_names: false,
+                pin_numbers: false,
+                grid: false,
+            },
+            LayerVisibility::ALL,
+        ]
+    }
+
+    fn double_click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        }
+        cx.run_until_parked();
+    }
+
+    /// T8.2 / D5 / INV11: each layer change notifies `SheetView` once and paints it once, the
+    /// cached sheet and the overlay hold the same value, an unchanged value does nothing, and the
+    /// document revision never moves.
+    #[gpui::test]
+    fn t8_2_layer_change_paints_sheet_once_and_never_touches_the_document(cx: &mut TestAppContext) {
+        let (
+            OverlayFixture {
+                overlay,
+                doc,
+                sheet_notifies,
+                ..
+            },
+            cx,
+        ) = open_overlay(cx);
+        cx.run_until_parked();
+        let revision = cx.update(|_, cx| doc.read(cx).revision());
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| v.set_layer_visibility(LayerVisibility::ALL, cx))
+        });
+        assert_eq!(
+            sheet_notifies.get(),
+            0,
+            "an unchanged value must not notify"
+        );
+        for layers in t8_2_variants() {
+            let notifies = sheet_notifies.get();
+            let paints = cx.update(|_, cx| overlay.read(cx).sheet_paint_count(cx));
+            cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(layers, cx)));
+            assert_eq!(sheet_notifies.get(), notifies + 1, "{layers:?}: one notify");
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let v = overlay.read(cx);
+                assert_eq!(v.sheet_paint_count(cx), paints + 1, "{layers:?}: one paint");
+                assert_eq!(v.layer_visibility(), layers);
+                assert_eq!(v.sheet.read(cx).layers, layers, "cached sheet agrees");
+                assert_eq!(doc.read(cx).revision(), revision, "{layers:?}: INV11");
+            });
+            cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(layers, cx)));
+            assert_eq!(sheet_notifies.get(), notifies + 1, "repeat is a no-op");
+        }
+    }
+
+    /// T8.2 / D5: a selected net label leaves the selection when net names turn off; while hidden
+    /// it is never hovered, dragged, double-click edited or targeted by `Tool::Label`; shown
+    /// again it is pickable.
+    #[gpui::test]
+    fn t8_2_hidden_net_label_leaves_selection_and_is_never_picked(cx: &mut TestAppContext) {
+        let (
+            OverlayFixture {
+                overlay,
+                doc,
+                selection_events,
+                ..
+            },
+            cx,
+        ) = open_overlay(cx);
+        let g = GRID_NM;
+        let label = ItemId::Label(LabelId(0));
+        let r1 = cx.update(|_, cx| {
+            doc.read(cx)
+                .parts()
+                .find(|(_, p)| &*p.designator == "R1")
+                .map(|(id, _)| ItemId::Part(id))
+                .unwrap()
+        });
+        cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_selection([r1, label], cx)));
+        let events = selection_events.get();
+        let revision = cx.update(|_, cx| doc.read(cx).revision());
+        let hidden = LayerVisibility {
+            net_names: false,
+            ..LayerVisibility::ALL
+        };
+        cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(hidden, cx)));
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).selection().to_vec()),
+            vec![r1]
+        );
+        assert_eq!(selection_events.get(), events + 1);
+
+        let at = screen_of(&overlay, cx, Pt { x: 0, y: 4 * g });
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        assert_ne!(cx.update(|_, cx| overlay.read(cx).hovered()), Some(label));
+        // A press-drag on the hidden label moves nothing and selects no label.
+        let dest = point(at.x + px(60.0), at.y);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.revision(), revision, "hidden text never starts a drag");
+            assert_eq!(d.label(LabelId(0)).unwrap().at, Pt { x: 0, y: 4 * g });
+            assert!(!overlay.read(cx).selection().contains(&label));
+        });
+        double_click(cx, at);
+        assert!(!cx.update(|_, cx| overlay.read(cx).is_editing_label()));
+
+        // Tool::Label: the hidden label is never the hover target and never opens its editor.
+        cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_tool(tool::Tool::Label, cx)));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        let target_is_label = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| match overlay.read(cx).tools.state() {
+                tool::ToolState::Labeling(l) => {
+                    matches!(l.target, Some(tool::LabelTarget::ExistingLabel { .. }))
+                }
+                _ => false,
+            })
+        };
+        assert!(!target_is_label(cx));
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert!(
+                v.label_editor
+                    .as_ref()
+                    .is_none_or(|a| !matches!(a.target, tool::LabelEditTarget::Existing { .. })),
+                "a hidden net label never opens its editor"
+            );
+            assert_eq!(doc.read(cx).revision(), revision);
+        });
+
+        // Shown again, the Label tool targets it and Select picks it.
+        cx.update(|_, cx| {
+            overlay.update(cx, |v, cx| {
+                v.set_layer_visibility(LayerVisibility::ALL, cx);
+                v.set_tool(tool::Tool::Select, cx);
+                v.set_tool(tool::Tool::Label, cx);
+            })
+        });
+        cx.simulate_mouse_move(dest, None, Modifiers::none());
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        assert!(target_is_label(cx));
+        cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_tool(tool::Tool::Select, cx)));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        assert_eq!(cx.update(|_, cx| overlay.read(cx).hovered()), Some(label));
+    }
+
+    /// T8.2 / D5: turning a part-label layer off clears its hover, cancels an in-progress drag of
+    /// it (no edit on release) and closes its inline editor, all without touching the document.
+    #[gpui::test]
+    fn t8_2_hiding_a_part_label_layer_cancels_its_hover_drag_and_edit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (overlay, doc, source_id, cx) = open_source_overlay(cx);
+        let revision = cx.update(|_, cx| doc.read(cx).revision());
+        let designator = omnia_doc::TextField::Designator;
+        let value = omnia_doc::TextField::Value;
+        let set = |cx: &mut VisualTestContext, layers| {
+            cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(layers, cx)));
+        };
+        let no_desig = LayerVisibility {
+            designators: false,
+            ..LayerVisibility::ALL
+        };
+
+        // Hover.
+        let start = label_bounds(cx, &overlay, &doc, source_id, designator).center();
+        cx.simulate_mouse_move(start, None, Modifiers::none());
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).hovered_part_label()),
+            Some((source_id, designator))
+        );
+        set(cx, no_desig);
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).hovered_part_label()),
+            None
+        );
+        cx.simulate_mouse_move(start, None, Modifiers::none());
+        assert_eq!(
+            cx.update(|_, cx| overlay.read(cx).hovered_part_label()),
+            None
+        );
+        set(cx, LayerVisibility::ALL);
+
+        // Drag: lifted, then the layer goes off mid-drag; release commits nothing.
+        let mid = point(start.x + px(40.0), start.y - px(20.0));
+        cx.simulate_mouse_move(start, None, Modifiers::none());
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(mid, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| overlay.read(cx).part_label_drag.is_some_and(|d| d.lifted)));
+        set(cx, no_desig);
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert!(v.part_label_drag.is_none(), "the drag is cancelled");
+            assert_eq!(v.sheet.read(cx).hidden_part_label, None);
+        });
+        cx.simulate_mouse_move(
+            point(mid.x + px(10.0), mid.y),
+            Some(MouseButton::Left),
+            Modifiers::none(),
+        );
+        cx.simulate_mouse_up(mid, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.revision(), revision, "no offset committed");
+            assert_eq!(d.part_label_offset(source_id, designator), None);
+        });
+        set(cx, LayerVisibility::ALL);
+
+        // Inline edit of the value closes when values turn off.
+        let value_at = label_bounds(cx, &overlay, &doc, source_id, value).center();
+        double_click(cx, value_at);
+        assert!(cx.update(|_, cx| overlay.read(cx).is_editing_label()));
+        set(
+            cx,
+            LayerVisibility {
+                values: false,
+                ..LayerVisibility::ALL
+            },
+        );
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                !overlay.read(cx).is_editing_label(),
+                "the edit is cancelled"
+            );
+            assert_eq!(doc.read(cx).revision(), revision);
+        });
+        // Hidden text never starts an edit.
+        double_click(cx, value_at);
+        assert!(!cx.update(|_, cx| overlay.read(cx).is_editing_label()));
+    }
+
+    /// T8.2 / D5: overlay drag and paste text paint only shown label kinds; the cached sheet and
+    /// overlay hold the value these paths read (`GhostPaintParams::layers` is the overlay's).
+    #[gpui::test]
+    fn t8_2_drag_and_paste_text_follow_the_layer_flags(cx: &mut gpui::TestAppContext) {
+        use gpui::Styled;
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let res = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut d = Doc::new();
+        let ItemId::Part(r1) = d
+            .apply(library.place_command(
+                res,
+                Pt::ZERO,
+                Orient::IDENTITY,
+                "R1".into(),
+                "10k".into(),
+            ))
+            .unwrap()
+            .added[0]
+        else {
+            unreachable!()
+        };
+        let ItemId::Label(net) = d
+            .apply(Command::AddLabel(Label {
+                at: Pt {
+                    x: 0,
+                    y: 4 * GRID_NM,
+                },
+                text: "OUT".into(),
+            }))
+            .unwrap()
+            .added[0]
+        else {
+            unreachable!()
+        };
+        let counts: Rc<RefCell<Vec<(usize, usize)>>> = Rc::new(RefCell::new(Vec::new()));
+
+        struct Host {
+            doc: Doc,
+            items: [ItemId; 2],
+            counts: Rc<RefCell<Vec<(usize, usize)>>>,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let doc = self.doc.fork();
+                let items = self.items;
+                let counts = self.counts.clone();
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let camera = Camera::new(Pt::ZERO, 1.0, bounds);
+                        let clip = doc.copy(&items);
+                        let ink = gpui_color(omnia_theme::GRAPHITE.stage_ink);
+                        let mut cache = crate::sheet::text::TextCache::new();
+                        // Pass 0 shapes every line (cold gpui work); pass 1 is counted warm.
+                        for pass in 0..2 {
+                            for layers in [
+                                LayerVisibility::ALL,
+                                LayerVisibility {
+                                    designators: false,
+                                    ..LayerVisibility::ALL
+                                },
+                                LayerVisibility {
+                                    designators: false,
+                                    values: false,
+                                    ..LayerVisibility::ALL
+                                },
+                                LayerVisibility {
+                                    designators: false,
+                                    values: false,
+                                    net_names: false,
+                                    ..LayerVisibility::ALL
+                                },
+                            ] {
+                                let mut drag = 0usize;
+                                cache.paint_drag_item_labels(
+                                    crate::sheet::text::DragLabelPaint {
+                                        doc: &doc,
+                                        items: &items,
+                                        transform: omnia_doc::Isometry::Translate(Pt {
+                                            x: GRID_NM,
+                                            y: GRID_NM,
+                                        }),
+                                        conflict: false,
+                                        valid_ink: ink,
+                                        invalid_ink: ink,
+                                        theme: &omnia_theme::GRAPHITE,
+                                        camera: &camera,
+                                        viewport: bounds,
+                                        scale_factor: 1.0,
+                                        layers,
+                                    },
+                                    window,
+                                    |work| {
+                                        drag += 1;
+                                        work();
+                                    },
+                                );
+                                let mut paste = 0usize;
+                                cache.paint_paste_item_labels(
+                                    crate::sheet::text::PasteLabelPaint {
+                                        clip: &clip,
+                                        at: Pt::ZERO,
+                                        orient: Orient::IDENTITY,
+                                        valid_ink: ink,
+                                        invalid_ink: ink,
+                                        theme: &omnia_theme::GRAPHITE,
+                                        camera: &camera,
+                                        viewport: bounds,
+                                        scale_factor: 1.0,
+                                        layers,
+                                    },
+                                    window,
+                                    |work| {
+                                        paste += 1;
+                                        work();
+                                    },
+                                );
+                                if pass == 1 {
+                                    counts.borrow_mut().push((drag, paste));
+                                }
+                            }
+                        }
+                    },
+                )
+                .size_full()
+            }
+        }
+
+        let host_counts = counts.clone();
+        let (_, vcx) = cx.add_window_view(move |_, _| Host {
+            doc: d,
+            items: [ItemId::Part(r1), ItemId::Label(net)],
+            counts: host_counts,
+        });
+        vcx.run_until_parked();
+        let counts = counts.borrow();
+        assert!(counts.len() >= 4, "{counts:?}");
+        let last = &counts[counts.len() - 4..];
+        let (all, no_desig, no_part, none) = (last[0], last[1], last[2], last[3]);
+        assert!(
+            all.0 > no_desig.0 && no_desig.0 > no_part.0 && no_part.0 > none.0,
+            "{counts:?}"
+        );
+        assert!(
+            all.1 > no_desig.1 && no_desig.1 > no_part.1 && no_part.1 > none.1,
+            "{counts:?}"
+        );
+        assert_eq!(
+            none,
+            (0, 0),
+            "every hidden kind paints no drag or paste text"
+        );
+
+        // The overlay hands one value to the cached sheet and to its own paint context.
+        let (overlay, doc, _, cx) = open_source_overlay(cx);
+        let _ = doc;
+        for layers in t8_2_variants() {
+            cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(layers, cx)));
+            cx.update(|_, cx| {
+                let v = overlay.read(cx);
+                assert_eq!(v.layers, layers);
+                assert_eq!(v.sheet.read(cx).layers, layers);
+            });
+        }
+    }
+
+    /// T8.2 / B10 / INV7: a warm `SheetView` paint (background, document and every label
+    /// kind) allocates nothing in our code with any layer hidden, across zooms.
+    #[gpui::test]
+    fn t8_2_hidden_layers_paint_with_zero_warm_allocations(cx: &mut gpui::TestAppContext) {
+        use gpui::Styled;
+
+        struct Scope {
+            counting: Cell<bool>,
+            allocs: Cell<usize>,
+            omnia_calls: Cell<u32>,
+        }
+        impl crate::sheet::SheetPaintScope for Scope {
+            fn omnia(&self, paint: impl FnOnce()) {
+                self.omnia_calls.set(self.omnia_calls.get() + 1);
+                if !self.counting.get() {
+                    paint();
+                    return;
+                }
+                let prev = crate::sheet::replace_alloc_counter(Some(0));
+                paint();
+                let used = crate::sheet::replace_alloc_counter(prev).unwrap_or(0);
+                self.allocs.set(self.allocs.get() + used);
+            }
+            fn gpui(&self, paint: impl FnOnce()) {
+                if !self.counting.get() {
+                    paint();
+                    return;
+                }
+                let paused = crate::sheet::replace_alloc_counter(None);
+                paint();
+                crate::sheet::replace_alloc_counter(paused);
+            }
+        }
+
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let resistor = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let mut initial = Doc::new();
+        for i in 0..60 {
+            let at = Pt {
+                x: (i % 10 - 5) * 8 * GRID_NM,
+                y: (i / 10 - 3) * 8 * GRID_NM,
+            };
+            initial
+                .apply(library.place_command(
+                    resistor,
+                    at,
+                    Orient::IDENTITY,
+                    format!("R{i}").into(),
+                    "10k".into(),
+                ))
+                .unwrap();
+            initial
+                .apply(Command::AddLabel(Label {
+                    at: Pt {
+                        x: at.x,
+                        y: at.y + 3 * GRID_NM,
+                    },
+                    text: format!("N{i}").into(),
+                }))
+                .unwrap();
+        }
+        let doc = cx.new(|_| initial);
+        let document = crate::sheet::SheetDocument::new(doc);
+        let scope = Rc::new(Scope {
+            counting: Cell::new(false),
+            allocs: Cell::new(0),
+            omnia_calls: Cell::new(0),
+        });
+        let result = Rc::new(Cell::new(None));
+
+        struct Host {
+            document: crate::sheet::SheetDocument,
+            scope: Rc<Scope>,
+            result: Rc<Cell<Option<usize>>>,
+        }
+        impl Render for Host {
+            fn render(
+                &mut self,
+                _window: &mut Window,
+                _cx: &mut Context<Self>,
+            ) -> impl IntoElement {
+                let document = self.document.clone();
+                let scope = self.scope.clone();
+                let result = self.result.clone();
+                gpui::canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, cx| {
+                        let off = LayerVisibility {
+                            designators: false,
+                            values: false,
+                            net_names: false,
+                            pin_numbers: false,
+                            grid: false,
+                        };
+                        let variants = [
+                            LayerVisibility::ALL,
+                            LayerVisibility {
+                                designators: false,
+                                ..LayerVisibility::ALL
+                            },
+                            LayerVisibility {
+                                values: false,
+                                ..LayerVisibility::ALL
+                            },
+                            LayerVisibility {
+                                net_names: false,
+                                ..LayerVisibility::ALL
+                            },
+                            LayerVisibility {
+                                pin_numbers: false,
+                                grid: false,
+                                ..LayerVisibility::ALL
+                            },
+                            off,
+                        ];
+                        let mut views = Vec::new();
+                        for (zoom, pan) in [(1.0, 0.0), (1.6, 37.5), (0.45, -12.25)] {
+                            for layers in variants {
+                                let mut camera = Camera::new(Pt::ZERO, zoom, bounds);
+                                camera.pan_by(point(pan, pan * 0.5));
+                                views.push(
+                                    SheetView::with_document(
+                                        camera,
+                                        &omnia_theme::GRAPHITE,
+                                        document.clone(),
+                                    )
+                                    .with_layer_visibility(layers),
+                                );
+                            }
+                        }
+                        // Warm: shape every line and grow every buffer once.
+                        for view in &views {
+                            view.paint_with_scope(bounds, window, cx, &*scope);
+                        }
+                        scope.counting.set(true);
+                        for _ in 0..3 {
+                            for view in &views {
+                                view.paint_with_scope(bounds, window, cx, &*scope);
+                            }
+                        }
+                        scope.counting.set(false);
+                        result.set(Some(scope.allocs.get()));
+                    },
+                )
+                .size_full()
+            }
+        }
+
+        let host_scope = scope.clone();
+        let host_result = result.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Host {
+            document,
+            scope: host_scope,
+            result: host_result,
+        });
+        cx.run_until_parked();
+        assert!(scope.omnia_calls.get() > 0, "the sheet painted");
+        assert_eq!(
+            result.get(),
+            Some(0),
+            "warm SheetView paints with hidden layers must not allocate (B10, INV7)"
+        );
+    }
+
+    /// T8.2 / D5 / K14 regression: when a hidden net label is closer to the pointer than a
+    /// visible part or wire that still lies within K14's 4 px hit tolerance, pressing and
+    /// dragging must select and drag the visible part or wire rather than blocking the tool,
+    /// while leaving the hidden net label untouched.
+    #[gpui::test]
+    fn t8_2_hidden_net_label_does_not_block_dragging_visible_item(cx: &mut TestAppContext) {
+        let g = GRID_NM;
+        let parts = [(
+            Part {
+                symbol: omnia_doc::SymbolId(0),
+                at: Pt { x: 0, y: 0 },
+                orient: Orient::IDENTITY,
+                designator: "R1".into(),
+                value: "10k".into(),
+            },
+            vec![Pt { x: -2 * g, y: 0 }, Pt { x: 2 * g, y: 0 }],
+            Rect {
+                min: Pt { x: -g, y: -g },
+                max: Pt { x: g, y: g },
+            },
+        )];
+        let wires = [Wire {
+            a: Pt {
+                x: -4 * g,
+                y: 10 * g,
+            },
+            b: Pt {
+                x: 4 * g,
+                y: 10 * g,
+            },
+        }];
+        // Label 0 sits 1 grid step below R1's body (off both pins so moving R1 must not carry it);
+        // Label 1 sits 1 grid step below the wire; Label 2 is isolated in empty space.
+        let labels = [
+            Label {
+                at: Pt { x: 0, y: 2 * g },
+                text: "NEAR_PART".into(),
+            },
+            Label {
+                at: Pt { x: 0, y: 11 * g },
+                text: "NEAR_WIRE".into(),
+            },
+            Label {
+                at: Pt {
+                    x: -16 * g,
+                    y: -16 * g,
+                },
+                text: "ALONE".into(),
+            },
+        ];
+        let initial = Doc::from_items(parts, wires, labels).unwrap();
+        let doc = cx.new(|_| initial);
+        let doc_clone = doc.clone();
+        // At zoom 0.15, 1 GRID_NM is 3 logical px (inside K14's 4 px tolerance), so pressing on
+        // a hidden label's anchor is closer to the hidden label (0 px) than to the adjacent part
+        // or wire (3 px), while both remain within K14 tolerance.
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 0.15, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &GRAPHITE, cx);
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+
+        let hidden = LayerVisibility {
+            net_names: false,
+            ..LayerVisibility::ALL
+        };
+        cx.update(|_, cx| overlay.update(cx, |v, cx| v.set_layer_visibility(hidden, cx)));
+
+        let r1 = ItemId::Part(PartId(0));
+        let w0 = ItemId::Wire(WireId(0));
+        let near_part = Pt { x: 0, y: 2 * g };
+        let near_wire = Pt { x: 0, y: 11 * g };
+        let alone = Pt {
+            x: -16 * g,
+            y: -16 * g,
+        };
+
+        // Precondition: unfiltered K14 hit_test picks the hidden net label at both points, while
+        // visible hit_test picks the part/wire.
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            let tol = crate::selection::hit_tolerance_nm(overlay.read(cx).camera());
+            let mut scratch = Vec::new();
+            assert_eq!(
+                omnia_doc::hit_test(d, near_part, tol, &mut scratch).map(|h| h.item),
+                Some(ItemId::Label(LabelId(0)))
+            );
+            assert_eq!(
+                crate::selection::hit_test_visible(d, near_part, tol, true, &mut scratch)
+                    .map(|h| h.item),
+                Some(r1)
+            );
+            assert_eq!(
+                omnia_doc::hit_test(d, near_wire, tol, &mut scratch).map(|h| h.item),
+                Some(ItemId::Label(LabelId(1)))
+            );
+            assert_eq!(
+                crate::selection::hit_test_visible(d, near_wire, tol, true, &mut scratch)
+                    .map(|h| h.item),
+                Some(w0)
+            );
+        });
+
+        // 1. Pressing on the hidden label near R1 selects AND drags R1 without moving Label 0.
+        let part_press = screen_of(&overlay, cx, near_part);
+        let part_drop = screen_of(&overlay, cx, Pt { x: 6 * g, y: 4 * g });
+        cx.simulate_mouse_down(part_press, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.selection(), &[r1]);
+            assert!(
+                matches!(
+                    v.tools.state(),
+                    tool::ToolState::Dragging(drag) if drag.pressed == r1 && drag.items == vec![r1]
+                ),
+                "expected part drag, got {:?}",
+                v.tools.state()
+            );
+        });
+        cx.simulate_mouse_move(part_drop, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(part_drop, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_ne!(
+                d.part(PartId(0)).unwrap().at,
+                Pt::ZERO,
+                "R1 must have moved"
+            );
+            assert_eq!(
+                d.label(LabelId(0)).unwrap().at,
+                near_part,
+                "hidden net label near R1 must not move"
+            );
+        });
+
+        // 2. Pressing on the hidden label near W0 selects AND drags the wire segment without
+        // moving Label 1.
+        let wire_press = screen_of(&overlay, cx, near_wire);
+        let wire_drop = screen_of(&overlay, cx, Pt { x: 0, y: 15 * g });
+        cx.simulate_mouse_down(wire_press, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert_eq!(v.selection(), &[w0]);
+            assert!(
+                matches!(
+                    v.tools.state(),
+                    tool::ToolState::DraggingSegment(seg) if seg.wire == WireId(0)
+                ),
+                "expected wire segment drag, got {:?}",
+                v.tools.state()
+            );
+        });
+        cx.simulate_mouse_move(wire_drop, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(wire_drop, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            let moved_wire = d.wire(WireId(0)).unwrap();
+            assert_ne!(moved_wire.a.y, 10 * g, "wire segment must have moved");
+            assert_eq!(
+                d.label(LabelId(1)).unwrap().at,
+                near_wire,
+                "hidden net label near wire must not move"
+            );
+        });
+
+        // 3. Pressing on an isolated hidden net label starts no tool drag and leaves it untouched.
+        let rev_before = cx.update(|_, cx| doc.read(cx).revision());
+        let alone_press = screen_of(&overlay, cx, alone);
+        let alone_drop = screen_of(
+            &overlay,
+            cx,
+            Pt {
+                x: -12 * g,
+                y: -12 * g,
+            },
+        );
+        cx.simulate_mouse_down(alone_press, MouseButton::Left, Modifiers::none());
+        cx.update(|_, cx| {
+            let v = overlay.read(cx);
+            assert!(
+                !v.tools.is_dragging(),
+                "isolated hidden label must not drag"
+            );
+            assert!(v.state.is_rubber_banding(), "falls back to rubber band");
+        });
+        cx.simulate_mouse_move(alone_drop, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(alone_drop, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let d = doc.read(cx);
+            assert_eq!(d.revision(), rev_before);
+            assert_eq!(d.label(LabelId(2)).unwrap().at, alone);
+            assert!(
+                !overlay
+                    .read(cx)
+                    .selection()
+                    .contains(&ItemId::Label(LabelId(2)))
+            );
         });
     }
 }
