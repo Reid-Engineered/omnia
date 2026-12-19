@@ -89,7 +89,7 @@ can choose a simulator.
 
 ## Milestone MC1 — Place and connect the part
 
-### MC1.0 Establish shared crate contracts · todo
+### MC1.0 Establish shared crate contracts · done
 
 Agree on how Omnia will describe chip memory, wiring, messages and errors in code. Put
 those definitions in one shared library so teams can build the loader, wiring checks and
@@ -238,3 +238,5 @@ any obstacles so the owner can decide whether to pursue two-way simulation.
 2026-12-15 MC0.2 needs-human — Ran the same hand-assembled MCTC3, input-phase, reset and unsupported-operation probes on AVR8js 0.21.1, simavr 13d4ed3, litz-avr 0.17.0, avr8rs 0.1.1 and avr-emulator 0.1.2, outside the workspace (docs/measurements/MC0.2/). MCTC3 matches the hand count on simavr, litz-avr and avr-emulator; AVR8js and avr8rs charge CBI one cycle (period 5). No core models the input synchronizer and none traps every unsupported operation, so MCINV2 and the MCD3 traps belong to the adapter. litz-avr fails deny.toml. Diagnostic timing on a non-reference M1 Max, on battery under load, certifies nothing. Recommends avr-emulator plus an Omnia device layer; HF1 open.
 
 2026-12-18 MC0.2 done (HF1 signed) — Owner recorded HF1 decision: use `avr-emulator =0.1.2` (BSD-3-Clause, no dependencies) as the CPU with an Omnia-owned ATmega328P device layer in `omnia-mcu` inside the MCD3 worker (with the five MC0.2 conditions: exact version pin, gate unsupported AVRe+ instructions, reset SP to RAMEND, BSD fork contingency, keep GPL-3.0 `simavr` unbundled as reference only); keep `MCQ1`–`MCQ3` defaults (28-pin DIP at fixed 1 MHz, session-only HEX loading in MC2.1, digital preview first); and adopt the `MCK2` worker IPC caps (64 KiB request, 2 MiB binary trace reply). `mcu-plan.md`, `mcu-roadmap.md` and `docs/measurements/MC0.2.md` updated. Unlocks `MC1.0`, `MC1.1` and `MC1.3`.
+
+2026-12-19 MC1.0 done — Created GPUI-free `omnia-mcu` (`omnia-doc`, `omnia-circuit`, `sha2 = "0.10"`, `proptest` dev-dep, `iter_over_hash_type = "deny"`, no `avr-emulator`) with shared contracts in `src/types.rs` (`MCD1`–`MCD4`, `MCK1`, `MCK2`, `MCINV1`, `MCINV2`, `HF1`), stub boundaries in `src/{image,topology,protocol}.rs` returning typed unimplemented/bounds errors, consumer integration and property tests in `tests/contracts.rs`, and added `"omnia-mcu"` to the `INV12` check in `xtask/src/main.rs`. Unlocks `MC2.0` and `MC2.1` (and `MC1.2` once `MC1.1` lands).
