@@ -43,12 +43,18 @@ flowchart TD
   EA12 --> EA51
   EA52["EA5.2 · Public outputs"]
   EA51 --> EA52
-  EA61["EA6.1 · Bench protocol"]
-  EA61 --> HX1{"HX1 · Approve capture"}
-  EA13 --> EA61
-  EA62["EA6.2 · Measured curves"]
-  EA62 --> HX2{"HX2 · Approve ranges"}
-  HX1 --> EA62
+  EA61["EA6.1 · Source review"]
+  EA02 --> EA61
+  EA61 --> HX1{"HX1 · Approve sources"}
+  HX1 --> EA62["EA6.2 · Normalize curves"]
+  EA62 --> EA63["EA6.3 · Component sweeps"]
+  EA13 --> EA63
+  EA62 --> EA64["EA6.4 · Published circuits"]
+  EA12 --> EA64
+  EA03 --> EA64
+  EA63 --> EA65["EA6.5 · Model coverage"]
+  EA64 --> EA65
+  EA65 --> HX2{"HX2 · Approve claims"}
   EA71["EA7.1 · Mutation matrix"]
   EA22 --> EA71
   EA32 --> EA71
@@ -71,7 +77,7 @@ flowchart TD
 | References | EA1.1 and EA1.2 in parallel | EA2.1 then EA2.2 |
 | Generated cases | Prepare after EA0.3 and EA1.1 | EA3.1 then EA3.2 |
 | Instruments | Wait for runner and dynamic references | EA5.1 then EA5.2 |
-| Lab | Wait for device decks | EA6.1 then EA6.2 after capture approval |
+| References and models | EA6.1 then EA6.2 after HX1 | EA6.3 and EA6.4 in parallel once their inputs merge, then EA6.5 |
 | Integration | Wait for all four inputs to EA7.1 | EA7.1 then EA7.2 and approved EA7.3 |
 
 No round barrier. EA0.2 owns shared declarations and manifests. Serialize shared
@@ -87,8 +93,8 @@ decision closes it. Rejection blocks the affected path pending revision.
 
 | ID | Producer | Owner decision |
 | --- | --- | --- |
-| HX1 | EA6.1 | Approve equipment, capture protocol, uncertainty and data rights before bench work. |
-| HX2 | EA6.2 | Accept named model revisions and ranges for physical claims only. |
+| HX1 | EA6.1 | Review source independence, permitted reuse, attribution and the proposed evidence tiers before extraction. |
+| HX2 | EA6.5 | Approve only the claims supported by each source, model revision and tested range. |
 | HX3 | EA7.2 | Approve measured schedules, storage and enforcement before enabling CI gates. |
 
 ## Milestone EA0 — Define and replay cases
@@ -207,23 +213,51 @@ Follow a known circuit through supported tool and export paths, then change it a
 - Owns: crates/omnia-agent/tests/accuracy.rs, crates/omnia-cli/tests/accuracy.rs, tests/export_accuracy.rs
 - Done when: Assert units, precision, axes, run identity and completeness against independent fixtures. Old results and clipped exports fail.
 
-## Milestone EA6 — Validate real components
+## Milestone EA6 — Validate models against published references
 
-### EA6.1 Prepare physical characterization · todo
+Use existing datasets and datasheets throughout. No task requires lab equipment or
+original measurements. EA6 and EA7 can finish independently. Until HX2, EA7 reports
+model coverage as unverified.
 
-Specify equipment, operating points, loading, held-out data, uncertainty and capture rights for RC and diode trials.
+### EA6.1 Review sources and redistribution rights · todo
 
-- Lane: lab · Depends: EA1.3 · Read: EAD6, EAQ3, EATC8, PD9
-- Owns: fixtures/accuracy/measured/protocol.md, scripts/accuracy/capture/, docs/measurements/EA6.1.md
-- Done when: A dry run rejects missing calibration and overlapping fit data. Freeze the protocol and request HX1 before capture.
+Identify published diode data and an experimentally measured RC response. Classify each series and trace its origin independently of the model under test.
 
-### EA6.2 Validate declared model ranges · todo
+- Lane: evidence · Depends: EA0.2 · Read: EAD6, EAQ3, EATC8, PD9
+- Owns: fixtures/reference/{catalog.toml,README.md}, docs/measurements/EA6.1.md, THIRD_PARTY.md
+- Done when: Both examples have pinned citations, usable conditions, permitted derived data, attribution and proposed tiers. Document excluded sources and request HX1.
 
-Compare authorized captures with frozen predictions. Publish discrepancy, uncertainty and tested range by model revision.
+### EA6.2 Extract and normalize reference curves · todo
 
-- Lane: lab · Depends: EA6.1 · Read: HX1 decision, EAD6, EATC8
-- Owns: fixtures/accuracy/measured/data/, tests/model_fidelity.rs, docs/measurements/EA6.2.md, docs/measurements/EA6.2/
-- Done when: Raw evidence reproduces each verdict. Request HX2 for supported ranges. Inconclusive or failed regions remain unverified.
+Convert approved tables and plots to signed SI series. Preserve extraction settings, calibration points and uncertainty separately from the source measurements.
+
+- Lane: evidence · Depends: EA6.1 · Read: HX1 decision, EAD6, EATC8, EAK1
+- Owns: scripts/accuracy/reference/, fixtures/reference/{diodes,circuits}/, src/accuracy/reference.rs, src/accuracy/mod.rs, tests/reference_data.rs
+- Done when: Both datasets load offline with matching hashes and independent check points. Tests reject wrong units, log-axis mistakes, ambiguous series, unapproved data and overlapping fit and validation sets.
+
+### EA6.3 Automate component characterization · todo
+
+Sweep the matching diode model on both engines at the published bias and temperature. Check the forward curve over the documented current range.
+
+- Lane: models · Depends: EA6.2, EA1.3 · Read: EAD2, EAD6, EATC4, EATC8
+- Owns: tests/component_characterization.rs, fixtures/accuracy/characterization/
+- Done when: Each point reports signed error, uncertainty, tier and verdict. Tests distinguish typical curves from guaranteed limits and reject a mismatched variant or temperature.
+
+### EA6.4 Replay published circuit experiments · todo
+
+Reconstruct the published RC experiment through document commands. Match drive, loading and observation conditions and compare each engine with measured points and the independent analytical response.
+
+- Lane: circuits · Depends: EA6.2, EA1.2, EA0.3 · Read: EAD2–3, EAD6, EATC3, EATC8
+- Owns: tests/published_circuits.rs, fixtures/accuracy/published/
+- Done when: Offline replay reproduces separate numerical and experimental verdicts. A changed load is detected. Missing uncertainty yields no measured pass and simulated data cannot qualify as experimental.
+
+### EA6.5 Publish model accuracy and validated ranges · todo
+
+Combine the two reports by evidence tier, engine, source revision, model hash and operating region. Show failed, inconclusive and untested regions.
+
+- Lane: evidence · Depends: EA6.3, EA6.4 · Read: EAD6, EAQ3, EATC8
+- Owns: scripts/accuracy/model_report/, docs/measurements/EA6.5.md, docs/measurements/EA6.5/
+- Done when: Offline regeneration reproduces both reports and detects stale inputs. Each claim links to its source, conditions and uncertainty. Request HX2 for the supported ranges only.
 
 ## Milestone EA7 — Qualify and enforce the suite
 
@@ -249,8 +283,10 @@ Wire PR, scheduled and release modes to the approved manifests and publish a cov
 
 - Lane: release · Depends: EA7.2 · Read: HX3 decision, EAD1, EAD5, EAQ3
 - Owns: .github/workflows/{ci,accuracy}.yml, xtask/src/accuracy.rs, docs/accuracy.md
-- Done when: A clean run accounts for every required case. Missing backend, shard, survivor and wrong value each block green. Report hardware coverage independently.
+- Done when: A clean run accounts for every required case. Missing backend, shard, survivor and wrong value each block green. Report published model evidence separately, including HX2 status.
 
 ## Log
 
 2026-12-19 EA0.1 done — Defined EAD1–6, EAK1, EAINV1–4, EATC1–8 and EAQ1–3. EA0.2 starts implementation. HX1–3 remain open.
+
+2026-12-19 EA0.1 done — Revised EAD6, EATC8 and EAQ3 to use published evidence. EA6.1–5 replace the capture workflow. HX1 reviews sources and HX2 reviews the combined report. No laboratory work is required.

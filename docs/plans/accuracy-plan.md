@@ -20,7 +20,7 @@ Report five verdicts separately for each applicable case.
 | Numerical accuracy | Each engine against a mathematical reference, physical residuals and convergence | Correct peak with a delayed edge |
 | Parity | RIS-C against ngspice with the same settings | Disagreement near a switching threshold |
 | Measurement | Raw samples through the actual instrument, export and agent paths | Correct samples displayed in the wrong units |
-| Model fidelity | Measurements with uncertainty and a declared operating range | Accurate solution of a poor device model |
+| Model fidelity | Published measurements with uncertainty and a declared operating range | Accurate solution of a poor device model |
 
 A release report names exactly which rows, operating ranges and revisions passed.
 A parity-only result leaves absolute accuracy unverified. Physical claims require HX2.
@@ -105,7 +105,7 @@ exact comparison. Averages cannot override a failed point.
 | EATC5 | Generate valid grounded networks across decades. Check superposition with zero initial state, voltage-driven resistive scaling, series/parallel equivalents and reciprocity on reciprocal networks. Rename, reorder, rotate with wiring preserved, save/reload and reverse probes. |
 | EATC6 | Nearly cancelling voltages, tiny leakage, stiff time constants, narrow pulses, high dynamic range and long runs. Separate solvable cases from conflicting sources, floating nets and specified non-convergence. Require the expected ERC or solver error at the right stage. |
 | EATC7 | 10 V peak sine plus 5 V offset over whole cycles gives 5 V mean, √50 V AC RMS, √75 V total RMS and 20 Vpp. Exercise supported modes, polarity, duty, crossover, gain, phase, rounding, prefixes, stale edits and sample loss. |
-| EATC8 | Characterize an RC network and a diode sweep first. Record component values, temperature, loading, instrument settings, calibration, repeatability and uncertainty. Expand by model and operating region. |
+| EATC8 | Compare a 1N4148 forward I–V curve at a stated temperature and a published RC filter response under documented source and load conditions. Check units, polarity, log axes and uncertainty. Keep typical curves separate from experimental measurements. |
 
 ## EAD4 · Prove sensitivity and reproduce failures
 
@@ -138,20 +138,69 @@ timed campaigns. Only Orion certifies budgets. CI runs deterministic correctness
 checks. Record raw evidence under `docs/measurements/<task-id>/` with a sibling
 summary. Keep large routine CI traces in artifacts with hashes and retention dates.
 
-## EAD6 · Model evidence
+## EAD6 · Published evidence for component and circuit models
 
-Freeze the circuit, sample population, uncertainty calculation, acceptance envelope
-and held-out validation points before capture. Include probe loading and component
-tolerances. Keep fitting data separate. Require absolute discrepancy plus expanded
-measurement uncertainty within the declared model allowance. Flag inconclusive
-measurements separately. Preserve raw captures, provenance and redistribution
-permission. Report only tested ranges and revisions. Revalidate changed models.
+Use published measurements and manufacturer datasheets as the primary references.
+EA6 can finish entirely offline once the reviewed fixtures are committed. Building
+a circuit or buying equipment is optional future work outside the dependency graph.
+
+### What each source can establish
+
+Classify each series by its origin, even when one document contains several kinds
+of evidence. The letters identify different claims rather than a combined score.
+
+| Tier | Reference | Permitted conclusion |
+| --- | --- | --- |
+| A | Exact mathematical solution | Numerical accuracy for the stated assumptions |
+| B | Independent published experimental data with documented conditions and uncertainty | Agreement with the measured samples within the declared uncertainty |
+| C | Manufacturer characterization or typical datasheet curves | Agreement with representative behavior at stated conditions. Record whether measured, typical or of unknown origin |
+| D | Guaranteed minimum or maximum specification | Compliance with the applicable one-sided or two-sided bound at the specified test point |
+| E | Simulated curve, reference deck or manufacturer model | Implementation parity only, including simulated traces printed in a datasheet |
+
+A typical value cannot supply a guaranteed limit. Unknown provenance cannot support
+a measured claim. Track common sources so a model and curves derived from that
+same model never count as independent validation.
+
+### Reference database and offline replay
+
+- Store each approved dataset under `tests/sim/fixtures/reference/<family>/<id>/`
+  with `source.toml`, normalized CSV series and a reproducible extraction record.
+  Pin publisher, title, URL, revision, page/figure/table, series, evidence tier,
+  source digest, licence, attribution, redistribution basis and derived file hashes.
+  Include source files only when permitted. If derived data cannot be distributed,
+  exclude the fixture and find a permitted equivalent. CI never downloads a source.
+- Prefer tabulated values. For plots preserve axis units, linear/log scales, tick
+  calibration, trace identity, selected points and digitization uncertainty. Verify
+  against independent check points before converting to signed SI values. Reject
+  ambiguous curves or missing test conditions. Never extrapolate beyond the source.
+- Record exact part variant and model hash, bias, temperature, stimulus, tolerances,
+  instrument loading and available measurement uncertainty. For complete circuits
+  include the schematic, actual component values where known, source impedance,
+  load and observation window. Flag missing information that limits interpretation.
+
+### Acceptance and reporting
+
+Freeze comparison points, uncertainty propagation, interpolation, allowed discrepancy
+and fit/validation split before observing predictions. Reserve independent held-out
+series for validation. For tier B combine measurement, digitization and interpolation
+uncertainty into a documented expanded bound U. For discrepancy d and allowance L,
+pass when abs(d) + U ≤ L, fail when abs(d) − U > L, otherwise report inconclusive.
+Unknown uncertainty cannot be treated as zero. For C report deviations against a
+predeclared typical-curve envelope. For D check the published bounds directly.
+Neither substitutes for B. Keep A and E under EAK1.
+
+Publish verdicts by engine, part, model revision, evidence tier and tested region.
+Identify gaps, conflicts and excluded sources. Never interpolate a claim across
+untested regions. Invalidate affected results when inputs or models change.
+HX2 reviews the supported claims and their limits. Missing evidence leaves a gap
+without requiring a new lab campaign.
 
 ## Open defaults
 
 - **EAQ1** Start with the existing Rust test workspace and offline reviewed fixtures.
-  Log licences before adding dependencies. Keep hardware out of ordinary CI.
+  Log licences before adding dependencies. Use only local fixtures in CI.
 - **EAQ2** Counts are sizing targets until HX3 approves a measured schedule.
   Keep existing checks mandatory throughout rollout.
-- **EAQ3** Publish numerical coverage independently of hardware coverage. Without
+- **EAQ3** Use published references for EA6 (owner direction, 2026-12-19).
+  Report numerical and model coverage independently. Without
   HX2 approval mark the corresponding physical range unverified.
