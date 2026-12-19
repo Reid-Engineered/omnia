@@ -1575,3 +1575,7 @@ only) passed; `omnia-agent` (204 lib + 3 `render_svg`), `omnia-cli` (49 bin + 6 
 `incremental` + 5 `questions` + 33 `recognise` + 27 `views` + 4 doc; `invariants` 2/3 under
 Homebrew `rustc 1.100.1` due to `build-dir`, 3/3 under pinned `1.98.1`) passed. Full
 `cargo test --workspace` and Windows CI checks left to CI. Nothing measured; `HC3` pending.
+Independent review follow-up (2026-12-18, 0 blockers, 2 minor): fixed `C2.5.md` §2.2 Gap 2 to
+list `add_label` (clarifying `omnia_undo` is only in `hb08_edit_then_undo_noop` and noting
+`hb05_edit_add_c2` places by library symbol name over MCP), and added `net:wire:<id>`
+(`CircuitKey::Wire`) to `omnia-agent.md`'s typed handles list.

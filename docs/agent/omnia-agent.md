@@ -271,7 +271,7 @@ with `limit_exceeded` (`context_budget`). `views` holds at most `8` entries
   (`HUB_PIN_THRESHOLD`), are never expanded inline; inline member lists stop at `16` pins
   (`INLINE_MEMBER_LIMIT`). Use `{"net": {"name": "<typed key>"}}` to page a hub's members.
 - **Handles and `CK12` / `CK13` errors:** typed handles (`part:<id>`, `wire:<id>`, `label:<id>`,
-  `part:<id>#<pin>`, `net:"..."`, `net:pin:<p>.<i>`) are unambiguous. Aliases matching more than
+  `part:<id>#<pin>`, `net:"..."`, `net:pin:<p>.<i>`, `net:wire:<id>`) are unambiguous. Aliases matching more than
   one entity fail with `ambiguous_handle {candidate_count, candidates}`; misses fail with
   `unknown_item {suggestions}` (both bounded sorted prefixes fitting the error envelope in both
   channels, `CINV13`). Live cursors from another `(lineage, revision)` fail with `stale_cursor`;
