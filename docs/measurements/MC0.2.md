@@ -1,9 +1,11 @@
 # MC0.2 Compare AVR implementations and review the scope
 
-**Status: `needs-human` (HF1).** Five AVR cores ran the same hand-assembled probes on a
+**Status: `done` (HF1 decided by owner on 2026-12-18).** The owner approved `avr-emulator =0.1.2`
+(BSD-3-Clause, no dependencies) with an Omnia-owned ATmega328P device layer under the five
+conditions below, confirmed `MCQ1`–`MCQ3` defaults, and accepted the `MCK2` IPC caps (64 KiB
+request, 2 MiB binary reply). Five AVR cores ran the same hand-assembled probes on a
 development Mac. This is **not the reference machine**: every timing below is diagnostic and
-certifies nothing (AGENTS.md hard rule 3). The owner decides HF1. This file recommends; it does
-not answer.
+certifies nothing (AGENTS.md hard rule 3).
 
 Ids: MCS1, MCD1–MCD4, MCK1, MCK2, MCINV1, MCINV2, MCTC3, MCTC4, HF1. Defaults relied on: MCQ1
 (28-pin DIP, one fixed 1 MHz clock), MCQ2 (raw image only; HEX loading is MC2.1), MCQ3 (digital
