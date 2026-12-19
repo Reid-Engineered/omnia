@@ -46,6 +46,8 @@ Define the connection between schematic components and simulation models, circui
 
 **Detailed work:** ERC, netlist lowering, dual simulation engines (`ngspice` + `Reid-Engineered/RIS-C`), analog models, live streaming, virtual instruments (`XSC1`, `XMM1`, `XBP1`, Results dock), and agent simulation tools in the [simulation plan](docs/plans/sim-plan.md) and [simulation roadmap](docs/plans/sim-roadmap.md). Owner decisions (2026-11-23): both engines in parallel from Milestone S1, full analog core (`OP`, `TRAN`, `AC`, `DC`), passives/sources/diode/BJT/MOSFET/op-amp models, and Oscilloscope + Multimeter + Bode Plotter + Results panel in v1. Component definitions, pin roles, typed parameters and embedded model bindings (the definitions and bindings the simulator lowers) are specified in the [parts plan](docs/plans/parts-plan.md) (`PD1`–`PD11`) and [parts roadmap](docs/plans/parts-roadmap.md); lowering to solver input belongs to the simulation plan.
 
+The [electrical accuracy plan](docs/plans/accuracy-plan.md) and [implementation roadmap](docs/plans/accuracy-roadmap.md) extend Stage 3 verification with independent calculations, conservation checks, fault injection and end-to-end instrument tests. Model validation uses published measurements and datasheets. Building physical circuits is optional.
+
 ## 4. Complete the desktop experience
 
 **User outcome:** a new user can find their work, learn the basic workflow, and recover from ordinary mistakes.

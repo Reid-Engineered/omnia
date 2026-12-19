@@ -34,6 +34,7 @@ ROADMAPS = (
     ("docs/plans/context-roadmap.md", "Circuit-context-roadmap", "Circuit context"),
     ("docs/plans/plugin-roadmap.md", "Plugin-roadmap", "Plugins"),
     ("docs/plans/mcu-roadmap.md", "MCU-roadmap", "MCU support"),
+    ("docs/plans/accuracy-roadmap.md", "Electrical-accuracy-roadmap", "Electrical accuracy"),
 )
 
 PLANS = (
@@ -46,6 +47,7 @@ PLANS = (
     ("docs/plans/context-plan.md", "Circuit context"),
     ("docs/plans/plugin-plan.md", "Plugins"),
     ("docs/plans/mcu-plan.md", "MCU support"),
+    ("docs/plans/accuracy-plan.md", "Electrical accuracy"),
 )
 
 STATUSES = ("todo", "doing", "done", "blocked", "needs-human")
