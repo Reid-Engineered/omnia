@@ -1,0 +1,17 @@
+Omnia ngspice bundle (sim-plan.md SD12, SINV11; sim-roadmap.md S4.2)
+
+platform         : linux x86_64
+ngspice version  : 47 (unmodified upstream release)
+source tarball   : https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47.tar.gz
+source sha256    : 894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f
+build stamp      : 040129499020cf385ce642f3f75912fecf6c19cb880f8b91d771465e346fe62d
+SOURCE_DATE_EPOCH: 1735689600
+CFLAGS           : -O2
+configure flags  : --disable-dependency-tracking --with-ngshared --disable-debug --enable-xspice --disable-cider --disable-klu --disable-osdi --disable-openmp --without-x --with-readline=no --with-editline=no --with-fftw3=no ac_cv_header_sndfile_h=no ac_cv_lib_sndfile_sf_command=no ac_cv_header_samplerate_h=no ac_cv_lib_samplerate_src_process=no
+build subdirs    : src/misc src/maths src/frontend src/spicelib src/xspice/mif src/xspice/cm src/xspice/enh src/xspice/evt src/xspice/idn
+                   (src/xspice/icm is skipped: it holds the GPLv2+ table.cm codemodel)
+compiler         : cc (GCC) 16.2.1 20260810
+build host       : Linux 7.2.7-arch1-1
+
+Rebuild: bash source/build-ngspice.sh --out <dir> --work-dir <dir>
+(build prerequisites: a C/C++ toolchain, GNU make, bison, flex)
