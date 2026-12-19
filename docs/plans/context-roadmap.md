@@ -297,7 +297,7 @@ journal and the views, so that sim S1.2 can start.
 - Done when: every question passes the proxy within CB11 and CB12; the bytes-per-token ratio is
   recorded.
 
-### C2.5 Gate: milestone C2 · todo → HC3
+### C2.5 Gate: milestone C2 · needs-human → HC3
 - Lane: agent · Depends: C2.4, A1.9 · Read: CD16; section 10
 - Owns: `docs/measurements/C2.5.md`; `docs/agent/omnia-agent.md` (the context section)
 - Do: write the HC3 run sheet; add `omnia_context` to the agent contract with evidence tiers.
@@ -1540,6 +1540,45 @@ behaviour as the default; no classification change. Checks on this macOS develop
 passing app tests (`shell.rs:2433`, `toasts().is_empty()`); independent review reproduced it
 on plain main. Remaining workspace suites are left to CI. No dependency or lint exemption
 added. Nothing measured; C4.4/HC5 not started.
+
+2026-12-18 C2.5 needs-human — Prepared the `HC3` owner run sheet in `docs/measurements/C2.5.md`
+and added the `## Circuit context` section with evidence tiers to `docs/agent/omnia-agent.md`
+(`C2.5`, `HC3`, `CD9`, `CD10`, `CD14`, `CD16`, `CD18`, `CB11`, `CB12`, `CK7`–`CK15`, `CINV5`,
+`CINV7`, `CINV9`, `CINV11`, `CINV13`, `CQ3`, `CQ4`, `CQ6`, `AK1`, `AK5`, `AINV2`, `AINV7`,
+`AINV11`, `CTC-mcp-01`). `C2.5.md` covers setup (`omnia mcp --root <DIR>`), the 23-sheet /
+77-question inventory (`C2.4`), paired Arm A (A1 read tools only) vs Arm B (`omnia_context`,
+`omnia://doc/{doc_id}/context`, and `circuit: {}` edit deltas) protocol with an optional
+14-question ~1-hour stratified subset (exact `question_id` strings from `responses.jsonl`),
+the `CD10`/`CQ3` client channel-forwarding check across `AK1` revisions, empty owner recording
+tables, `C2.4` baseline and `CQ6`/`CB11` B/tok context, and pending owner dispositions for
+`HC3` targets, `CQ3`, `CQ4`, and `CQ6`. Documents two repo gaps for the owner without touching
+unowned crates: (1) `crates/omnia-circuit/tests/questions/` has `dump_question_responses_jsonl`
+but no `.ron` sheet exporter yet; (2) `hb01_edit_set_param_r1` and `hb08_edit_then_undo_noop`
+use `Command::SetParam`, which is `planned` on the MCP surface. `omnia-agent.md` documents
+`omnia_context`, all view specs, exact `omnia-circuit`/`omnia-cli` budget/hub/cursor/handle
+constants, `context_lines_text` channel behavior (clarifying that an empty-`views` request
+returns one `summary` view with `lines`), `omnia://doc/{doc_id}/context` (`CacheHints::LIVE`),
+spawned-binary transcripts in `crates/omnia-cli/tests/context-transcripts/`, `CD14` edit-delta
+tokens (`e1_`/`t1_`/`tc1_`), and evidence tiers distinguishing CI-verified capabilities from
+`HC3`-pending model evidence (`planned`). No `HC3` model run was executed or fabricated, no
+budget was certified, and `CQ3`/`CQ4`/`CQ6` remain unanswered (`AGENTS.md` Hard Rules 3 & 4).
+Checks on macOS (non-reference development machine; pinned `rustc 1.98.1` via `~/.cargo/bin`):
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings`,
+`cargo test -p omnia-cli --test contract` (4/4), `cargo test -p omnia-circuit --test invariants`
+(3/3, incl. `cinv10_clippy_rejects_all_hash_iteration_paths`), `cargo deny check` (`advisories ok,
+bans ok, licenses ok, sources ok`), `python3 -m unittest discover -s .github/wiki` (35/35),
+`git diff --check`, and Rule-1 neutral-reference scan (factual hardware/tokenizer references
+only) passed; `omnia-agent` (204 lib + 3 `render_svg`), `omnia-cli` (49 bin + 6 `context_mcp` +
+4 `contract` + 2 `release_examples` + 2 `sim_mcp`), and `omnia-circuit` (81 lib + 6
+`alloc_circuit` + 9 `bindings` + 16 `findings` + 17 `findings_lazy` + 11 `graph` + 4
+`incremental` + 5 `questions` + 33 `recognise` + 27 `views` + 4 doc; `invariants` 2/3 under
+Homebrew `rustc 1.100.1` due to `build-dir`, 3/3 under pinned `1.98.1`) passed. Full
+`cargo test --workspace` and Windows CI checks left to CI. Nothing measured; `HC3` pending.
+Independent review follow-up (2026-12-18, 0 blockers, 2 minor): fixed `C2.5.md` §2.2 Gap 2 to
+list `add_label` (clarifying `omnia_undo` is only in `hb08_edit_then_undo_noop` and noting
+`hb05_edit_add_c2` places by library symbol name over MCP), and added `net:wire:<id>`
+(`CircuitKey::Wire`) to `omnia-agent.md`'s typed handles list.
 
 2026-12-18 C4.4 needs-human — Prepared the one-command Orion reference campaign for `HC5`
 (`bash docs/measurements/C4.4/run.sh`), archive validator/summarizer
