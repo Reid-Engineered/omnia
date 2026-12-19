@@ -3993,6 +3993,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "omnia-mcu"
+version = "0.1.0"
+dependencies = [
+ "omnia-circuit",
+ "omnia-doc",
+ "omnia-parts",
+ "omnia-symbols",
+ "proptest",
+ "sha2",
+]
+
+[[package]]
 name = "omnia-ngspice-worker"
 version = "0.1.0"
 dependencies = [
