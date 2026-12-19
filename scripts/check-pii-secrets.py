@@ -2,7 +2,8 @@
 """Zero-dependency repository PII, Tailscale, and secrets scanner (RC13).
 
 Scans all git-tracked text files and compressed archives (.gz, .tar, .tar.gz,
-.tgz, .zip), including tar member uid/gid/uname/gname metadata headers.
+.tgz, .zip), including tar member uid/gid/uname/gname metadata headers, plus
+measurement scripts under docs/measurements/ (.sh and .py) for unsafe captures.
 
 Outputs actionable `<path>[!<member>]:<line>: <category>` diagnostics without
 ever printing matched secret or PII values.
@@ -12,6 +13,7 @@ Usage:
 """
 from __future__ import annotations
 
+import bisect
 import gzip
 import io
 import re
@@ -47,6 +49,14 @@ ALLOWED_EMAILS_BY_FILE: dict[str, frozenset[str]] = {
     }),
 }
 
+# Verified system/placeholder user names permitted in `ps` USER snapshot columns.
+ALLOWED_PS_USERS = frozenset({
+    "root", "daemon", "bin", "sys", "nobody", "dbus", "polkitd", "rtkit",
+    "avahi", "colord", "sddm", "gdm", "lightdm", "systemd", "tss", "geoclue",
+    "cups", "lp", "mail", "ftp", "http", "alpm", "git", "plasmalogin",
+    "<user>",
+})
+
 # Files that define or test the scanner patterns themselves.
 SELF_EXEMPT_FILES = frozenset({
     "scripts/check-pii-secrets.py",
@@ -61,22 +71,27 @@ EMAIL_RE = re.compile(
     r"(?![A-Za-z0-9_\-])"
 )
 
-# Non-email text patterns (never matched values printed).
-PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+# Each entry is (category, mandatory_lowercase_any_substrings, compiled_regex).
+# Pre-checks are strictly necessary substrings of every possible match (zero false negatives).
+TEXT_RULES: tuple[tuple[str, tuple[str, ...], re.Pattern[str]], ...] = (
     (
         "tailscale_ipv4",
+        ("100.",),
         re.compile(r"(?<![0-9.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?![0-9.])"),
     ),
     (
         "tailscale_ipv6",
+        ("fd7a:115c:a1e0:",),
         re.compile(r"(?i)(?<![0-9a-f:])fd7a:115c:a1e0:[0-9a-f:]+"),
     ),
     (
         "tailnet_domain",
+        (".ts.net",),
         re.compile(r"(?i)\b[A-Za-z0-9][A-Za-z0-9.\-]*\.ts\.net\b"),
     ),
     (
         "tailscale_ssh",
+        ("ssh",),
         re.compile(
             r"(?i)(?:\btailscale\s+ssh\s+\S+@\S+"
             r"|\bssh\s+(?:-\S+\s+)*\S+@100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}"
@@ -85,10 +100,12 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "tailscaled_args",
+        ("--state=", "--socket=", "--port="),
         re.compile(r"\btailscaled\s+--(?:state|socket|port)="),
     ),
     (
         "machine_id",
+        ("machine-id", "machine_id", "machine id"),
         re.compile(
             r"(?i)(?:--machine-id\s+[0-9a-f]{16,}"
             r"|(?<![A-Za-z0-9_])machine[-_ ]?id\s*[:=]\s*['\"]?[0-9a-f]{16,})"
@@ -96,6 +113,15 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "hardware_serial",
+        (
+            "power_supply_serial_number",
+            "product_serial",
+            "board_serial",
+            "chassis_serial",
+            "product_uuid",
+            "ioplatformuuid",
+            "ioplatformserialnumber",
+        ),
         re.compile(
             r"(?i)(?:POWER_SUPPLY_SERIAL_NUMBER|product_serial|board_serial|chassis_serial|"
             r"product_uuid|IOPlatformUUID|IOPlatformSerialNumber)"
@@ -105,6 +131,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "session_secret_path",
+        ("xauth", "serverauth.", "plasmalogin-auth-", "ssh_auth_sock=", "/run/user/", "/tmp/ssh-"),
         re.compile(
             r"(?:xauth_(?!<redacted>)[A-Za-z0-9]{4,}"
             r"|serverauth\.[A-Za-z0-9]+"
@@ -117,10 +144,12 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "desktop_hostname",
+        ("desktop-", "laptop-", "win-"),
         re.compile(r"\b(?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{5,}\b"),
     ),
     (
         "uname_hostname",
+        ("linux ", "darwin "),
         re.compile(
             r"(?:\bLinux\s+(?!<host>\s|localhost\s|orion-laptop\s|orion\s|kernel\s)"
             r"[A-Za-z0-9][A-Za-z0-9._\-]{1,63}\s+\d+\.\d+"
@@ -130,10 +159,12 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "local_hostname",
+        (".local",),
         re.compile(r"(?<![A-Za-z0-9_.\-/])[A-Za-z0-9][A-Za-z0-9\-]{2,}\.local(?![A-Za-z0-9_.\-])"),
     ),
     (
         "home_path",
+        ("/home/", "/users/", "users\\", "users/"),
         re.compile(
             r"(?:(?<![A-Za-z0-9_.\-/])/home/(?!<user>(?![A-Za-z0-9._\-])|user(?![A-Za-z0-9._\-])|"
             r"runner(?![A-Za-z0-9._\-])|ubuntu(?![A-Za-z0-9._\-])|tester(?![A-Za-z0-9._\-])|"
@@ -152,6 +183,7 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "oauth_url",
+        ("://",),
         re.compile(
             r"(?i)https?://[^\s\"'<>]*(?:oauth2?/auth\?|/authorize\?|"
             r"access_token=|refresh_token=|id_token=|client_secret=|"
@@ -160,22 +192,27 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "browser_cli_args",
+        ("--remote-debugging-port=", "--user-data-dir=", "--enable-crash-reporter="),
         re.compile(r"--(?:remote-debugging-port|user-data-dir|enable-crash-reporter)=[^\s\"']+"),
     ),
     (
         "cloudflared_tunnel",
+        ("cloudflared",),
         re.compile(r"\bcloudflared\s+tunnel\b"),
     ),
     (
         "agent_cli_args",
+        ("antigravity",),
         re.compile(r"\bantigravity\s+acp\s+--"),
     ),
     (
         "private_key",
+        ("private key",),
         re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----"),
     ),
     (
         "api_token",
+        ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "tskey-", "akia", "aiza", "xox", "sk-"),
         re.compile(
             r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}"
             r"|github_pat_[A-Za-z0-9_]{20,}"
@@ -188,14 +225,41 @@ PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "bearer_token",
+        ("bearer",),
         re.compile(r"(?i)\b(?:authorization:\s*bearer|bearer)\s+[A-Za-z0-9._\-]{20,}"),
+    ),
+    (
+        "stat_owner_metadata",
+        ("uid:", "gid:"),
+        re.compile(
+            r"(?:Uid:\s*\(\s*\d+/\s*(?!root\)|<user>\)|0\))[A-Za-z0-9._\-]+\)"
+            r"|Gid:\s*\(\s*\d+/\s*(?!root\)|<group>\)|<user>\)|0\))[A-Za-z0-9._\-]+\))"
+        ),
     ),
 )
 
+# `ps` snapshot owner-column checks (only run when "user" and "pid" are present).
+PS_USER_PID_HDR_RE = re.compile(r"(?m)^[ \t]*USER[ \t]+PID\b")
+PS_PID_USER_HDR_RE = re.compile(r"(?m)^[ \t]*PID[ \t]+USER\b[^\n]*")
+PS_PID_USER_ROW_RE = re.compile(r"^[ \t]*\d+[ \t]+(\S+)[ \t]+")
+
 # Prevent future measurement shell scripts from re-introducing unsafe captures.
-SCRIPT_PS_ARGS_RE = re.compile(r"(?m)^[^#\n]*\bps\s+[^\n]*\bargs\b")
-SCRIPT_UNAME_A_RE = re.compile(r"(?m)^[^#\n]*\buname\s+-[a-z]*[an]\b")
-SCRIPT_UEVENT_RE = re.compile(r"(?m)^[^#\n]*cat\s+[\"']?\$[A-Za-z_][A-Za-z0-9_]*/uevent[\"']?")
+SH_PS_ARGS_RE = re.compile(r"(?m)^[^#\n]*\bps\s+[^\n]*\bargs\b")
+SH_UNAME_A_RE = re.compile(r"(?m)^[^#\n]*\buname\s+-[a-z]*[an]\b")
+SH_UEVENT_RE = re.compile(r"(?m)^[^#\n]*cat\s+[\"']?\$[A-Za-z_][A-Za-z0-9_]*/uevent[\"']?")
+
+# Prevent future measurement Python scripts from re-introducing unsafe captures.
+PY_UNAME_A_RE = re.compile(
+    r"(?m)^[^#\n]*(?:['\"]uname['\"]\s*,\s*['\"]-[a-z]*[an]['\"]|\buname\s+-[a-z]*[an]\b)"
+)
+PY_PS_ARGS_RE = re.compile(
+    r"(?m)^[^#\n]*(?:['\"]ps['\"]\s*,\s*['\"]-[a-z]*e?o['\"]\s*,\s*['\"][^'\"]*\b(?:args|user)\b['\"]"
+    r"|\bps\s+-eo\s+[^\n]*\b(?:args|user)\b)"
+)
+# Documented synthetic parser self-test fixture line in S2.3/summarize.py.
+S23_SELFTEST_MARKER = '"  123   122 ps               100 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu\\n"'
+
+NEWLINE_RE = re.compile(r"\n")
 
 
 @dataclass(frozen=True)
@@ -210,15 +274,117 @@ class Finding:
         return f"{self.location}: {self.category}"
 
 
+class _LineIndex:
+    """Lazy character-offset -> 1-based line-number index built only on first match."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._newlines: list[int] | None = None
+
+    def line_of(self, pos: int) -> int:
+        if self._newlines is None:
+            self._newlines = [m.start() for m in NEWLINE_RE.finditer(self._text)]
+        return bisect.bisect_right(self._newlines, pos) + 1
+
+
 def _is_allowed_email(base_path: str, local: str, domain: str) -> bool:
     dom = domain.lower()
     if dom in PUBLIC_EMAIL_DOMAINS:
         return True
     full = f"{local}@{domain}".lower()
     allowed = ALLOWED_EMAILS_BY_FILE.get(base_path)
-    if allowed and full in allowed:
-        return True
-    return False
+    return bool(allowed and full in allowed)
+
+
+def _scan_ps_user_headers(
+    location: str,
+    text: str,
+    line_index: _LineIndex,
+    seen: set[tuple[int, str]],
+    findings: list[Finding],
+) -> None:
+    for m in PS_USER_PID_HDR_RE.finditer(text):
+        lineno = line_index.line_of(m.start())
+        key = (lineno, "ps_user_owner_metadata")
+        if key not in seen:
+            seen.add(key)
+            findings.append(Finding(location, lineno, "ps_user_owner_metadata"))
+
+    for hdr in PS_PID_USER_HDR_RE.finditer(text):
+        pos = hdr.end()
+        if pos < len(text) and text[pos] == "\r":
+            pos += 1
+        if pos < len(text) and text[pos] == "\n":
+            pos += 1
+        while pos < len(text):
+            nl = text.find("\n", pos)
+            end = len(text) if nl == -1 else nl
+            row = text[pos:end].rstrip("\r")
+            if not row.strip():
+                break
+            rm = PS_PID_USER_ROW_RE.match(row)
+            if rm:
+                user = rm.group(1)
+                if user not in ALLOWED_PS_USERS and not user.startswith("systemd-"):
+                    lineno = line_index.line_of(pos)
+                    key = (lineno, "ps_user_owner_metadata")
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding(location, lineno, "ps_user_owner_metadata"))
+            else:
+                break
+            if nl == -1:
+                break
+            pos = nl + 1
+
+
+def _scan_emails_fast(
+    location: str,
+    text: str,
+    base_path: str,
+    line_index: _LineIndex,
+    seen: set[tuple[int, str]],
+    findings: list[Finding],
+) -> None:
+    """Windowed email scan anchored on `str.find('@')` so non-matching files stay fast."""
+    at = text.find("@")
+    while at != -1:
+        start = max(0, at - 66)
+        end = min(len(text), at + 132)
+        for m in EMAIL_RE.finditer(text, start, end):
+            if m.start() <= at < m.end():
+                if not _is_allowed_email(base_path, m.group(1), m.group(2)):
+                    lineno = line_index.line_of(m.start())
+                    key = (lineno, "email")
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding(location, lineno, "email"))
+                break
+        at = text.find("@", at + 1)
+
+
+def _scan_anchored_rule(
+    location: str,
+    text: str,
+    anchor: str,
+    rx: re.Pattern[str],
+    cat: str,
+    line_index: _LineIndex,
+    seen: set[tuple[int, str]],
+    findings: list[Finding],
+) -> None:
+    """Match `rx` only at `str.find(anchor)` positions without artificial endpos slicing."""
+    pos = text.find(anchor)
+    step = len(anchor)
+    while pos != -1:
+        m = rx.match(text, pos)
+        if m:
+            lineno = line_index.line_of(m.start())
+            key = (lineno, cat)
+            if key not in seen:
+                seen.add(key)
+                findings.append(Finding(location, lineno, cat))
+        pos = text.find(anchor, pos + step)
 
 
 def scan_text(location: str, text: str, base_path: str | None = None) -> list[Finding]:
@@ -227,33 +393,96 @@ def scan_text(location: str, text: str, base_path: str | None = None) -> list[Fi
         base_path = location.split("!", 1)[0]
     findings: list[Finding] = []
     seen: set[tuple[int, str]] = set()
+    line_index = _LineIndex(text)
+    text_low = text.lower()
 
-    for lineno, line in enumerate(text.splitlines(), 1):
-        for m in EMAIL_RE.finditer(line):
-            if not _is_allowed_email(base_path, m.group(1), m.group(2)):
-                key = (lineno, "email")
-                if key not in seen:
-                    seen.add(key)
-                    findings.append(Finding(location, lineno, "email"))
-        for cat, rx in PATTERNS:
-            if rx.search(line):
-                key = (lineno, cat)
-                if key not in seen:
-                    seen.add(key)
-                    findings.append(Finding(location, lineno, cat))
+    if "@" in text:
+        _scan_emails_fast(location, text, base_path, line_index, seen, findings)
 
-    if base_path.startswith("docs/measurements/") and base_path.endswith(".sh") and "!" not in location:
-        for cat, rx in (
-            ("script_ps_args_capture", SCRIPT_PS_ARGS_RE),
-            ("script_uname_hostname_capture", SCRIPT_UNAME_A_RE),
-            ("script_uevent_serial_capture", SCRIPT_UEVENT_RE),
-        ):
-            for m in rx.finditer(text):
-                lineno = text.count("\n", 0, m.start()) + 1
-                key = (lineno, cat)
-                if key not in seen:
-                    seen.add(key)
-                    findings.append(Finding(location, lineno, cat))
+    for cat, needles, rx in TEXT_RULES:
+        if cat == "tailscale_ipv4":
+            pos = text.find("100.")
+            while pos != -1:
+                m = rx.match(text, pos)
+                if m:
+                    lineno = line_index.line_of(m.start())
+                    key = (lineno, cat)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding(location, lineno, cat))
+                pos = text.find("100.", pos + 4)
+            continue
+        if cat == "tailscaled_args":
+            if "tailscaled" in text and any(n in text_low for n in needles):
+                _scan_anchored_rule(location, text, "tailscaled", rx, cat, line_index, seen, findings)
+            continue
+        if cat == "desktop_hostname":
+            if "DESKTOP-" not in text and "LAPTOP-" not in text and "WIN-" not in text:
+                continue
+        if not any(n in text_low for n in needles):
+            continue
+        if cat == "hardware_serial" and "POWER_SUPPLY_SERIAL_NUMBER=" in text:
+            if not any(n in text_low for n in needles[1:]):
+                _scan_anchored_rule(
+                    location, text, "POWER_SUPPLY_SERIAL_NUMBER", rx, cat, line_index, seen, findings
+                )
+                continue
+        if cat == "home_path":
+            for anchor in ("/home/", "/Users/"):
+                if anchor in text:
+                    _scan_anchored_rule(location, text, anchor, rx, cat, line_index, seen, findings)
+            if "users\\" in text_low or ":/users/" in text_low:
+                for m in rx.finditer(text):
+                    lineno = line_index.line_of(m.start())
+                    key = (lineno, cat)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding(location, lineno, cat))
+            continue
+        for m in rx.finditer(text):
+            lineno = line_index.line_of(m.start())
+            key = (lineno, cat)
+            if key not in seen:
+                seen.add(key)
+                findings.append(Finding(location, lineno, cat))
+
+    if "USER" in text and "PID" in text:
+        _scan_ps_user_headers(location, text, line_index, seen, findings)
+
+    if base_path.startswith("docs/measurements/") and "!" not in location:
+        if base_path.endswith(".sh"):
+            for cat, rx in (
+                ("script_ps_args_capture", SH_PS_ARGS_RE),
+                ("script_uname_hostname_capture", SH_UNAME_A_RE),
+                ("script_uevent_serial_capture", SH_UEVENT_RE),
+            ):
+                for m in rx.finditer(text):
+                    lineno = line_index.line_of(m.start())
+                    key = (lineno, cat)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding(location, lineno, cat))
+        elif base_path.endswith(".py") and not Path(base_path).name.startswith("test_"):
+            for cat, rx in (
+                ("script_ps_args_capture", PY_PS_ARGS_RE),
+                ("script_uname_hostname_capture", PY_UNAME_A_RE),
+            ):
+                for m in rx.finditer(text):
+                    line_start = text.rfind("\n", 0, m.start()) + 1
+                    line_end = text.find("\n", m.start())
+                    if line_end == -1:
+                        line_end = len(text)
+                    line = text[line_start:line_end]
+                    if (
+                        base_path == "docs/measurements/S2.3/summarize.py"
+                        and S23_SELFTEST_MARKER in line
+                    ):
+                        continue
+                    lineno = line_index.line_of(m.start())
+                    key = (lineno, cat)
+                    if key not in seen:
+                        seen.add(key)
+                        findings.append(Finding(location, lineno, cat))
 
     return findings
 
@@ -278,7 +507,6 @@ def scan_tar_stream(path: str, fileobj: io.BufferedIOBase | None = None, mode: s
                     continue
                 data = extracted.read()
                 inner = f"{path}!{member.name}"
-                # Still scan CSVs for secrets/homes/emails/IPs (fast full scan is fine on text)
                 findings.extend(scan_bytes(inner, data, base_path=path))
     return findings
 

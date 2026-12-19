@@ -107,7 +107,7 @@ def collect(binary, output):
     (output / "status.txt").write_text("incomplete\n", encoding="utf-8")
     for tag in SCALES:
         (output / tag).mkdir()
-    dump(output / "hardware.json", {"cpu": cpu, "os": command("uname", "-a"),
+    dump(output / "hardware.json", {"cpu": cpu, "os": command("uname", "-srm"),
                                     "session": "wayland", "panel": "eDP-1"})
     dump(output / "source.json", {"binary": str(binary), "source_status": source_status})
     dump(output / "order.json", order)

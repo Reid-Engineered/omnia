@@ -192,6 +192,67 @@ class CheckPiiSecretsTests(unittest.TestCase):
         safe = "ps -eo pid,ppid,comm,pcpu,comm --sort=-pcpu\nuname -srm\ngrep -v '^POWER_SUPPLY_SERIAL_NUMBER=' \"$supply/uevent\"\n"
         self.assertEqual(GUARD.scan_text("docs/measurements/X/run.sh", safe), [])
 
+    def test_detects_unsafe_measurement_python_captures(self) -> None:
+        bad_py = (
+            "def snap():\n"
+            "    os_info = command('uname', '-a')\n"
+            "    procs = run('ps', '-eo', 'pid,ppid,user,comm,args', '--sort=pid')\n"
+        )
+        cats = _cats(GUARD.scan_text("docs/measurements/X/gate.py", bad_py))
+        self.assertIn("script_uname_hostname_capture", cats)
+        self.assertIn("script_ps_args_capture", cats)
+
+        safe_py = (
+            "def snap():\n"
+            "    os_info = command('uname', '-srm')\n"
+            "    procs = run('ps', '-eo', 'pid,ppid,comm', '--sort=pid')\n"
+        )
+        self.assertEqual(GUARD.scan_text("docs/measurements/X/gate.py", safe_py), [])
+
+        # Unit test files are skipped for capture-pattern checks
+        self.assertEqual(GUARD.scan_text("docs/measurements/X/test_gate.py", bad_py), [])
+
+        # Documented S2.3 self-test fixture string is exempted only in S2.3/summarize.py
+        s23_line = '        "  123   122 ps               100 ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu\\n"\n'
+        self.assertEqual(GUARD.scan_text("docs/measurements/S2.3/summarize.py", s23_line), [])
+        self.assertIn("script_ps_args_capture", _cats(GUARD.scan_text("docs/measurements/X/other.py", s23_line)))
+
+    def test_detects_stat_and_ps_owner_metadata(self) -> None:
+        self.assertIn(
+            "stat_owner_metadata",
+            _cats(GUARD.scan_text("docs/preflight.txt", "Uid: ( 1000/  somebody)   Gid: ( 1000/  somegrp)")),
+        )
+        self.assertEqual(
+            GUARD.scan_text("docs/preflight.txt", "Uid: ( 1000/  <user>)   Gid: ( 1000/  <user>)"),
+            [],
+        )
+        self.assertEqual(
+            GUARD.scan_text("docs/preflight.txt", "Uid: (    0/   root)   Gid: (    0/   root)"),
+            [],
+        )
+        self.assertEqual(
+            GUARD.scan_text("docs/preflight.txt", "Uid: ( 1000/  <user>)   Gid: ( 1000/  <group>)"),
+            [],
+        )
+        self.assertEqual(
+            GUARD.scan_text("docs/preflight.txt", "Uid: ( 0/ 0)   Gid: ( 0/ 0)"),
+            [],
+        )
+        # USER PID header fails directly
+        self.assertIn(
+            "ps_user_owner_metadata",
+            _cats(GUARD.scan_text("docs/procs.txt", "USER       PID %CPU COMMAND\nroot         1  0.0 systemd\n")),
+        )
+        # PID USER header fails on non-system usernames, allows root/<user>/systemd-*
+        self.assertIn(
+            "ps_user_owner_metadata",
+            _cats(GUARD.scan_text("docs/procs.txt", "  PID USER     COMMAND\n    1 root     systemd\n  999 somebody bash\n")),
+        )
+        self.assertEqual(
+            GUARD.scan_text("docs/procs.txt", "  PID USER     COMMAND\n    1 root     systemd\n  999 <user>   bash\n  500 systemd-oom oomd\n"),
+            [],
+        )
+
     def test_scans_tar_gz_headers_and_contents(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             arc = Path(td) / "bad.tar.gz"
