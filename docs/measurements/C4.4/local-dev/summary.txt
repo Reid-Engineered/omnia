@@ -7,7 +7,7 @@ cb1_doc_10k_wire_add | CB1-standard | <= 0.2 | 0.000250 | 0.000333 | 0.000999 | 
 cb1_doc_10k_wire_delete | CB1-standard | <= 0.2 | 0.000208 | 0.000271 | 0.001250 | 0.000333..0.005000 | 0.052333 | 0.001063 | 0.000188 | 0.002021 | WITHIN_TARGET
 cb1_doc_10k_move_100 | CB1-bulk | <= 3.0 | 1.017062 | 1.825271 | 6.491250 | 1.318958..33.575375 | 141.059167 | 6.479938 | 0.020126 | 11.457771 | OVER_TARGET
 cb1_doc_10k_move_100_connected | CB1-bulk | <= 3.0 | 1.166562 | 3.728438 | 9.469895 | 1.331291..60.315917 | 126.290333 | 9.346875 | 0.053979 | 22.984792 | OVER_TARGET
-cb1_doc_chain_20k_add | CB1-standard | <= 0.2 | 0.018250 | 0.027124 | 0.054228 | 0.034750..0.686417 | 20.023833 | 0.043749 | 0.008917 | 1.646979 | WITHIN_TARGET
+cb1_doc_chain_20k_add | CB1-standard | <= 0.2 | 0.018250 | 0.027124 | 0.054228 | 0.034750..0.686417 | 20.023833 | 0.043749 | 0.008917 | 1.646979 | WITHIN_TARGET (OVER_APPLY)
 cb1_doc_chain_20k_delete | CB1-standard | <= 0.2 | 0.055354 | 0.077313 | 0.111063 | 0.080000..6.778000 | 33.266125 | 0.105709 | 0.007562 | 0.745980 | WITHIN_TARGET
 cb1_doc_label_bridge_add | CB1-bulk | <= 3.0 | 0.582979 | 0.659645 | 0.748959 | 0.662542..36.122250 | 113.111625 | 0.745313 | 0.006729 | 0.307624 | WITHIN_TARGET
 cb1_doc_label_bridge_delete | CB1-bulk | <= 3.0 | 0.442583 | 0.496729 | 0.541479 | 0.511500..19.354208 | 56.544416 | 0.538521 | 0.006771 | 0.379354 | WITHIN_TARGET
@@ -29,6 +29,8 @@ cb8_rematch_one_part_rec10k_undo | CB8 | <= 1.0 | 0.047834 | 0.076271 | 0.093666
 cb8_full_pass_rec10k | CB8-record | record | 2.304353 | 2.865959 | 3.167645 | 2.482209..27.069125 | 27.069125 | - | - | - | RECORDED
 cb8_channels_build_rec10k | C4.2-record | record | 14.737562 | 25.752000 | 27.236896 | 14.917083..166.377209 | 166.377209 | - | - | - | RECORDED
 cb8_power_graph_build_rec10k | C4.3-record | record | 1.307187 | 1.448041 | 1.501896 | 1.325541..13.996875 | 13.996875 | - | - | - | RECORDED
+
+BUDGET_CHECK: OVER_TARGET (19/23 budgeted cases within threshold; 8/9 CB1-standard paired apply_p99 < 1.0 ms)
 
 rec10k counts:
   channel_groups=4
@@ -79,6 +81,7 @@ CQ12 evidence rows:
   RAIL hb01_voltage_divider: VIN (net:"VIN") | declared | power_pin:V1.#0;sources=V1;kind=power
   RAIL hb02_rc_lowpass: VIN (net:"VIN") | declared | power_pin:V1.#0;sources=V1;kind=power
   RAIL hb03_lc_bandpass: RF_IN (net:"RF_IN") | declared | power_pin:V1.#0;sources=V1;kind=power
+  RAIL hb04_opamp_inverting: VIN (net:"VIN") | heuristic | name:VIN;sources=;kind=signal
   RAIL hb12_missing_ground_name_only: VIN (net:"VIN") | declared | power_pin:V1.#0;sources=V1;kind=power
   RAIL reg06_cq12_regulator_non_rail_input: REG_OUT (net:"REG_OUT") | heuristic | regulator_output:U1;sources=U1;kind=signal
   REG  reg06_cq12_regulator_non_rail_input: U1 SRC_IN->REG_OUT | in_is_rail=false;out_is_rail=true

@@ -1593,3 +1593,10 @@ empties `parts`; unowned file left untouched, generated `.proptest-regressions` 
 workspace test suite left to CI (known pre-existing macOS toast failure logged in C4.3/C5.2). Orion reference run:
 `bash docs/measurements/C4.4/run.sh`. No dependency or `#[allow]`/`#[expect]` added. `HC5`
 pending Orion run (`AGENTS.md` Rules 3 & 4).
+Review follow-up (2026-12-18): updated `summarize.py` to include `hb04_opamp_inverting`'s heuristic
+`VIN` rail (excluding declared `VCC`/`VEE`) in `CQ12 evidence rows:`, flag paired `CB1-standard`
+`apply_p99_ms >= 1.0 ms` as `OVER_APPLY` (without checking `CB1-bulk`/`CB8`), emit a
+`BUDGET_CHECK:` summary line (`OVER_TARGET`, `19/23` budgeted cases, `8/9` `CB1-standard` paired
+`apply_p99 < 1.0 ms`), and cover both in `--self-test` (`4` positive + `8` negative checks);
+replayed frozen `local-dev/raw.tar.gz` into `local-dev/summary.txt` and updated `C4.4.md` §§3,
+3.2, 5, and 6 (noting `cb1_doc_chain_20k_add` paired `Doc::apply` `1.647 ms` battery spike).

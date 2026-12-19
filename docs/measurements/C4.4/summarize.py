@@ -650,6 +650,10 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
         "| circuit_p99_ms | rec_p99_ms | apply_p99_ms | status"
     )
     out.append("-" * 138)
+    budgeted_total = 0
+    budgeted_pass = 0
+    std_apply_total = 0
+    std_apply_pass = 0
     for case_name, budget_id, _, limit_ms, has_bd, has_apply in CASES:
         runs = groups[case_name]
         med_p50 = statistics.median(r[0] for r in runs)
@@ -660,18 +664,42 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
         max_ms = max(r[3] for r in runs)
         c_str = f"{statistics.median(circuit_groups[case_name]):.6f}" if has_bd else "-"
         r_str = f"{statistics.median(rec_groups[case_name]):.6f}" if has_bd else "-"
-        a_str = f"{statistics.median(apply_groups[case_name]):.6f}" if has_apply else "-"
+        med_apply_p99 = statistics.median(apply_groups[case_name]) if has_apply else None
+        a_str = f"{med_apply_p99:.6f}" if med_apply_p99 is not None else "-"
         target_str = f"<= {limit_ms:.1f}" if limit_ms is not None else "record"
+        over_apply = False
+        if budget_id == "CB1-standard" and med_apply_p99 is not None:
+            std_apply_total += 1
+            if med_apply_p99 < 1.0:
+                std_apply_pass += 1
+            else:
+                over_apply = True
         if limit_ms is None:
             status = "RECORDED"
-        elif med_p99 <= limit_ms:
-            status = "WITHIN_TARGET" if is_dev_run else "PASS_NUMERIC"
         else:
-            status = "OVER_TARGET" if is_dev_run else "OVER_BUDGET"
+            budgeted_total += 1
+            if med_p99 <= limit_ms:
+                budgeted_pass += 1
+                status = "WITHIN_TARGET" if is_dev_run else "PASS_NUMERIC"
+            else:
+                status = "OVER_TARGET" if is_dev_run else "OVER_BUDGET"
+            if over_apply:
+                status = f"{status} (OVER_APPLY)"
         out.append(
             f"{case_name} | {budget_id} | {target_str} | {med_p50:.6f} | {med_p95:.6f} | "
             f"{med_p99:.6f} | {rng} | {max_ms:.6f} | {c_str} | {r_str} | {a_str} | {status}"
         )
+
+    all_ok = (budgeted_pass == budgeted_total) and (std_apply_pass == std_apply_total)
+    if is_dev_run:
+        verdict = "ALL_WITHIN_TARGET" if all_ok else "OVER_TARGET"
+    else:
+        verdict = "ALL_WITHIN_BUDGET" if all_ok else "OVER_BUDGET"
+    out.append("")
+    out.append(
+        f"BUDGET_CHECK: {verdict} ({budgeted_pass}/{budgeted_total} budgeted cases within "
+        f"threshold; {std_apply_pass}/{std_apply_total} CB1-standard paired apply_p99 < 1.0 ms)"
+    )
 
     out.append("")
     out.append("rec10k counts:")
@@ -717,11 +745,14 @@ def summarize_archive(archive_path: Path, allow_dev_obs: bool = False) -> str:
         "hb01_voltage_divider",
         "hb02_rc_lowpass",
         "hb03_lc_bandpass",
+        "hb04_opamp_inverting",
         "hb12_missing_ground_name_only",
         "reg06_cq12_regulator_non_rail_input",
         "reg07_cq12_ac_pulse_sense_sources",
     ):
         for r in rails_by_fx.get(fx, []):
+            if fx == "hb04_opamp_inverting" and r["evidence"] != "heuristic":
+                continue
             out.append(f"  RAIL {fx}: {r['nets']} | {r['evidence']} | {r['detail']}")
         for e in regs_by_fx.get(fx, []):
             out.append(f"  REG  {fx}: {e['parts']} {e['nets']} | {e['detail']}")
@@ -734,6 +765,7 @@ def _make_synthetic_archive(
     *,
     is_dev: bool = False,
     over_budget: bool = False,
+    over_apply: bool = False,
     dup_member: str | None = None,
     drop_snapshot: str | None = None,
     bad_gov: bool = False,
@@ -801,8 +833,9 @@ def _make_synthetic_archive(
             _, obs, limit_ms, has_bd, has_apply = CASE_META[cname]
             val = 5_000_000 if (over_budget and cname == "cb8_rematch_one_part_rec10k_apply") else 10_000
             if has_bd and has_apply:
+                apply_val = 1_500_000 if (over_apply and cname == "cb1_doc_chain_20k_add") else 1000
                 buf = ["sample,ns,circuit_ns,rec_ns,apply_ns"] + [
-                    f"{i},{val},{val // 2},{val // 2},1000" for i in range(obs)
+                    f"{i},{val},{val // 2},{val // 2},{apply_val}" for i in range(obs)
                 ]
             elif has_bd:
                 buf = ["sample,ns,circuit_ns,rec_ns"] + [
@@ -835,6 +868,13 @@ def _make_synthetic_archive(
         for fx in EXPECTED_EVAL_FIXTURES:
             if fx == drop_eval_fx:
                 continue
+            if fx == "hb04_opamp_inverting":
+                eval_rows.append(
+                    f'{fx},rail,rail,declared,,"VCC (net:""VCC"")",power_symbol:PWR1;sources=PWR1;kind=power,,'
+                )
+                eval_rows.append(
+                    f'{fx},rail,rail,heuristic,,"VIN (net:""VIN"")",name:VIN;sources=;kind=signal,,'
+                )
             eval_rows.append(f"{fx},summary,counts,,parts=1,nets=1,structures=0 truncated=0 channel_groups=0 rails=0 regulators=0,,")
         add_bytes(tf, "raw/c4_eval_audit.csv", ("\n".join(eval_rows) + "\n").encode())
 
@@ -846,18 +886,51 @@ def self_test() -> int:
         p_ok = d / "ok-ref.tar.gz"
         _make_synthetic_archive(p_ok)
         out = summarize_archive(p_ok)
-        check("PASS_NUMERIC" in out and "OVER_BUDGET" not in out, "valid reference self-test failed")
+        check(
+            "PASS_NUMERIC" in out
+            and "OVER_BUDGET" not in out
+            and "OVER_APPLY" not in out
+            and "BUDGET_CHECK: ALL_WITHIN_BUDGET (23/23 budgeted cases within threshold; 9/9 CB1-standard paired apply_p99 < 1.0 ms)" in out,
+            "valid reference self-test failed",
+        )
+        check(
+            'RAIL hb04_opamp_inverting: VIN (net:"VIN") | heuristic | name:VIN;sources=;kind=signal' in out
+            and "RAIL hb04_opamp_inverting: VCC" not in out,
+            "hb04 CQ12 filtering self-test failed",
+        )
 
         # 2. Over-budget control
         p_over = d / "over-ref.tar.gz"
         _make_synthetic_archive(p_over, over_budget=True)
         out_over = summarize_archive(p_over)
-        check("cb8_rematch_one_part_rec10k_apply" in out_over and "OVER_BUDGET" in out_over, "over-budget control failed")
+        check(
+            "cb8_rematch_one_part_rec10k_apply" in out_over
+            and "OVER_BUDGET" in out_over
+            and "BUDGET_CHECK: OVER_BUDGET (22/23 budgeted cases within threshold; 9/9 CB1-standard paired apply_p99 < 1.0 ms)" in out_over,
+            "over-budget control failed",
+        )
 
-        # 3. Valid dev archive
+        # 3. CB1-standard paired Doc::apply >= 1.0 ms control
+        p_apply = d / "over-apply-ref.tar.gz"
+        _make_synthetic_archive(p_apply, over_apply=True)
+        out_apply = summarize_archive(p_apply)
+        check(
+            "cb1_doc_chain_20k_add" in out_apply
+            and "PASS_NUMERIC (OVER_APPLY)" in out_apply
+            and "BUDGET_CHECK: OVER_BUDGET (23/23 budgeted cases within threshold; 8/9 CB1-standard paired apply_p99 < 1.0 ms)" in out_apply,
+            "over-apply control failed",
+        )
+
+        # 4. Valid dev archive
         p_dev = d / "ok-dev.tar.gz"
         _make_synthetic_archive(p_dev, is_dev=True)
         out_dev = summarize_archive(p_dev)
+        check(
+            "NON-REFERENCE DEV RUN" in out_dev
+            and "WITHIN_TARGET" in out_dev
+            and "BUDGET_CHECK: ALL_WITHIN_TARGET" in out_dev,
+            "valid dev self-test failed",
+        )
         check("NON-REFERENCE DEV RUN" in out_dev and "WITHIN_TARGET" in out_dev, "valid dev self-test failed")
 
         # 4. Negative rejection controls
@@ -888,7 +961,7 @@ def self_test() -> int:
             rejected_allow = True
         check(rejected_allow, "--allow-dev-obs was not refused on reference archive")
 
-    print(f"C4.4 summarize.py self-test OK (3 positive + {len(negatives) + 1} negative checks)")
+    print(f"C4.4 summarize.py self-test OK (4 positive + {len(negatives) + 1} negative checks)")
     return 0
 
 
