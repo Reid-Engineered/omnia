@@ -9,8 +9,8 @@ Read these before you change anything they cover. In order of authority:
 
 | File | What it decides |
 | --- | --- |
-| `docs/plans/*-plan.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`, `mcu`) | Budgets, constants, decisions, invariants, open questions with defaults |
-| `docs/plans/*-roadmap.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`, `mcu`) | Tasks, their status, dependencies, owned files, done-when checks, the log |
+| `docs/plans/*-plan.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`, `mcu`, `accuracy`) | Budgets, constants, decisions, invariants, open questions with defaults |
+| `docs/plans/*-roadmap.md` (`canvas`, `wiring`, `mcp`, `ui`, `sim`, `parts`, `context`, `plugin`, `mcu`, `accuracy`) | Tasks, their status, dependencies, owned files, done-when checks, the log |
 | `ROADMAP.md` | Product stages above the technical roadmaps |
 | `docs/measurements/` | Recorded numbers and gate evidence |
 
@@ -29,7 +29,9 @@ circuit-context files (`context-plan.md`, `context-roadmap.md`); `E`-prefixed id
 `ED`, `EINV`, `ETC`, `ES`, `EQ`, checkpoints `HE`, tasks `E0.1`…, with milestones written
 `Milestone E0`–`E4`) live in the plugin files (`plugin-plan.md`, `plugin-roadmap.md`).
 MCU ids (`MCD`, `MCK`, `MCINV`, `MCTC`, `MCS`, `MCQ`, checkpoints `HF`, tasks `MC0.1`…) live in
-`mcu-plan.md` and `mcu-roadmap.md`. Cite ids in commits, pull requests and log entries.
+`mcu-plan.md` and `mcu-roadmap.md`. Electrical accuracy ids (`EAD`, `EAK`, `EAINV`, `EATC`,
+`EAQ`, checkpoints `HX`, tasks `EA0.1`…) live in `accuracy-plan.md` and `accuracy-roadmap.md`.
+Cite ids in commits, pull requests and log entries.
 
 The GitHub wiki is generated from these files by `.github/workflows/wiki.yml` on every push
 to `main`. It is a read-only view: never edit it, and never cite it as a source. Change the
@@ -53,7 +55,7 @@ Those are this repository's `omnia-doc`, `omnia-canvas` and `omnia-bench`.
 3. **Only the reference machine certifies a budget.** That is the Orion laptop (Linux,
    Wayland, wgpu/Vulkan), run under canvas plan section 2.1. Numbers from any other machine
    are recorded and labelled, and never mark a budget met.
-4. **Stop at human checkpoints** (`H*`, `HW*`, `HA*`, `UH*`, `HS*`, `HP*`, `HC*`, `HE*`, `HF*`). Do not work
+4. **Stop at human checkpoints** (`H*`, `HW*`, `HA*`, `UH*`, `HS*`, `HP*`, `HC*`, `HE*`, `HF*`, `HX*`). Do not work
    past one or answer it yourself.
 5. **Open questions have defaults.** Build to the default in the plan's open-questions
    section until the owner's dated answer replaces it. Do not pick a different answer.
