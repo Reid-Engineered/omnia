@@ -176,7 +176,7 @@ def collect(bench, output):
         output / "hardware.json",
         {
             "cpu": cpu,
-            "os": reference.command("uname", "-a"),
+            "os": reference.command("uname", "-srm"),
             "session": "wayland",
             "panel": reference.PANEL,
             "scale": scale,

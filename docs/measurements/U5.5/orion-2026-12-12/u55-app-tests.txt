@@ -296,7 +296,7 @@
    Compiling pin-project v1.1.13
    Compiling wgpu-naga-bridge v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
    Compiling futures v0.3.34
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
    Compiling multiversion v0.8.1
    Compiling svgtypes v0.16.2
    Compiling idna v1.1.0
@@ -365,7 +365,7 @@
    Compiling tiff v0.11.3
    Compiling schemars v1.2.3
    Compiling phf_generator v0.13.1
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
    Compiling thread-tree v0.3.3
    Compiling equator v0.2.2
    Compiling read-fonts v0.37.0
@@ -499,7 +499,7 @@
    Compiling aes v0.8.4
    Compiling cbc v0.1.2
    Compiling ashpd v0.13.13
-   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling omnia-circuit v0.1.0 (/home/<user>/omnia/crates/omnia-circuit)
    Compiling md-5 v0.10.6
    Compiling async-net v2.0.0
    Compiling calloop v0.14.5
@@ -511,7 +511,7 @@
    Compiling smol v2.0.2
    Compiling oo7 v0.6.0 (https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215)
    Compiling accesskit_unix v0.22.1
-   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
+   Compiling omnia-sim v0.1.0 (/home/<user>/omnia/crates/omnia-sim)
    Compiling notify-rust v4.19.0
    Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling risc-c-netlist v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
@@ -521,17 +521,17 @@
    Compiling filedescriptor v0.8.3
    Compiling risc-c v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
    Compiling typed-path v0.13.0
-   Compiling omnia-theme v0.1.0 (/home/marcus/omnia/crates/omnia-theme)
-   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
+   Compiling omnia-theme v0.1.0 (/home/<user>/omnia/crates/omnia-theme)
+   Compiling omnia-sim-risc v0.1.0 (/home/<user>/omnia/crates/omnia-sim-risc)
    Compiling zip v9.6.0
-   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/<user>/omnia/crates/omnia-sim-ngspice)
    Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
-   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-parts v0.1.0 (/home/<user>/omnia/crates/omnia-parts)
+   Compiling omnia-agent v0.1.0 (/home/<user>/omnia/crates/omnia-agent)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
    Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-golden v0.1.0 (/home/marcus/omnia/tests/golden)
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-golden v0.1.0 (/home/<user>/omnia/tests/golden)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 10m 00s
      Running unittests src/lib.rs (target/debug/deps/omnia_app-b289b180dda811c3)
 

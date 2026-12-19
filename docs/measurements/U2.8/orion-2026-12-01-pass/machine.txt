@@ -69,7 +69,7 @@ release: 1.98.1
 LLVM version: 22.1.8
 cargo 1.98.1 (797e8a9bc 2026-08-05)
 HEAD=a0de6d6bc3ba04eabd36e0e650a0ddadb414135f
-68931c47d2e9c42e56b322fb36780faf86756b658ce4c9faea6efdb439892428  /home/marcus/omnia/target/release/omnia-bench
+68931c47d2e9c42e56b322fb36780faf86756b658ce4c9faea6efdb439892428  /home/<user>/omnia/target/release/omnia-bench
 5d3540a355f3af80aef01e6c6aab52ff248488f9bcc3cb43623f44cd8699048d  crates/omnia-bench/Cargo.toml
 b877bfd6c479280a6065c13dded9bd8de1a638f1a96e53d1d015b3485f59d3fb  crates/omnia-bench/src/ui.rs
 3385cd844d8c71480a832ebf02a19e17566801d1695c21383fca14de3a06919f  crates/omnia-bench/src/main.rs

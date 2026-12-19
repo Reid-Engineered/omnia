@@ -78,7 +78,7 @@ printf 'incomplete\n' > "$attempt/status.txt"
 conditions() {
     date -Is
     for supply in "${supplies[@]}"; do
-        [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
+        [[ ! -r $supply/uevent ]] || grep -v '^POWER_SUPPLY_SERIAL_NUMBER=' "$supply/uevent" || true
     done
     cat "${governors[@]}"
     if command -v powerprofilesctl >/dev/null; then
@@ -87,13 +87,13 @@ conditions() {
         printf 'power profile: unavailable\n'
     fi
     cat /proc/loadavg
-    ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+    ps -eo pid,ppid,comm,pcpu,comm --sort=-pcpu
 }
 
 bin_sha_before=$(sha256sum "$binary")
 head_before=$(git rev-parse HEAD)
 {
-    uname -a
+    uname -srm
     lscpu
     free -h
     cat /sys/class/dmi/id/product_name 2>/dev/null || true
@@ -149,7 +149,27 @@ head_after=$(git rev-parse HEAD)
 [[ $bin_sha_before == "$bin_sha_after" ]] || fail 'binary sha256 changed during campaign'
 [[ $head_before == "$head_after" ]] || fail 'git HEAD changed during campaign'
 
-tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
+python3 -c '
+import gzip, os, sys, tarfile
+out, base, items = sys.argv[1], sys.argv[2], sys.argv[3:]
+def _zero(ti):
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    ti.mtime = 0
+    return ti
+with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+    with tarfile.open(fileobj=gz_out, mode="w") as tf:
+        for item in items:
+            full = os.path.join(base, item)
+            for root, dirs, files in sorted(os.walk(full)):
+                dirs.sort()
+                files.sort()
+                rel = os.path.relpath(root, base)
+                tf.add(root, arcname=rel, recursive=False, filter=_zero)
+                for name in files:
+                    p = os.path.join(root, name)
+                    tf.add(p, arcname=os.path.relpath(p, base), recursive=False, filter=_zero)
+' "$attempt/raw.tar.gz" "$attempt" raw
 python3 "$base/summarize.py" "$attempt/raw.tar.gz" > "$attempt/summary.txt"
 printf 'complete (conditions require separate human review)\n' > "$attempt/status.txt"
 complete=1

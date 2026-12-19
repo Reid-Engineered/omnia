@@ -627,7 +627,7 @@ archive="$bundle_root/${bundle_name}.tar.gz"
 if tar --version 2>/dev/null | grep -q 'GNU tar'; then
   (cd "$bundle_root" && tar --sort=name --mtime="@${BUILD_EPOCH}" --owner=0 --group=0 --numeric-owner -cf - "$bundle_name" | gzip -n > "$archive")
 else
-  (cd "$bundle_root" && tar -cf - "$bundle_name" | gzip -n > "$archive")
+  (cd "$bundle_root" && COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname "" --gname "" -cf - "$bundle_name" | gzip -n > "$archive")
 fi
 printf '%s  %s\n' "$(sha256_file "$archive")" "$(basename "$archive")" > "$archive.sha256"
 

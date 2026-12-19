@@ -68,7 +68,7 @@ host: x86_64-unknown-linux-gnu
 release: 1.98.1
 LLVM version: 22.1.8
 cargo 1.98.1 (797e8a9bc 2026-08-05)
-dd58bcfa46bd9d054d112e118cec8f534ece2ffc5b990740156eac65c11ab0a0  /home/marcus/omnia-w22/target/wb3/follow_command
+dd58bcfa46bd9d054d112e118cec8f534ece2ffc5b990740156eac65c11ab0a0  /home/<user>/omnia-w22/target/wb3/follow_command
 HEAD=09ac197effcab30c18442c685b1b006c0084dec8
 c3e3ef06cfe324f981cc7100204d563771d90c3ba14c94193078b1b426ab1714  crates/omnia-doc/Cargo.toml
 6294a85a2fa24ff0886b439f609d0e9dc60c3596a15b757b5d1585bf3ce0f97a  crates/omnia-doc/proptest-regressions/command.txt

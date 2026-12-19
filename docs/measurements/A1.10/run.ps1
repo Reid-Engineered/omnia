@@ -93,9 +93,9 @@ try {
         utc = (Get-Date).ToUniversalTime().ToString('o')
         rustc = (& rustc -Vv | Out-String).Trim()
         cargo = (& cargo -V | Out-String).Trim()
-        latency_binary = $binary
+        latency_binary = if ($env:USERPROFILE) { $binary -replace ('(?i)^' + [regex]::Escape($env:USERPROFILE)), '<home>' } else { $binary }
         latency_binary_sha256 = $binHashBefore
-        mem_probe_binary = $memBinary
+        mem_probe_binary = if ($env:USERPROFILE) { $memBinary -replace ('(?i)^' + [regex]::Escape($env:USERPROFILE)), '<home>' } else { $memBinary }
         mem_probe_binary_sha256 = $memBinHashBefore
         git_head = $headBefore
         git_status = @(& git status --short -- . ':!docs/measurements/A1.10/windows*')
@@ -178,7 +178,25 @@ try {
     if ($headBefore -ne $headAfter) { throw 'Git HEAD changed during campaign.' }
 
     $archivePath = Join-Path $resolvedOutput 'raw.tar.gz'
-    & tar -czf $archivePath -C $resolvedOutput raw
+    & python -c '
+import gzip, os, sys, tarfile
+out, base = sys.argv[1], sys.argv[2]
+def _zero(ti):
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    ti.mtime = 0
+    return ti
+with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+    with tarfile.open(fileobj=gz_out, mode="w") as tf:
+        full = os.path.join(base, "raw")
+        for root, dirs, files in sorted(os.walk(full)):
+            dirs.sort()
+            files.sort()
+            tf.add(root, arcname=os.path.relpath(root, base).replace(os.sep, "/"), recursive=False, filter=_zero)
+            for name in files:
+                p = os.path.join(root, name)
+                tf.add(p, arcname=os.path.relpath(p, base).replace(os.sep, "/"), recursive=False, filter=_zero)
+' $archivePath $resolvedOutput
     if ($LASTEXITCODE -ne 0) { throw 'tar archive failed.' }
 
     $summaryPath = Join-Path $resolvedOutput 'summary.txt'

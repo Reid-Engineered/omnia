@@ -68,8 +68,8 @@ host: x86_64-unknown-linux-gnu
 release: 1.98.1
 LLVM version: 22.1.8
 cargo 1.98.1 (797e8a9bc 2026-08-05)
-STAGE_RUSTC_PATH=/home/marcus/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin/rustc
-STAGE_CARGO_PATH=/home/marcus/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin/cargo
+STAGE_RUSTC_PATH=/home/<user>/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin/rustc
+STAGE_CARGO_PATH=/home/<user>/.rustup/toolchains/1.98.1-x86_64-unknown-linux-gnu/bin/cargo
 STAGE_RUST_TOOLCHAIN=887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167  rust-toolchain.toml
 STAGE_RUNNER_CARGO_LOCK=94b6a6c2f341d347b0425edaa8540b755ad8cc74b73804d642e972eaab038d3e  Cargo.lock
 DEV_MODE=0

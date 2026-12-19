@@ -153,12 +153,12 @@ conditions() {
     kscreen-doctor --json
     local supply
     for supply in "${supplies[@]}"; do
-        [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
+        [[ ! -r $supply/uevent ]] || grep -v '^POWER_SUPPLY_SERIAL_NUMBER=' "$supply/uevent" || true
     done
     cat "${governors[@]}"
     if command -v powerprofilesctl >/dev/null; then powerprofilesctl get; else printf 'power profile: unavailable\n'; fi
     cat /proc/loadavg
-    ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+    ps -eo pid,ppid,comm,pcpu,comm --sort=-pcpu
 }
 
 hash_binaries() {
@@ -167,7 +167,7 @@ hash_binaries() {
 hash_binaries > "$attempt/binaries-before.sha256"
 sha_of() { sha256sum "$1" | awk '{print $1"  "$2}'; }
 {
-    uname -a; lscpu; free -h
+    uname -srm; lscpu; free -h
     cat /sys/class/dmi/id/product_name 2>/dev/null || true
     cat /etc/os-release; rustc -Vv; cargo -V
     printf 'HEAD=%s\n' "$head_before"
@@ -300,7 +300,27 @@ cmp "$attempt/binaries-before.sha256" "$attempt/binaries-after.sha256" || fail '
 check_power
 verify_frozen 'campaign'
 
-tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw s100 s125
+python3 -c '
+import gzip, os, sys, tarfile
+out, base, items = sys.argv[1], sys.argv[2], sys.argv[3:]
+def _zero(ti):
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    ti.mtime = 0
+    return ti
+with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+    with tarfile.open(fileobj=gz_out, mode="w") as tf:
+        for item in items:
+            full = os.path.join(base, item)
+            for root, dirs, files in sorted(os.walk(full)):
+                dirs.sort()
+                files.sort()
+                rel = os.path.relpath(root, base)
+                tf.add(root, arcname=rel, recursive=False, filter=_zero)
+                for name in files:
+                    p = os.path.join(root, name)
+                    tf.add(p, arcname=os.path.relpath(p, base), recursive=False, filter=_zero)
+' "$attempt/raw.tar.gz" "$attempt" raw s100 s125
 PYTHONDONTWRITEBYTECODE=1 python3 -B "$base/summarize.py" "$attempt" --reference > "$attempt/summary.txt"
 
 printf 'complete (budgets require separate HP1 human review)\n' > "$attempt/status.txt"

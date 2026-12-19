@@ -1,18 +1,18 @@
-owner-run: live output /tmp/omnia-w25-live.sPPB39; copied to /home/marcus/omnia-w25-owner-20261207T032114Z after the gate
+owner-run: live output /tmp/omnia-w25-live.sPPB39; copied to /home/<user>/omnia-w25-owner-20261207T032114Z after the gate
 owner-run: sudo is needed once, now, for the governor and tailscaled
 Place your finger on the fingerprint reader
 Verification timed out
 owner-run: building origin/main ff24e25b7b3adc328a84b0cef2fb19cc6fa20963
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
-   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
-   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
-   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
-   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
-   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-circuit v0.1.0 (/home/<user>/omnia/crates/omnia-circuit)
+   Compiling omnia-parts v0.1.0 (/home/<user>/omnia/crates/omnia-parts)
+   Compiling omnia-sim v0.1.0 (/home/<user>/omnia/crates/omnia-sim)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/<user>/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
+   Compiling omnia-sim-risc v0.1.0 (/home/<user>/omnia/crates/omnia-sim-risc)
+   Compiling omnia-bench v0.1.0 (/home/<user>/omnia/crates/omnia-bench)
 warning: unused variable: `window`
     --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
      |
@@ -35,27 +35,27 @@ warning: `omnia-bench` (lib) generated 1 warning (run `cargo fix --lib -p omnia-
    Compiling ciborium v0.2.2
    Compiling schemars v1.2.3
    Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling omnia-circuit v0.1.0 (/home/<user>/omnia/crates/omnia-circuit)
    Compiling clap v4.6.7
    Compiling criterion-plot v0.8.2
    Compiling gpui_shared_string v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
-   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
-   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
+   Compiling omnia-sim v0.1.0 (/home/<user>/omnia/crates/omnia-sim)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/<user>/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-sim-risc v0.1.0 (/home/<user>/omnia/crates/omnia-sim-risc)
    Compiling tinytemplate v1.2.1
    Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
    Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
    Compiling page_size v0.6.0
    Compiling anes v0.1.6
    Compiling oorandom v11.1.5
    Compiling criterion v0.8.2
-   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
-   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
-   Compiling omnia-plugin v0.1.0 (/home/marcus/omnia/crates/omnia-plugin)
+   Compiling omnia-bench v0.1.0 (/home/<user>/omnia/crates/omnia-bench)
+   Compiling omnia-agent v0.1.0 (/home/<user>/omnia/crates/omnia-agent)
+   Compiling omnia-plugin v0.1.0 (/home/<user>/omnia/crates/omnia-plugin)
     Finished `bench` profile [optimized] target(s) in 4m 59s
 owner-run: settling for 60 s, then waiting (up to 15 minutes) for Baloo to be idle
 s100 1/10 start-empty

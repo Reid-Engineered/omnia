@@ -13,7 +13,7 @@ $BaselineRef = "cb27408"
 New-Item -ItemType Directory -Force -Path $OutDir, $RawDir, $ScratchDir | Out-Null
 
 if (-not $env:CARGO_TARGET_DIR) {
-    $env:CARGO_TARGET_DIR = "C:\Users\marcu\omnia\target"
+    $env:CARGO_TARGET_DIR = "C:\Users\<user>\omnia\target"
 }
 
 function Capture-Conditions([string]$Path) {

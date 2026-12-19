@@ -1,5 +1,5 @@
     Finished `test` profile [unoptimized + debuginfo] target(s) in 5.80s
-     Running unittests src/lib.rs (/home/marcus/omnia/target/debug/deps/omnia_app-b289b180dda811c3)
+     Running unittests src/lib.rs (/home/<user>/omnia/target/debug/deps/omnia_app-b289b180dda811c3)
 
 running 13 tests
 test chrome::toolbar::utc_small::uk1_the_window_cannot_go_below_960x600 ... ok

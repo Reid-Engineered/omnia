@@ -389,7 +389,7 @@ conditions() {
     date -u +%Y-%m-%dT%H:%M:%SZ
     if (( dev_mode == 0 )); then
         for supply in "${supplies[@]}"; do
-            [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
+            [[ ! -r $supply/uevent ]] || grep -v '^POWER_SUPPLY_SERIAL_NUMBER=' "$supply/uevent" || true
         done
         local cpu_dir
         for cpu_dir in /sys/devices/system/cpu/cpu[0-9]*; do
@@ -400,9 +400,9 @@ conditions() {
         done
         powerprofilesctl get 2>/dev/null || printf 'power profile: unavailable\n'
         cat /proc/loadavg
-        ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+        ps -eo pid,ppid,comm,pcpu,comm --sort=-pcpu
     else
-        uname -a
+        uname -srm
         uptime || true
         ps -eo pid,ppid,comm,pcpu | awk 'NR <= 41'
     fi
@@ -410,7 +410,7 @@ conditions() {
 
 bin_sha_before=$(hash_cmd "$timing_bin")
 {
-    uname -a
+    uname -srm
     if (( dev_mode == 0 )); then
         lscpu
         free -h
@@ -542,7 +542,27 @@ head_after=$(git rev-parse HEAD)
 [[ $bin_sha_before == "$bin_sha_after" ]] || fail 'timing binary sha256 changed during campaign'
 verify_checkout_frozen 'campaign'
 
-COPYFILE_DISABLE=1 tar -czf "$attempt/raw.tar.gz" -C "$attempt" raw
+python3 -c '
+import gzip, os, sys, tarfile
+out, base, items = sys.argv[1], sys.argv[2], sys.argv[3:]
+def _zero(ti):
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    ti.mtime = 0
+    return ti
+with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+    with tarfile.open(fileobj=gz_out, mode="w") as tf:
+        for item in items:
+            full = os.path.join(base, item)
+            for root, dirs, files in sorted(os.walk(full)):
+                dirs.sort()
+                files.sort()
+                rel = os.path.relpath(root, base)
+                tf.add(root, arcname=rel, recursive=False, filter=_zero)
+                for name in files:
+                    p = os.path.join(root, name)
+                    tf.add(p, arcname=os.path.relpath(p, base), recursive=False, filter=_zero)
+' "$attempt/raw.tar.gz" "$attempt" raw
 PYTHONDONTWRITEBYTECODE=1 python3 -B "$base/summarize.py" "$attempt/raw.tar.gz" > "$attempt/summary.txt"
 
 printf '\nRunning post-timing C4/CB9 release invariant checks. Output: %s\n' "$attempt/invariants-release.txt"

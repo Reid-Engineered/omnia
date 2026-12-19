@@ -1,4 +1,4 @@
-owner-run: live output /tmp/omnia-w37-live.uHBDzc; copied to /home/marcus/omnia-w37-owner-20261207T010043Z after the gate
+owner-run: live output /tmp/omnia-w37-live.uHBDzc; copied to /home/<user>/omnia-w37-owner-20261207T010043Z after the gate
 owner-run: sudo is needed once, now, for the governor and tailscaled
 Place your finger on the fingerprint reader
 Verification timed out
@@ -272,7 +272,7 @@ owner-run: building origin/main 5e3f3a26bb263af92f89d160f5e5a816bb513254
    Compiling wgpu-naga-bridge v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
    Compiling multiversion v0.8.1
    Compiling idna v1.1.0
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
    Compiling svgtypes v0.16.2
    Compiling embed-resource v3.0.12
    Compiling zbus-lockstep-macros v0.5.2
@@ -333,7 +333,7 @@ owner-run: building origin/main 5e3f3a26bb263af92f89d160f5e5a816bb513254
    Compiling read-fonts v0.41.0
    Compiling inout v0.1.4
    Compiling flume v0.12.0
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
    Compiling atspi-common v0.13.0
    Compiling icu_locale_fallback v2.4.0
    Compiling gpui v0.2.2 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
@@ -475,21 +475,21 @@ owner-run: building origin/main 5e3f3a26bb263af92f89d160f5e5a816bb513254
    Compiling filedescriptor v0.8.3
    Compiling wayland-protocols-wlr v0.3.12
    Compiling wayland-protocols-plasma v0.3.12
-   Compiling omnia-circuit v0.1.0 (/home/marcus/omnia/crates/omnia-circuit)
+   Compiling omnia-circuit v0.1.0 (/home/<user>/omnia/crates/omnia-circuit)
    Compiling typed-path v0.13.0
    Compiling zip v9.6.0
-   Compiling omnia-sim v0.1.0 (/home/marcus/omnia/crates/omnia-sim)
+   Compiling omnia-sim v0.1.0 (/home/<user>/omnia/crates/omnia-sim)
    Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling risc-c-netlist v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
-   Compiling omnia-theme v0.1.0 (/home/marcus/omnia/crates/omnia-theme)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-theme v0.1.0 (/home/<user>/omnia/crates/omnia-theme)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
    Compiling risc-c v0.1.0 (https://github.com/Reid-Engineered/RIS-C?rev=1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a#1ef3f8dc)
    Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
-   Compiling omnia-sim-risc v0.1.0 (/home/marcus/omnia/crates/omnia-sim-risc)
-   Compiling omnia-sim-ngspice v0.1.0 (/home/marcus/omnia/crates/omnia-sim-ngspice)
-   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+   Compiling omnia-parts v0.1.0 (/home/<user>/omnia/crates/omnia-parts)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
+   Compiling omnia-sim-risc v0.1.0 (/home/<user>/omnia/crates/omnia-sim-risc)
+   Compiling omnia-sim-ngspice v0.1.0 (/home/<user>/omnia/crates/omnia-sim-ngspice)
+   Compiling omnia-bench v0.1.0 (/home/<user>/omnia/crates/omnia-bench)
 warning: unused variable: `window`
     --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
      |

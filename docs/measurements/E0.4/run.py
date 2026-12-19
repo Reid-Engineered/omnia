@@ -297,7 +297,7 @@ def collect(binary, output, reference):
             for line in Path("/proc/cpuinfo").read_text().splitlines()
             if line.startswith("model name")
         )
-        before["os"] = command("uname", "-a")
+        before["os"] = command("uname", "-srm")
         before["session"] = os.environ["XDG_SESSION_TYPE"]
     dump(output / "conditions-before.json", before)
     original_scale = before["panel"]["scale"] if reference else None

@@ -116,13 +116,13 @@
    Compiling http_client v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling icu_segmenter v2.4.0
    Compiling lyon_path v1.0.19
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
    Compiling gpui_macros v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling taffy v0.15.0
    Compiling raw-window-handle v0.6.2
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
-   Compiling omnia-wiring-tests v0.1.0 (/home/marcus/omnia/tests/wiring)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
+   Compiling omnia-wiring-tests v0.1.0 (/home/<user>/omnia/tests/wiring)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 57s
      Running unittests src/lib.rs (target/debug/deps/omnia_wiring_tests-91807c38241b3b46)
 

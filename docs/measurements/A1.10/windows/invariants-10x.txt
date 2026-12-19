@@ -39,9 +39,9 @@ HEAD: 91256563d72e1afa7ea70c32e814edb297d918eb
    Compiling proptest v1.12.0
    Compiling serde_derive v1.0.229
    Compiling ron v0.12.3
-   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
+   Compiling omnia-doc v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 43.55s
-     Running unittests src\lib.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\omnia_doc-9fd7b4910e2ec811.exe)
+     Running unittests src\lib.rs (C:\Users\<user>\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\omnia_doc-9fd7b4910e2ec811.exe)
 
 running 1 test
 test doc::tests::a1_1_fork_equals_original_and_commits_identically has been running for over 60 seconds
@@ -125,15 +125,15 @@ exit=0 elapsed_s=139.4
    Compiling ron v0.12.3
    Compiling zeroize v1.9.1
    Compiling zip v9.6.0
-   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
+   Compiling omnia-doc v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
    Compiling fontdb v0.23.0
    Compiling rustybuzz v0.20.1
-   Compiling omnia-symbols v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-symbols)
-   Compiling omnia-parts v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-parts)
+   Compiling omnia-symbols v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-symbols)
+   Compiling omnia-parts v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-parts)
    Compiling usvg v0.46.0
-   Compiling xtask v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\xtask)
+   Compiling xtask v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\xtask)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 37.93s
-     Running unittests src\main.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\xtask-a9509eadb3f4abe3.exe)
+     Running unittests src\main.rs (C:\Users\<user>\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\xtask-a9509eadb3f4abe3.exe)
 
 running 1 test
 test tests::inv12_document_and_symbols_are_gpui_independent ... ok
@@ -144,13 +144,13 @@ exit=0 elapsed_s=44.53
 
 --- 3. omnia-cli (AINV7, AINV11, ATC-mcp-01..02, contract) ---
    Compiling memchr v2.8.3
-   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
+   Compiling omnia-doc v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-doc)
    Compiling serde_json v1.0.154
-   Compiling omnia-symbols v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-symbols)
-   Compiling omnia-agent v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-agent)
-   Compiling omnia-cli v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-cli)
+   Compiling omnia-symbols v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-symbols)
+   Compiling omnia-agent v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-agent)
+   Compiling omnia-cli v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-c0062fce-c07444b7cc488760\crates\omnia-cli)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 20.81s
-     Running unittests src\main.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\omnia-13febd8c6cf7bcc8.exe)
+     Running unittests src\main.rs (C:\Users\<user>\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\omnia-13febd8c6cf7bcc8.exe)
 
 running 25 tests
 test mcp::tests::a1_8_stateless_discover_version_error_and_aq15 ... ok
@@ -181,7 +181,7 @@ test tests::a1_7_ad1_call_and_serve_give_byte_identical_responses ... ok
 
 test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.44s
 
-     Running tests\contract.rs (C:\Users\marcu\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\contract-7e5a9a758a0affef.exe)
+     Running tests\contract.rs (C:\Users\<user>\.t3\userdata\antigravity-tmp\7be9b928ae8c\run-En8adQ\omnia-a110-inv-target\debug\deps\contract-7e5a9a758a0affef.exe)
 
 running 4 tests
 test a1_9_transcript_fixtures_are_complete_and_valid ... ok

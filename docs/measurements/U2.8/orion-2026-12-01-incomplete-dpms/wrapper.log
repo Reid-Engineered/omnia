@@ -7,4 +7,4 @@ Invocation failed (124): s100/rep01-open-1k; incomplete campaign
 Campaign incomplete; retained in docs/measurements/U2.8/attempt-36WnP6l3
 wrapper: running post-timing Milestone U2 tests on Orion
 wrapper: DONE out=/tmp/omnia-u28-remote.3mBKWt run_rc=124
-drwx------ 3 marcus marcus 4096 Dec  1 22:35 /home/marcus/omnia/docs/measurements/U2.8/attempt-36WnP6l3
+drwx------ 3 <user> <user> 4096 Dec  1 22:35 /home/<user>/omnia/docs/measurements/U2.8/attempt-36WnP6l3

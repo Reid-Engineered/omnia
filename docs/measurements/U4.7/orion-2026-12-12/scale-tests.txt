@@ -1,4 +1,4 @@
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
 warning: unused imports: `App` and `size`
   --> crates/omnia-app/tests/scale.rs:27:5
    |

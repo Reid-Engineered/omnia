@@ -150,7 +150,7 @@ def collect(binary, output, reference, allow_remote=False):
             for line in Path("/proc/cpuinfo").read_text().splitlines()
             if line.startswith("model name")
         )
-        before["os"] = command("uname", "-a")
+        before["os"] = command("uname", "-srm")
         before["session"] = os.environ["XDG_SESSION_TYPE"]
         before["remote_ssh"] = bool(os.environ.get("SSH_CONNECTION"))
         before["allow_remote_flag"] = bool(allow_remote)

@@ -63,7 +63,7 @@ sha256sum "$bench" > "$attempt/binary.sha256"
 binary_hash=$(sha256sum "$bench")
 source_commit=$(git rev-parse HEAD)
 {
-    uname -a
+    uname -srm
     cat /etc/os-release /proc/cpuinfo /proc/meminfo
     vulkaninfo --summary
 } > "$attempt/hardware.txt" 2>&1

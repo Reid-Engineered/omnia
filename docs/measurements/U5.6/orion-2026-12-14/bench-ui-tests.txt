@@ -1,6 +1,6 @@
-   Compiling omnia-plugin v0.1.0 (/home/marcus/omnia/crates/omnia-plugin)
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
-   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+   Compiling omnia-plugin v0.1.0 (/home/<user>/omnia/crates/omnia-plugin)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
+   Compiling omnia-bench v0.1.0 (/home/<user>/omnia/crates/omnia-bench)
 warning: unused variable: `window`
     --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
      |

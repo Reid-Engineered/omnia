@@ -1,4 +1,4 @@
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 16.35s
      Running unittests src/lib.rs (target/debug/deps/omnia_doc-2981c8a0ff9d2880)
 
