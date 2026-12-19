@@ -15,6 +15,7 @@
 
 pub mod inspector;
 pub mod toolbox;
+pub mod visibility;
 
 use crate::{
     actions::KeyContext,
