@@ -44,8 +44,8 @@ A parity-only result leaves absolute accuracy unverified. Physical claims requir
    bound). Check both the case inputs and the generated reference against it before
    running. For generated families pin hand-worked examples and independently
    check each generated solution against its original constraints.
-   Never reuse production parsers,
-   lowering, solver equations or measurement helpers to generate expected answers.
+   Never reuse production parsers, lowering, solver equations or measurement
+   helpers to generate expected answers.
 4. For nonlinear fixtures, compare against separately authored, reviewed SPICE decks
    with explicit model cards, options and terminal order. Run outside Omnia lowering.
    The same engine on a second deck checks translation only. Add independent limiting

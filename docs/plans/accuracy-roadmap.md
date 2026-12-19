@@ -86,6 +86,11 @@ edits, rebase before merge and preserve all log entries. Paths starting with
 `tests/sim/` paths. Resolve SD, SK, SB and S task ids in the [simulation plan](sim-plan.md)
 and [roadmap](sim-roadmap.md), PD ids in the [parts plan](parts-plan.md).
 
+Each task adding fixtures after EA0.2 owns a local `budgets.toml` beside those
+fixtures. For tasks without a fixture directory use `fixtures/accuracy/<task-id>/`.
+Apply EAK1 before the first run and include every applicable budget digest in
+the report. Local budgets cannot relax existing limits.
+
 ## Human checkpoints
 
 Set the producer to `needs-human → HXn` when evidence is ready. Only a dated owner
@@ -112,7 +117,7 @@ Define the evidence for each accuracy claim and the order in which teams can bui
 Define typed cases, profiles, reference provenance, trace and verdict interfaces. Reserve module paths for parallel work and review numerical dependencies.
 
 - Lane: core · Depends: EA0.1, S2.1, S2.2 · Read: EAD1–2, EAK1, EAQ1, SK2, SK4–5
-- Owns: tests/sim/{Cargo.toml,src/lib.rs,src/accuracy/mod.rs,src/accuracy/case.rs,fixtures/accuracy/budgets.toml}, empty src/accuracy/ module files, Cargo.lock, THIRD_PARTY.md
+- Owns: tests/sim/{Cargo.toml,src/lib.rs,src/accuracy/mod.rs,src/accuracy/case.rs,fixtures/accuracy/budgets.toml}, src/accuracy/{runner,report,replay,linear,dynamic,conservation,mutations,generate,transform,refine,reference}.rs (placeholders), Cargo.lock, THIRD_PARTY.md
 - Done when: Hand calculations justify per-method and profile limits for EATC1–7. Reject altered anchor inputs or results. Declare all planned modules with buildable placeholders, including reference.rs. Each downstream owner fills its placeholder after merge. Reject missing units, bounds, duplicate ids and unmapped terminals. Existing parity still passes.
 
 ### EA0.3 Run both profiles and replay evidence · todo
@@ -202,8 +207,8 @@ Run the EAINV4 ladder with separate adaptive and fixed-step criteria and classif
 Feed known samples and solved circuits through supported meters, scope, Bode and Results. Check display rounding and signal identity.
 
 - Lane: instruments · Depends: EA0.3, EA1.2, S3.2, S3.3, S3.4, S3.5, S3.6 · Read: EATC7, SD4, SD10–11
-- Owns: tests/instrument_accuracy.rs, fixtures/accuracy/instruments/, crates/omnia-app/tests/accuracy.rs
-- Done when: Require headless checks of signed readings, RMS modes, timing, gain, phase and prefixes in CI. Separately exercise rounding and presentation in an auto-closing window on a graphical host. Report unsupported modes and unverified display coverage explicitly.
+- Owns: tests/instrument_accuracy.rs, fixtures/accuracy/instruments/, crates/omnia-app/{Cargo.toml,tests/accuracy.rs}, .config/nextest.toml, .github/workflows/ci.yml (window test registration only)
+- Done when: Require headless checks of signed readings, RMS modes, timing, gain, phase and prefixes in CI. Register the window target with `harness = false`, exclude it from nextest discovery and include it in the CI window and golden suites step in this PR. Separately exercise rounding and presentation in an auto-closing window on a graphical host. Report unsupported modes and unverified display coverage explicitly.
 
 ### EA5.2 Compare exported and agent results · todo
 
@@ -295,3 +300,5 @@ Separate headless and window manifests per EAD5. Wire PR, scheduled and release 
 2026-12-19 EA0.1 revised — Updated EAD6, EATC8 and EAQ3 to use published evidence. EA6.1–5 replace the capture workflow. HX1 reviews sources and HX2 reviews the combined report. No laboratory work is required.
 
 2026-12-19 EA0.1 done — Addressed independent review of EAD2–6 and EAK1. Pinned mutation controls, separated adaptive refinement and window coverage, and scoped EA6 claims to available evidence. HX1–3 remain open.
+
+2026-12-19 EA0.1 follow-up — Assigned window test registration to EA5.1, named EA0.2 placeholders and specified where later tasks freeze budgets under EAK1.
