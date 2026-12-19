@@ -228,6 +228,101 @@ milestones and are **not** active in `omnia capabilities` or MCP `tools/list`:
 | `set_param`, `list_parts`, `update_part_def` | Parts P2 adoption (`XD8`) | `planned` |
 | Network transport (Streamable HTTP) | A5 (gated by `HA3`) | `planned` |
 
+## Circuit context
+
+`omnia_context` (`context` operation, `CD9`, `CD10`, `CK7`–`CK15`) exposes deterministic,
+pre-joined, byte-budgeted views derived from `omnia-circuit` at the document's current
+`(lineage, revision)` pair (`CD18`, `CINV5`). The tool stays fixed at the end of `tools/list`
+(`26` tools total; `AINV11`). In MCP `tools/list`, `crates/omnia-cli/src/mcp.rs`
+(`tool_description`) appends the channel summary and five worked `arguments` examples
+(`CONTEXT_EXAMPLES`) to the catalog description.
+
+### Request shape and views
+
+Request parameters: `{"doc_id": "d1", "views": [...], "budget": 12288, "format": "lines"}`.
+`budget` (optional) defaults to `12,288` bytes (`DEFAULT_BUDGET_BYTES`), is raised to at least
+`4,096` bytes (`MIN_BUDGET_BYTES`), and rejects values above `32,768` bytes (`MAX_BUDGET_BYTES`)
+with `limit_exceeded` (`context_budget`). `views` holds at most `8` entries
+(`MAX_VIEWS_PER_REQUEST`, else `limit_exceeded` with `context_views`). `format` defaults to
+`"lines"` (`lines/1`, `CK9`); `"json"` returns typed rows.
+
+| View entry | Purpose | Key limits / ordering |
+| --- | --- | --- |
+| `[]` (empty `views`) | Sheet summary: counts, rails, ten largest non-hub nets, finding counts by tier | Default summary; also served at `omnia://doc/{doc_id}/context` |
+| `{"outline": {"limit"?}}` | Parts with each pin's net (`lines/1` `P` records) | Natural designator order, then value, symbol, position, id (`CINV3`) |
+| `{"net": {"name": "..."}}` | One net's name, key, kind, aliases, and members (pageable for hubs) | Members in `CD18` pin order |
+| `{"focus": {"at": "...", "depth"?}}` | Neighbourhood around a part or net, hubs excluded | `depth` in `1..=3` (`MAX_FOCUS_DEPTH`, default `1`); never emits `aliases` |
+| `{"since": {"revision": N}}` | Consolidated circuit events after revision `N` (`CD6`) | `CK8` journal capacity: `1,024` revisions, `262,144` facts (plus lone oversized entry) |
+| `{"findings": {"tier"?, "handle"?}}` | Advisory circuit findings (see [Circuit findings](#circuit-findings)) | Severity, rule id, canonical handles; Tier 2 is not yet wired here (`tier2: 0`) |
+| `{"path": {"from": "...", "to": "..."}}` | Shortest non-hub part-and-net path between two handles | Deterministic 3-pass tie-break (`context-plan.md` §9.1) |
+| `{"check": {"pin": "...", "net": "..."}}` or `{"check": {"a": "...", "b": "..."}}` | Boolean membership or shared-net test with evidence | — |
+| `{"text": {"of": "...", "cursor"?}}` | Lossless paging of a truncated document string or frozen text handle (`CK15`) | Live strings `> 1,024` B previewed up to `256` B + handle |
+| `{"cursor": "..."}` | Next page of an elided view (`c1_` live, `e1_` frozen edit-delta, `tc1_` frozen text) | `c1_` cursors are `<= 64` ASCII chars, bound to `(lineage, revision)` (`CK14`) |
+
+### Budgets, hubs, cursors and handles
+
+- **Share allocation (`CK10`, `CK15`, `CB11`):** views share the request budget in order after
+  reserving the fully encoded envelope and separators (`MAX_ENVELOPE_RESERVE = 256` bytes cap for
+  `BytesWithEnvelope`). Any view whose share falls below `2,048` bytes (`MIN_VIEW_SHARE_BYTES`)
+  emits a one-line elision with a cursor that runs it alone. Serialized responses stay within
+  the effective budget and `CB11` (`12,288` B default, `32,768` B ceiling) in each channel
+  (`CINV11`).
+- **Hubs (`CK7`):** nets of kind `power` or `ground`, or with more than `32` pins
+  (`HUB_PIN_THRESHOLD`), are never expanded inline; inline member lists stop at `16` pins
+  (`INLINE_MEMBER_LIMIT`). Use `{"net": {"name": "<typed key>"}}` to page a hub's members.
+- **Handles and `CK12` / `CK13` errors:** typed handles (`part:<id>`, `wire:<id>`, `label:<id>`,
+  `part:<id>#<pin>`, `net:"..."`, `net:pin:<p>.<i>`) are unambiguous. Aliases matching more than
+  one entity fail with `ambiguous_handle {candidate_count, candidates}`; misses fail with
+  `unknown_item {suggestions}` (both bounded sorted prefixes fitting the error envelope in both
+  channels, `CINV13`). Live cursors from another `(lineage, revision)` fail with `stale_cursor`;
+  `since` revisions ahead of the document fail with `unknown_revision`; malformed cursors or
+  out-of-range `focus.depth` fail with `schema_violation`.
+
+### MCP result channels and resource (`CD10`, `CQ3`)
+
+- **Tool result channels (`context_lines_text` in `crates/omnia-cli/src/mcp.rs`):** for a
+  successful `omnia_context` response where `result.views` is non-empty (note: an empty-`views`
+  request returns one `summary` view) and **every** view carries `lines` with no `rows`,
+  `content[0].text` contains all views' `lines` joined by `\n`, while `structuredContent` holds
+  the `omnia.agent/1` envelope with `result.views[*].lines`. For errors (`isError: true`), a
+  response with empty `result.views`, `format: "json"`, frozen `json` pages, or a response
+  mixing frozen `lines` pages with live `rows`, `content[0].text` carries the serialized JSON
+  copy of `structuredContent`. The tool's `outputSchema` covers success envelopes only.
+- **Resource `omnia://doc/{doc_id}/context`:** serves the empty-`views` summary in `lines`
+  format at the default budget as `text/plain` (`CacheHints::LIVE`: `ttl_ms = 0`,
+  `scope = "private"`), listed, templated, readable, and subscribable (`updated` on every
+  revision change) across all three `AK1` revisions (`2026-07-28`, `2025-11-25`, `2025-06-18`).
+- **Context transcripts (spawned binary):** because cursors embed the per-process `DocLineage`
+  counter (`CD18`), exact context transcripts cannot live inside the in-process
+  `crates/omnia-cli/tests/transcripts/` suite. They are verified against a freshly spawned
+  `omnia mcp` binary by `crates/omnia-cli/tests/context_mcp.rs` (`CTC-mcp-01`) across all three
+  `AK1` revisions:
+  - `crates/omnia-cli/tests/context-transcripts/context-handshake-2025-06-18.in.jsonl` / `.out.jsonl`
+  - `crates/omnia-cli/tests/context-transcripts/context-handshake-2025-11-25.in.jsonl` / `.out.jsonl`
+  - `crates/omnia-cli/tests/context-transcripts/context-stateless.in.jsonl` / `.out.jsonl`
+
+### Edit-delta `circuit` option (`CD14`)
+
+`preview` and `apply` accept an optional `circuit: {format?, budget?}` field (see
+[Edit operations](#edit-operations) for full token and composition rules). Without it, request
+and response bytes are unchanged; with it, both return the frozen `since` view for that edit
+(byte-identical for matching `preview` and `apply`, `AINV2`; replayed identically under `AINV7`).
+Session-retained frozen pages and text snapshots use the `e1_`, `t1_`, and `tc1_` prefixes
+(distinct from live `c1_` cursors) and expire on document close, session end, or eviction
+beyond the `256` unprotected retention limit (`AK5`). `validate` and `apply_job` reject `circuit`.
+
+### Context evidence tiers
+
+| Capability / Gate | Evidence tier | Verification / notes |
+| --- | --- | --- |
+| `context` operation, DTOs, schemas, `CK12` errors, `CINV5`/`CINV11`/`CINV13` (`C2.1`) | `implemented and tested` | `crates/omnia-agent/src/context.rs` (`c2_1_*`); catalog/schema parity in `crates/omnia-cli/tests/contract.rs` |
+| Edit/preview `circuit` delta, frozen `e1_`/`t1_`/`tc1_` tokens, `AINV2`/`AINV7` (`C2.2`) | `implemented and tested` | `crates/omnia-agent/src/edit_delta.rs` and `crates/omnia-agent/src/context.rs` (`c2_2_*`); diagnostic in [C2.2.md](../measurements/C2.2.md) |
+| `omnia_context` dual-channel MCP mapping, 5 examples, `omnia://doc/{doc_id}/context` in all 3 `AK1` revisions (`C2.3`, `CTC-mcp-01`) | `implemented and tested` | `crates/omnia-cli/tests/context_mcp.rs` and `crates/omnia-cli/tests/context-transcripts/`; macOS round-trip diagnostic in [C2.3.md](../measurements/C2.3.md) |
+| Deterministic circuit question set CI proxy (`77` questions / `23` sheets, `CB11`/`CB12`, `C2.4`) | `implemented and tested` | `crates/omnia-circuit/tests/questions/`; dev-machine B/tok ratios in [C2.4.md](../measurements/C2.4.md) (certifies no budget) |
+| Model understanding run, client channel-forwarding check (`CQ3`), `CQ4` & `CQ6` disposition (`C2.5`, `HC3`) | `planned` | Run sheet ready in [C2.5.md](../measurements/C2.5.md); pending owner run (`HC3`) |
+| Labelled Windows `omnia_context` stdio round trip (`C2.3` follow-up) | `planned` | Deferred until Windows machine is reachable ([C2.3.md](../measurements/C2.3.md)) |
+| `set_param` / `update_part_def` emitting `param` / `def` deltas (`XD8`) | `planned` | Parts P2 adoption on the agent surface |
+
 ## Circuit findings
 
 `omnia-circuit` derives deterministic, advisory electrical and structural findings in tiers
