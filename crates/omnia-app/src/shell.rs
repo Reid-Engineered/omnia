@@ -147,7 +147,7 @@ pub(crate) fn flush_pending_prefs_save(cx: &mut App) {
     }
 }
 
-fn schedule_prefs_save_app(ws: Entity<Workspace>, cx: &mut App) {
+pub(crate) fn schedule_prefs_save_app(ws: Entity<Workspace>, cx: &mut App) {
     let needs_spawn = {
         let saver = cx.default_global::<PrefsSaver>();
         saver.latest_rev.fetch_add(1, Ordering::AcqRel);

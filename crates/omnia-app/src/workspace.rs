@@ -41,8 +41,9 @@ use crate::{
         inspector::PartInspector,
         project::{DesignEntry, ProjectEvent, ProjectView},
         toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
+        visibility::VisibilityEvent,
     },
-    persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
+    persist::{PersistError, Prefs, RecentEntry, RecentFiles, VisibilityPrefsFile, WindowState},
     readout::{READOUTS_WIDTH, Readouts},
     recovery::{self, AutosaveState, RecoveryDir, RecoveryEntry, RecoveryOrigin, WriteFinished},
     sim::{
@@ -61,7 +62,7 @@ use gpui::{
     prelude::*, px,
 };
 use omnia_canvas::{
-    Camera, CanvasClipboard, PreparedTextCache, SheetCanvas,
+    Camera, CanvasClipboard, LayerVisibility, PreparedTextCache, SheetCanvas,
     keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate},
     tool::{CanvasHistory, Tool, doc_key},
 };
@@ -355,6 +356,7 @@ struct Sheet {
     tab_strip_subscription: Option<Subscription>,
     /// The Project pane's design activations (UD22), bound with the window.
     project_subscription: Option<Subscription>,
+    visibility_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
 }
@@ -643,6 +645,7 @@ impl Workspace {
             toolbox_focus: None,
             tab_strip_subscription: None,
             project_subscription: None,
+            visibility_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
             splitter_dragging: false,
@@ -728,11 +731,33 @@ impl Workspace {
         }
     }
 
+    /// Stores the Visibility pane's request as the user-level layer preference, saves
+    /// `prefs.ron`, and lets `apply_prefs` hand it to every `SheetCanvas` (UD14, UD22, UQ23). It
+    /// is a preference, never a document edit (UINV16).
+    fn set_layer_visibility(&mut self, layers: VisibilityPrefsFile, cx: &mut Context<Self>) {
+        let mut prefs = cx.try_global::<Prefs>().cloned().unwrap_or_default();
+        if prefs.visibility == layers {
+            return;
+        }
+        prefs.visibility = layers;
+        cx.set_global(prefs);
+        crate::shell::schedule_prefs_save_app(cx.entity(), cx);
+    }
+
     fn apply_render_prefs(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
         };
         let render_prefs = validated_render_prefs(cx);
+        let visibility = cx
+            .try_global::<Prefs>()
+            .map(|prefs| prefs.visibility)
+            .unwrap_or_default();
+        sheet.toolbox.update(cx, |toolbox, cx| {
+            toolbox
+                .visibility_pane()
+                .update(cx, |pane, cx| pane.set_layers(visibility, cx))
+        });
         let canvases: Vec<Entity<SheetCanvas>> = sheet
             .documents
             .iter()
@@ -821,6 +846,13 @@ impl Workspace {
             window,
             |this, _, event: &ProjectEvent, window, cx| match *event {
                 ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
+            },
+        ));
+        let visibility = sheet.toolbox.read(cx).visibility_pane().clone();
+        sheet.visibility_subscription = Some(cx.subscribe(
+            &visibility,
+            |this, _, event: &VisibilityEvent, cx| match *event {
+                VisibilityEvent::Set(layers) => this.set_layer_visibility(layers, cx),
             },
         ));
         let window_handle = window.window_handle();
@@ -4593,6 +4625,8 @@ pub(crate) fn part_descriptions_pref(cx: &App) -> bool {
 struct RenderPrefs {
     always_draw_sprites: bool,
     wire_hops: bool,
+    /// Layer visibility (UD22, T8.2): every layer on without a `Prefs` global.
+    layers: LayerVisibility,
 }
 
 /// Returns the user's rendering preferences from global [`Prefs`] (`K9`, `WK11`, `UD14`).
@@ -4601,6 +4635,7 @@ fn validated_render_prefs(cx: &App) -> RenderPrefs {
         .map(|prefs| RenderPrefs {
             always_draw_sprites: prefs.always_draw_sprites,
             wire_hops: prefs.wire_hops,
+            layers: prefs.visibility.layers(),
         })
         .unwrap_or_default()
 }
@@ -4612,6 +4647,7 @@ fn sync_canvas_render_prefs(canvas: &Entity<SheetCanvas>, prefs: RenderPrefs, cx
         let canvas_ref = canvas.read(cx);
         canvas_ref.always_draw_sprites() != prefs.always_draw_sprites
             || canvas_ref.wire_hops() != prefs.wire_hops
+            || canvas_ref.layer_visibility() != prefs.layers
     };
     if differs {
         canvas.update(cx, |canvas, cx| {
@@ -4620,6 +4656,9 @@ fn sync_canvas_render_prefs(canvas: &Entity<SheetCanvas>, prefs: RenderPrefs, cx
             }
             if canvas.wire_hops() != prefs.wire_hops {
                 canvas.set_wire_hops(prefs.wire_hops, cx);
+            }
+            if canvas.layer_visibility() != prefs.layers {
+                canvas.set_layer_visibility(prefs.layers, cx);
             }
         });
     }

@@ -14,12 +14,13 @@
 //! tab, so no hidden control keeps focus. That focus move is the window refresh UG15 and UQ14
 //! allow.
 //!
-//! The Project pane is [`super::project::ProjectPane`] (U7.3). The Visibility pane shows a quiet
-//! empty state until U7.2 builds it.
+//! The Project pane is [`super::project::ProjectPane`] (U7.3); the Visibility pane is
+//! [`super::visibility::VisibilityPane`] (U7.2).
 
 use super::{
     inspector::PartInspector,
     project::{ProjectPane, ProjectView},
+    visibility::VisibilityPane,
 };
 use crate::{
     chrome::tab_order,
@@ -102,73 +103,13 @@ pub enum ToolboxEvent {
     TabChanged(ToolboxTab),
 }
 
-/// A pane whose owning task has not built it yet: a quiet empty state with no focus stop
-/// (U7.2). Its own view, so tests can count its renders (UINV15).
-pub struct PendingPane {
-    tab: ToolboxTab,
-    renders: u64,
-    theme_observer: ThemeObserver,
-}
-
-impl PendingPane {
-    fn new(tab: ToolboxTab) -> Self {
-        Self {
-            tab,
-            renders: 0,
-            theme_observer: ThemeObserver::default(),
-        }
-    }
-
-    /// How many times this view has rendered.
-    pub fn render_count(&self) -> u64 {
-        self.renders
-    }
-
-    const fn hint(&self) -> &'static str {
-        match self.tab {
-            ToolboxTab::Visibility => "Layer visibility will be set here.",
-            ToolboxTab::Inspector | ToolboxTab::Project => "",
-        }
-    }
-}
-
-impl Render for PendingPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renders += 1;
-        let active = self.theme_observer.theme(cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .font_family(crate::fonts::UI)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(12.0))
-                    .text_color(theme::color(active.text_primary))
-                    .child("Nothing here yet"),
-            )
-            .child(
-                div()
-                    .font_family(crate::fonts::UI)
-                    .text_size(px(11.0))
-                    // UQ1/UD20: `text/secondary` on `bg/panel` keeps 4.5:1 in both themes.
-                    .text_color(theme::color(active.text_secondary))
-                    .child(self.hint()),
-            )
-    }
-}
-
 /// The Toolbox dock's content (UD22).
 pub struct ToolboxPanel {
     tab: ToolboxTab,
     tab_focus: [FocusHandle; 3],
     inspector: Entity<PartInspector>,
     project: Entity<ProjectPane>,
-    visibility: Entity<PendingPane>,
+    visibility: Entity<VisibilityPane>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -188,7 +129,7 @@ impl ToolboxPanel {
             tab_focus,
             inspector,
             project: cx.new(ProjectPane::new),
-            visibility: cx.new(|_| PendingPane::new(ToolboxTab::Visibility)),
+            visibility: cx.new(VisibilityPane::new),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -220,8 +161,8 @@ impl ToolboxPanel {
             .update(cx, |project, cx| project.set_view(view, cx));
     }
 
-    /// The Visibility pane until U7.2 builds it.
-    pub fn visibility_pane(&self) -> &Entity<PendingPane> {
+    /// The Visibility pane (U7.2).
+    pub fn visibility_pane(&self) -> &Entity<VisibilityPane> {
         &self.visibility
     }
 
@@ -241,8 +182,7 @@ impl ToolboxPanel {
         match self.tab {
             ToolboxTab::Inspector => self.inspector.read(cx).holds_focus(window, cx),
             ToolboxTab::Project => self.project.read(cx).holds_focus(window, cx),
-            // The pending Visibility pane has no focus stop.
-            ToolboxTab::Visibility => false,
+            ToolboxTab::Visibility => self.visibility.read(cx).holds_focus(window, cx),
         }
     }
 
