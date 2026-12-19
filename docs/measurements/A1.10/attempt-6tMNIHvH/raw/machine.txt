@@ -68,8 +68,8 @@ host: x86_64-unknown-linux-gnu
 release: 1.98.1
 LLVM version: 22.1.8
 cargo 1.98.1 (797e8a9bc 2026-08-05)
-LATENCY_BIN=e237e4d7825e295cf2022af4bfceb1e0af6eb936318b17727edaa795abbda5b8  /home/marcus/omnia/target/release/deps/agent-9ab78308a831ce7d
-MEM_PROBE_BIN=1376623f1653c2d51dfd67c3aafbe35ee1c2b368e4ccbca603decea627ebb9af  /home/marcus/omnia/target/release/deps/agent-0219f06cb40eb9d1
+LATENCY_BIN=e237e4d7825e295cf2022af4bfceb1e0af6eb936318b17727edaa795abbda5b8  /home/<user>/omnia/target/release/deps/agent-9ab78308a831ce7d
+MEM_PROBE_BIN=1376623f1653c2d51dfd67c3aafbe35ee1c2b368e4ccbca603decea627ebb9af  /home/<user>/omnia/target/release/deps/agent-0219f06cb40eb9d1
 HEAD=67cce77816209a395df921707d69073d5bc8ad34
 8b3a43ae1e90a104eef710d90bc04ae9c99564782a0ce1ba9e0c4c79cc18c676  crates/omnia-agent/Cargo.toml
 6874e8bbba0bbf0a6b84fff0d25b776bac80a03182ee11c5f4403e85c9b7cfc0  crates/omnia-agent/proptest-regressions/schema/tests.txt

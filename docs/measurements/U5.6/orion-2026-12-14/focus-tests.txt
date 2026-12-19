@@ -1,4 +1,4 @@
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 04s
      Running tests/focus.rs (target/debug/deps/focus-8398feed36057ccb)
 

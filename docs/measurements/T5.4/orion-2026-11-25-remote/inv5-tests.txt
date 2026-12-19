@@ -1,6 +1,6 @@
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 39.55s
      Running unittests src/lib.rs (target/debug/deps/omnia_canvas-73cd5d9a4da98e40)
 

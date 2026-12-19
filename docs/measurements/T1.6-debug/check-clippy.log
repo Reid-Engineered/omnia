@@ -10,7 +10,7 @@
     Checking rustybuzz v0.20.1
     Checking ron v0.12.3
     Checking flate2 v1.1.11
-    Checking omnia-doc v0.1.0 (/home/marcus/t16-present-debug-20261116/source/crates/omnia-doc)
+    Checking omnia-doc v0.1.0 (/home/<user>/t16-present-debug-20261116/source/crates/omnia-doc)
     Checking png v0.17.16
     Checking usvg v0.46.0
     Checking spirv v0.4.0+sdk-1.4.341.0
@@ -54,7 +54,7 @@
     Checking cbc v0.1.2
     Checking async-net v2.0.0
     Checking calloop v0.14.5
-    Checking omnia-theme v0.1.0 (/home/marcus/t16-present-debug-20261116/source/crates/omnia-theme)
+    Checking omnia-theme v0.1.0 (/home/<user>/t16-present-debug-20261116/source/crates/omnia-theme)
     Checking wayland-cursor v0.31.14
     Checking oo7 v0.6.0 (https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215)
     Checking calloop-wayland-source v0.4.1
@@ -64,7 +64,7 @@
     Checking wayland-protocols-plasma v0.3.12
     Checking wayland-protocols-wlr v0.3.12
    Compiling rustversion v1.0.23
-    Checking omnia-symbols v0.1.0 (/home/marcus/t16-present-debug-20261116/source/crates/omnia-symbols)
+    Checking omnia-symbols v0.1.0 (/home/<user>/t16-present-debug-20261116/source/crates/omnia-symbols)
     Checking criterion v0.8.2
    Compiling constant_time_eq v0.6.1
     Checking toml_parser v1.1.5+spec-1.1.0
@@ -74,11 +74,11 @@
     Checking toml_writer v1.2.0+spec-1.1.0
     Checking toml v1.2.1+spec-1.1.0
     Checking gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-    Checking omnia-canvas v0.1.0 (/home/marcus/t16-present-debug-20261116/source/crates/omnia-canvas)
+    Checking omnia-canvas v0.1.0 (/home/<user>/t16-present-debug-20261116/source/crates/omnia-canvas)
     Checking zip v9.6.0
     Checking gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-    Checking xtask v0.1.0 (/home/marcus/t16-present-debug-20261116/source/xtask)
+    Checking xtask v0.1.0 (/home/<user>/t16-present-debug-20261116/source/xtask)
     Checking gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-    Checking omnia-app v0.1.0 (/home/marcus/t16-present-debug-20261116/source/crates/omnia-app)
-    Checking omnia-bench v0.1.0 (/home/marcus/t16-present-debug-20261116/source/crates/omnia-bench)
+    Checking omnia-app v0.1.0 (/home/<user>/t16-present-debug-20261116/source/crates/omnia-app)
+    Checking omnia-bench v0.1.0 (/home/<user>/t16-present-debug-20261116/source/crates/omnia-bench)
     Finished `dev` profile [unoptimized + debuginfo] target(s) in 42.97s

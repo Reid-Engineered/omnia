@@ -1990,7 +1990,7 @@ D4's Plan B fallback awaits the owner. Evidence: [T2.7](../measurements/T2.7.md)
                        @ 60 Hz, AC, performance governor; summary and metadata in
                        `docs/measurements/T3.4/orion-2026-11-23-before-fix/`, full raw JSON
                        archived on Orion at
-                       `/home/marcus/omnia-archive/T3.4/orion-2026-11-23-before-fix`) failed
+                       `/home/<user>/omnia-archive/T3.4/orion-2026-11-23-before-fix`) failed
                        B3 missed-refresh attribution on zoom (`text-zoom` 9/10 at s100 & s125,
                        `1k-zoom` 9/10 at s100 & 6/10 at s125; 9 of 72,000 frames > 25.0 ms).
                        All numeric budgets passed (`B2` 38.96/45.55 ms, `B3` pan 1.32–2.21 ms,

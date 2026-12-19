@@ -110,7 +110,7 @@ def collect(bench, wb3, output):
         })
 
     reference.dump(output / "hardware.json", {
-        "cpu": cpu, "os": reference.command("uname", "-a"), "session": "wayland",
+        "cpu": cpu, "os": reference.command("uname", "-srm"), "session": "wayland",
         "panel": reference.PANEL, "rustc": reference.command("rustc", "-vV"),
     })
     order = schedule()

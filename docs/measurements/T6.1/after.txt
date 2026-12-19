@@ -1,4 +1,4 @@
-   Compiling omnia-doc v0.1.0 (C:\Users\marcu\.t3\worktrees\omnia\t3-8b198261-1bd408fde8d4b6c2\crates\omnia-doc)
+   Compiling omnia-doc v0.1.0 (C:\Users\<user>\.t3\worktrees\omnia\t3-8b198261-1bd408fde8d4b6c2\crates\omnia-doc)
     Finished `release` profile [optimized] target(s) in 32.47s
      Running tests\add_wires_timing.rs (target\release\deps\add_wires_timing-34d175cb9aa9a8fe.exe)
 

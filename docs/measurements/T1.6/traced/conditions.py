@@ -42,7 +42,7 @@ def snapshot():
         edp=edp, enabled_outputs=len(outputs), screen=screen,
         dpms=run('kscreen-doctor', '--dpms', 'show'),
         loadavg=read('/proc/loadavg'),
-        processes=run('ps', '-eo', 'pid,ppid,user,comm,args', '--sort=pid'),
+        processes=run('ps', '-eo', 'pid,ppid,comm', '--sort=pid'),
     )
 
 

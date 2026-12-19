@@ -1,10 +1,10 @@
-owner-run: live output /tmp/omnia-w37-live.tpou3O; copied to /home/marcus/omnia-w37-owner-20261207T015514Z after the gate
+owner-run: live output /tmp/omnia-w37-live.tpou3O; copied to /home/<user>/omnia-w37-owner-20261207T015514Z after the gate
 owner-run: sudo is needed once, now, for the governor and tailscaled
 Place your finger on the fingerprint reader
 Verification timed out
 owner-run: building origin/main 716e5fb2b315e39428d05b49fe733ea13e9fc270
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia/crates/omnia-app)
-   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia/crates/omnia-app)
+   Compiling omnia-bench v0.1.0 (/home/<user>/omnia/crates/omnia-bench)
 warning: unused variable: `window`
     --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
      |
