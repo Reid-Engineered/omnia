@@ -235,7 +235,7 @@ conditions_snapshot() {
 {
     printf 'timestamp_utc=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf 'git_head=%s\n' "$(git rev-parse HEAD)"
-    printf 'uname=%s\n' "$(uname -a)"
+    printf 'uname=%s\n' "$(uname -srm)"
     printf 'rustc=%s\n' "$rustc_version"
     printf 'cargo=%s\n' "$(cargo --version)"
     printf 'session=%s (%s)\n' "${XDG_SESSION_TYPE:-}" "${XDG_CURRENT_DESKTOP:-}"
@@ -448,7 +448,27 @@ conditions_snapshot "$attempt/conditions-after.txt"
 summary_rc=0
 PYTHONDONTWRITEBYTECODE=1 python3 -B docs/measurements/U5.6/summarize.py "$attempt" --markdown "$attempt/report-table.md" \
     | tee "$attempt/summary.txt" || summary_rc=${PIPESTATUS[0]}
-tar -czf "$attempt/raw-reports.tar.gz" -C "$attempt" s100 s125
+python3 -c '
+import gzip, os, sys, tarfile
+out, base, items = sys.argv[1], sys.argv[2], sys.argv[3:]
+def _zero(ti):
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    ti.mtime = 0
+    return ti
+with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+    with tarfile.open(fileobj=gz_out, mode="w") as tf:
+        for item in items:
+            full = os.path.join(base, item)
+            for root, dirs, files in sorted(os.walk(full)):
+                dirs.sort()
+                files.sort()
+                rel = os.path.relpath(root, base)
+                tf.add(root, arcname=rel, recursive=False, filter=_zero)
+                for name in files:
+                    p = os.path.join(root, name)
+                    tf.add(p, arcname=os.path.relpath(p, base), recursive=False, filter=_zero)
+' "$attempt/raw-reports.tar.gz" "$attempt" s100 s125
 
 if (( summary_rc == 0 )); then
     printf 'PASS\n' > "$attempt/status.txt"

@@ -1,7 +1,7 @@
 {
-  "bench": "/home/marcus/omnia/target/release/omnia-bench",
-  "sim_bench": "/home/marcus/omnia/target/release/deps/sim-6d7759b4df60a6d2",
-  "worker": "/home/marcus/omnia/target/release/omnia-ngspice-worker",
+  "bench": "/home/<user>/omnia/target/release/omnia-bench",
+  "sim_bench": "/home/<user>/omnia/target/release/deps/sim-6d7759b4df60a6d2",
+  "worker": "/home/<user>/omnia/target/release/omnia-ngspice-worker",
   "ngspice_lib": "/tmp/omnia-s44-ngspice/libngspice.so",
   "ngspice_provenance": {
     "build_stamp": "f2e461eca467ea35030da7a2a477724d5c130e29664ed132d81985df91b5086e",

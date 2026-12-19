@@ -19,14 +19,14 @@
    Compiling atspi v0.29.0
    Compiling accesskit_atspi_common v0.19.1
    Compiling oo7 v0.6.0 (https://github.com/zed-industries/oo7?rev=731c1215edb6905876c6137ab300428c7b8d7c13#731c1215)
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
    Compiling wgpu v30.0.0 (https://github.com/gfx-rs/wgpu?rev=cddb2f5d80dc0009b2ef6767635140cacf90a007#cddb2f5d)
    Compiling accesskit_unix v0.22.1
    Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling notify-rust v4.19.0
    Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
    Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 48s
      Running unittests src/lib.rs (target/debug/deps/omnia_canvas-73cd5d9a4da98e40)

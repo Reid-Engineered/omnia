@@ -263,7 +263,7 @@ if tar --version 2>/dev/null | grep -q 'GNU tar'; then
     --format=gnu -cf - "$package_name" | gzip -n > "$archive")
 else
   # bsdtar (macOS): no --sort; file order follows the directory walk. Not byte-reproducible.
-  (cd "$out_dir" && tar --uid 0 --gid 0 -cf - "$package_name" | gzip -n > "$archive")
+  (cd "$out_dir" && tar --uid 0 --gid 0 --uname "" --gname "" -cf - "$package_name" | gzip -n > "$archive")
 fi
 printf '%s  %s\n' "$(sha256_file "$archive")" "$(basename "$archive")" > "$archive.sha256"
 echo "==> Archive: $archive"

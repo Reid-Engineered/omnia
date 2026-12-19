@@ -3,7 +3,7 @@ commit=fb4be1dc9be07e7d4de2c565110cdf17af42e761
 date=2026-11-29T17:59:54-05:00
 
 --- A1.1 Doc::fork proptest (10x = 1280 cases via PROPTEST_CASES) ---
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 25.76s
      Running unittests src/lib.rs (target/debug/deps/omnia_doc-2981c8a0ff9d2880)
 
@@ -50,7 +50,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 247 filtered out; fi
    Compiling typed-path v0.13.0
    Compiling toml v1.2.1+spec-1.1.0
    Compiling ron v0.12.3
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
    Compiling zip v9.6.0
    Compiling svgtypes v0.16.2
    Compiling rustybuzz v0.20.1
@@ -58,10 +58,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 247 filtered out; fi
    Compiling tiny-skia-path v0.11.4
    Compiling sha2 v0.10.9
    Compiling simplecss v0.2.2
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-parts v0.1.0 (/home/marcus/omnia/crates/omnia-parts)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-parts v0.1.0 (/home/<user>/omnia/crates/omnia-parts)
    Compiling usvg v0.46.0
-   Compiling xtask v0.1.0 (/home/marcus/omnia/xtask)
+   Compiling xtask v0.1.0 (/home/<user>/omnia/xtask)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 45.04s
      Running unittests src/main.rs (target/debug/deps/xtask-d2174a116ea862ba)
 
@@ -75,10 +75,10 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; fin
    Compiling memchr v2.8.3
    Compiling ron v0.12.3
    Compiling serde_json v1.0.154
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
-   Compiling omnia-cli v0.1.0 (/home/marcus/omnia/crates/omnia-cli)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-agent v0.1.0 (/home/<user>/omnia/crates/omnia-agent)
+   Compiling omnia-cli v0.1.0 (/home/<user>/omnia/crates/omnia-cli)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 23.30s
      Running unittests src/main.rs (target/debug/deps/omnia-b4b556eb611d76e3)
 
@@ -125,9 +125,9 @@ test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 --- omnia-agent full lib suite across 10 distinct PROPTEST_RNG_SEEDs (10x cases per proptest) ---
 
 [PROPTEST_RNG_SEED=1001]
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
-   Compiling omnia-agent v0.1.0 (/home/marcus/omnia/crates/omnia-agent)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
+   Compiling omnia-agent v0.1.0 (/home/<user>/omnia/crates/omnia-agent)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 36.69s
      Running unittests src/lib.rs (target/debug/deps/omnia_agent-527dca3ca3609617)
 

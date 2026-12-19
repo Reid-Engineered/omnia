@@ -48,7 +48,7 @@ PY
 kscreen-doctor output.eDP-1.scale.1.25 >/dev/null 2>&1
 sleep 3
 mkdir -p "$out"
-ps -eo pid,user,comm,args --sort=pid > "$out/processes.txt"
+ps -eo pid,comm --sort=pid > "$out/processes.txt"
 sha256sum "$bench" > "$out/binary.sha256"
 for r in {1..8}; do
     trace=1; warmup=60

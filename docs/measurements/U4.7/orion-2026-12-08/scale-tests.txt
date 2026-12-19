@@ -1,4 +1,4 @@
-   Compiling omnia-app v0.1.0 (/home/marcus/omnia-u38-owner-20261208T205443Z/crates/omnia-app)
+   Compiling omnia-app v0.1.0 (/home/<user>/omnia-u38-owner-20261208T205443Z/crates/omnia-app)
 warning: unused imports: `App` and `size`
   --> crates/omnia-app/tests/scale.rs:27:5
    |
@@ -18,7 +18,7 @@ warning: unused imports: `FirstBootScreen` and `HomeScreen`
 
 warning: `omnia-app` (test "scale") generated 2 warnings (run `cargo fix --test "scale" -p omnia-app` to apply 2 suggestions)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 30.10s
-     Running tests/scale.rs (/home/marcus/omnia/target/debug/deps/scale-3b7fa4d553a6eeb7)
+     Running tests/scale.rs (/home/<user>/omnia/target/debug/deps/scale-3b7fa4d553a6eeb7)
 test headless_workspace_chrome_at_all_scales_and_live_change ... ok
 test headless_utc_scale_workspace_parity ... ok
 test headless_other_screens_and_text_field_caret_alignment ... ok

@@ -40,4 +40,4 @@ UB10 s125 embedded-10k save p99 < 33.3 ms: FAIL (median_p99=33.357 [25.297, 45.9
 UB10 s125 embedded-10k autosave p99 < 33.3 ms: PASS (median_p99=31.746 [23.161, 36.660] ms, predicate_and_uinv9=ok)
 Campaign retained in docs/measurements/P3.1/attempt-YtEqWYkP
 wrapper: DONE out=/tmp/omnia-p31-remote.lNs4BH run_rc=0
-drwx------ 6 marcus marcus 4096 Dec  2 02:19 /home/marcus/omnia/docs/measurements/P3.1/attempt-YtEqWYkP
+drwx------ 6 <user> <user> 4096 Dec  2 02:19 /home/<user>/omnia/docs/measurements/P3.1/attempt-YtEqWYkP

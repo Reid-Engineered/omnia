@@ -39,7 +39,7 @@ HEAD=716e5fb2b315e39428d05b49fe733ea13e9fc270
    Compiling rusty-fork v0.3.1
    Compiling proptest v1.12.0
    Compiling ron v0.12.3
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 40.97s
 
 running 256 tests
@@ -762,13 +762,13 @@ test result: ok. 256 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fi
    Compiling wayland-protocols-plasma v0.3.12
    Compiling wayland-protocols-wlr v0.3.12
    Compiling filedescriptor v0.8.3
-   Compiling omnia-doc v0.1.0 (/home/marcus/omnia/crates/omnia-doc)
-   Compiling omnia-theme v0.1.0 (/home/marcus/omnia/crates/omnia-theme)
-   Compiling omnia-symbols v0.1.0 (/home/marcus/omnia/crates/omnia-symbols)
+   Compiling omnia-doc v0.1.0 (/home/<user>/omnia/crates/omnia-doc)
+   Compiling omnia-theme v0.1.0 (/home/<user>/omnia/crates/omnia-theme)
+   Compiling omnia-symbols v0.1.0 (/home/<user>/omnia/crates/omnia-symbols)
    Compiling gpui_wgpu v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling gpui_linux v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
    Compiling gpui_platform v0.1.0 (https://github.com/zed-industries/zed?rev=15d136bf8e72ae43b284183ec46940c009460f5c#15d136bf)
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 7m 14s
 
 running 3 tests

@@ -1,10 +1,10 @@
-owner-run: live output /tmp/omnia-t75-live.npb1E3; copied to /home/marcus/omnia-t75-owner-20261126T200435Z after the gate
+owner-run: live output /tmp/omnia-t75-live.npb1E3; copied to /home/<user>/omnia-t75-owner-20261126T200435Z after the gate
 owner-run: sudo is needed once, now, for the governor and tailscaled
 Place your finger on the fingerprint reader
 Verification timed out
 owner-run: building origin/task/T7.5-final-report 1b9c127906e4c547f0f54f2d08210625d81abfc2
-   Compiling omnia-canvas v0.1.0 (/home/marcus/omnia/crates/omnia-canvas)
-   Compiling omnia-bench v0.1.0 (/home/marcus/omnia/crates/omnia-bench)
+   Compiling omnia-canvas v0.1.0 (/home/<user>/omnia/crates/omnia-canvas)
+   Compiling omnia-bench v0.1.0 (/home/<user>/omnia/crates/omnia-bench)
 warning: unused variable: `window`
     --> crates/omnia-bench/src/spike/shell_cache.rs:1657:57
      |

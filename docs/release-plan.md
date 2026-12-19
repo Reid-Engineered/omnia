@@ -189,7 +189,7 @@ closes.
 | `RC9` | Clean install on each platform | Owner | **Open:** Section 8 completed on a Windows desktop (`.msi`), on a Linux Wayland desktop (Orion, `.tar.gz`), on Apple silicon macOS (`arm64` `.dmg`) and on Intel macOS (`x86_64` `.dmg`), from the candidate packages, with notes recorded |
 | `RC10` | Documentation matches the packages | Agent | **Updated (verify on final candidate):** README.md, QUICKSTART.md, this plan's limitations (section 9) and the examples README describe what `0.1.0` ships |
 | `RC12` | macOS release hygiene | Agent, owner (`RQ3`/`RQ4`) | **Implemented (verify in CI):** `libngspice.dylib` install name set to `@loader_path/libngspice.dylib` (checked by `smoke-test-release.sh`), `Omnia.app` + `.dmg` built for both `arm64` and `x86_64` with `MACOSX_DEPLOYMENT_TARGET=13.0` and `brand/omnia.icns`, `-psn_*` ignored in `omnia-app`, and unsigned/unnotarised status documented under `RQ3` |
-| `RC13` | Repository PII, Tailscale & secrets scrub | Agent, owner | **Open:** Scrub all personal and potentially secret information from tracked files and measurement archives (`docs/measurements/`, `docs/canvas-report.md`, `docs/plans/canvas-roadmap.md`): personal email addresses, Tailscale SSH arguments / remote user / overlay IPs / daemon command lines, persistent host IDs (`machine-id`, hardware/battery serials, session socket/xauth paths), personal machine hostnames, local OS usernames & home paths (`/home/*`, `/Users/*`, `C:\Users\*`), `tar` archive `uname`/`gname` headers, and browser/tool CLI arguments (OAuth URLs, local agent/tunnel args). Harden measurement scripts (no `ps` `args`, `uname -srm`, numeric-zero `tar` owners), add a CI PII/secrets guard, and decide whether to also rewrite Git history (`git filter-repo`) + purge GitHub caches |
+| `RC13` | Repository PII, Tailscale & secrets scrub | Agent, owner | **Working tree complete (2026-12-19); history rewrite pending owner decision:** Working-tree text files and compressed archives scrubbed (emails, Tailscale IPs/SSH/daemon args, host IDs/battery serials/session sockets, personal hostnames, local OS usernames/home paths, `ps` CLI args/OAuth URLs/browser-tunnel args, and `tar` `uid`/`gid`/`uname`/`gname` headers zeroed), measurement and packaging scripts hardened (`uname -srm`, `ps` `comm` only, `POWER_SUPPLY_SERIAL_NUMBER` filtered, deterministic zero-owner tar), and zero-dependency CI guard (`scripts/check-pii-secrets.py` + `scripts/test_check_pii_secrets.py`) wired into `.github/workflows/ci.yml`. Open for owner: decide whether to rewrite Git history (`git filter-repo`) and purge GitHub caches |
 | `RC11` | Version, tag and publication | Owner | **Open:** Version `0.1.0` confirmed in `Cargo.toml` (`RQ5`), tag `v0.1.0` pushed, draft release reviewed (`.msi`, `.dmg`, `.zip`, `.tar.gz`, `SHA256SUMS.txt`, notes) and published by the owner |
 
 ## 7. Reference circuits
@@ -409,3 +409,19 @@ Newest last.
   linked-library audits and `MANIFEST.sha256` verification (`docs/measurements/RC4.md`,
   `docs/measurements/RC4/orion-2026-12-18/AUDIT.txt`). `RC4` remains open pending the final
   release-commit workflow run across Windows and macOS (`arm64` / `x86_64`).
+- **2026-12-19 · `RC13` working-tree scrub, script hardening, and CI guard (`chore/rc13-pii-secrets-scrub`):**
+  Scrubbed tracked text files and compressed archives (including repacking `.tar.gz` archives with
+  deterministic `uid=0`, `gid=0`, `uname=""`, `gname=""`, `mtime=0`) across emails, Tailscale
+  overlay IPs/SSH/daemon arguments, persistent host IDs (`machine-id`, battery/hardware serials,
+  session sockets/xauth paths), personal hostnames (keeping the documented `Orion` codename),
+  local OS usernames and home paths, and `ps` CLI arguments (including OAuth URLs and
+  browser/agent/tunnel flags). Timing `.csv`, `order.txt`, `planned-order.txt`, and `status.txt`
+  files are byte-identical; `preserved.txt` and `U2.8` `summary.txt` had only local OS
+  username/home-path prefixes redacted with all hashes, numbers, and verdicts preserved. Hardened
+  23 measurement shell scripts, 3 Windows `.ps1` capture scripts, and macOS `bsdtar` branches in
+  `scripts/build-ngspice.sh` / `scripts/package-release.sh` (`ps` `comm` only, `uname -srm`,
+  `POWER_SUPPLY_SERIAL_NUMBER` filtered, deterministic zero-owner tar). Added zero-dependency
+  `scripts/check-pii-secrets.py` + `scripts/test_check_pii_secrets.py` (scanning text files,
+  `.gz`/`.tar`/`.tar.gz`/`.tgz`/`.zip`, tar owner headers, and unsafe shell captures without
+  printing matched values) and wired both into `.github/workflows/ci.yml`. Git history rewrite
+  (`git filter-repo`) and GitHub cache purge remain explicitly open for owner decision.
