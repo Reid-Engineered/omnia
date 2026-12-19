@@ -1,0 +1,88 @@
+MODE: NON-REFERENCE DEV RUN (certifies NO budgets; AGENTS.md Rule 3)
+PASSES: 10 rotating passes x 26 cases = 260 invocations verified
+
+case | budget | target_ms | med_p50_ms | med_p95_ms | med_p99_ms | p99_range_ms | max_ms | circuit_p99_ms | rec_p99_ms | apply_p99_ms | status
+------------------------------------------------------------------------------------------------------------------------------------------
+cb1_doc_10k_wire_add | CB1-standard | <= 0.2 | 0.000250 | 0.000333 | 0.000999 | 0.000458..0.013958 | 0.072791 | 0.000833 | 0.000166 | 0.006229 | WITHIN_TARGET
+cb1_doc_10k_wire_delete | CB1-standard | <= 0.2 | 0.000208 | 0.000271 | 0.001250 | 0.000333..0.005000 | 0.052333 | 0.001063 | 0.000188 | 0.002021 | WITHIN_TARGET
+cb1_doc_10k_move_100 | CB1-bulk | <= 3.0 | 1.017062 | 1.825271 | 6.491250 | 1.318958..33.575375 | 141.059167 | 6.479938 | 0.020126 | 11.457771 | OVER_TARGET
+cb1_doc_10k_move_100_connected | CB1-bulk | <= 3.0 | 1.166562 | 3.728438 | 9.469895 | 1.331291..60.315917 | 126.290333 | 9.346875 | 0.053979 | 22.984792 | OVER_TARGET
+cb1_doc_chain_20k_add | CB1-standard | <= 0.2 | 0.018250 | 0.027124 | 0.054228 | 0.034750..0.686417 | 20.023833 | 0.043749 | 0.008917 | 1.646979 | WITHIN_TARGET
+cb1_doc_chain_20k_delete | CB1-standard | <= 0.2 | 0.055354 | 0.077313 | 0.111063 | 0.080000..6.778000 | 33.266125 | 0.105709 | 0.007562 | 0.745980 | WITHIN_TARGET
+cb1_doc_label_bridge_add | CB1-bulk | <= 3.0 | 0.582979 | 0.659645 | 0.748959 | 0.662542..36.122250 | 113.111625 | 0.745313 | 0.006729 | 0.307624 | WITHIN_TARGET
+cb1_doc_label_bridge_delete | CB1-bulk | <= 3.0 | 0.442583 | 0.496729 | 0.541479 | 0.511500..19.354208 | 56.544416 | 0.538521 | 0.006771 | 0.379354 | WITHIN_TARGET
+cb1_move_100_parts_10k_apply | CB1-bulk | <= 3.0 | 0.955000 | 1.300771 | 1.444917 | 1.247666..38.773542 | 47.187917 | 1.432667 | 0.013229 | - | WITHIN_TARGET
+cb1_move_100_parts_10k_undo | CB1-bulk | <= 3.0 | 0.684584 | 1.090667 | 1.185395 | 1.039791..57.849666 | 78.700750 | 1.178416 | 0.009562 | - | WITHIN_TARGET
+cb1_move_100_wires_10k_apply | CB1-standard | <= 0.2 | 0.040834 | 0.056646 | 0.084750 | 0.059791..0.215334 | 0.252792 | 0.083791 | 0.001292 | - | WITHIN_TARGET
+cb1_move_100_wires_10k_undo | CB1-standard | <= 0.2 | 0.012375 | 0.018146 | 0.026437 | 0.015791..0.839417 | 4.032375 | 0.026292 | 0.000333 | - | WITHIN_TARGET
+cb1_move_100_mixed_10k_apply | CB1-bulk | <= 3.0 | 0.316855 | 1.468834 | 2.566771 | 1.125875..9.608541 | 15.338000 | 2.562270 | 0.007500 | - | WITHIN_TARGET
+cb1_move_100_mixed_10k_undo | CB1-standard | <= 0.2 | 0.285104 | 1.122479 | 2.603937 | 1.027375..4.910625 | 8.070833 | 2.600208 | 0.006292 | - | OVER_TARGET
+cb1_modelled_10k_wire_add | CB1-standard | <= 0.2 | 0.000250 | 0.000292 | 0.001437 | 0.000375..0.008667 | 0.052459 | 0.001292 | 0.000167 | 0.006854 | WITHIN_TARGET
+cb1_modelled_10k_wire_delete | CB1-standard | <= 0.2 | 0.000208 | 0.000250 | 0.001083 | 0.000292..0.010584 | 16.115875 | 0.000833 | 0.000146 | 0.001958 | WITHIN_TARGET
+cb1_modelled_10k_tier1_toggle | CB1-standard | <= 0.2 | 0.255605 | 1.040833 | 3.261646 | 2.366500..19.038209 | 67.966875 | 3.257480 | 0.004000 | 0.015146 | OVER_TARGET
+cb1_modelled_10k_move_100_parts_apply | CB1-bulk | <= 3.0 | 0.363688 | 0.476209 | 2.802625 | 0.481792..17.181708 | 30.941833 | 2.779480 | 0.033334 | - | WITHIN_TARGET
+cb1_modelled_10k_move_100_parts_undo | CB1-bulk | <= 3.0 | 0.205541 | 0.277396 | 0.555416 | 0.270208..5.303334 | 17.334875 | 0.502730 | 0.018604 | - | WITHIN_TARGET
+cb1_connected_roles_10k_wire_add | CB1-standard | <= 0.2 | 0.006917 | 0.007395 | 0.017604 | 0.008625..0.062041 | 7.298125 | 0.016833 | 0.000416 | 0.010749 | WITHIN_TARGET
+cb1_connected_roles_10k_wire_delete | CB1-standard | <= 0.2 | 0.006813 | 0.007354 | 0.016792 | 0.007334..0.026083 | 1.762334 | 0.016500 | 0.000396 | 0.006000 | WITHIN_TARGET
+cb8_rematch_one_part_rec10k_apply | CB8 | <= 1.0 | 0.047542 | 0.076730 | 0.152083 | 0.079625..6.936042 | 19.882208 | 1.923979 | 0.152083 | 0.033542 | WITHIN_TARGET
+cb8_rematch_one_part_rec10k_undo | CB8 | <= 1.0 | 0.047834 | 0.076271 | 0.093666 | 0.080000..1.597959 | 12.327250 | 0.442271 | 0.093666 | 0.017084 | WITHIN_TARGET
+cb8_full_pass_rec10k | CB8-record | record | 2.304353 | 2.865959 | 3.167645 | 2.482209..27.069125 | 27.069125 | - | - | - | RECORDED
+cb8_channels_build_rec10k | C4.2-record | record | 14.737562 | 25.752000 | 27.236896 | 14.917083..166.377209 | 166.377209 | - | - | - | RECORDED
+cb8_power_graph_build_rec10k | C4.3-record | record | 1.307187 | 1.448041 | 1.501896 | 1.325541..13.996875 | 13.996875 | - | - | - | RECORDED
+
+rec10k counts:
+  channel_groups=4
+  channel_members=5000
+  channel_outliers=0
+  channel_skipped=0
+  kind.decoupling=1250
+  kind.divider=1250
+  kind.opamp_non_inverting=1250
+  kind.rc_lowpass=1250
+  nets=5002
+  parts=10000
+  rails=1
+  regulators=0
+  structures=5000
+  truncated=0
+
+Precision / recall audit on hb01-hb20 + reg01-reg07 (independent ground truth):
+  pattern | TP | FP | FN | precision | recall
+  divider | 4 | 1 | 0 | 0.8000 | 1.0000
+  rc_lowpass | 8 | 0 | 5 | 1.0000 | 0.6154
+  rc_highpass | 0 | 0 | 0 | n/a | n/a
+  lc_lowpass | 0 | 0 | 2 | n/a | 0.0000
+  lc_highpass | 0 | 0 | 0 | n/a | n/a
+  pull_up | 2 | 0 | 0 | 1.0000 | 1.0000
+  pull_down | 0 | 2 | 0 | 0.0000 | n/a
+  decoupling | 23 | 0 | 0 | 1.0000 | 1.0000
+  opamp_inverting | 2 | 0 | 0 | 1.0000 | 1.0000
+  opamp_non_inverting | 1 | 0 | 0 | 1.0000 | 1.0000
+  opamp_follower | 1 | 2 | 0 | 0.3333 | 1.0000
+  OVERALL_PATTERNS | 41 | 5 | 7 | 0.8913 | 0.8542
+  truncated_total=0
+  CHANNELS | 2 | 1 | 1 | 0.6667 | 0.6667
+  REGULATORS | 5 | 0 | 0 | 1.0000 | 1.0000
+  structure mismatches:
+    - hb02_rc_lowpass:divider exp=0 act=1 (FP=1, FN=0)
+    - hb02_rc_lowpass:rc_lowpass exp=1 act=0 (FP=0, FN=1)
+    - hb03_lc_bandpass:lc_lowpass exp=2 act=0 (FP=0, FN=2)
+    - hb06_opamp_follower_cascade:pull_down exp=0 act=1 (FP=1, FN=0)
+    - hb07_channel_array_4ch:rc_lowpass exp=4 act=0 (FP=0, FN=4)
+    - hb11_unconnected_pins_audit:pull_down exp=0 act=1 (FP=1, FN=0)
+    - hb16_tier1_role_conflicts:opamp_follower exp=0 act=2 (FP=2, FN=0)
+  channel mismatches:
+    - hb07_channel_array_4ch:rc_lowpass exp=1 act=0
+    - hb16_tier1_role_conflicts:opamp_follower exp=0 act=1
+
+CQ12 evidence rows:
+  RAIL hb01_voltage_divider: VIN (net:"VIN") | declared | power_pin:V1.#0;sources=V1;kind=power
+  RAIL hb02_rc_lowpass: VIN (net:"VIN") | declared | power_pin:V1.#0;sources=V1;kind=power
+  RAIL hb03_lc_bandpass: RF_IN (net:"RF_IN") | declared | power_pin:V1.#0;sources=V1;kind=power
+  RAIL hb12_missing_ground_name_only: VIN (net:"VIN") | declared | power_pin:V1.#0;sources=V1;kind=power
+  RAIL reg06_cq12_regulator_non_rail_input: REG_OUT (net:"REG_OUT") | heuristic | regulator_output:U1;sources=U1;kind=signal
+  REG  reg06_cq12_regulator_non_rail_input: U1 SRC_IN->REG_OUT | in_is_rail=false;out_is_rail=true
+  RAIL reg07_cq12_ac_pulse_sense_sources: SENSE_PAS_HI (net:"SENSE_PAS_HI") | declared | power_pin:U_LOAD.#0;sources=V_SENSE_PAS;kind=power
+  RAIL reg07_cq12_ac_pulse_sense_sources: SIG_AC (net:"SIG_AC") | declared | power_pin:V_AC.#0;sources=V_AC;kind=power
+  RAIL reg07_cq12_ac_pulse_sense_sources: CLK_PULSE (net:"CLK_PULSE") | declared | power_pin:V_PULSE.#0;sources=V_PULSE;kind=power
+  RAIL reg07_cq12_ac_pulse_sense_sources: SENSE_PWR_HI (net:"SENSE_PWR_HI") | declared | power_pin:V_SENSE_PWR.#0;sources=V_SENSE_PWR;kind=power

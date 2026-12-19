@@ -361,7 +361,7 @@ journal and the views, so that sim S1.2 can start.
 - Do: rails in evidence order; regulator edges; a power graph allowing several sources.
 - Done when: fixtures for a single rail, two regulators in series and two sources on one rail.
 
-### C4.4 Gate: milestone C4 · todo → HC5
+### C4.4 Gate: milestone C4 · needs-human → HC5
 - Lane: bench · Depends: C4.3 · Owns: `docs/measurements/C4.4.md` and `docs/measurements/C4.4/`
 - Do: prepare the CB1 and CB8 reference campaign as one command; record development-machine
   numbers and precision and recall on the hand-built circuits.
@@ -1540,3 +1540,56 @@ behaviour as the default; no classification change. Checks on this macOS develop
 passing app tests (`shell.rs:2433`, `toasts().is_empty()`); independent review reproduced it
 on plain main. Remaining workspace suites are left to CI. No dependency or lint exemption
 added. Nothing measured; C4.4/HC5 not started.
+
+2026-12-18 C4.4 needs-human — Prepared the one-command Orion reference campaign for `HC5`
+(`bash docs/measurements/C4.4/run.sh`), archive validator/summarizer
+(`docs/measurements/C4.4/summarize.py`), and standalone zero-GPUI runner under
+`docs/measurements/C4.4/runner/` (`Cargo.toml`, `Cargo.lock`, `main.rs`, keeping all workspace
+crates untouched). `run.sh` enforces strict Orion preflight (`i5-7300U`, DMI `20HES0Y906`, AC
+online, `performance` governor on every online CPU, clean checkout with `--untracked-files=all`)
+before creating any `attempt-*` directory, stages `rust-toolchain.toml`, `runner/Cargo.lock`,
+`generate.rs`, `sheets.rs` (`hb01`–`hb20`), and `regulator.rs` in `/tmp` with SHA-256 verification
+and builds one uninstrumented `--release --locked` binary, freezes the 260-invocation 10-pass
+rotating schedule across 26 timed cases (`CB1` standard `<= 0.2 ms` and `HC2` bulk `<= 3.0 ms`
+with recognition active across `Parts10k`, `20k`-chain, `5k`-bridge, `Modelled10k`, and
+`connected_roles_10k` with additive `circuit_ns`/`rec_ns` breakdown; `CB8` incremental rematch
+`<= 1.0 ms` on `recognition_sheet_10k` — `10,000` parts, `5,000` structures, `0` truncated —
+plus recorded `Recognition::build`, `Channels::build`, and `PowerGraph::build`), runs post-timing
+`c4_rec10k_counts` and `c4_eval_audit` (`hb01`–`hb20` + `reg01`–`reg07`), checks binary SHA-256
+and `HEAD` preservation, and runs post-timing `cargo test --release --locked --offline -p
+omnia-circuit` (`recognise`, `channels`, `rails`, `alloc_circuit`, full crate). `summarize.py`
+validates Orion provenance, rejects duplicate archive members (`3` positive + `8` negative
+self-test checks), computes deterministic TP/FP/FN precision/recall against independent schematic
+ground truth, and prints explicit `CQ12` evidence rows. Recorded NON-CERTIFYING Apple M1 Max
+(`macOS 27.2.1`, `32 GiB`, discharging battery `35%`, `DEV_MODE=1`, pinned `rustc 1.98.1`,
+`HEAD=98d108a4`) results and replayable `raw.tar.gz` in `docs/measurements/C4.4.md` and
+`docs/measurements/C4.4/local-dev/`: `cb8_rematch_one_part_rec10k_apply` `0.047542 ms` p50 /
+`0.152083 ms` p99 (`0.079625..6.936042`), `undo` `0.047834 ms` p50 / `0.093666 ms` p99
+(`0.080000..1.597959`) vs `<= 1.0 ms`; `cb8_full_pass_rec10k` `2.304353 ms` p50 / `3.167645 ms`
+p99; `cb8_channels_build_rec10k` `14.737562 ms` p50 / `27.236896 ms` p99;
+`cb8_power_graph_build_rec10k` `1.307187 ms` p50 / `1.501896 ms` p99; across all 21 `CB1` cases,
+`rec_p99_ms` is `0.000146–0.053979 ms`. Four `CB1` cases exceeded target on battery dev due to
+`circuit_p99_ms` (not recognition): discharging-battery tail spikes on `cb1_doc_10k_move_100`
+(`6.491250 ms`, `rec 0.020126 ms`) and `cb1_doc_10k_move_100_connected` (`9.469895 ms`, `rec
+0.053979 ms`), plus carried-over `C3.3` items `cb1_modelled_10k_tier1_toggle` (`3.261646 ms`,
+`rec 0.004000 ms`) and `cb1_move_100_mixed_10k_undo` (`2.603937 ms`, `rec 0.006292 ms`).
+Precision/recall on `hb01`–`hb20` + `reg01`–`reg07` (`truncated_total=0`): overall patterns
+TP=41 FP=5 FN=7 (P=`0.8913`, R=`0.8542`), channels TP=2 FP=1 FN=1 (P=`0.6667`, R=`0.6667`),
+regulators TP=5 FP=0 FN=0 (P=`1.0000`, R=`1.0000`). All 7 FN stem from the 2-passive-pin rule on
+loaded/ladder RC/LC nodes (`hb02`, `hb03`, `hb07`); the 5 FP are `hb02` `divider` (enabled by
+`V1.+` `PinRole::Power` under `CQ12`), `hb06`/`hb11` `pull_down` load-vs-pull-down ambiguity, and
+`hb16` dual-output `opamp_follower`. Concrete `CQ12` evidence (`hb01`/`hb02`/`hb03`/`hb04`/`hb12`,
+`reg06`, `reg07`) recorded for owner disposition at `HC5`; default `CD13` kept unchanged.
+Post-timing `omnia-circuit` release checks passed `271/271` (`recognise` 33, `channels` 8,
+`rails` 8, `alloc_circuit` 6, full crate 216 passed / 1 ignored). Checks run locally:
+`bash docs/measurements/C4.4/run.sh --dev`, `summarize.py` byte-identical replay (`python3 -I -O`),
+`bash -n`, `py_compile`, `summarize.py --self-test`, `cargo fmt --all --check`, both standard
+clippy commands, `cargo deny check`, `python3 -m unittest discover -s .github/wiki` (`35/35`),
+`git diff --check`, and Rule-1 scan (clean; factual hardware names only). Debug
+`cargo test -p omnia-circuit` passed `216/216` (`1` ignored) on rerun (`--no-fail-fast`); one
+initial run hit a pre-existing seed-dependent panic in
+`crates/omnia-circuit/tests/findings_lazy.rs:1170` (`parts[part % parts.len()]` after `Op::Undo`
+empties `parts`; unowned file left untouched, generated `.proptest-regressions` removed). Full
+workspace test suite left to CI (known pre-existing macOS toast failure logged in C4.3/C5.2). Orion reference run:
+`bash docs/measurements/C4.4/run.sh`. No dependency or `#[allow]`/`#[expect]` added. `HC5`
+pending Orion run (`AGENTS.md` Rules 3 & 4).
