@@ -105,7 +105,7 @@ TEXT_RULES: tuple[tuple[str, tuple[str, ...], re.Pattern[str]], ...] = (
     ),
     (
         "machine_id",
-        ("machine-id", "machine_id", "machine id"),
+        ("machine-id", "machine_id", "machine id", "machineid"),
         re.compile(
             r"(?i)(?:--machine-id\s+[0-9a-f]{16,}"
             r"|(?<![A-Za-z0-9_])machine[-_ ]?id\s*[:=]\s*['\"]?[0-9a-f]{16,})"
@@ -149,7 +149,7 @@ TEXT_RULES: tuple[tuple[str, tuple[str, ...], re.Pattern[str]], ...] = (
     ),
     (
         "uname_hostname",
-        ("linux ", "darwin "),
+        ("linux", "darwin"),
         re.compile(
             r"(?:\bLinux\s+(?!<host>\s|localhost\s|orion-laptop\s|orion\s|kernel\s)"
             r"[A-Za-z0-9][A-Za-z0-9._\-]{1,63}\s+\d+\.\d+"
@@ -350,7 +350,7 @@ def _scan_emails_fast(
     at = text.find("@")
     while at != -1:
         start = max(0, at - 66)
-        end = min(len(text), at + 132)
+        end = min(len(text), at + 255)
         for m in EMAIL_RE.finditer(text, start, end):
             if m.start() <= at < m.end():
                 if not _is_allowed_email(base_path, m.group(1), m.group(2)):
@@ -419,10 +419,17 @@ def scan_text(location: str, text: str, base_path: str | None = None) -> list[Fi
         if cat == "desktop_hostname":
             if "DESKTOP-" not in text and "LAPTOP-" not in text and "WIN-" not in text:
                 continue
+        if cat == "uname_hostname":
+            if "Linux" not in text and "Darwin" not in text:
+                continue
         if not any(n in text_low for n in needles):
             continue
         if cat == "hardware_serial" and "POWER_SUPPLY_SERIAL_NUMBER=" in text:
-            if not any(n in text_low for n in needles[1:]):
+            if (
+                not any(n in text_low for n in needles[1:])
+                and text.count("POWER_SUPPLY_SERIAL_NUMBER")
+                == text_low.count("power_supply_serial_number")
+            ):
                 _scan_anchored_rule(
                     location, text, "POWER_SUPPLY_SERIAL_NUMBER", rx, cat, line_index, seen, findings
                 )
@@ -431,7 +438,7 @@ def scan_text(location: str, text: str, base_path: str | None = None) -> list[Fi
             for anchor in ("/home/", "/Users/"):
                 if anchor in text:
                     _scan_anchored_rule(location, text, anchor, rx, cat, line_index, seen, findings)
-            if "users\\" in text_low or ":/users/" in text_low:
+            if "\\users" in text_low or ":/users" in text_low:
                 for m in rx.finditer(text):
                     lineno = line_index.line_of(m.start())
                     key = (lineno, cat)

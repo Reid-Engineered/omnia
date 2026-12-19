@@ -253,6 +253,33 @@ class CheckPiiSecretsTests(unittest.TestCase):
             [],
         )
 
+    def test_precheck_fast_paths_do_not_drop_edge_cases(self) -> None:
+        # 1. machine_id without separator
+        self.assertIn(
+            "machine_id",
+            _cats(GUARD.scan_text("docs/a.txt", "machineid=0123456789abcdef")),
+        )
+        # 2. Windows home path with mixed separators
+        self.assertIn(
+            "home_path",
+            _cats(GUARD.scan_text("docs/a.txt", r"C:\Users/jdoe/omnia")),
+        )
+        # 3. Mixed-case battery serial alongside redacted uppercase entry
+        self.assertIn(
+            "hardware_serial",
+            _cats(
+                GUARD.scan_text(
+                    "docs/a.txt",
+                    "POWER_SUPPLY_SERIAL_NUMBER=<redacted>\npower_supply_serial_number=12345678\n",
+                )
+            ),
+        )
+        # 4. Tab-separated uname line
+        self.assertIn(
+            "uname_hostname",
+            _cats(GUARD.scan_text("docs/a.txt", "Linux\tmyhost99\t7.2.7-arch1-1")),
+        )
+
     def test_scans_tar_gz_headers_and_contents(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             arc = Path(td) / "bad.tar.gz"
