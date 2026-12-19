@@ -1,0 +1,15 @@
+metric,value
+parts,10000
+nets,5002
+structures,5000
+truncated,0
+kind.decoupling,1250
+kind.divider,1250
+kind.opamp_non_inverting,1250
+kind.rc_lowpass,1250
+channel_groups,4
+channel_members,5000
+channel_outliers,0
+channel_skipped,0
+rails,1
+regulators,0
