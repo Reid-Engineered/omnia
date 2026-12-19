@@ -6,11 +6,12 @@
   <meta name="description" content="Draw schematics, simulate analog circuits and inspect waveforms with Omnia, an open-source desktop app for macOS, Windows and Linux.">
   <title>Omnia — Schematic editor and circuit simulator</title>
   <link rel="icon" href="../brand/omnia-app-icon.svg">
+  <script defer src="filter.js"></script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header>
-    <a href="#home"><img width="104" src="../brand/omnia-wordmark-black.svg" alt="Omnia"></a>
+    <a href="#home"><img width="104" src="../brand/omnia-wordmark-white.svg" alt="Omnia"></a>
     <nav aria-label="Main">
       <a href="#workspace">Workspace</a>
       <a href="#examples">Examples</a>
@@ -24,17 +25,24 @@
   </header>
   <main id="home">
     <section class="hero">
-      <img class="icon" width="76" height="76" src="../brand/omnia-app-icon.svg" alt="">
-      <h1>Design circuits with Omnia</h1>
-      <p>Draw schematics, run simulations, and watch waveforms take shape.</p>
-      <a class="pill" href="#download">Download Omnia</a>
-      <p class="caption">Built-in circuit analyses</p>
-      <ul class="modes">
-        <li><svg viewBox="0 0 40 40"><path d="M3 13h34M3 26h6m8 0h6m8 0h6"/></svg>DC Operating Point</li>
-        <li><svg viewBox="0 0 40 40"><path d="M2 20c6 0 4-14 9-14s4 28 9 28 4-28 9-28 4 14 9 14"/></svg>Transient</li>
-        <li><svg viewBox="0 0 40 40"><path d="M3 8h10c11 0 8 23 24 23M20 24v1m0 6v1"/></svg>AC Sweep</li>
-        <li><svg viewBox="0 0 40 40"><path d="M3 31h8v-8h9v-8h9V7h8"/></svg>DC Sweep</li>
-      </ul>
+      <h1>From schematic to <em>signal.</em></h1>
+      <p>Design and simulate analog circuits in Omnia, an open-source desktop app.</p>
+      <div class="actions">
+        <a class="pill dark" href="#download">Download Omnia ↓</a>
+        <a class="pill" href="#examples">Explore circuits</a>
+      </div>
+      <div class="scope" hidden>
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" aria-hidden="true">
+          <path id="input-wave"/>
+          <path id="output-wave"/>
+        </svg>
+        <div class="controls">
+          <span>RC low-pass · 1 kHz</span>
+          <label for="freq">Input <output id="frequency" for="freq"></output></label>
+          <input type="range" id="freq" min="-100" max="100" value="0" aria-label="Input frequency">
+          <span>Output <output id="gain" for="freq"></output></span>
+        </div>
+      </div>
       <figure id="workspace">
         <input type="checkbox" id="light">
         <picture>
@@ -67,7 +75,7 @@
     </section>
   </main>
   <footer>
-    <img width="92" src="../brand/omnia-wordmark-black.svg" alt="Omnia">
+    <img width="92" src="../brand/omnia-wordmark-white.svg" alt="Omnia">
     <a href="https://github.com/Reid-Engineered/omnia">Source code</a>
     <a href="https://github.com/Reid-Engineered/omnia/blob/main/BRAND.md">Brand policy</a>
   </footer>
