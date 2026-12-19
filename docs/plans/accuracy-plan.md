@@ -39,7 +39,12 @@ A parity-only result leaves absolute accuracy unverified. Physical claims requir
 3. Derive expectations directly from the case. Use hand calculations, exact rational
    nodal solutions for small linear networks and independently evaluated analytic
    functions. Cross-check reference code against hand-worked anchors. Record precision
-   bounds and reject under-resolved references. Never reuse production parsers,
+   bounds and reject under-resolved references. Each curated case commits a separate
+   reviewed literal anchor (inputs, signed result or error, units, point and rounding
+   bound). Check both the case inputs and the generated reference against it before
+   running. For generated families pin hand-worked examples and independently
+   check each generated solution against its original constraints.
+   Never reuse production parsers,
    lowering, solver equations or measurement helpers to generate expected answers.
 4. For nonlinear fixtures, compare against separately authored, reviewed SPICE decks
    with explicit model cards, options and terminal order. Run outside Omnia lowering.
@@ -60,8 +65,15 @@ A parity-only result leaves absolute accuracy unverified. Physical claims requir
 | Integrity | Zero missing, duplicated or wrong signals, unexpected non-finite values, truncated ranges, stale runs or silent fallbacks |
 | Sensitivity | Every critical injected fault detected by its designated assertion, clean control passes |
 
-EA0.2 freezes a table keyed by case family, observable, range and profile **before**
-candidate results are viewed. Derive A and R from the smallest meaningful signal,
+EA0.2 freezes `budgets.toml` by case family, observable, range, integration
+method and profile. Give LC energy drift separate limits for each method to
+distinguish numerical damping from unintended energy loss. Apply the same freeze
+rule to later fixture budgets, refinement criteria and EAD6 allowances. Commit the
+limits and derivations separately **before** generating candidate results. Record
+the budget commit and content digest in every report. Reject mismatched digests
+and require the reviewer to verify ancestry and ordering before merge.
+
+Derive A and R from the smallest meaningful signal,
 required discrimination, reference uncertainty, conditioning and sampling error.
 Bound the reference error separately within that allowance. A missing bound blocks
 the case. For example, to distinguish 10 nA from zero, require total allowed error
@@ -88,28 +100,41 @@ exact comparison. Averages cannot override a failed point.
   SB7 checks. Compare adaptive traces on a fixed physical grid with bounded interpolation,
   no extrapolation or interpolation across jumps. Test edge times and both sides of
   events separately. Never shift traces to hide delay.
-- **EAINV4** Fix max steps h, h/2, h/4, h/8, h/16 before running. Preserve each run.
-  Check achieved internal resolution and method-specific error reduction on smooth
-  intervals above the precision floor. Require the final absolute bound as well.
-  Treat unresolved refinement as incomplete. Measure oscillator startup, sustained
-  amplitude, frequency and accumulated phase drift in fixed windows.
+- **EAINV4** Keep both SK2 runs unchanged. Add a separate refinement study.
+  Freeze five maximum steps h through h/16 by halving, method, tolerances, error
+  norm, floor and acceptance envelope in advance. Preserve all runs. Check formal
+  order only on verified fixed internal steps in smooth intervals above the floor.
+  For adaptive runs tighten error controls alongside the step caps. Record achieved
+  internal steps separately from output spacing. Require the predeclared reduction
+  in error against an independent reference across the ladder until the floor,
+  allowing intermediate fluctuations. Require the final absolute bound in all
+  cases. Unobserved or unchanged internal resolution cannot establish convergence.
+  Mark unresolved studies incomplete. Evaluate events separately. Measure oscillator
+  startup, sustained amplitude, frequency and phase drift in fixed windows.
 
 ## Acceptance fixtures
 
 | ID | Input and independent checks |
 | --- | --- |
 | EATC1 | 6 V across 1 kΩ then 2 kΩ. Check 4 V midpoint, 2 mA load, −2 mA into the positive source pin, 12 mW delivered. Add balanced and offset bridges, dependent sources and rational meshes. |
-| EATC2 | Ideal 5 V step, 1 kΩ, 1 µF initially discharged. Compare 5(1−exp(−t/1 ms)), current and energy through 5 ms. At 1 ms expect 3.160602794… V. An inserted 1 mF must fail even when both engines agree. |
+| EATC2 | 5 V DC through 1 kΩ into 1 µF with explicit capacitor IC = 0 V and UIC enabled on both engines. Verify initial voltage and bypass the operating point. Compare 5(1−exp(−t/1 ms)), current and energy through 5 ms. At 1 ms expect 3.160602794 V (anchor rounding ≤ 0.5 nV). An inserted 1 mF must fail even when both engines agree. |
 | EATC3 | RC low-pass at 1/(2πRC) gives (1−j)/2. Sweep either side. Add RL step, under/critical/overdamped RLC, high-Q resonance and lossless LC energy drift. |
 | EATC4 | Sweep diode leakage and forward conduction, BJT cutoff/active/saturation, MOSFET transfer and op-amp feedback within model limits. Check load lines, signed currents and deck equivalence. Measure bridge recharge timing and ripple plus STC-wien-01. |
 | EATC5 | Generate valid grounded networks across decades. Check superposition with zero initial state, voltage-driven resistive scaling, series/parallel equivalents and reciprocity on reciprocal networks. Rename, reorder, rotate with wiring preserved, save/reload and reverse probes. |
 | EATC6 | Nearly cancelling voltages, tiny leakage, stiff time constants, narrow pulses, high dynamic range and long runs. Separate solvable cases from conflicting sources, floating nets and specified non-convergence. Require the expected ERC or solver error at the right stage. |
 | EATC7 | 10 V peak sine plus 5 V offset over whole cycles gives 5 V mean, √50 V AC RMS, √75 V total RMS and 20 Vpp. Exercise supported modes, polarity, duty, crossover, gain, phase, rounding, prefixes, stale edits and sample loss. |
-| EATC8 | Compare a 1N4148 forward I–V curve at a stated temperature and a published RC filter response under documented source and load conditions. Check units, polarity, log axes and uncertainty. Keep typical curves separate from experimental measurements. |
+| EATC8 | Compare the generic signal diode with a published 1N4148 forward I–V curve as a class example at a stated temperature and a published RC filter response under documented source and load conditions. Check units, polarity, log axes and uncertainty. Keep typical curves separate from experimental measurements. |
 
 ## EAD4 · Prove sensitivity and reproduce failures
 
-Inject one fault per isolated test run. Commit a fault-to-assertion matrix. Include
+Freeze the original case, anchor and reference by digest before injection. Inject
+one fault per isolated test run only into a downstream copy at a named boundary
+(document command, part default, prefix parser, lowering, engine input or output
+processing). Verify unchanged reference digests afterward. A corrupted case must
+fail the anchor check and earns no mutation credit. For EATC2 change the document
+command to 1 mF, record the identity failure and continue the isolated run so both
+engines see the mutation and independently fail the original waveform check.
+Commit a fault-to-assertion matrix. Include
 shared parameter corruption, 1% resistance error, pin swap, reversed diode or current,
 branch removal, dropped samples, phase shift, mean substituted for RMS, wrong prefix
 and stale results. Prove activation at the intended boundary and capture the first
@@ -132,6 +157,11 @@ Profile cost before fixing schedules. Release replays the frozen union plus crit
 mutations and regressions. Publish planned versus executed counts by family, engine,
 profile and assertion. Required skips, missing backends, timeouts or missing shards
 make the run incomplete and non-green. A wrong answer fails even on an incomplete run.
+
+Require headless instrument calculations in CI. Keep auto-closing display checks
+in a separate window-capable manifest. Headless runners report window coverage as
+unverified and cannot certify display claims. Required skips in either manifest
+remain incomplete. Record actual GUI evidence before claiming display accuracy.
 
 Use [measurement rules](../../AGENTS.md) and [canvas §2.1](canvas-plan.md) for
 timed campaigns. Only Orion certifies budgets. CI runs deterministic correctness
@@ -161,6 +191,17 @@ A typical value cannot supply a guaranteed limit. Unknown provenance cannot supp
 a measured claim. Track common sources so a model and curves derived from that
 same model never count as independent validation.
 
+The built-in `diode-signal` is generic (PD11). A named device curve illustrates
+class behavior only. Never certify that device or variant from this comparison.
+Use neutral fixture ids, filenames and test names. Record commercial identifiers
+only in source metadata and factual references.
+
+If no usable independent experiment exists, document the search and retain any
+permitted C/D comparisons. For missing series exercise the pipeline with labeled
+synthetic controls and publish an evidence gap. HX1 may approve this reduced scope.
+HX2 records unsupported claims explicitly. Synthetic controls confer no model
+evidence. A required approved dataset that goes missing still blocks the run.
+
 ### Reference database and offline replay
 
 - Store each approved dataset under `tests/sim/fixtures/reference/<family>/<id>/`
@@ -183,7 +224,10 @@ same model never count as independent validation.
 Freeze comparison points, uncertainty propagation, interpolation, allowed discrepancy
 and fit/validation split before observing predictions. Reserve independent held-out
 series for validation. For tier B combine measurement, digitization and interpolation
-uncertainty into a documented expanded bound U. For discrepancy d and allowance L,
+uncertainty into a documented expanded bound U. Propagate uncertain circuit values
+and loading into U. Justify any part-to-part spread in the frozen allowance L
+from independent population data without double counting it in U. Otherwise
+limit conclusions to the observed samples. For discrepancy d and allowance L,
 pass when abs(d) + U ≤ L, fail when abs(d) − U > L, otherwise report inconclusive.
 Unknown uncertainty cannot be treated as zero. For C report deviations against a
 predeclared typical-curve envelope. For D check the published bounds directly.

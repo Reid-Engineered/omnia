@@ -7,7 +7,7 @@ intervening owner checkpoint is signed. Keep blocked work visible.
 
 ## Dispatch graph
 
-Arrows show prerequisites. Completed simulation prerequisites S2.1, S2.2, S3.6 and
+Arrows show prerequisites. Completed simulation prerequisites S2.1, S2.2, S3.2–S3.6 and
 S4.1 are listed in Depends below. EA0.2 is the first implementation task.
 
 ```mermaid
@@ -93,8 +93,8 @@ decision closes it. Rejection blocks the affected path pending revision.
 
 | ID | Producer | Owner decision |
 | --- | --- | --- |
-| HX1 | EA6.1 | Review source independence, permitted reuse, attribution and the proposed evidence tiers before extraction. |
-| HX2 | EA6.5 | Approve only the claims supported by each source, model revision and tested range. |
+| HX1 | EA6.1 | Review source independence, permitted reuse, attribution, proposed evidence tiers and documented gaps before extraction. |
+| HX2 | EA6.5 | Record gaps and approve only the claims supported by each source, model revision and tested range. |
 | HX3 | EA7.2 | Approve measured schedules, storage and enforcement before enabling CI gates. |
 
 ## Milestone EA0 — Define and replay cases
@@ -112,16 +112,16 @@ Define the evidence for each accuracy claim and the order in which teams can bui
 Define typed cases, profiles, reference provenance, trace and verdict interfaces. Reserve module paths for parallel work and review numerical dependencies.
 
 - Lane: core · Depends: EA0.1, S2.1, S2.2 · Read: EAD1–2, EAK1, EAQ1, SK2, SK4–5
-- Owns: tests/sim/{Cargo.toml,src/lib.rs,src/accuracy/mod.rs,src/accuracy/case.rs,fixtures/accuracy/budgets.toml}, Cargo.lock, THIRD_PARTY.md
-- Done when: Hand calculations justify per-range limits for EATC1–7. Reject missing units, bounds, duplicate ids and unmapped terminals. Existing parity still passes.
+- Owns: tests/sim/{Cargo.toml,src/lib.rs,src/accuracy/mod.rs,src/accuracy/case.rs,fixtures/accuracy/budgets.toml}, empty src/accuracy/ module files, Cargo.lock, THIRD_PARTY.md
+- Done when: Hand calculations justify per-method and profile limits for EATC1–7. Reject altered anchor inputs or results. Declare all planned modules with buildable placeholders, including reference.rs. Each downstream owner fills its placeholder after merge. Reject missing units, bounds, duplicate ids and unmapped terminals. Existing parity still passes.
 
 ### EA0.3 Run both profiles and replay evidence · todo
 
 Implement quick and replay commands, document construction, engine dispatch and machine-readable artifacts.
 
 - Lane: core · Depends: EA0.2 · Read: EAD2, EAD4–5, SD5–7, SD13
-- Owns: src/accuracy/{runner,report,replay}.rs, xtask/src/{main,accuracy}.rs, xtask/Cargo.toml
-- Done when: Replay reproduces a signed EATC1 result and a deliberate mismatch. Missing workers, incomplete axes, NaN and stale runs cannot pass.
+- Owns: src/accuracy/{runner,report,replay}.rs, xtask/src/{main,accuracy}.rs, xtask/Cargo.toml, Cargo.lock
+- Done when: Replay reproduces a signed EATC1 result and a deliberate mismatch. Verify budget digests and record the earlier budget commit per EAK1. Missing workers, incomplete axes, NaN and stale runs cannot pass.
 
 ## Milestone EA1 — Establish independent references
 
@@ -165,7 +165,7 @@ Implement isolated injection and paired clean controls for component value, bran
 
 - Lane: sensitivity · Depends: EA2.1 · Read: EAD4, EATC1–2
 - Owns: src/accuracy/mutations.rs, tests/fault_controls.rs, fixtures/accuracy/faults.toml
-- Done when: Both engines receive the same bad capacitor. Independent waveform and identity checks fail even if parity passes. Every initial fault activates and is detected.
+- Done when: Mutate only the EATC2 command to 1 mF. Case, anchor and reference hashes stay fixed. Both engines receive the same bad capacitor. Independent waveform and identity checks fail even if parity passes. Every initial fault activates and is detected.
 
 ## Milestone EA3 — Generate equivalent circuits
 
@@ -189,11 +189,11 @@ Pair generated cases with electrically equivalent edits and known scaling transf
 
 ### EA4.1 Stress the numerical limits · todo
 
-Run the fixed refinement ladder and classify ill-conditioned, discontinuous and invalid cases separately.
+Run the EAINV4 ladder with separate adaptive and fixed-step criteria and classify ill-conditioned, discontinuous and invalid cases separately.
 
 - Lane: numerics · Depends: EA1.3, EA2.1 · Read: EAINV3–4, EATC4, EATC6, SD13
 - Owns: src/accuracy/refine.rs, tests/numerical_stress.rs, fixtures/accuracy/stress/
-- Done when: Report convergence, drift and worst points for both engines. A missed pulse and false success on an invalid circuit fail.
+- Done when: Report achieved resolution, method-specific LC drift and worst points for both engines. A smaller output interval alone cannot pass refinement. A missed pulse and false success on an invalid circuit fail.
 
 ## Milestone EA5 — Verify user-visible values
 
@@ -201,9 +201,9 @@ Run the fixed refinement ladder and classify ill-conditioned, discontinuous and 
 
 Feed known samples and solved circuits through supported meters, scope, Bode and Results. Check display rounding and signal identity.
 
-- Lane: instruments · Depends: EA0.3, EA1.2, S3.6 · Read: EATC7, SD4, SD10–11
+- Lane: instruments · Depends: EA0.3, EA1.2, S3.2, S3.3, S3.4, S3.5, S3.6 · Read: EATC7, SD4, SD10–11
 - Owns: tests/instrument_accuracy.rs, fixtures/accuracy/instruments/, crates/omnia-app/tests/accuracy.rs
-- Done when: Verify signed readings, RMS modes, timing, gain, phase and prefixes. Unsupported modes are explicit. GUI runs terminate automatically.
+- Done when: Require headless checks of signed readings, RMS modes, timing, gain, phase and prefixes in CI. Separately exercise rounding and presentation in an auto-closing window on a graphical host. Report unsupported modes and unverified display coverage explicitly.
 
 ### EA5.2 Compare exported and agent results · todo
 
@@ -217,7 +217,10 @@ Follow a known circuit through supported tool and export paths, then change it a
 
 Use existing datasets and datasheets throughout. No task requires lab equipment or
 original measurements. EA6 and EA7 can finish independently. Until HX2, EA7 reports
-model coverage as unverified.
+model coverage as unverified. EA6.2 commits EAK1 budgets under the relevant
+reference directories before generating predictions. For either missing series,
+EA6.3 and EA6.4 run the corresponding checks with HX1-approved synthetic controls
+and report the empirical verdict as unverified. EA6.5 must preserve those gaps.
 
 ### EA6.1 Review sources and redistribution rights · todo
 
@@ -225,23 +228,23 @@ Identify published diode data and an experimentally measured RC response. Classi
 
 - Lane: evidence · Depends: EA0.2 · Read: EAD6, EAQ3, EATC8, PD9
 - Owns: fixtures/reference/{catalog.toml,README.md}, docs/measurements/EA6.1.md, THIRD_PARTY.md
-- Done when: Both examples have pinned citations, usable conditions, permitted derived data, attribution and proposed tiers. Document excluded sources and request HX1.
+- Done when: For each example pin citations, conditions, permitted reuse, attribution and tiers or document the search and gap. Request HX1 even if only C/D data or synthetic controls are available.
 
 ### EA6.2 Extract and normalize reference curves · todo
 
 Convert approved tables and plots to signed SI series. Preserve extraction settings, calibration points and uncertainty separately from the source measurements.
 
 - Lane: evidence · Depends: EA6.1 · Read: HX1 decision, EAD6, EATC8, EAK1
-- Owns: scripts/accuracy/reference/, fixtures/reference/{diodes,circuits}/, src/accuracy/reference.rs, src/accuracy/mod.rs, tests/reference_data.rs
-- Done when: Both datasets load offline with matching hashes and independent check points. Tests reject wrong units, log-axis mistakes, ambiguous series, unapproved data and overlapping fit and validation sets.
+- Owns: scripts/accuracy/reference/, fixtures/reference/{diodes,circuits}/, src/accuracy/reference.rs, tests/reference_data.rs
+- Done when: All approved datasets and labeled controls for gaps load offline with matching hashes and independent check points. Tests reject wrong units, log-axis mistakes, ambiguous series, unapproved data and overlapping fit and validation sets.
 
 ### EA6.3 Automate component characterization · todo
 
-Sweep the matching diode model on both engines at the published bias and temperature. Check the forward curve over the documented current range.
+Sweep the generic signal diode as a class comparison only on both engines at the published bias and temperature. Check the forward curve over the documented current range.
 
-- Lane: models · Depends: EA6.2, EA1.3 · Read: EAD2, EAD6, EATC4, EATC8
+- Lane: models · Depends: EA6.2, EA1.3 · Read: EAD2, EAD6, EATC4, EATC8, PD11
 - Owns: tests/component_characterization.rs, fixtures/accuracy/characterization/
-- Done when: Each point reports signed error, uncertainty, tier and verdict. Tests distinguish typical curves from guaranteed limits and reject a mismatched variant or temperature.
+- Done when: Each point reports signed error, uncertainty, tier and verdict. Tests distinguish typical curves from guaranteed limits and reject a mismatched temperature or a part-specific claim. Use neutral ids and names per PD11.
 
 ### EA6.4 Replay published circuit experiments · todo
 
@@ -279,7 +282,7 @@ Prepare a one-command Orion study. Freeze manifests, binary and order. Profile t
 
 ### EA7.3 Enforce approved correctness checks · todo
 
-Wire PR, scheduled and release modes to the approved manifests and publish a coverage matrix with replay instructions.
+Separate headless and window manifests per EAD5. Wire PR, scheduled and release modes to the approved manifests and publish a coverage matrix with replay instructions.
 
 - Lane: release · Depends: EA7.2 · Read: HX3 decision, EAD1, EAD5, EAQ3
 - Owns: .github/workflows/{ci,accuracy}.yml, xtask/src/accuracy.rs, docs/accuracy.md
@@ -287,6 +290,8 @@ Wire PR, scheduled and release modes to the approved manifests and publish a cov
 
 ## Log
 
-2026-12-19 EA0.1 done — Defined EAD1–6, EAK1, EAINV1–4, EATC1–8 and EAQ1–3. EA0.2 starts implementation. HX1–3 remain open.
+2026-12-19 EA0.1 initial — Defined EAD1–6, EAK1, EAINV1–4, EATC1–8 and EAQ1–3. EA0.2 starts implementation. HX1–3 remain open.
 
-2026-12-19 EA0.1 done — Revised EAD6, EATC8 and EAQ3 to use published evidence. EA6.1–5 replace the capture workflow. HX1 reviews sources and HX2 reviews the combined report. No laboratory work is required.
+2026-12-19 EA0.1 revised — Updated EAD6, EATC8 and EAQ3 to use published evidence. EA6.1–5 replace the capture workflow. HX1 reviews sources and HX2 reviews the combined report. No laboratory work is required.
+
+2026-12-19 EA0.1 done — Addressed independent review of EAD2–6 and EAK1. Pinned mutation controls, separated adaptive refinement and window coverage, and scoped EA6 claims to available evidence. HX1–3 remain open.

@@ -29,8 +29,9 @@ circuit-context files (`context-plan.md`, `context-roadmap.md`); `E`-prefixed id
 `ED`, `EINV`, `ETC`, `ES`, `EQ`, checkpoints `HE`, tasks `E0.1`…, with milestones written
 `Milestone E0`–`E4`) live in the plugin files (`plugin-plan.md`, `plugin-roadmap.md`).
 MCU ids (`MCD`, `MCK`, `MCINV`, `MCTC`, `MCS`, `MCQ`, checkpoints `HF`, tasks `MC0.1`…) live in
-`mcu-plan.md` and `mcu-roadmap.md`. Electrical accuracy ids (`EAD`, `EAK`, `EAINV`, `EATC`, `EAQ`, checkpoints
-`HX`, tasks `EA0.1`…) live in `accuracy-plan.md` and `accuracy-roadmap.md`. Cite ids in commits, pull requests and log entries.
+`mcu-plan.md` and `mcu-roadmap.md`. Electrical accuracy ids (`EAD`, `EAK`, `EAINV`, `EATC`,
+`EAQ`, checkpoints `HX`, tasks `EA0.1`…) live in `accuracy-plan.md` and `accuracy-roadmap.md`.
+Cite ids in commits, pull requests and log entries.
 
 The GitHub wiki is generated from these files by `.github/workflows/wiki.yml` on every push
 to `main`. It is a read-only view: never edit it, and never cite it as a source. Change the
