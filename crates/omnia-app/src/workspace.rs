@@ -39,6 +39,7 @@ use crate::{
     panels::{
         BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel,
         inspector::PartInspector,
+        project::{DesignEntry, ProjectEvent, ProjectView},
         toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
     },
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, WindowState},
@@ -216,6 +217,57 @@ impl Sheet {
     fn inspector_live(&self, cx: &App) -> bool {
         self.docks.toolbox && self.toolbox.read(cx).tab() == ToolboxTab::Inspector
     }
+
+    /// Whether the Toolbox is open on Project, the only state in which the project view is
+    /// built and the pane rendered (UD22).
+    fn project_live(&self, cx: &App) -> bool {
+        self.docks.toolbox && self.toolbox.read(cx).tab() == ToolboxTab::Project
+    }
+
+    /// The cached project view of the open documents (UD22): names, folders and counts as the
+    /// documents supply them, the active index and the active design's Instrument-class part
+    /// count (UQ27). A document that is still loading or failed supplies no counts.
+    fn project_view(&self, cx: &App) -> ProjectView {
+        let designs = self
+            .documents
+            .iter()
+            .map(|entity| {
+                let document = entity.read(cx);
+                let ready = matches!(document.state(), DocState::Ready | DocState::Saving);
+                let (parts, nets) = if ready {
+                    let (parts, nets) = document.counts(cx);
+                    (Some(parts), Some(nets))
+                } else {
+                    (None, None)
+                };
+                DesignEntry {
+                    id: entity.entity_id().as_u64(),
+                    name: document.name().clone(),
+                    folder: document
+                        .path()
+                        .and_then(|path| path.parent())
+                        .map(PathBuf::from),
+                    file: document
+                        .path()
+                        .and_then(|path| path.file_name())
+                        .map(|name| SharedString::from(name.to_string_lossy().into_owned())),
+                    parts,
+                    nets,
+                }
+            })
+            .collect();
+        let instruments = self
+            .active
+            .and_then(|index| self.documents.get(index))
+            .map(|document| document.read(cx))
+            .filter(|document| matches!(document.state(), DocState::Ready | DocState::Saving))
+            .map(|document| document.instrument_count(&self.library, cx));
+        ProjectView {
+            designs,
+            active: self.active,
+            instruments,
+        }
+    }
 }
 
 /// The workspace's views, each a separately cached entity (UD4, D7).
@@ -301,6 +353,8 @@ struct Sheet {
     #[cfg(test)]
     toolbox_focus: Option<FocusHandle>,
     tab_strip_subscription: Option<Subscription>,
+    /// The Project pane's design activations (UD22), bound with the window.
+    project_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
 }
@@ -588,6 +642,7 @@ impl Workspace {
             #[cfg(test)]
             toolbox_focus: None,
             tab_strip_subscription: None,
+            project_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
             splitter_dragging: false,
@@ -760,6 +815,14 @@ impl Workspace {
                 TabStripEvent::Close(index) => this.close_tab(index, window, cx),
             },
         ));
+        let project = sheet.toolbox.read(cx).project_pane().clone();
+        sheet.project_subscription = Some(cx.subscribe_in(
+            &project,
+            window,
+            |this, _, event: &ProjectEvent, window, cx| match *event {
+                ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
+            },
+        ));
         let window_handle = window.window_handle();
         let clock = sheet.recovery.input_clock();
         sheet.input_subscription = Some(cx.intercept_keystrokes(move |_, event_window, cx| {
@@ -873,6 +936,20 @@ impl Workspace {
             return;
         }
         self.apply_active_index(Some(index), window, cx);
+    }
+
+    /// Activates the open design whose document entity has `id`, through [`Self::activate`],
+    /// the tab strip's path (UD22). A design closed since the Project view was built is ignored.
+    fn activate_design_by_id(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let index = self.sheet.as_ref().and_then(|sheet| {
+            sheet
+                .documents
+                .iter()
+                .position(|document| document.entity_id().as_u64() == id)
+        });
+        if let Some(index) = index {
+            self.activate(index, window, cx);
+        }
     }
 
     fn apply_active_index(
@@ -2320,6 +2397,19 @@ impl Workspace {
             let docs = sheet.documents.clone();
             sheet.recovery.on_doc_changed(emitter, &docs, cx);
         }
+        // A rename, Save As (folder), load or count change reaches the Project tree whichever
+        // tab it happened in (UD22).
+        if matches!(
+            event,
+            DocumentEvent::Changed
+                | DocumentEvent::Loaded
+                | DocumentEvent::Saved
+                | DocumentEvent::Renamed
+                | DocumentEvent::CountsChanged { .. }
+                | DocumentEvent::Failed(_)
+        ) {
+            self.sync_project(cx);
+        }
         if !is_active {
             return;
         }
@@ -2479,6 +2569,7 @@ impl Workspace {
             }
         }
         self.sync_inspector(cx);
+        self.sync_project(cx);
         self.sync_instruments_from_controller(false, true, false, cx);
     }
 
@@ -2506,8 +2597,26 @@ impl Workspace {
             .update(cx, |inspector, cx| inspector.set_document(document, cx));
     }
 
+    /// Hands the Project pane a fresh cached project view. Does nothing unless the Toolbox is
+    /// open on Project, so a closed or hidden pane adds no work to a tab or document change
+    /// (UD22); opening it or switching to Project syncs, and the pane repaints only if the view
+    /// changed.
+    fn sync_project(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        if !sheet.project_live(cx) {
+            return;
+        }
+        let view = sheet.project_view(cx);
+        sheet
+            .toolbox
+            .update(cx, |toolbox, cx| toolbox.set_project_view(view, cx));
+    }
+
     /// Turns the Inspector feed on or off to match the Toolbox: selection-target events flow
-    /// and the inspector is synced only while the Toolbox is open on Inspector (UB5, UD22).
+    /// and the inspector is synced only while the Toolbox is open on Inspector (UB5, UD22). The
+    /// Project view follows the same rule for Project.
     fn apply_inspector_feed(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
@@ -2519,6 +2628,7 @@ impl Workspace {
             });
         }
         self.sync_inspector(cx);
+        self.sync_project(cx);
     }
 
     /// Opens the Toolbox (when closed), switches it to Inspector (UD22), shows `part` in the
@@ -10071,6 +10181,45 @@ mod tests {
             assert!(ws_focus.is_focused(window));
             assert!(!first_canvas_focus.is_focused(window));
         });
+    }
+
+    /// UD22: a document that is still loading supplies no counts, so the project view hides
+    /// them instead of showing placeholders; a ready document supplies its own.
+    #[gpui::test]
+    fn ud22_project_view_hides_counts_a_loading_document_cannot_supply(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let loading = cx.update(|window, cx| {
+            let theme = theme::theme(cx);
+            let loading =
+                cx.new(|cx| Document::loading(PathBuf::from("/omnia-u73/c/slow.omnia"), theme, cx));
+            h.workspace
+                .update(cx, |ws, cx| ws.add_document(loading.clone(), window, cx));
+            loading
+        });
+        cx.run_until_parked();
+        let view = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            ws.sheet.as_ref().unwrap().project_view(cx)
+        });
+        assert_eq!(view.designs.len(), 2);
+        assert_eq!(
+            view.designs[0].parts,
+            Some(0),
+            "a ready document supplies counts"
+        );
+        assert_eq!(view.designs[0].nets, Some(0));
+        let slow = &view.designs[1];
+        assert_eq!(slow.id, loading.entity_id().as_u64());
+        assert_eq!((slow.parts, slow.nets), (None, None));
+        assert_eq!(
+            slow.folder.as_deref(),
+            Some(std::path::Path::new("/omnia-u73/c"))
+        );
+        assert_eq!(view.active, Some(1));
+        assert_eq!(
+            view.instruments, None,
+            "no Instruments count for a loading sheet"
+        );
     }
 
     #[gpui::test]
