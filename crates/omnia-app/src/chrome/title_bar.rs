@@ -267,7 +267,8 @@ pub struct TitleBar {
     menu_bar: Entity<MenuBar>,
     title: SharedString,
     /// Home (UK8 Option B): the row sits above the main sheet beside the unified sidebar, so it
-    /// draws no logo slot, reserves no traffic-light inset and fills with `bg/panel`.
+    /// draws no logo slot, no centred title text and no traffic-light inset, and fills with
+    /// `bg/panel`.
     bare: bool,
     renders: u64,
     theme_observer: ThemeObserver,
@@ -285,8 +286,9 @@ impl TitleBar {
         }
     }
 
-    /// The Home variant of the row (UK8 Option B): no logo slot or traffic-light inset, on
-    /// `bg/panel`, with the menus starting [`LOGO_X`] from the row's left edge.
+    /// The Home variant of the row (UK8 Option B): no logo slot, no centred title text and no
+    /// traffic-light inset, on `bg/panel`, with the menus starting [`BARE_MENU_INSET`] from the
+    /// row's left edge.
     pub fn bare(mut self) -> Self {
         self.bare = true;
         self
@@ -444,6 +446,9 @@ impl Render for TitleBar {
                 row = row.child(window_control(control, cx));
             }
             row = row.child(div().w(px(WINDOW_CONTROL_MARGIN)).flex_none());
+        }
+        if self.bare {
+            return row;
         }
         let controls_width = if controls {
             WindowControl::ALL.len() as f32 * WINDOW_CONTROL_PITCH + WINDOW_CONTROL_MARGIN
