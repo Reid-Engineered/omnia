@@ -1,0 +1,6 @@
+BASELINE_BIN=bb109def1d21f58b1f3e07bc8d0f87c84e6096e71a7f12d73dafb1988fcd834a  /tmp/omnia-c52-stage.CZ5OOcif/target-baseline/release/c5-2-runner
+CANDIDATE_BIN=80ebcf925d6d776c1f24666a24c34bff984b3304a1807e53c9ddc5e157190d63  /tmp/omnia-c52-stage.CZ5OOcif/target-candidate/release/c5-2-runner
+BASELINE_REV=7af19c31d6d86855a0fd92800500e6f7426c88dc
+HEAD=98d108a4d12775b975802aa2b8e6e655b853593e
+GIT_STATUS_AFTER<<EOF
+EOF
