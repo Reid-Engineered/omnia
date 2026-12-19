@@ -8,9 +8,9 @@ and echoes it on PB0. Disconnect the wire and the input diagnostic should explai
 why the echo stopped. This proves the firmware can observe the schematic.
 
 This is a [Stage 6 proposal](../../ROADMAP.md), outside the analog v1 scope in the
-[simulation plan](sim-plan.md) §1. Only the target is settled. The defaults below
-guide the [implementation roadmap](mcu-roadmap.md) pending review. No runtime,
-device compatibility or performance result is claimed.
+[simulation plan](sim-plan.md) §1. The target (2026-12-15) and HF1 scope, core, licence and
+IPC caps (2026-12-18) are settled and guide the [implementation roadmap](mcu-roadmap.md). No
+shipping runtime, device compatibility or Orion performance result is claimed yet.
 
 ## Delivery boundaries
 
@@ -106,14 +106,19 @@ reference or physical capture. Reject a backend that cannot report unsupported
 operations or yield at observable I/O boundaries. Log licences before adding
 dependencies and pass `cargo deny`. No backend is preselected.
 
-**MCS1 evidence (MC0.2, 2026-12-15, pending HF1).** [MC0.2](../measurements/MC0.2.md) ran
-the same probes on AVR8js, simavr, litz-avr, avr8rs and avr-emulator. MCTC3 matched on simavr,
-litz-avr and avr-emulator. AVR8js and its port avr8rs charge CBI one cycle. No core models
-input synchronization, and none traps every unsupported instruction or a clock change. The
-adapter therefore owns the MCINV2 phase and the MCD3 traps for any core. The proposed phase,
-pending MC1.3 capture: a pad change at cycle boundary *c* is visible to reads in cycle *c + 1*
-or later (DS40002061B §14.2.4). The recommendation is avr-emulator (BSD-3-Clause, no
-dependencies) as the CPU, with an Omnia ATmega328P device layer. The owner decides at HF1.
+**MCS1 evidence and HF1 decision (MC0.2, decided by the owner 2026-12-18).**
+[MC0.2](../measurements/MC0.2.md) ran the same probes on AVR8js, simavr, litz-avr, avr8rs and
+avr-emulator. MCTC3 matched on simavr, litz-avr and avr-emulator. AVR8js and its port avr8rs
+charge CBI one cycle. No core models input synchronization, and none traps every unsupported
+instruction or a clock change. The adapter therefore owns the MCINV2 phase and the MCD3 traps.
+The proposed phase, pending MC1.3 capture: a pad change at cycle boundary *c* is visible to
+reads in cycle *c + 1* or later (DS40002061B §14.2.4). **Decided at HF1 (owner, 2026-12-18):**
+use **`avr-emulator =0.1.2`** (BSD-3-Clause, no dependencies) as the CPU inside the MCD3
+worker, with an Omnia-owned ATmega328P device layer in `omnia-mcu`, under the five MC0.2
+conditions: (1) pin the exact version; (2) gate AVRe+ instructions absent on the ATmega328P
+(EIJMP, EICALL, ELPM, etc.) in the adapter and test each; (3) set SP to RAMEND at reset;
+(4) keep a BSD fork contingency for the single-maintainer crate; (5) keep GPL-3.0 `simavr` as
+an unbundled second reference for MC1.3 traces only.
 
 The adapter resets from flash, advances to the next I/O event or cycle deadline,
 accepts sampled inputs and reports changed drives, cycle, PC and faults. Start
@@ -122,13 +127,15 @@ an exact coverage matrix including flag behavior, input synchronization and
 write-one-to-toggle. Trap unsupported instructions, register effects, interrupts
 and clock changes at first use. A subset must be labelled as such.
 
-**MCK2** proposes an ideal 1 MHz CPU clock, reset at cycle zero, 100 cycles by
-default, at most 10 million cycles and 100,000 recorded pin changes per run.
+**MCK2** (settled at HF1, 2026-12-18) sets an ideal 1 MHz CPU clock, reset at cycle zero, 100
+cycles by default, at most 10 million cycles and 100,000 recorded pin changes per run, with
+worker IPC caps of **64 KiB** per request and **2 MiB** per reply using a fixed 14-byte binary
+trace row (`u64` cycle, `u32` net key, `u8` pin, `u8` state).
 Use integer cycles and convert to seconds only for display or solver input.
 Stop visibly at a trace limit, retaining an incomplete result. Check cancellation
 at least every 1,024 cycles and on blocked IPC. Bound message sizes and queues,
-terminate an unresponsive worker and discard late replies by run ID. Pin down
-wall-time and memory limits from MCS1 before distribution.
+terminate an unresponsive worker and discard late replies by run ID. Set final
+wall-time and memory limits from Orion measurements on the chosen core (MC2.4).
 
 **MCINV1** requires identical ordered traces across repeated runs, insertion
 orders and pause/resume for a fixed profile, core version, initial state, image
@@ -206,6 +213,6 @@ sampling model. No general board or framework compatibility claim follows from b
 
 ## Open defaults
 
-- **MCQ1** proposes the 28-pin DIP and one fixed-clock device for the first release.
-- **MCQ2** proposes explicit session-only HEX loading. ELF and saved bindings follow a separate format review.
-- **MCQ3** proposes a digital preview first. Replay and closed-loop simulation have independent acceptance gates.
+- **MCQ1 (decided at HF1, 2026-12-18):** 28-pin DIP and one fixed 1 MHz clock device for the first release.
+- **MCQ2 (decided at HF1, 2026-12-18):** explicit session-only HEX loading (raw image first in MC0.2, Intel HEX loader in MC2.1). ELF and saved bindings follow a separate format review.
+- **MCQ3 (decided at HF1, 2026-12-18):** digital preview first. Replay and closed-loop simulation keep independent acceptance gates (HF2, HF3).

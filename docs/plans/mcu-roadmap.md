@@ -59,7 +59,7 @@ separate guide files. No task may start on an unmerged producer branch.
 
 | ID | When | Owner review |
 | --- | --- | --- |
-| HF1 | MC0.2 | Before implementation, the owner decides which chip simulator and licence to accept, what the first version will support (MCQ1–MCQ3), what limits to set and how to keep chip programs isolated from the app. |
+| HF1 | MC0.2 | **Signed (owner, 2026-12-18):** accepted `avr-emulator =0.1.2` (BSD-3-Clause, no deps) + Omnia ATmega328P device layer inside the MCD3 worker (with the five MC0.2 conditions), confirmed `MCQ1`–`MCQ3` defaults, and approved `MCK2` IPC caps (64 KiB request, 2 MiB binary reply). Unlocks Milestone MC1 (`MC1.0`, `MC1.1`, `MC1.3`). |
 | HF2 | MC2.4 | The owner tries the digital demo and reviews supported features, installation packages and performance measurements from Orion. They decide whether to release the preview and proceed with more chip features and analog simulation. |
 | HF3 | MC4.2 | The owner reviews the timing results from both analog simulators and decides whether to start a separate plan for two-way feedback. If they decline, one-way playback remains the supported option. |
 
@@ -76,7 +76,7 @@ work into testable steps and identify which decisions need the owner's approval.
 - Owns: mcu-plan.md, mcu-roadmap.md, ROADMAP.md, AGENTS.md, .github/wiki/build_wiki.py source lists
 - Done when: the target, defaults, evidence and independent delivery boundaries are recorded and the roadmap parses.
 
-### MC0.2 Compare AVR implementations and review the scope · needs-human → HF1
+### MC0.2 Compare AVR implementations and review the scope · done
 
 Run the same short programs on several chip simulators and check when each pin changes.
 Compare timing, licences, maintenance needs and operating system support so the owner
@@ -236,3 +236,5 @@ any obstacles so the owner can decide whether to pursue two-way simulation.
 2026-12-15 MC0.1 done — Added plain-language descriptions for all 15 tasks and three owner decisions, based on a draft by Gemini 4 Neon. Dependencies and approval requirements are unchanged.
 
 2026-12-15 MC0.2 needs-human — Ran the same hand-assembled MCTC3, input-phase, reset and unsupported-operation probes on AVR8js 0.21.1, simavr 13d4ed3, litz-avr 0.17.0, avr8rs 0.1.1 and avr-emulator 0.1.2, outside the workspace (docs/measurements/MC0.2/). MCTC3 matches the hand count on simavr, litz-avr and avr-emulator; AVR8js and avr8rs charge CBI one cycle (period 5). No core models the input synchronizer and none traps every unsupported operation, so MCINV2 and the MCD3 traps belong to the adapter. litz-avr fails deny.toml. Diagnostic timing on a non-reference M1 Max, on battery under load, certifies nothing. Recommends avr-emulator plus an Omnia device layer; HF1 open.
+
+2026-12-18 MC0.2 done (HF1 signed) — Owner recorded HF1 decision: use `avr-emulator =0.1.2` (BSD-3-Clause, no dependencies) as the CPU with an Omnia-owned ATmega328P device layer in `omnia-mcu` inside the MCD3 worker (with the five MC0.2 conditions: exact version pin, gate unsupported AVRe+ instructions, reset SP to RAMEND, BSD fork contingency, keep GPL-3.0 `simavr` unbundled as reference only); keep `MCQ1`–`MCQ3` defaults (28-pin DIP at fixed 1 MHz, session-only HEX loading in MC2.1, digital preview first); and adopt the `MCK2` worker IPC caps (64 KiB request, 2 MiB binary trace reply). `mcu-plan.md`, `mcu-roadmap.md` and `docs/measurements/MC0.2.md` updated. Unlocks `MC1.0`, `MC1.1` and `MC1.3`.
