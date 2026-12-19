@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use omnia_circuit::{Circuit, CircuitKey};
-use omnia_doc::{Doc, PartId};
+use omnia_doc::{Doc, PartId, SymbolId};
 use omnia_mcu::{
     ATMEGA328P_CATALOG_KEY, ATMEGA328P_DIP28_PINS, ATMEGA328P_DIP28_PROFILE_ID, ATMEGA328P_RAMEND,
     AddressError, AvrPcWordAddr, AvrPort, CANCEL_CHECK_INTERVAL_CYCLES, DEFAULT_CLOCK_HZ,
@@ -25,7 +25,7 @@ use proptest::prelude::*;
 fn synthetic_request() -> McuRunRequest {
     let instance = PartId(1);
     let def_hash = [0xAB; FLASH_DIGEST_BYTES];
-    let profile = McuProfileRef::atmega328p_dip28(def_hash, "avr-emulator=0.1.2-pending-mc2.2");
+    let profile = McuProfileRef::atmega328p_dip28(SymbolId(0), def_hash);
 
     let pin_vcc = PhysicalPin::new(7).unwrap();
     let pin_gnd1 = PhysicalPin::new(8).unwrap();
@@ -232,6 +232,7 @@ fn valid_synthetic_request_and_metadata_construct_cleanly() {
             revision: doc.revision(),
         },
         profile: req.topology.profile.clone(),
+        core_version: "avr-emulator=0.1.2-pending-mc2.2".to_owned(),
         clock_hz: req.clock_hz,
         initial_sp: ATMEGA328P_RAMEND,
         flash_digest: req.image.digest(),
@@ -249,6 +250,35 @@ fn valid_synthetic_request_and_metadata_construct_cleanly() {
         fault,
     };
     assert!(matches!(event, McuEvent::Fault { .. }));
+
+    let paused = McuEvent::Paused {
+        run_id: req.run_id,
+        cycle: 4,
+    };
+    let resumed = McuEvent::Resumed {
+        run_id: req.run_id,
+        cycle: 4,
+    };
+    assert!(matches!(paused, McuEvent::Paused { .. }));
+    assert!(matches!(resumed, McuEvent::Resumed { .. }));
+
+    let diag_reply = WorkerReply::InputDiagnostic {
+        run_id: req.run_id,
+        port: AvrPort::Pd,
+        mask: 0x04,
+        cycle: 5,
+    };
+    let paused_reply = WorkerReply::Paused {
+        run_id: req.run_id,
+        cycle: 6,
+    };
+    let resumed_reply = WorkerReply::Resumed {
+        run_id: req.run_id,
+        cycle: 6,
+    };
+    assert!(matches!(diag_reply, WorkerReply::InputDiagnostic { .. }));
+    assert!(matches!(paused_reply, WorkerReply::Paused { .. }));
+    assert!(matches!(resumed_reply, WorkerReply::Resumed { .. }));
 }
 
 #[test]
@@ -321,13 +351,6 @@ fn request_validation_rejects_out_of_bounds_parameters() {
     ));
 
     let mut req = synthetic_request();
-    req.topology.profile.core_version = "  ".to_owned();
-    assert_eq!(
-        req.validate(),
-        Err(RequestValidationError::MissingCoreVersion)
-    );
-
-    let mut req = synthetic_request();
     let dup = req.topology.pins[0];
     req.topology.pins.push(dup);
     assert_eq!(
@@ -346,6 +369,44 @@ fn request_validation_rejects_out_of_bounds_parameters() {
     );
 
     let mut req = synthetic_request();
+    req.topology.pins[0].mode = PreviewPinMode::Gpio;
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::PinSpecMismatch {
+            pin: req.topology.pins[0].pin,
+        })
+    );
+
+    let mut req = synthetic_request();
+    req.topology.nets[0].is_ground = true;
+    req.topology.nets[0].is_vcc_5v = true;
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::ConflictingNetRail {
+            net: req.topology.nets[0].key,
+        })
+    );
+
+    let mut req = synthetic_request();
+    req.topology.nets = (1..=(DIP28_PIN_COUNT as u32 + 1))
+        .map(|k| DigitalNet {
+            key: DigitalNetKey(k),
+            circuit_key: CircuitKey::Label(Arc::from(format!("N{k}"))),
+            name: format!("N{k}"),
+            is_ground: false,
+            is_vcc_5v: false,
+            endpoints: Vec::new(),
+        })
+        .collect();
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::TooManyNets {
+            count: DIP28_PIN_COUNT as usize + 1,
+            max: DIP28_PIN_COUNT as usize,
+        })
+    );
+
+    let mut req = synthetic_request();
     let dup_net = req.topology.nets[0].clone();
     req.topology.nets.push(dup_net);
     assert_eq!(
@@ -356,12 +417,98 @@ fn request_validation_rejects_out_of_bounds_parameters() {
     );
 
     let mut req = synthetic_request();
+    req.topology.nets[0].endpoints[0].instance = PartId(99);
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::ForeignEndpointInstance {
+            net: req.topology.nets[0].key,
+            instance: PartId(99),
+            expected: req.topology.instance,
+        })
+    );
+
+    let mut req = synthetic_request();
+    req.topology.nets[2].endpoints[0].port_pin = Some(PortPin::new(AvrPort::Pb, 4).unwrap());
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::EndpointSpecMismatch {
+            net: req.topology.nets[2].key,
+            pin: req.topology.nets[2].endpoints[0].pin,
+        })
+    );
+
+    let mut req = synthetic_request();
+    let misplaced = NetPinEndpoint {
+        instance: req.topology.instance,
+        pin: PhysicalPin::new(14).unwrap(),
+        port_pin: Some(PortPin::new(AvrPort::Pb, 0).unwrap()),
+        mode: PreviewPinMode::Gpio,
+    };
+    req.topology.nets[2].endpoints.push(misplaced);
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::EndpointBindingMismatch {
+            net: req.topology.nets[2].key,
+            pin: PhysicalPin::new(14).unwrap(),
+        })
+    );
+
+    let mut req = synthetic_request();
+    let dup_ep = req.topology.nets[0].endpoints[0];
+    req.topology.nets[0].endpoints.push(dup_ep);
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::DuplicateNetEndpoint {
+            net: req.topology.nets[0].key,
+            instance: dup_ep.instance,
+            pin: dup_ep.pin,
+        })
+    );
+
+    let mut req = synthetic_request();
     req.trace.net_keys.push(DigitalNetKey(777));
     assert_eq!(
         req.validate(),
         Err(RequestValidationError::UnknownTraceNet {
             net: DigitalNetKey(777),
         })
+    );
+
+    let mut req = synthetic_request();
+    let dup_trace_net = req.trace.net_keys[0];
+    req.trace.net_keys.push(dup_trace_net);
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::DuplicateTraceNet { net: dup_trace_net })
+    );
+
+    let mut req = synthetic_request();
+    req.trace.pins = (1..=DIP28_PIN_COUNT)
+        .map(|p| PhysicalPin::new(p).unwrap())
+        .collect();
+    req.trace.pins.push(PhysicalPin::new(1).unwrap());
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::TooManyTracePins {
+            count: DIP28_PIN_COUNT as usize + 1,
+            max: DIP28_PIN_COUNT as usize,
+        })
+    );
+
+    let mut req = synthetic_request();
+    let dup_trace_pin = req.trace.pins[0];
+    req.trace.pins.push(dup_trace_pin);
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::DuplicateTracePin { pin: dup_trace_pin })
+    );
+
+    let mut req = synthetic_request();
+    let unbound_pin = PhysicalPin::new(23).unwrap();
+    req.trace.pins.push(unbound_pin);
+    assert_eq!(
+        req.validate(),
+        Err(RequestValidationError::UnknownTracePin { pin: unbound_pin })
     );
 }
 

@@ -7,8 +7,8 @@
 use std::fmt;
 
 use crate::types::{
-    MAX_IPC_REPLY_BYTES, MAX_IPC_REQUEST_BYTES, McuFault, McuRunRequest, RunId, StopReason,
-    TraceRow,
+    AvrPort, MAX_IPC_REPLY_BYTES, MAX_IPC_REQUEST_BYTES, McuFault, McuRunRequest, RunId,
+    StopReason, TraceRow,
 };
 
 /// Wire protocol version for host ↔ worker IPC (`MCD3`, `MCK2`).
@@ -36,6 +36,20 @@ pub enum WorkerReply {
     TraceBatch {
         run_id: RunId,
         rows: Vec<TraceRow>,
+    },
+    InputDiagnostic {
+        run_id: RunId,
+        port: AvrPort,
+        mask: u8,
+        cycle: u64,
+    },
+    Paused {
+        run_id: RunId,
+        cycle: u64,
+    },
+    Resumed {
+        run_id: RunId,
+        cycle: u64,
     },
     Finished {
         run_id: RunId,

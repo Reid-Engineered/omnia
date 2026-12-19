@@ -15,6 +15,7 @@ omnia-doc = { path = "../omnia-doc" }
 sha2 = "0.10"
 
 [dev-dependencies]
+omnia-parts = { path = "../omnia-parts" }
 omnia-symbols = { path = "../omnia-symbols" }
 proptest = "1"
 

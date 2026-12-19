@@ -1,10 +1,14 @@
 //! Canonical MCU constants and contract types (`MCD1`–`MCD4`, `MCK1`, `MCK2`, `MCINV1`,
 //! `MCINV2`, `MCQ1`–`MCQ3`, `HF1`).
 
-use std::{cmp::Ordering, collections::BTreeSet, fmt};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use omnia_circuit::CircuitKey;
-use omnia_doc::{DocLineage, PartId};
+use omnia_doc::{DocLineage, PartId, SymbolId};
 use sha2::{Digest, Sha256};
 
 // ---------------------------------------------------------------------------
@@ -707,24 +711,24 @@ pub const fn dip28_pin_for_port(port_pin: PortPin) -> Option<PhysicalPin> {
     None
 }
 
-/// Reference to a reviewed MCU profile and its canonical definition hash (`MCD1`, `MCINV1`).
+/// Reference to a reviewed MCU profile, symbol and canonical definition hash (`MCD1`, `MCINV1`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct McuProfileRef {
     pub profile_id: String,
+    pub symbol: SymbolId,
     pub canonical_def_hash: [u8; FLASH_DIGEST_BYTES],
-    pub core_version: String,
 }
 
 impl McuProfileRef {
     /// Builds a profile reference for the approved ATmega328P DIP-28 profile.
     pub fn atmega328p_dip28(
+        symbol: SymbolId,
         canonical_def_hash: [u8; FLASH_DIGEST_BYTES],
-        core_version: impl Into<String>,
     ) -> Self {
         Self {
             profile_id: ATMEGA328P_DIP28_PROFILE_ID.to_owned(),
+            symbol,
             canonical_def_hash,
-            core_version: core_version.into(),
         }
     }
 }
@@ -867,6 +871,8 @@ pub struct RunMetadata {
     pub run_id: RunId,
     pub snapshot: DocSnapshotRef,
     pub profile: McuProfileRef,
+    /// Core version reported by the worker's `Ready` reply (`MCD3`, `MCINV1`).
+    pub core_version: String,
     pub clock_hz: u64,
     pub initial_sp: u16,
     pub flash_digest: FlashDigest,
@@ -913,8 +919,6 @@ pub struct McuRunRequest {
 pub enum RequestValidationError {
     /// Profile identifier is empty or not approved for this target.
     UnsupportedProfile { profile_id: String },
-    /// Core version string is empty.
-    MissingCoreVersion,
     /// Clock frequency does not match the `MCQ1` fixed 1 MHz clock.
     UnsupportedClockHz { got: u64, expected: u64 },
     /// Cycle limit must be in `1..=MAX_CYCLES`.
@@ -923,10 +927,16 @@ pub enum RequestValidationError {
     InvalidCancelInterval { got: u64, max: u64 },
     /// Requested trace cap exceeds `MAX_TRACE_CHANGES`.
     TraceLimitTooHigh { got: usize, max: usize },
+    /// More than `DIP28_PIN_COUNT` nets in topology.
+    TooManyNets { count: usize, max: usize },
+    /// A digital net is marked both ground and +5 V supply.
+    ConflictingNetRail { net: DigitalNetKey },
     /// Duplicate physical pin binding in topology.
     DuplicatePinBinding { pin: PhysicalPin },
     /// More than `DIP28_PIN_COUNT` pin bindings in topology.
     TooManyPinBindings { count: usize, max: usize },
+    /// Pin binding `port_pin` or `mode` does not match the canonical DIP-28 table.
+    PinSpecMismatch { pin: PhysicalPin },
     /// Duplicate net key in topology.
     DuplicateNetKey { net: DigitalNetKey },
     /// A pin binding references a net key missing from `topology.nets`.
@@ -934,8 +944,38 @@ pub enum RequestValidationError {
         pin: PhysicalPin,
         net: DigitalNetKey,
     },
+    /// A net endpoint references an instance other than `topology.instance`.
+    ForeignEndpointInstance {
+        net: DigitalNetKey,
+        instance: PartId,
+        expected: PartId,
+    },
+    /// A net endpoint's `port_pin` or `mode` does not match the canonical DIP-28 table.
+    EndpointSpecMismatch {
+        net: DigitalNetKey,
+        pin: PhysicalPin,
+    },
+    /// A net endpoint does not match a `PinBinding` targeting that same net.
+    EndpointBindingMismatch {
+        net: DigitalNetKey,
+        pin: PhysicalPin,
+    },
+    /// Duplicate `(instance, pin)` endpoint on the same digital net.
+    DuplicateNetEndpoint {
+        net: DigitalNetKey,
+        instance: PartId,
+        pin: PhysicalPin,
+    },
     /// Trace selection references a net key missing from `topology.nets`.
     UnknownTraceNet { net: DigitalNetKey },
+    /// Duplicate net key in `trace.net_keys`.
+    DuplicateTraceNet { net: DigitalNetKey },
+    /// More than `DIP28_PIN_COUNT` pins in `trace.pins`.
+    TooManyTracePins { count: usize, max: usize },
+    /// Duplicate physical pin in `trace.pins`.
+    DuplicateTracePin { pin: PhysicalPin },
+    /// Trace selection references a physical pin missing from `topology.pins`.
+    UnknownTracePin { pin: PhysicalPin },
 }
 
 impl fmt::Display for RequestValidationError {
@@ -944,7 +984,6 @@ impl fmt::Display for RequestValidationError {
             Self::UnsupportedProfile { profile_id } => {
                 write!(f, "unsupported MCU profile '{profile_id}'")
             }
-            Self::MissingCoreVersion => f.write_str("MCU profile core_version must be non-empty"),
             Self::UnsupportedClockHz { got, expected } => {
                 write!(f, "unsupported clock {got} Hz (expected {expected} Hz)")
             }
@@ -957,11 +996,27 @@ impl fmt::Display for RequestValidationError {
             Self::TraceLimitTooHigh { got, max } => {
                 write!(f, "trace limit {got} exceeds {max} changes")
             }
+            Self::TooManyNets { count, max } => {
+                write!(f, "topology has {count} digital nets (max {max})")
+            }
+            Self::ConflictingNetRail { net } => {
+                write!(
+                    f,
+                    "digital net {} cannot be both ground and +5 V supply",
+                    net.0
+                )
+            }
             Self::DuplicatePinBinding { pin } => {
                 write!(f, "duplicate pin binding for {pin}")
             }
             Self::TooManyPinBindings { count, max } => {
                 write!(f, "topology has {count} pin bindings (max {max})")
+            }
+            Self::PinSpecMismatch { pin } => {
+                write!(
+                    f,
+                    "pin binding for {pin} does not match ATmega328P DIP-28 specification"
+                )
             }
             Self::DuplicateNetKey { net } => {
                 write!(f, "duplicate digital net key {}", net.0)
@@ -969,8 +1024,44 @@ impl fmt::Display for RequestValidationError {
             Self::UnknownPinNet { pin, net } => {
                 write!(f, "{pin} references unknown net key {}", net.0)
             }
+            Self::ForeignEndpointInstance {
+                net,
+                instance,
+                expected,
+            } => write!(
+                f,
+                "digital net {} endpoint references part {} (expected part {})",
+                net.0, instance.0, expected.0
+            ),
+            Self::EndpointSpecMismatch { net, pin } => write!(
+                f,
+                "digital net {} endpoint for {pin} does not match ATmega328P DIP-28 specification",
+                net.0
+            ),
+            Self::EndpointBindingMismatch { net, pin } => write!(
+                f,
+                "digital net {} endpoint for {pin} does not match pin bindings",
+                net.0
+            ),
+            Self::DuplicateNetEndpoint { net, instance, pin } => write!(
+                f,
+                "digital net {} has duplicate endpoint (part {}, {pin})",
+                net.0, instance.0
+            ),
             Self::UnknownTraceNet { net } => {
                 write!(f, "trace selection references unknown net key {}", net.0)
+            }
+            Self::DuplicateTraceNet { net } => {
+                write!(f, "duplicate net key {} in trace selection", net.0)
+            }
+            Self::TooManyTracePins { count, max } => {
+                write!(f, "trace selection has {count} pins (max {max})")
+            }
+            Self::DuplicateTracePin { pin } => {
+                write!(f, "duplicate {pin} in trace selection")
+            }
+            Self::UnknownTracePin { pin } => {
+                write!(f, "trace selection references unbound {pin}")
             }
         }
     }
@@ -1005,9 +1096,6 @@ impl McuRunRequest {
                 profile_id: self.topology.profile.profile_id.clone(),
             });
         }
-        if self.topology.profile.core_version.trim().is_empty() {
-            return Err(RequestValidationError::MissingCoreVersion);
-        }
         if self.clock_hz != DEFAULT_CLOCK_HZ {
             return Err(RequestValidationError::UnsupportedClockHz {
                 got: self.clock_hz,
@@ -1034,6 +1122,12 @@ impl McuRunRequest {
                 max: MAX_TRACE_CHANGES,
             });
         }
+        if self.topology.nets.len() > DIP28_PIN_COUNT as usize {
+            return Err(RequestValidationError::TooManyNets {
+                count: self.topology.nets.len(),
+                max: DIP28_PIN_COUNT as usize,
+            });
+        }
         if self.topology.pins.len() > DIP28_PIN_COUNT as usize {
             return Err(RequestValidationError::TooManyPinBindings {
                 count: self.topology.pins.len(),
@@ -1043,14 +1137,21 @@ impl McuRunRequest {
 
         let mut net_keys = BTreeSet::new();
         for net in &self.topology.nets {
+            if net.is_ground && net.is_vcc_5v {
+                return Err(RequestValidationError::ConflictingNetRail { net: net.key });
+            }
             if !net_keys.insert(net.key) {
                 return Err(RequestValidationError::DuplicateNetKey { net: net.key });
             }
         }
 
-        let mut seen_pins = BTreeSet::new();
+        let mut pin_bindings: BTreeMap<PhysicalPin, DigitalNetKey> = BTreeMap::new();
         for binding in &self.topology.pins {
-            if !seen_pins.insert(binding.pin) {
+            let expected = dip28_pin_spec(binding.pin);
+            if binding.port_pin != expected.port_pin || binding.mode != expected.preview_mode {
+                return Err(RequestValidationError::PinSpecMismatch { pin: binding.pin });
+            }
+            if pin_bindings.insert(binding.pin, binding.net).is_some() {
                 return Err(RequestValidationError::DuplicatePinBinding { pin: binding.pin });
             }
             if !net_keys.contains(&binding.net) {
@@ -1061,9 +1162,62 @@ impl McuRunRequest {
             }
         }
 
+        for net in &self.topology.nets {
+            let mut seen_endpoints = BTreeSet::new();
+            for ep in &net.endpoints {
+                if ep.instance != self.topology.instance {
+                    return Err(RequestValidationError::ForeignEndpointInstance {
+                        net: net.key,
+                        instance: ep.instance,
+                        expected: self.topology.instance,
+                    });
+                }
+                let expected = dip28_pin_spec(ep.pin);
+                if ep.port_pin != expected.port_pin || ep.mode != expected.preview_mode {
+                    return Err(RequestValidationError::EndpointSpecMismatch {
+                        net: net.key,
+                        pin: ep.pin,
+                    });
+                }
+                if pin_bindings.get(&ep.pin) != Some(&net.key) {
+                    return Err(RequestValidationError::EndpointBindingMismatch {
+                        net: net.key,
+                        pin: ep.pin,
+                    });
+                }
+                if !seen_endpoints.insert((ep.instance, ep.pin)) {
+                    return Err(RequestValidationError::DuplicateNetEndpoint {
+                        net: net.key,
+                        instance: ep.instance,
+                        pin: ep.pin,
+                    });
+                }
+            }
+        }
+
+        let mut seen_trace_nets = BTreeSet::new();
         for &net in &self.trace.net_keys {
+            if !seen_trace_nets.insert(net) {
+                return Err(RequestValidationError::DuplicateTraceNet { net });
+            }
             if !net_keys.contains(&net) {
                 return Err(RequestValidationError::UnknownTraceNet { net });
+            }
+        }
+
+        if self.trace.pins.len() > DIP28_PIN_COUNT as usize {
+            return Err(RequestValidationError::TooManyTracePins {
+                count: self.trace.pins.len(),
+                max: DIP28_PIN_COUNT as usize,
+            });
+        }
+        let mut seen_trace_pins = BTreeSet::new();
+        for &pin in &self.trace.pins {
+            if !seen_trace_pins.insert(pin) {
+                return Err(RequestValidationError::DuplicateTracePin { pin });
+            }
+            if !pin_bindings.contains_key(&pin) {
+                return Err(RequestValidationError::UnknownTracePin { pin });
             }
         }
 
@@ -1310,6 +1464,14 @@ pub enum McuEvent {
         run_id: RunId,
         port: AvrPort,
         mask: u8,
+        cycle: u64,
+    },
+    Paused {
+        run_id: RunId,
+        cycle: u64,
+    },
+    Resumed {
+        run_id: RunId,
         cycle: u64,
     },
     Finished {
