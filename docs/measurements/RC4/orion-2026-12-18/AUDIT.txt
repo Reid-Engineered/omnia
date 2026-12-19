@@ -1,0 +1,32 @@
+Omnia ngspice bundle linked-library audit (SD12 / SINV11)
+ngspice 47  build stamp 040129499020cf385ce642f3f75912fecf6c19cb880f8b91d771465e346fe62d
+
+=== libngspice.so (lib) ===
+8505528 bytes  sha256 ec6df64d5c061bc7116db1b59d254b86c0e76427154cca78f0505bb572132de8
+--- readelf -d (NEEDED, SONAME, RPATH, RUNPATH) ---
+ 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libstdc++.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x000000000000000e (SONAME)             Library soname: [libngspice.so.0]
+--- ldd (resolved, transitive) ---
+	linux-vdso.so.1 (0x00007fe4d5d8e000)
+	libm.so.6 => /usr/lib/libm.so.6 (0x00007fe4d54c9000)
+	libstdc++.so.6 => /usr/lib/libstdc++.so.6 (0x00007fe4d5000000)
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1 (0x00007fe4d549c000)
+	libc.so.6 => /usr/lib/libc.so.6 (0x00007fe4d4c00000)
+	/usr/lib64/ld-linux-x86-64.so.2 (0x00007fe4d5d90000)
+PASS: libngspice.so links only allowlisted system/compiler runtime libraries.
+
+=== omnia-ngspice-worker (worker) ===
+878392 bytes  sha256 f3dc733b4c11254a094b9a12be0e835b68a66b92c2e14c1b26b2df6e55c8a80d
+--- readelf -d (NEEDED, SONAME, RPATH, RUNPATH) ---
+ 0x0000000000000001 (NEEDED)             Shared library: [libgcc_s.so.1]
+ 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]
+ 0x0000000000000001 (NEEDED)             Shared library: [ld-linux-x86-64.so.2]
+--- ldd (resolved, transitive) ---
+	linux-vdso.so.1 (0x00007ff2bde6d000)
+	libgcc_s.so.1 => /usr/lib/libgcc_s.so.1 (0x00007ff2bdd6e000)
+	libc.so.6 => /usr/lib/libc.so.6 (0x00007ff2bda00000)
+	/lib64/ld-linux-x86-64.so.2 => /usr/lib64/ld-linux-x86-64.so.2 (0x00007ff2bde6f000)
+PASS: omnia-ngspice-worker links only allowlisted system/compiler runtime libraries.
