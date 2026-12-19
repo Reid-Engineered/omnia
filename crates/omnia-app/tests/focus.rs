@@ -520,19 +520,41 @@ fn uinv12_toolbox_tabs_then_active_pane_between_toolbar_and_sheet(cx: &mut TestA
     press(cx, "shift-tab");
     assert!(h.focused(&tabs[2], cx));
 
-    // 3. On Project (a pointer switch), the hidden Inspector exposes no stop.
+    // 3. On Project (a pointer switch), the hidden Inspector exposes no stop: Tab enters the
+    // Project pane (its search field, then its folder and design rows: `Unsaved` and the one
+    // untitled design), and only then reaches the sheet.
     click_on(cx, "toolbox-tab-project");
     assert!(
         h.focused(&tabs[2], cx),
         "a pointer tab switch moves no focus"
     );
+    let project = cx.update(|_, cx| toolbox.read(cx).project_pane().clone());
+    let search = cx.update(|_, cx| project.read(cx).search_field().read(cx).focus_handle(cx));
     press(cx, "tab");
     assert!(
-        h.sheet_focused(cx),
-        "UINV15: the hidden Inspector has no stop"
+        h.focused(&search, cx),
+        "Tab after the last tab enters the Project pane"
     );
+    assert!(!in_pane(cx), "UINV15: the hidden Inspector has no stop");
+    for n in 0..2 {
+        press(cx, "tab");
+        let row = cx
+            .update(|_, cx| project.read(cx).row_focus(n))
+            .expect("folder and design rows are stops");
+        assert!(h.focused(&row, cx), "row {n} is a stop");
+    }
+    press(cx, "tab");
+    assert!(h.sheet_focused(cx), "the sheet follows the Project rows");
     assert!(!in_pane(cx));
-    for _ in 0..3 {
+    for _ in 0..4 {
+        press(cx, "shift-tab");
+        assert!(
+            !in_pane(cx),
+            "UINV15: Shift+Tab never lands in the hidden pane"
+        );
+    }
+    assert!(h.focused(&tabs[2], cx));
+    for _ in 0..2 {
         press(cx, "shift-tab");
         assert!(
             !in_pane(cx),
@@ -1919,4 +1941,113 @@ fn u4_5_switching_to_home_under_open_modal_restores_home_focus(cx: &mut TestAppC
     press(cx, "ctrl-n");
     assert!(cx.update(|_, cx| matches!(h.shell.read(cx).screen(), Screen::Workspace(_))));
     assert!(h.sheet_focused(cx));
+}
+
+/// UINV12, UD22 (U7.3): on Project, the search field and each folder and design row are stops
+/// in display order between the Toolbox tabs and the sheet; the active design's Sheet 1 and
+/// Instruments rows are not; a collapsed folder's designs contribute no stops; and with the
+/// Toolbox on Inspector the Project rows are not mounted.
+#[gpui::test]
+fn uinv12_project_rows_are_stops_collapsed_rows_are_not(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    // Two saved designs in one folder beside the untitled one: Unsaved, then `p` (a, b).
+    cx.update(|window, cx| {
+        h.workspace.update(cx, |ws, cx| {
+            for name in ["a", "b"] {
+                let doc = cx.new(|_| Doc::new());
+                ws.open_doc(
+                    doc,
+                    Some(PathBuf::from(format!("/omnia-u73/p/{name}.omnia"))),
+                    name.into(),
+                    window,
+                    cx,
+                );
+            }
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        h.workspace
+            .update(cx, |ws, cx| ws.toggle_panel(Panel::Toolbox, cx))
+    });
+    cx.run_until_parked();
+    to_mouse(&h, cx);
+    click_on(cx, "toolbox-tab-project");
+    let (toolbox, project) = cx.update(|_, cx| {
+        let toolbox = h.workspace.read(cx).toolbox().unwrap().clone();
+        let project = toolbox.read(cx).project_pane().clone();
+        (toolbox, project)
+    });
+    let labels = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            project
+                .read(cx)
+                .visible_rows()
+                .iter()
+                .map(|row| row.label.to_string())
+                .collect()
+        })
+    };
+    // `b` is active: Unsaved / Untitled 1, then p / a / b / Sheet 1 / Instruments.
+    assert_eq!(
+        labels(cx),
+        [
+            "Unsaved",
+            "Untitled 1",
+            "p",
+            "a",
+            "b",
+            "Sheet 1",
+            "Instruments"
+        ]
+    );
+    let search = cx.update(|_, cx| project.read(cx).search_field().read(cx).focus_handle(cx));
+    let row = |n: usize, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| project.read(cx).row_focus(n))
+            .unwrap_or_else(|| panic!("row {n} has no focus handle"))
+    };
+    let last_tab = cx.update(|_, cx| toolbox.read(cx).tab_focus(ToolboxTab::Visibility).clone());
+    cx.update(|window, cx| window.focus(&last_tab, cx));
+    cx.run_until_parked();
+
+    // Stops: search, Unsaved, Untitled 1, p, a, b (display rows 0 to 4); then the sheet. Rows 5
+    // and 6 (Sheet 1, Instruments) have no handle.
+    press(cx, "tab");
+    assert!(h.focused(&search, cx));
+    for n in 0..5 {
+        press(cx, "tab");
+        let handle = row(n, cx);
+        assert!(h.focused(&handle, cx), "display row {n} is a stop");
+    }
+    assert!(cx.update(|_, cx| project.read(cx).row_focus(5)).is_none());
+    assert!(cx.update(|_, cx| project.read(cx).row_focus(6)).is_none());
+    press(cx, "tab");
+    assert!(h.sheet_focused(cx), "the sheet follows the last row");
+
+    // Collapse `p` with Left: `a` and `b` leave the stops, and Tab goes from `p` to the sheet.
+    let p = row(2, cx);
+    cx.update(|window, cx| window.focus(&p, cx));
+    cx.run_until_parked();
+    press(cx, "left");
+    assert_eq!(labels(cx), ["Unsaved", "Untitled 1", "p"]);
+    assert!(h.focused(&p, cx), "focus stays on the collapsed folder");
+    press(cx, "tab");
+    assert!(h.sheet_focused(cx), "collapsed rows contribute no stops");
+    press(cx, "shift-tab");
+    assert!(h.focused(&p, cx));
+    press(cx, "right");
+    assert_eq!(labels(cx).len(), 7);
+
+    // Hidden: on Inspector the Project rows are not mounted and no stop remains.
+    click_on(cx, "toolbox-tab-inspector");
+    assert!(cx.debug_bounds("project-tree").is_none());
+    let renders = cx.update(|_, cx| project.read(cx).render_count());
+    cx.update(|window, cx| window.focus(&last_tab, cx));
+    cx.run_until_parked();
+    press(cx, "tab");
+    assert!(
+        h.sheet_focused(cx),
+        "UINV15: Project exposes no stop while hidden"
+    );
+    assert_eq!(cx.update(|_, cx| project.read(cx).render_count()), renders);
 }
