@@ -1,0 +1,23 @@
+[package]
+name = "omnia-mcu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# mcu-plan.md MCD3, sim-plan.md SINV1, INV12: GPUI-free shared MCU contracts.
+# avr-emulator is intentionally NOT added here (owned by MC2.2).
+[dependencies]
+omnia-circuit = { path = "../omnia-circuit" }
+omnia-doc = { path = "../omnia-doc" }
+# Already in Cargo.lock (MIT OR Apache-2.0); used for MCK1 SHA-256 flash digests.
+sha2 = "0.10"
+
+[dev-dependencies]
+omnia-symbols = { path = "../omnia-symbols" }
+proptest = "1"
+
+[lints.clippy]
+# MCINV1 / AGENTS.md determinism: reject all hash-map and hash-set iteration paths.
+iter_over_hash_type = "deny"

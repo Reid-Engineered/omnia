@@ -52,6 +52,7 @@ mod tests {
             "omnia-symbols",
             "omnia-circuit",
             "omnia-sim",
+            "omnia-mcu",
             "omnia-agent",
             "omnia-cli",
         ] {
