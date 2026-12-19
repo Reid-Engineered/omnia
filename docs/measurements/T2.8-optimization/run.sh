@@ -9,10 +9,10 @@ conditions() {
     cat /sys/class/power_supply/AC/online
     cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
     cat /proc/loadavg
-    ps -eo pid,ppid,comm,pcpu,args --sort=-pcpu
+    ps -eo pid,ppid,comm,pcpu,comm --sort=-pcpu
 }
 {
-    uname -a
+    uname -srm
     lscpu
     free -h
     cat /sys/class/dmi/id/product_name

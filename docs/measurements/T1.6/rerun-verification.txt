@@ -89,7 +89,7 @@ Nov 16 14:14:04 orion-laptop systemd[751]: t16-gate2.service: Consumed 2min 44.0
   File: target/release/omnia-bench
   Size: 39225456  	Blocks: 76528      IO Block: 4096   regular file
 Device: 8,3	Inode: 3706564     Links: 2
-Access: (0755/-rwxr-xr-x)  Uid: (    0/   root)   Gid: (    0/   root)
+Access: (0755/-rwxr-xr-x)  Uid: ( 1000/  <user>)   Gid: ( 1000/  <user>)
 Access: 2026-11-16 13:53:04.217893615 -0500
 Modify: 2026-11-16 13:53:03.661893623 -0500
 Change: 2026-11-16 13:53:03.699893622 -0500

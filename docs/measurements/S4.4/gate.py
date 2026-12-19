@@ -608,7 +608,7 @@ def collect(bench, sim_bench, worker, ngspice_lib, output):
     order_b = schedule_phase_b()
     dump(
         output / "hardware.json",
-        {"cpu": cpu, "os": command("uname", "-a"), "session": "wayland", "panel": PANEL},
+        {"cpu": cpu, "os": command("uname", "-srm"), "session": "wayland", "panel": PANEL},
     )
     dump(
         output / "source.json",

@@ -142,5 +142,6 @@ Output: 1 eDP-1 e8645c0a-d64a-4bd2-8b97-c96f3d953430
 	Auto Rotate Policy: incapable
 	Adaptive backlight modulation: unsupported
 
-Linux orion-laptop 7.2.7-arch1-1 #1 SMP PREEMPT_DYNAMIC Mon, 21 Sep 2026 18:51:14 +0000 x86_64 GNU/Linux <host> 1.98.1 (48a229cea 2026-09-01)
+Linux orion-laptop 7.2.7-arch1-1 #1 SMP PREEMPT_DYNAMIC Mon, 21 Sep 2026 18:51:14 +0000 x86_64 GNU/Linux
+<host> 1.98.1 (48a229cea 2026-09-01)
 cargo 1.98.1 (797e8a9bc 2026-08-05)

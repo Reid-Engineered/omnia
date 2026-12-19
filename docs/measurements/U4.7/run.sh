@@ -209,7 +209,7 @@ phase=Campaign
 conditions() {
     date -Is
     for supply in "${supplies[@]}"; do
-        [[ ! -r $supply/uevent ]] || cat "$supply/uevent"
+        [[ ! -r $supply/uevent ]] || grep -v '^POWER_SUPPLY_SERIAL_NUMBER=' "$supply/uevent" || true
     done
     cat "${governors[@]}"
     if command -v powerprofilesctl >/dev/null; then
@@ -230,7 +230,7 @@ conditions() {
 
 sha256sum "$bench_bin" > "$attempt/binary-before.sha256"
 {
-    uname -a
+    uname -srm
     lscpu
     free -h
     cat /sys/class/dmi/id/product_name 2>/dev/null || true
@@ -320,7 +320,27 @@ verify_frozen 'campaign'
 
 summary_exit=0
 PYTHONDONTWRITEBYTECODE=1 python3 -B "$base/summarize.py" "$attempt" > "$attempt/summary.txt" || summary_exit=$?
-tar -czf "$attempt/raw-reports.tar.gz" -C "$attempt" s100 s125
+python3 -c '
+import gzip, os, sys, tarfile
+out, base, items = sys.argv[1], sys.argv[2], sys.argv[3:]
+def _zero(ti):
+    ti.uid = ti.gid = 0
+    ti.uname = ti.gname = ""
+    ti.mtime = 0
+    return ti
+with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=raw_out, mtime=0) as gz_out:
+    with tarfile.open(fileobj=gz_out, mode="w") as tf:
+        for item in items:
+            full = os.path.join(base, item)
+            for root, dirs, files in sorted(os.walk(full)):
+                dirs.sort()
+                files.sort()
+                rel = os.path.relpath(root, base)
+                tf.add(root, arcname=rel, recursive=False, filter=_zero)
+                for name in files:
+                    p = os.path.join(root, name)
+                    tf.add(p, arcname=os.path.relpath(p, base), recursive=False, filter=_zero)
+' "$attempt/raw-reports.tar.gz" "$attempt" s100 s125
 
 if (( summary_exit == 0 )); then
     printf 'PASS\n' > "$attempt/status.txt"

@@ -62,7 +62,7 @@ for scale in 1 1.25; do
     mkdir -p "$dir"
     kscreen-doctor "output.eDP-1.scale.$scale" >/dev/null 2>&1
     sleep 3
-    ps -eo pid,user,comm,args --sort=pid > "$dir/processes.txt"
+    ps -eo pid,comm --sort=pid > "$dir/processes.txt"
     for ((r=1; r<=repeats; r++)); do
         for ((j=0; j<${#cases[@]}; j++)); do
             c=${cases[$(((j+r-1)%${#cases[@]}))]}
