@@ -181,7 +181,7 @@ closes.
 | `RC1` | Supported platforms decided | Owner | **Done (2026-12-09):** `RQ1` answered (Windows 10/11 x86_64, Linux x86_64 Wayland+Vulkan, macOS 13.0+ arm64 & x86_64); ROADMAP.md updated |
 | `RC2` | Required gates accepted | Owner (Orion, Windows desktop) | **Done (2026-12-14):** `S4.4` / `HS4` **done (2026-12-09, PR #310)**; `U3.8`, `U4.7`, `U5.5`, and `U1.10` **done (2026-12-12, Orion PASS)**; `U5.6` / `UH4` **done (2026-12-14, PR #336, `docs/ui-report.md`, Orion `460/460` PASS + owner `UH4` sign-off)** |
 | `RC3` | Windows golden baselines captured | Owner (Windows desktop) | **In progress (verified locally 2026-12-14):** Owner ran and approved the Windows golden suites on 2026-12-14; committing the updated PNG baselines into `tests/golden/` closes `RC3` |
-| `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | **Open:** `HS2` follow-ups 1 and 2: `build-ngspice.sh --bundle` on Orion (or another Linux host) and `build-ngspice.ps1 -BundleDir` on Windows show `PASS` in `AUDIT.txt`, and so do macOS `arm64` and `x86_64`; the release workflow's bundle steps do this on hosted runners, and the Orion run is recorded separately |
+| `RC4` | `SD12` bundles executed on the release platforms | Owner / CI | **In progress (Orion Linux `x86_64` PASS 2026-12-18):** `scripts/build-ngspice.sh --bundle` on Orion at clean `main` `98d108a4` passed strict `SD12`/`SINV11` audits for both `libngspice.so` and `omnia-ngspice-worker` with `MANIFEST.sha256` verified ([`docs/measurements/RC4.md`](measurements/RC4.md), [`AUDIT.txt`](measurements/RC4/orion-2026-12-18/AUDIT.txt)); remaining platforms (Windows, macOS `arm64`, macOS `x86_64`) close on the final release workflow run |
 | `RC5` | Release workflow green | Agent / CI | **Open:** A `workflow_dispatch` run of `release.yml` on the release commit passes the Windows (`.msi` + `.zip`), Linux (`.tar.gz`), macOS arm64 (`.dmg` + `.tar.gz`), and macOS x86_64 (`.dmg` + `.tar.gz`) jobs; logs and artifacts linked |
 | `RC6` | Licences complete | Owner (`RQ2`), agent | **Ready for CI verification:** `THIRD_PARTY-RUST.txt` generated deterministically from `Cargo.lock` by `scripts/generate-rust-notices.py` (630 crates across all 4 release targets) ships in every package and is verified by `--verify` in `ci.yml`; `cargo deny check` green; `THIRD_PARTY.md`, `LICENSE`, `NOTICE`, `BRAND.md` and ngspice/MinGW material reviewed against package contents |
 | `RC7` | File compatibility checked | Agent, owner (`RQ5`) | **Implemented (verify in CI):** `crates/omnia-doc/tests/rc7_file_compat.rs::rc7_opens_committed_v2_v3_v4_fixtures` opens committed v2 (`tests/golden/inverting-amp.ron`), v3 (`tests/golden/sim/wien-oscillator-live.ron`) and v4 (`crates/omnia-doc/tests/fixtures/rc7_v4.omnia`) fixtures, asserting expected part/net counts, content and migration round-trips; compatibility promise written into `CHANGELOG.md` `[0.1.0]` release notes |
@@ -401,3 +401,11 @@ Newest last.
   `machine-id`s, local home paths/usernames, personal hostnames, tar archive owner headers, and
   process CLI arguments), hardening measurement scripts against future capture, and adding a CI
   guard.
+- **2026-12-18 · `RC4` Orion `SD12` bundle audit recorded (`PASS`):** Ran
+  `cargo build --release --locked -p omnia-ngspice-worker` and
+  `bash scripts/build-ngspice.sh --bundle` on Orion (`i5-7300U`, Arch Linux `7.2.7-arch1-1`,
+  `rustc 1.98.1`, `GCC 16.2.1`) at clean `main` `98d108a4`. Both `libngspice.so` (`ngspice-47`,
+  `8,505,528` B) and `omnia-ngspice-worker` (`878,392` B) passed strict `SD12`/`SINV11`
+  linked-library audits and `MANIFEST.sha256` verification (`docs/measurements/RC4.md`,
+  `docs/measurements/RC4/orion-2026-12-18/AUDIT.txt`). `RC4` remains open pending the final
+  release-commit workflow run across Windows and macOS (`arm64` / `x86_64`).

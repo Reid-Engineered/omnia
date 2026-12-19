@@ -1540,3 +1540,29 @@ behaviour as the default; no classification change. Checks on this macOS develop
 passing app tests (`shell.rs:2433`, `toasts().is_empty()`); independent review reproduced it
 on plain main. Remaining workspace suites are left to CI. No dependency or lint exemption
 added. Nothing measured; C4.4/HC5 not started.
+
+2026-12-18 C3.3 needs-human — Recorded the Orion reference campaign at clean `main` `98d108a4`
+(`docs/measurements/C3.3/orion-2026-12-18/`, Intel Core i5-7300U, Arch Linux 7.2.7-arch1-1, AC
+Mains, `performance` governor on `cpu0`–`cpu3`, `rustc 1.98.1`, launched over Tailscale SSH with
+owner permission and user apps closed; `RC13` PII fields scrubbed from snapshots/logs with
+byte-identical timing CSVs and `summarize.py` output). Verdict: `OVER_BUDGET` (`19/25` budgeted
+cases within threshold). All four `CB7` Tier-2 full-recompute cases pass (`1.126–3.808 ms <= 10.0 ms`,
+cached `24 ns`), all local single-wire and `connected_roles_10k` `CB1` edits pass
+(`0.000777–0.015038 ms`), and all post-timing release checks pass (`alloc_circuit` 6/6, `findings`
+16/16, `findings_lazy` 17/17, full `omnia-circuit` 216 passed / 0 failed / 1 existing ignored).
+Six `CB1` cases exceed threshold on Orion: `cb1_modelled_10k_tier1_toggle` (`1.741 ms` vs `0.2 ms`),
+`cb1_move_100_mixed_10k_undo` (`1.784 ms` vs `0.2 ms`), and four `Parts10k` 100-part bulk moves
+(`3.034–3.565 ms` vs `3.0 ms`). Status stays `needs-human` pending owner `HC4` disposition; no
+budgets or checks weakened.
+
+2026-12-18 C5.2 needs-human — Recorded the Orion paired reference campaign at clean `main`
+`98d108a4` vs pre-C5.2 `main` `7af19c31` (`docs/measurements/C5.2/orion-2026-12-18/`, same Orion
+hardware/OS/AC/`performance` setup and remote-SSH/`RC13` archive hygiene as above; note
+`LOAD_SETTLE=NOT_SETTLED_AFTER_120S start=4.80 end=1.57 threshold=1.0`). All four triggering `HC2`
+split tails dropped on Orion: `cb1_doc_chain_20k_delete` `2.314 -> 1.618 ms` (`-30.1%`),
+`cq7_wire_only_20k_split` `2.010 -> 1.382 ms` (`-31.3%`), `cb1_doc_label_bridge_delete`
+`1.275 -> 0.888 ms` (`-30.4%`, now `< 1 ms`), and `cb1_doc_label_bridge_add` `0.902 -> 0.769 ms`
+(`-14.7%`). `cb1_doc_chain_20k_add` improved `-4.8%` (`0.777 -> 0.740 ms`, worst pass `0.786 ms`),
+`c52_cycle_20k_nontree_delete` dropped `-96.1%` (`1.021 -> 0.040 ms`), and post-timing release
+checks passed (`connectivity` 20/20, `net_delta` 10/10, `alloc_circuit` 6/6). Status stays
+`needs-human` awaiting owner confirmation of the Orion run and `LOAD_SETTLE` note.
