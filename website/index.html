@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Draw schematics, simulate analog circuits and inspect waveforms with Omnia, an open-source desktop app for macOS, Windows and Linux.">
+  <title>Omnia — Schematic editor and circuit simulator</title>
+  <link rel="icon" href="../brand/omnia-app-icon.svg">
+  <script defer src="filter.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <a href="#home"><img width="104" src="../brand/omnia-wordmark-white.svg" alt="Omnia"></a>
+    <nav aria-label="Main">
+      <a href="#workspace">Workspace</a>
+      <a href="#examples">Examples</a>
+      <a href="https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md">Quick start</a>
+      <a href="https://github.com/Reid-Engineered/omnia/blob/main/ROADMAP.md">Roadmap</a>
+    </nav>
+    <div class="actions">
+      <a class="pill" href="https://github.com/Reid-Engineered/omnia">GitHub</a>
+      <a class="pill dark" href="#download">Download</a>
+    </div>
+  </header>
+  <main id="home">
+    <section class="hero">
+      <h1>From schematic to <em>signal.</em></h1>
+      <p>Design and simulate analog circuits in Omnia, an open-source desktop app.</p>
+      <div class="actions">
+        <a class="pill dark" href="#download">Download Omnia ↓</a>
+        <a class="pill" href="#examples">Explore circuits</a>
+      </div>
+      <div class="scope" hidden>
+        <svg viewBox="0 0 1200 160" preserveAspectRatio="none" aria-hidden="true">
+          <path id="input-wave"/>
+          <path id="output-wave"/>
+        </svg>
+        <div class="controls">
+          <span>RC low-pass · 1 kHz</span>
+          <label for="freq">Input <output id="frequency" for="freq"></output></label>
+          <input type="range" id="freq" min="-100" max="100" value="0" aria-label="Input frequency">
+          <span>Output <output id="gain" for="freq"></output></span>
+        </div>
+      </div>
+      <figure id="workspace">
+        <input type="checkbox" id="light">
+        <picture>
+          <img src="../design/mockups/workspace-graphite.png" alt="Omnia workspace mockup showing the output of a Wien bridge oscillator on a virtual oscilloscope">
+          <img src="../design/mockups/workspace-gray.png" alt="Light theme mockup of the same oscillator circuit">
+        </picture>
+        <label for="light">Light workspace</label>
+      </figure>
+    </section>
+    <section class="content" id="examples">
+      <h2>Try a circuit</h2>
+      <p>Open an example in Omnia, run the analysis, then change a component value and compare the results.</p>
+      <a class="example" download href="../examples/circuits/resistor-bridge.omnia">
+        <strong>Resistor bridge</strong><span>Run a DC operating point analysis to measure 6.67 V at the divider.</span>
+      </a>
+      <a class="example" download href="../examples/circuits/rc-lowpass.omnia">
+        <strong>RC low-pass filter</strong><span>Use an AC sweep to find the −3 dB cutoff near 1 kHz.</span>
+      </a>
+      <a class="example" download href="../examples/circuits/wien-bridge-oscillator.omnia">
+        <strong>Wien bridge oscillator</strong><span>Watch the signal settle into a 720 Hz sine wave on the oscilloscope.</span>
+      </a>
+    </section>
+    <section class="content" id="download">
+      <h2>Download Omnia</h2>
+      <p>Choose a package for macOS, Windows, or Linux on GitHub Releases. Each includes the desktop app, command-line tools, and example circuits.</p>
+      <div class="actions">
+        <a class="pill dark" href="https://github.com/Reid-Engineered/omnia/releases">View downloads ↗</a>
+        <a class="pill" href="https://github.com/Reid-Engineered/omnia/blob/main/docs/release/QUICKSTART.md">Installation guide</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <img width="92" src="../brand/omnia-wordmark-white.svg" alt="Omnia">
+    <a href="https://github.com/Reid-Engineered/omnia">Source code</a>
+    <a href="https://github.com/Reid-Engineered/omnia/blob/main/BRAND.md">Brand policy</a>
+  </footer>
+</body>
+</html>
