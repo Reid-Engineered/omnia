@@ -203,6 +203,20 @@ Apache-2.0), faer (MIT), num-complex (MIT OR Apache-2.0) and thiserror (MIT OR A
 `cargo deny check` rejects any dependency whose licence is outside the allow-list in `deny.toml`
 (no GPL or LGPL), which covers `risc-c` and its transitive crates (`SINV11`).
 
+## Electrical accuracy verification dependencies (test-only)
+
+The `omnia-sim-tests` crate (`tests/sim/Cargo.toml`) is test-support only and is excluded from all
+shipped binaries (`EAD1`, `EAQ1`). Its numerical, hashing, serialization and property-testing
+dependencies are already resolved in `Cargo.lock` and verified by `cargo deny check`:
+
+- `num-bigint`, `num-rational`, `num-complex`, `num-traits` — `MIT OR Apache-2.0` (exact rational
+  and complex reference arithmetic for `EA0.2`/`EA1.1`/`EA1.2`).
+- `sha2` — `MIT OR Apache-2.0` (canonical SHA-256 digests for cases, anchors, references and
+  budgets under `EAK1`/`EAD4`).
+- `toml`, `serde`, `serde_json` — `MIT OR Apache-2.0` (strict TOML budget manifests and canonical
+  JSON serialization with `float_roundtrip`).
+- `proptest` — `MIT OR Apache-2.0` (dev-dependency for determinism and tolerance property tests).
+
 ## Release archives
 
 A release archive (`scripts/package-release.{sh,ps1}`, [docs/release-plan.md](docs/release-plan.md))

@@ -4084,6 +4084,10 @@ dependencies = [
 name = "omnia-sim-tests"
 version = "0.1.0"
 dependencies = [
+ "num-bigint",
+ "num-complex",
+ "num-rational",
+ "num-traits",
  "omnia-circuit",
  "omnia-doc",
  "omnia-parts",
@@ -4091,8 +4095,12 @@ dependencies = [
  "omnia-sim-ngspice",
  "omnia-sim-risc",
  "omnia-symbols",
+ "proptest",
  "risc-c",
+ "serde",
  "serde_json",
+ "sha2",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]

@@ -31,6 +31,8 @@ use omnia_symbols::SymbolLibrary;
 
 pub use omnia_sim_ngspice::pid_is_alive;
 
+pub mod accuracy;
+
 /// Label text shared by every pin tied to reference ground in the fixtures.
 pub const GROUND: &str = "com";
 
