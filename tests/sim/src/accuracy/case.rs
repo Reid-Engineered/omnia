@@ -1398,6 +1398,12 @@ impl AccuracyCase {
 
     /// Checks every bound budget id exists in `budgets` and matches family, method, profile,
     /// integration method, and probe unit.
+    ///
+    /// Note (`N3`): `EA0.2` enforces observable-class, kind, method, and unit compatibility, while
+    /// deferring `range` vs transient window/step-count validation and intra-class regime pinning
+    /// (for example, distinguishing `eatc4.leakage.op.current.*` vs
+    /// `eatc4.nonlinear.op.current.*` within the same `(family, method, profile, unit)` group) to
+    /// `EA1.x`.
     pub fn validate_with_budgets(
         &self,
         budgets: &BudgetRegistry,
@@ -2700,8 +2706,8 @@ pub fn verify_reference_against_anchor_with_budgets(
         let entry = budgets
             .get(&binding.budget_id)
             .expect("validated by case.validate_with_budgets()");
-        let prec = if let Some(unit) = entry.kind.unit() {
-            ref_precisions
+        if let Some(unit) = entry.kind.unit() {
+            let prec = ref_precisions
                 .iter()
                 .find(|p| p.unit == unit)
                 .ok_or_else(|| {
@@ -2709,24 +2715,60 @@ pub fn verify_reference_against_anchor_with_budgets(
                         "missing reference precision bound in unit {unit} required by budget {:?}",
                         entry.id
                     ))
-                })?
-        } else {
-            ref_precisions
-                .iter()
-                .find(|p| matches!(p.unit, SiUnit::Radian | SiUnit::Dimensionless))
-                .ok_or_else(|| {
+                })?;
+            prec.fits_within_budget(entry).map_err(|err| {
+                AnchorError::InvalidAnchor(format!(
+                    "reference precision for binding ({:?}, {:?}) exceeds budget {:?}: {err}",
+                    binding.probe_id, binding.method, entry.id
+                ))
+            })?;
+            if let BudgetKind::Residual(res) = &entry.kind
+                && let Some(acc_tol) = res.accumulated_tolerance()
+            {
+                let acc_prec = ref_precisions
+                    .iter()
+                    .find(|p| p.unit == acc_tol.unit)
+                    .ok_or_else(|| {
+                        AnchorError::InvalidAnchor(format!(
+                            "missing accumulated reference precision bound in unit {} required by residual budget {:?}",
+                            acc_tol.unit, entry.id
+                        ))
+                    })?;
+                acc_prec.fits_within(&acc_tol).map_err(|err| {
                     AnchorError::InvalidAnchor(format!(
-                        "missing reference precision bound in rad or 1 required by Wien budget {:?}",
+                        "accumulated reference precision for residual budget {:?} exceeds tolerance: {err}",
                         entry.id
                     ))
-                })?
-        };
-        prec.fits_within_budget(entry).map_err(|err| {
-            AnchorError::InvalidAnchor(format!(
-                "reference precision for binding ({:?}, {:?}) exceeds budget {:?}: {err}",
-                binding.probe_id, binding.method, entry.id
-            ))
-        })?;
+                })?;
+            }
+        } else {
+            let rad_prec = ref_precisions
+                .iter()
+                .find(|p| p.unit == SiUnit::Radian)
+                .ok_or_else(|| {
+                    AnchorError::InvalidAnchor(format!(
+                        "missing reference precision bound in rad required by Wien budget {:?}",
+                        entry.id
+                    ))
+                })?;
+            let dim_prec = ref_precisions
+                .iter()
+                .find(|p| p.unit == SiUnit::Dimensionless)
+                .ok_or_else(|| {
+                    AnchorError::InvalidAnchor(format!(
+                        "missing reference precision bound in 1 required by Wien budget {:?}",
+                        entry.id
+                    ))
+                })?;
+            entry
+                .check_wien_reference_precisions(rad_prec, dim_prec)
+                .map_err(|err| {
+                    AnchorError::InvalidAnchor(format!(
+                        "reference precision for Wien binding ({:?}, {:?}) exceeds budget {:?}: {err}",
+                        binding.probe_id, binding.method, entry.id
+                    ))
+                })?;
+        }
     }
     Ok(())
 }
@@ -3876,6 +3918,172 @@ mod tests {
             )
             .is_err(),
             "reference precision exceeding residual budget must fail"
+        );
+
+        // N7: Wien precision checks require both rad and dimensionless bounds, independent of order.
+        let (eatc2_case, eatc2_anchor, eatc2_traces) = eatc2_case_and_anchor();
+        let mut wien_case = eatc2_case.clone();
+        wien_case.family = CaseFamily::Eatc4;
+        wien_case.profiles = vec![SolverProfile::Differential];
+        wien_case.budget_bindings = vec![BudgetBinding {
+            probe_id: Some("vcap_v".to_owned()),
+            method: AnalysisMethod::Tran,
+            profile: SolverProfile::Differential,
+            integration_method: None,
+            budget_id: "eatc4.wien.differential".to_owned(),
+        }];
+        let mut wien_anchor = eatc2_anchor.clone();
+        wien_anchor.expected_case_digest = Some(wien_case.canonical_digest().unwrap());
+        wien_anchor.seal().unwrap();
+        let volt_prec = wien_anchor.provenance.precision.clone();
+        let rad_ok = PrecisionBound {
+            unit: SiUnit::Radian,
+            abs_bound: 1e-6,
+            rel_bound: 1e-5,
+            justification: "rad phase drift bound".to_owned(),
+        };
+        let dim_ok = PrecisionBound {
+            unit: SiUnit::Dimensionless,
+            abs_bound: 0.0,
+            rel_bound: 1e-5,
+            justification: "dimensionless freq/vpp bound".to_owned(),
+        };
+        let dim_loose = PrecisionBound {
+            unit: SiUnit::Dimensionless,
+            abs_bound: 0.0,
+            rel_bound: 0.5,
+            justification: "too loose".to_owned(),
+        };
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &wien_case,
+                &eatc2_traces,
+                &[volt_prec.clone(), rad_ok.clone()],
+                &wien_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "Wien check missing dimensionless precision must fail"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &wien_case,
+                &eatc2_traces,
+                &[volt_prec.clone(), dim_ok.clone()],
+                &wien_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "Wien check missing radian precision must fail"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &wien_case,
+                &eatc2_traces,
+                &[volt_prec.clone(), rad_ok.clone(), dim_loose.clone()],
+                &wien_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "Wien check with loose dimensionless bound second must fail"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &wien_case,
+                &eatc2_traces,
+                &[volt_prec.clone(), dim_loose, rad_ok.clone()],
+                &wien_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "Wien check with loose dimensionless bound first must fail"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &wien_case,
+                &eatc2_traces,
+                &[volt_prec.clone(), rad_ok.clone(), dim_ok.clone()],
+                &wien_anchor,
+                &root_budgets(),
+            )
+            .is_ok(),
+            "Wien check with tight rad then dim must pass"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &wien_case,
+                &eatc2_traces,
+                &[volt_prec, dim_ok, rad_ok],
+                &wien_anchor,
+                &root_budgets(),
+            )
+            .is_ok(),
+            "Wien check with tight dim then rad must pass"
+        );
+
+        // N8: Residual budgets with accumulated_unit require matching accumulated reference precision.
+        let mut eatc2_with_energy = eatc2_case;
+        eatc2_with_energy.budget_bindings.push(BudgetBinding {
+            probe_id: None,
+            method: AnalysisMethod::Conservation,
+            profile: SolverProfile::Differential,
+            integration_method: None,
+            budget_id: "eatc2.tran.energy_residual.differential".to_owned(),
+        });
+        let mut energy_anchor = eatc2_anchor;
+        energy_anchor.expected_case_digest = Some(eatc2_with_energy.canonical_digest().unwrap());
+        energy_anchor.seal().unwrap();
+        let v_ok = energy_anchor.provenance.precision.clone();
+        let w_ok = PrecisionBound {
+            unit: SiUnit::Watt,
+            abs_bound: 1e-13,
+            rel_bound: 1e-12,
+            justification: "power residual reference precision".to_owned(),
+        };
+        let j_loose = PrecisionBound {
+            unit: SiUnit::Joule,
+            abs_bound: 1e-8,
+            rel_bound: 1e-12,
+            justification: "exceeds accumulated_abs_tol 5e-9".to_owned(),
+        };
+        let j_ok = PrecisionBound {
+            unit: SiUnit::Joule,
+            abs_bound: 1e-12,
+            rel_bound: 1e-12,
+            justification: "fits inside accumulated_abs_tol 5e-9".to_owned(),
+        };
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &eatc2_with_energy,
+                &eatc2_traces,
+                &[v_ok.clone(), w_ok.clone()],
+                &energy_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "missing Joule precision for energy_residual accumulated_unit must fail"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &eatc2_with_energy,
+                &eatc2_traces,
+                &[v_ok.clone(), w_ok.clone(), j_loose],
+                &energy_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "loose Joule precision exceeding accumulated_abs_tol must fail"
+        );
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &eatc2_with_energy,
+                &eatc2_traces,
+                &[v_ok, w_ok, j_ok],
+                &energy_anchor,
+                &root_budgets(),
+            )
+            .is_ok(),
+            "tight Volt, Watt, and Joule precisions must pass"
         );
 
         // Every ParamKind::Real unit in Catalog::builtin() maps through SiUnit::from_catalog_unit.

@@ -1214,6 +1214,15 @@ impl ResidualTolerance {
         Ok(())
     }
 
+    /// Returns the accumulated scalar tolerance if all three accumulated fields are set.
+    pub fn accumulated_tolerance(&self) -> Option<ScalarTolerance> {
+        Some(ScalarTolerance {
+            unit: self.accumulated_unit?,
+            abs_tol: self.accumulated_abs_tol?,
+            rel_tol: self.accumulated_rel_tol?,
+        })
+    }
+
     /// Evaluates `|residual| <= abs_tol + rel_tol * sum_abs_terms` (`EAK1`).
     pub fn evaluate_instantaneous(&self, residual: f64, sum_abs_terms: f64) -> bool {
         if !residual.is_finite() || !sum_abs_terms.is_finite() || sum_abs_terms < 0.0 {
@@ -1659,6 +1668,30 @@ impl BudgetKind {
                         got: l.unit,
                     });
                 }
+                if l.method != b.method {
+                    return Err(BudgetError::MetadataMismatch {
+                        id: id.to_owned(),
+                        field: "method",
+                        expected: format!("{:?}", b.method),
+                        got: format!("{:?}", l.method),
+                    });
+                }
+                if l.levels < b.levels {
+                    return Err(BudgetError::RelaxedLimit {
+                        id: id.to_owned(),
+                        field: "levels",
+                        base: f64::from(b.levels),
+                        local: f64::from(l.levels),
+                    });
+                }
+                if l.error_norm != b.error_norm {
+                    return Err(BudgetError::MetadataMismatch {
+                        id: id.to_owned(),
+                        field: "error_norm",
+                        expected: format!("{:?}", b.error_norm),
+                        got: format!("{:?}", l.error_norm),
+                    });
+                }
                 check_le(id, "base_max_step_s", l.base_max_step_s, b.base_max_step_s)?;
                 if l.halving_ratio != b.halving_ratio {
                     return Err(BudgetError::RelaxedLimit {
@@ -1928,6 +1961,90 @@ impl BudgetEntry {
             profile: self.profile,
             integration_method: self.integration_method,
         }
+    }
+
+    /// Checks both required reference precision bounds (`rad` for phase drift and `1` for
+    /// relative frequency/Vpp) against a [`BudgetKind::Wien`] budget (`EAK1`, `N7`).
+    pub fn check_wien_reference_precisions(
+        &self,
+        rad_prec: &PrecisionBound,
+        dim_prec: &PrecisionBound,
+    ) -> Result<(), BudgetError> {
+        let BudgetKind::Wien(w) = &self.kind else {
+            return Err(BudgetError::KindMismatch {
+                id: self.id.clone(),
+                expected: "wien",
+                got: self.kind.kind_name(),
+            });
+        };
+        rad_prec.validate()?;
+        dim_prec.validate()?;
+        if rad_prec.unit != SiUnit::Radian {
+            return Err(BudgetError::UnitMismatch {
+                id: self.id.clone(),
+                expected: SiUnit::Radian,
+                got: rad_prec.unit,
+            });
+        }
+        if dim_prec.unit != SiUnit::Dimensionless {
+            return Err(BudgetError::UnitMismatch {
+                id: self.id.clone(),
+                expected: SiUnit::Dimensionless,
+                got: dim_prec.unit,
+            });
+        }
+        let rel_tol = w.freq_rel_tol.min(w.vpp_rel_tol);
+        check_reference_bound_fits(
+            &self.id,
+            rad_prec.abs_bound,
+            dim_prec.rel_bound,
+            w.phase_drift_rad_per_cycle,
+            rel_tol,
+        )?;
+        check_reference_bound_fits(
+            &self.id,
+            rad_prec.abs_bound,
+            rad_prec.rel_bound,
+            w.phase_drift_rad_per_cycle,
+            rel_tol,
+        )?;
+        let dim_abs_ok = if rel_tol == 0.0 {
+            dim_prec.abs_bound == 0.0
+        } else {
+            dim_prec.abs_bound < rel_tol
+        };
+        if !dim_abs_ok {
+            return Err(BudgetError::ReferenceExceedsTolerance {
+                id: self.id.clone(),
+                ref_abs: dim_prec.abs_bound,
+                ref_rel: dim_prec.rel_bound,
+                tol_abs: rel_tol,
+                tol_rel: rel_tol,
+            });
+        }
+        if rad_prec.abs_bound > self.max_reference_abs_err
+            || rad_prec.rel_bound > self.max_reference_rel_err
+        {
+            return Err(BudgetError::ReferenceExceedsTolerance {
+                id: self.id.clone(),
+                ref_abs: rad_prec.abs_bound,
+                ref_rel: rad_prec.rel_bound,
+                tol_abs: self.max_reference_abs_err,
+                tol_rel: self.max_reference_rel_err,
+            });
+        }
+        if dim_prec.abs_bound > self.max_reference_rel_err
+            || dim_prec.rel_bound > self.max_reference_rel_err
+        {
+            return Err(BudgetError::ReferenceExceedsTolerance {
+                id: self.id.clone(),
+                ref_abs: dim_prec.abs_bound,
+                ref_rel: dim_prec.rel_bound,
+                tol_abs: self.max_reference_rel_err,
+                tol_rel: self.max_reference_rel_err,
+            });
+        }
+        Ok(())
     }
 }
 
@@ -2419,6 +2536,12 @@ impl BudgetRegistry {
         }
         for entry in entries.values() {
             if let Some(parent_id) = &entry.parent_budget_id {
+                if parent_id == &entry.id {
+                    return Err(BudgetError::UnknownParent {
+                        id: entry.id.clone(),
+                        parent: parent_id.clone(),
+                    });
+                }
                 let parent = entries
                     .get(parent_id)
                     .ok_or_else(|| BudgetError::UnknownParent {
@@ -2426,9 +2549,7 @@ impl BudgetRegistry {
                         parent: parent_id.clone(),
                     })?;
                 ensure_parent_metadata_compatible(entry, parent)?;
-                entry
-                    .kind
-                    .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
+                ensure_entry_not_relaxed_relative_to(entry, parent)?;
             }
         }
 
@@ -2501,9 +2622,7 @@ impl BudgetRegistry {
             }
             if let Some(existing) = self.entries.get(&entry.id) {
                 ensure_same_override_metadata(&entry, existing)?;
-                entry
-                    .kind
-                    .ensure_not_relaxed_relative_to(&entry.id, &existing.kind)?;
+                ensure_entry_not_relaxed_relative_to(&entry, existing)?;
                 if let Some(parent_id) = &entry.parent_budget_id {
                     if parent_id == &entry.id {
                         return Err(BudgetError::UnknownParent {
@@ -2527,9 +2646,7 @@ impl BudgetRegistry {
                             got: format!("{:?}", parent.observable),
                         });
                     }
-                    entry
-                        .kind
-                        .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
+                    ensure_entry_not_relaxed_relative_to(&entry, parent)?;
                 }
             } else {
                 if !merged_slices.insert(slice_key) {
@@ -2568,9 +2685,7 @@ impl BudgetRegistry {
                             got: format!("{:?}", parent.observable),
                         });
                     }
-                    entry
-                        .kind
-                        .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
+                    ensure_entry_not_relaxed_relative_to(&entry, parent)?;
                 } else if let Some(existing_base) = same_group_base {
                     return Err(BudgetError::MissingParentForExistingGroup {
                         id: entry.id.clone(),
@@ -2689,6 +2804,28 @@ fn ensure_same_override_metadata(
             got: format!("{:?}", entry.integration_method),
         });
     }
+    Ok(())
+}
+
+fn ensure_entry_not_relaxed_relative_to(
+    entry: &BudgetEntry,
+    base: &BudgetEntry,
+) -> Result<(), BudgetError> {
+    entry
+        .kind
+        .ensure_not_relaxed_relative_to(&entry.id, &base.kind)?;
+    check_le(
+        &entry.id,
+        "max_reference_abs_err",
+        entry.max_reference_abs_err,
+        base.max_reference_abs_err,
+    )?;
+    check_le(
+        &entry.id,
+        "max_reference_rel_err",
+        entry.max_reference_rel_err,
+        base.max_reference_rel_err,
+    )?;
     Ok(())
 }
 
@@ -3906,6 +4043,75 @@ derivation = "Attempt to relax refinement reduction factor."
             base.merge_local("local-ref.toml", relaxed_ref),
             Err(BudgetError::RelaxedLimit {
                 field: "min_reduction_factor",
+                ..
+            })
+        ));
+
+        // R1: local override or child cannot raise max_reference_abs_err or max_reference_rel_err.
+        let r1_override_abs = tighter
+            .replace("abs_tol = 1e-13", "abs_tol = 1e-12")
+            .replace("rel_tol = 5e-8", "rel_tol = 1e-7")
+            .replace(
+                "max_reference_abs_err = 1e-15",
+                "max_reference_abs_err = 9e-13",
+            );
+        assert!(matches!(
+            base.merge_local("r1-override-abs.toml", &r1_override_abs),
+            Err(BudgetError::RelaxedLimit {
+                field: "max_reference_abs_err",
+                ..
+            })
+        ));
+        let r1_override_rel = tighter
+            .replace("abs_tol = 1e-13", "abs_tol = 1e-12")
+            .replace("rel_tol = 5e-8", "rel_tol = 1e-7")
+            .replace(
+                "max_reference_rel_err = 1e-15",
+                "max_reference_rel_err = 9e-8",
+            );
+        assert!(matches!(
+            base.merge_local("r1-override-rel.toml", &r1_override_rel),
+            Err(BudgetError::RelaxedLimit {
+                field: "max_reference_rel_err",
+                ..
+            })
+        ));
+        let r1_child_abs = r1_override_abs
+            .replace(
+                "id = \"eatc1.op.voltage.differential\"",
+                "id = \"eatc1.op.voltage.child\"\nparent_budget_id = \"eatc1.op.voltage.differential\"",
+            )
+            .replace("linear_nominal", "linear_child");
+        assert!(matches!(
+            base.merge_local("r1-child-abs.toml", &r1_child_abs),
+            Err(BudgetError::RelaxedLimit {
+                field: "max_reference_abs_err",
+                ..
+            })
+        ));
+
+        // R2: local override or child cannot change refinement error_norm from l_inf to l2.
+        let r2_child_norm = relaxed_ref
+            .replace("min_reduction_factor = 8.0", "min_reduction_factor = 16.0")
+            .replace("error_norm = \"l_inf\"", "error_norm = \"l2\"");
+        assert!(matches!(
+            base.merge_local("r2-child-norm.toml", &r2_child_norm),
+            Err(BudgetError::MetadataMismatch {
+                field: "error_norm",
+                ..
+            })
+        ));
+        let r2_override_norm = r2_child_norm
+            .replace("id = \"eatc6.ref.child\"\n", "")
+            .replace(
+                "parent_budget_id = \"eatc6.refinement.smooth_tran.differential\"",
+                "id = \"eatc6.refinement.smooth_tran.differential\"",
+            )
+            .replace("stiff_tran_h_to_h16", "smooth_tran_h_to_h16");
+        assert!(matches!(
+            base.merge_local("r2-override-norm.toml", &r2_override_norm),
+            Err(BudgetError::MetadataMismatch {
+                field: "error_norm",
                 ..
             })
         ));
