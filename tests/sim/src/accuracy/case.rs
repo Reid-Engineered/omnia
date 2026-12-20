@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use num_complex::Complex64;
-use omnia_doc::{ParamKind, PinRole};
+use omnia_doc::{EmbeddedSimBinding, ParamKind, PinRole, PrimitiveKind};
 use omnia_parts::Catalog;
 use serde::{Deserialize, Serialize};
 
 use crate::accuracy::{
-    AccuracyTrace, AnalysisMethod, BudgetRegistry, CaseFamily, ClaimKind, ContentDigest,
-    DigestError, PrecisionBound, ReferenceProvenance, SiUnit, SolverProfile, TraceSet,
-    canonicalize_f64, is_valid_id_slug, sha256_canonical_json,
+    AccuracyTrace, AnalysisMethod, BudgetKind, BudgetRegistry, CaseFamily, ClaimKind,
+    ContentDigest, DigestError, PrecisionBound, ReferenceProvenance, SiUnit, SolverProfile,
+    TraceSet, TranIntegrationMethod, canonicalize_f64, is_valid_id_slug, sha256_canonical_json,
 };
 
 /// Current schema version for [`AccuracyCase`] and [`ReviewedAnchor`] documents.
@@ -226,12 +226,17 @@ pub enum ExpectedOutcome {
     ExpectedSolverError { error_kind: ExpectedSolverErrorKind },
 }
 
-/// Binds one `(method, profile)` slice of an [`AccuracyCase`] to a frozen budget id.
+/// Binds one `(probe_id, method, profile, integration_method)` slice of an [`AccuracyCase`] to a
+/// frozen budget id (`EAK1`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetBinding {
+    #[serde(default)]
+    pub probe_id: Option<String>,
     pub method: AnalysisMethod,
     pub profile: SolverProfile,
+    #[serde(default)]
+    pub integration_method: Option<TranIntegrationMethod>,
     pub budget_id: String,
 }
 
@@ -318,6 +323,11 @@ pub enum CaseValidationError {
         method: AnalysisMethod,
         budget_id: String,
     },
+    BudgetFamilyMismatch {
+        budget_id: String,
+        expected: CaseFamily,
+        got: CaseFamily,
+    },
     BudgetMethodMismatch {
         budget_id: String,
         expected: AnalysisMethod,
@@ -327,6 +337,15 @@ pub enum CaseValidationError {
         budget_id: String,
         expected: SolverProfile,
         got: SolverProfile,
+    },
+    BudgetIntegrationMethodMismatch {
+        budget_id: String,
+        expected: Option<TranIntegrationMethod>,
+        got: Option<TranIntegrationMethod>,
+    },
+    InvalidDcSweepSource {
+        designator: String,
+        catalog_key: String,
     },
     Digest(DigestError),
 }
@@ -404,6 +423,14 @@ impl fmt::Display for CaseValidationError {
                 f,
                 "case binds method {method:?} to unknown budget id {budget_id:?}"
             ),
+            Self::BudgetFamilyMismatch {
+                budget_id,
+                expected,
+                got,
+            } => write!(
+                f,
+                "budget {budget_id:?} is for family {got:?}, expected {expected:?}"
+            ),
             Self::BudgetMethodMismatch {
                 budget_id,
                 expected,
@@ -419,6 +446,21 @@ impl fmt::Display for CaseValidationError {
             } => write!(
                 f,
                 "budget {budget_id:?} is for profile {got:?}, expected {expected:?}"
+            ),
+            Self::BudgetIntegrationMethodMismatch {
+                budget_id,
+                expected,
+                got,
+            } => write!(
+                f,
+                "budget {budget_id:?} is for integration_method {got:?}, expected {expected:?}"
+            ),
+            Self::InvalidDcSweepSource {
+                designator,
+                catalog_key,
+            } => write!(
+                f,
+                "analysis.dc source {designator:?} ({catalog_key}) is not an independent voltage or current source"
             ),
             Self::Digest(err) => fmt::Display::fmt(err, f),
         }
@@ -478,8 +520,8 @@ impl AccuracyCase {
             if !is_valid_id_slug(&binding.budget_id) {
                 return Err(CaseValidationError::InvalidValue {
                     context: format!(
-                        "budget_bindings[{:?}, {:?}]",
-                        binding.method, binding.profile
+                        "budget_bindings[{:?}, {:?}, {:?}]",
+                        binding.probe_id, binding.method, binding.profile
                     ),
                     reason: format!("invalid budget id {:?}", binding.budget_id),
                 });
@@ -487,8 +529,8 @@ impl AccuracyCase {
             if !seen_profiles.contains(&binding.profile) {
                 return Err(CaseValidationError::InvalidValue {
                     context: format!(
-                        "budget_bindings[{:?}, {:?}]",
-                        binding.method, binding.profile
+                        "budget_bindings[{:?}, {:?}, {:?}]",
+                        binding.probe_id, binding.method, binding.profile
                     ),
                     reason: format!(
                         "binding profile {:?} is not declared in case.profiles",
@@ -496,10 +538,22 @@ impl AccuracyCase {
                     ),
                 });
             }
-            if !seen_bindings.insert((binding.method, binding.profile)) {
+            let key = (
+                binding.probe_id.clone(),
+                binding.method,
+                binding.profile,
+                binding.integration_method,
+            );
+            if !seen_bindings.insert(key) {
                 return Err(CaseValidationError::DuplicateId {
                     kind: "budget_binding",
-                    id: format!("{:?}:{:?}", binding.method, binding.profile),
+                    id: format!(
+                        "{:?}:{:?}:{:?}:{:?}",
+                        binding.probe_id,
+                        binding.method,
+                        binding.profile,
+                        binding.integration_method
+                    ),
                 });
             }
             bound_profiles.insert(binding.profile);
@@ -624,6 +678,25 @@ impl AccuracyCase {
                             return Err(CaseValidationError::EmptyField(
                                 "parts[].params[].raw_spelling",
                             ));
+                        }
+                        let parsed =
+                            parse_independent_si_spelling(raw_spelling).ok_or_else(|| {
+                                CaseValidationError::InvalidValue {
+                                    context: format!(
+                                        "part {} param {} raw_spelling",
+                                        part.designator, param.name
+                                    ),
+                                    reason: format!("cannot parse SI spelling {raw_spelling:?}"),
+                                }
+                            })?;
+                        let tol = 1e-12 * canonical_si.abs().max(1.0);
+                        if (parsed - *canonical_si).abs() > tol {
+                            return Err(CaseValidationError::InvalidValue {
+                                context: format!("part {} param {}", part.designator, param.name),
+                                reason: format!(
+                                    "raw_spelling {raw_spelling:?} parses to {parsed}, mismatching canonical_si {canonical_si}"
+                                ),
+                            });
                         }
                     }
                     ParamSpec::Enum { value } => {
@@ -942,7 +1015,8 @@ impl AccuracyCase {
                 }
             }
         }
-        // Pass 2: transfer-ratio cross-probe references.
+        // Pass 2: transfer-ratio cross-probe references and cycle detection.
+        let mut transfer_edges: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
         for probe in &self.probes {
             if let PhysicalProbeTarget::TransferRatio {
                 numerator_probe,
@@ -966,6 +1040,50 @@ impl AccuracyCase {
                         context: format!("probe {}", probe.id),
                         detail: format!("denominator_probe {denominator_probe:?} does not exist"),
                     });
+                }
+                transfer_edges.insert(
+                    probe.id.as_str(),
+                    (numerator_probe.as_str(), denominator_probe.as_str()),
+                );
+            }
+        }
+        // DFS cycle check: 1 = visiting, 2 = visited.
+        let mut visit_state: BTreeMap<&str, u8> = BTreeMap::new();
+        for &node in transfer_edges.keys() {
+            if has_transfer_cycle(node, &transfer_edges, &mut visit_state) {
+                return Err(CaseValidationError::InvalidValue {
+                    context: format!("probe {node}"),
+                    reason: "transfer_ratio probe graph contains a cycle".to_owned(),
+                });
+            }
+        }
+
+        // Verify per-probe budget bindings reference declared probes and cover every probe in
+        // every declared profile for converged cases.
+        let mut probe_profile_bound: BTreeSet<(&str, SolverProfile)> = BTreeSet::new();
+        for binding in &self.budget_bindings {
+            if let Some(pid) = &binding.probe_id {
+                if !probe_ids.contains(pid) {
+                    return Err(CaseValidationError::UnmappedTerminal {
+                        context: format!("budget_bindings[{}]", binding.budget_id),
+                        detail: format!("references unknown probe {pid:?}"),
+                    });
+                }
+                probe_profile_bound.insert((pid.as_str(), binding.profile));
+            }
+        }
+        if matches!(self.expected_outcome, ExpectedOutcome::Converged) {
+            for probe in &self.probes {
+                for &profile in &self.profiles {
+                    if !probe_profile_bound.contains(&(probe.id.as_str(), profile)) {
+                        return Err(CaseValidationError::InvalidValue {
+                            context: format!("budget_bindings[probe={}]", probe.id),
+                            reason: format!(
+                                "converged case probe {:?} has no budget binding for profile {profile:?}",
+                                probe.id
+                            ),
+                        });
+                    }
                 }
             }
         }
@@ -1093,13 +1211,21 @@ impl AccuracyCase {
                             ..
                         },
                     ) => {
-                        if def_unit.as_ref() != unit.as_str() {
+                        let mapped =
+                            SiUnit::from_catalog_unit(def_unit.as_ref()).map_err(|_| {
+                                CaseValidationError::ParameterTypeMismatch {
+                                    designator: part.designator.clone(),
+                                    param: param.name.clone(),
+                                    reason: format!("unmapped catalog unit {def_unit:?}"),
+                                }
+                            })?;
+                        if mapped != *unit {
                             return Err(CaseValidationError::ParameterTypeMismatch {
                                 designator: part.designator.clone(),
                                 param: param.name.clone(),
                                 reason: format!(
-                                    "unit mismatch: catalog expects {:?}, case specifies {}",
-                                    def_unit, unit
+                                    "unit mismatch: catalog expects {:?} ({}), case specifies {}",
+                                    def_unit, mapped, unit
                                 ),
                             });
                         }
@@ -1126,37 +1252,63 @@ impl AccuracyCase {
                 }
             }
 
-            // Validate model revision for model/subckt parts.
+            // Validate exact model revision hash for model/subckt parts (and any primitive that
+            // explicitly supplies a model_revision).
+            let expected_hex = crate::accuracy::encode_hex_lower(&def.content_hash.0);
             if embedded.sim.spice().is_some() {
-                let Some(rev) = part.model_revision.as_deref().map(str::trim) else {
+                let Some(rev) = part.model_revision.as_deref() else {
                     return Err(CaseValidationError::MissingModelRevision {
                         designator: part.designator.clone(),
                         catalog_key: part.catalog_key.clone(),
                     });
                 };
-                if rev.is_empty() {
+                if rev.trim().is_empty() {
                     return Err(CaseValidationError::MissingModelRevision {
                         designator: part.designator.clone(),
                         catalog_key: part.catalog_key.clone(),
                     });
                 }
-                if rev.len() == 64 && rev.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    let expected_hex = crate::accuracy::encode_hex_lower(&def.content_hash.0);
-                    if !rev.eq_ignore_ascii_case(&expected_hex) {
-                        return Err(CaseValidationError::ModelRevisionMismatch {
-                            designator: part.designator.clone(),
-                            expected: expected_hex,
-                            got: rev.to_owned(),
-                        });
-                    }
+                if rev != expected_hex {
+                    return Err(CaseValidationError::ModelRevisionMismatch {
+                        designator: part.designator.clone(),
+                        expected: expected_hex,
+                        got: rev.to_owned(),
+                    });
                 }
+            } else if let Some(rev) = part.model_revision.as_deref()
+                && rev != expected_hex
+            {
+                return Err(CaseValidationError::ModelRevisionMismatch {
+                    designator: part.designator.clone(),
+                    expected: expected_hex,
+                    got: rev.to_owned(),
+                });
+            }
+
+            // If this is a DC sweep source, confirm it is an independent V or I source.
+            if let CaseAnalysis::Dc {
+                source_designator, ..
+            } = &self.analysis
+                && part.designator.eq_ignore_ascii_case(source_designator)
+                && !matches!(
+                    embedded.sim,
+                    EmbeddedSimBinding::Primitive {
+                        kind: PrimitiveKind::VSource | PrimitiveKind::ISource,
+                        ..
+                    }
+                )
+            {
+                return Err(CaseValidationError::InvalidDcSweepSource {
+                    designator: part.designator.clone(),
+                    catalog_key: part.catalog_key.clone(),
+                });
             }
         }
         Ok(())
     }
 
-    /// Checks every bound budget id exists in `budgets` and matches its [`AnalysisMethod`] and
-    /// [`SolverProfile`].
+    /// Checks every bound budget id exists in `budgets` and matches family, method, profile,
+    /// integration method, and probe unit.
     pub fn validate_with_budgets(
         &self,
         budgets: &BudgetRegistry,
@@ -1169,6 +1321,13 @@ impl AccuracyCase {
                     budget_id: binding.budget_id.clone(),
                 }
             })?;
+            if entry.family != self.family {
+                return Err(CaseValidationError::BudgetFamilyMismatch {
+                    budget_id: binding.budget_id.clone(),
+                    expected: self.family,
+                    got: entry.family,
+                });
+            }
             if entry.method != binding.method {
                 return Err(CaseValidationError::BudgetMethodMismatch {
                     budget_id: binding.budget_id.clone(),
@@ -1182,6 +1341,29 @@ impl AccuracyCase {
                     expected: binding.profile,
                     got: entry.profile,
                 });
+            }
+            if entry.integration_method != binding.integration_method {
+                return Err(CaseValidationError::BudgetIntegrationMethodMismatch {
+                    budget_id: binding.budget_id.clone(),
+                    expected: binding.integration_method,
+                    got: entry.integration_method,
+                });
+            }
+            if let Some(pid) = &binding.probe_id
+                && let Some(budget_unit) = entry.kind.unit()
+            {
+                let probe = self
+                    .probes
+                    .iter()
+                    .find(|p| p.id == *pid)
+                    .expect("validated by self.validate()");
+                if budget_unit != probe.unit {
+                    return Err(CaseValidationError::IncompatibleUnit {
+                        context: format!("budget_bindings[probe={pid}, budget={}]", entry.id),
+                        expected: probe.unit.to_string(),
+                        got: budget_unit,
+                    });
+                }
             }
         }
         Ok(())
@@ -1249,6 +1431,123 @@ impl AccuracyCase {
     }
 }
 
+fn parse_independent_si_spelling(raw: &str) -> Option<f64> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    let bytes = s.as_bytes();
+    let mut end = 0usize;
+    if matches!(bytes.get(end), Some(b'+' | b'-')) {
+        end += 1;
+    }
+    let mut saw_digit = false;
+    while matches!(bytes.get(end), Some(b'0'..=b'9')) {
+        saw_digit = true;
+        end += 1;
+    }
+    if bytes.get(end) == Some(&b'.') {
+        end += 1;
+        while matches!(bytes.get(end), Some(b'0'..=b'9')) {
+            saw_digit = true;
+            end += 1;
+        }
+    }
+    if !saw_digit {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let exp_start = end;
+        end += 1;
+        if matches!(bytes.get(end), Some(b'+' | b'-')) {
+            end += 1;
+        }
+        let mut saw_exp = false;
+        while matches!(bytes.get(end), Some(b'0'..=b'9')) {
+            saw_exp = true;
+            end += 1;
+        }
+        if !saw_exp {
+            end = exp_start;
+        }
+    }
+    let num: f64 = s[..end].parse().ok()?;
+    if !num.is_finite() {
+        return None;
+    }
+    let suffix = s[end..].trim();
+    let scale = match suffix {
+        "" => 1.0,
+        "t" | "T" => 1e12,
+        "g" | "G" => 1e9,
+        "meg" | "MEG" | "Meg" | "M" => 1e6,
+        "k" | "K" => 1e3,
+        "m" => 1e-3,
+        "u" | "µ" | "μ" => 1e-6,
+        "n" => 1e-9,
+        "p" => 1e-12,
+        "f" => 1e-15,
+        _ => {
+            // Allow an optional unit suffix after a recognized SI prefix.
+            let rest_scale = if let Some(rest) = suffix.strip_prefix("meg") {
+                (1e6, rest)
+            } else if let Some(rest) = suffix.strip_prefix("MEG") {
+                (1e6, rest)
+            } else if let Some(rest) = suffix.strip_prefix('µ') {
+                (1e-6, rest)
+            } else if let Some(rest) = suffix.strip_prefix('μ') {
+                (1e-6, rest)
+            } else {
+                let mut chs = suffix.chars();
+                let first = chs.next()?;
+                let rest = chs.as_str();
+                match first {
+                    't' | 'T' => (1e12, rest),
+                    'g' | 'G' => (1e9, rest),
+                    'M' => (1e6, rest),
+                    'k' | 'K' => (1e3, rest),
+                    'm' => (1e-3, rest),
+                    'u' => (1e-6, rest),
+                    'n' => (1e-9, rest),
+                    'p' => (1e-12, rest),
+                    'f' => (1e-15, rest),
+                    _ => (1.0, suffix),
+                }
+            };
+            if matches!(
+                rest_scale.1,
+                "V" | "A" | "ohm" | "Ohm" | "Ω" | "S" | "F" | "H" | "W" | "J" | "s" | "Hz"
+            ) {
+                rest_scale.0
+            } else {
+                return None;
+            }
+        }
+    };
+    let value = num * scale;
+    value.is_finite().then_some(value)
+}
+
+fn has_transfer_cycle<'a>(
+    node: &'a str,
+    edges: &BTreeMap<&'a str, (&'a str, &'a str)>,
+    state: &mut BTreeMap<&'a str, u8>,
+) -> bool {
+    match state.get(node).copied() {
+        Some(1) => return true,
+        Some(2) => return false,
+        _ => {}
+    }
+    state.insert(node, 1);
+    if let Some(&(num, den)) = edges.get(node)
+        && (has_transfer_cycle(num, edges, state) || has_transfer_cycle(den, edges, state))
+    {
+        return true;
+    }
+    state.insert(node, 2);
+    false
+}
+
 fn require_part_pin(
     part_pins: &BTreeMap<String, BTreeSet<String>>,
     designator: &str,
@@ -1305,9 +1604,22 @@ pub enum AnchorInput {
         pin_number: String,
         net: String,
     },
-    InitialCondition {
-        designator: Option<String>,
-        net: Option<String>,
+    DeviceVoltageIc {
+        designator: String,
+        positive_pin: String,
+        negative_pin: String,
+        value: f64,
+        unit: SiUnit,
+    },
+    DeviceCurrentIc {
+        designator: String,
+        from_pin: String,
+        to_pin: String,
+        value: f64,
+        unit: SiUnit,
+    },
+    NodeVoltageIc {
+        net: String,
         value: f64,
         unit: SiUnit,
     },
@@ -1531,20 +1843,61 @@ impl ReviewedAnchor {
                         ));
                     }
                 }
-                AnchorInput::InitialCondition {
+                AnchorInput::DeviceVoltageIc {
                     designator,
-                    net,
+                    positive_pin,
+                    negative_pin,
                     value,
                     unit,
                 } => {
-                    if designator.is_none() && net.is_none() {
+                    if designator.trim().is_empty()
+                        || positive_pin.trim().is_empty()
+                        || negative_pin.trim().is_empty()
+                    {
                         return Err(AnchorError::InvalidAnchor(
-                            "anchor initial_condition requires designator or net".to_owned(),
+                            "anchor device_voltage_ic designator and pins must not be empty"
+                                .to_owned(),
                         ));
                     }
-                    if !matches!(*unit, SiUnit::Volt | SiUnit::Ampere) {
+                    if *unit != SiUnit::Volt {
                         return Err(AnchorError::InvalidAnchor(format!(
-                            "anchor initial_condition requires V or A, got {unit}"
+                            "anchor device_voltage_ic requires V, got {unit}"
+                        )));
+                    }
+                    *value = canonicalize_f64(*value)?;
+                }
+                AnchorInput::DeviceCurrentIc {
+                    designator,
+                    from_pin,
+                    to_pin,
+                    value,
+                    unit,
+                } => {
+                    if designator.trim().is_empty()
+                        || from_pin.trim().is_empty()
+                        || to_pin.trim().is_empty()
+                    {
+                        return Err(AnchorError::InvalidAnchor(
+                            "anchor device_current_ic designator and pins must not be empty"
+                                .to_owned(),
+                        ));
+                    }
+                    if *unit != SiUnit::Ampere {
+                        return Err(AnchorError::InvalidAnchor(format!(
+                            "anchor device_current_ic requires A, got {unit}"
+                        )));
+                    }
+                    *value = canonicalize_f64(*value)?;
+                }
+                AnchorInput::NodeVoltageIc { net, value, unit } => {
+                    if net.trim().is_empty() {
+                        return Err(AnchorError::InvalidAnchor(
+                            "anchor node_voltage_ic net must not be empty".to_owned(),
+                        ));
+                    }
+                    if *unit != SiUnit::Volt {
+                        return Err(AnchorError::InvalidAnchor(format!(
+                            "anchor node_voltage_ic requires V, got {unit}"
                         )));
                     }
                     *value = canonicalize_f64(*value)?;
@@ -1631,11 +1984,16 @@ impl ReviewedAnchor {
             });
         }
 
+        let mut canonical_provenance = self.provenance.clone();
+        canonical_provenance.precision.abs_bound =
+            canonicalize_f64(canonical_provenance.precision.abs_bound)?;
+        canonical_provenance.precision.rel_bound =
+            canonicalize_f64(canonical_provenance.precision.rel_bound)?;
         let payload = AnchorSealPayload {
             schema_version: self.schema_version,
             anchor_id: &self.anchor_id,
             case_id: &self.case_id,
-            provenance: &self.provenance,
+            provenance: &canonical_provenance,
             expected_case_digest: &self.expected_case_digest,
             frozen_inputs: &canonical_inputs,
             points: &canonical_points,
@@ -1766,49 +2124,83 @@ pub fn verify_case_against_anchor(
                     });
                 }
             }
-            AnchorInput::InitialCondition {
+            AnchorInput::DeviceVoltageIc {
                 designator,
-                net,
+                positive_pin,
+                negative_pin,
                 value,
                 unit,
             } => {
-                let matched = case.initial_conditions.iter().any(|ic| match ic {
-                    InitialCondition::DeviceVoltage {
-                        designator: d,
-                        value: v,
-                        unit: u,
-                        ..
-                    }
-                    | InitialCondition::DeviceCurrent {
-                        designator: d,
-                        value: v,
-                        unit: u,
-                        ..
-                    } => {
-                        designator
-                            .as_deref()
-                            .is_some_and(|exp| exp.eq_ignore_ascii_case(d))
-                            && net.is_none()
+                let matched = case.initial_conditions.iter().any(|ic| {
+                    matches!(
+                        ic,
+                        InitialCondition::DeviceVoltage {
+                            designator: d,
+                            positive_pin: pos,
+                            negative_pin: neg,
+                            value: v,
+                            unit: u,
+                        } if d.eq_ignore_ascii_case(designator)
+                            && pos == positive_pin
+                            && neg == negative_pin
                             && u == unit
                             && *v == *value
-                    }
-                    InitialCondition::NodeVoltage {
-                        net: n,
-                        value: v,
-                        unit: u,
-                    } => {
-                        designator.is_none()
-                            && net
-                                .as_deref()
-                                .is_some_and(|exp| exp.eq_ignore_ascii_case(n))
-                            && u == unit
-                            && *v == *value
-                    }
+                    )
                 });
                 if !matched {
                     return Err(AnchorError::InputMismatch {
                         detail: format!(
-                            "initial condition (designator={designator:?}, net={net:?}, {value} {unit}) not found verbatim in case"
+                            "device voltage IC ({designator}, +{positive_pin}/-{negative_pin}, {value} {unit}) not found with matching polarity in case"
+                        ),
+                    });
+                }
+            }
+            AnchorInput::DeviceCurrentIc {
+                designator,
+                from_pin,
+                to_pin,
+                value,
+                unit,
+            } => {
+                let matched = case.initial_conditions.iter().any(|ic| {
+                    matches!(
+                        ic,
+                        InitialCondition::DeviceCurrent {
+                            designator: d,
+                            from_pin: from,
+                            to_pin: to,
+                            value: v,
+                            unit: u,
+                        } if d.eq_ignore_ascii_case(designator)
+                            && from == from_pin
+                            && to == to_pin
+                            && u == unit
+                            && *v == *value
+                    )
+                });
+                if !matched {
+                    return Err(AnchorError::InputMismatch {
+                        detail: format!(
+                            "device current IC ({designator}, {from_pin}->{to_pin}, {value} {unit}) not found with matching polarity in case"
+                        ),
+                    });
+                }
+            }
+            AnchorInput::NodeVoltageIc { net, value, unit } => {
+                let matched = case.initial_conditions.iter().any(|ic| {
+                    matches!(
+                        ic,
+                        InitialCondition::NodeVoltage {
+                            net: n,
+                            value: v,
+                            unit: u,
+                        } if n.eq_ignore_ascii_case(net) && u == unit && *v == *value
+                    )
+                });
+                if !matched {
+                    return Err(AnchorError::InputMismatch {
+                        detail: format!(
+                            "node voltage IC (net={net:?}, {value} {unit}) not found verbatim in case"
                         ),
                     });
                 }
@@ -1843,6 +2235,14 @@ pub fn verify_case_against_anchor(
                         },
                         "step_s",
                     ) => u == unit && *step_s == *value,
+                    (
+                        CaseAnalysis::Tran {
+                            max_step_s: Some(hmax),
+                            unit: u,
+                            ..
+                        },
+                        "max_step_s",
+                    ) => u == unit && *hmax == *value,
                     (CaseAnalysis::Tran { uic, .. }, "uic") => {
                         *unit == SiUnit::Dimensionless
                             && ((*uic && *value == 1.0) || (!*uic && *value == 0.0))
@@ -1852,6 +2252,9 @@ pub fn verify_case_against_anchor(
                     }
                     (CaseAnalysis::Dc { stop, unit: u, .. }, "stop") => {
                         u == unit && *stop == *value
+                    }
+                    (CaseAnalysis::Dc { step, unit: u, .. }, "step") => {
+                        u == unit && *step == *value
                     }
                     (
                         CaseAnalysis::Ac {
@@ -1867,6 +2270,17 @@ pub fn verify_case_against_anchor(
                         },
                         "f_stop_hz",
                     ) => u == unit && *f_stop_hz == *value,
+                    (CaseAnalysis::Ac { points, .. }, "points") => {
+                        *unit == SiUnit::Dimensionless && (*points as f64) == *value
+                    }
+                    (CaseAnalysis::Ac { sweep, .. }, "sweep") => {
+                        let code = match sweep {
+                            CaseAcSweep::Dec => 0.0,
+                            CaseAcSweep::Oct => 1.0,
+                            CaseAcSweep::Lin => 2.0,
+                        };
+                        *unit == SiUnit::Dimensionless && code == *value
+                    }
                     _ => false,
                 };
                 if !matched {
@@ -2071,6 +2485,35 @@ pub fn verify_reference_against_anchor(
     Ok(())
 }
 
+/// Verifies reference traces against `anchor` and additionally confirms every scalar reference
+/// precision bound fits strictly inside the case's bound budget (`EAK1`, `EAD2` §3).
+pub fn verify_reference_against_anchor_with_budgets(
+    case: &AccuracyCase,
+    traces: &TraceSet,
+    ref_precisions: &[PrecisionBound],
+    anchor: &ReviewedAnchor,
+    budgets: &BudgetRegistry,
+) -> Result<(), AnchorError> {
+    case.validate_with_budgets(budgets)?;
+    verify_case_against_anchor(case, anchor)?;
+    verify_reference_against_anchor(traces, ref_precisions, anchor)?;
+    for binding in &case.budget_bindings {
+        if let Some(pid) = &binding.probe_id
+            && let Some(entry) = budgets.get(&binding.budget_id)
+            && let BudgetKind::Scalar(tol) = entry.kind
+            && let Some(prec) = ref_precisions.iter().find(|p| p.unit == tol.unit)
+        {
+            prec.fits_within(&tol).map_err(|err| {
+                AnchorError::InvalidAnchor(format!(
+                    "reference precision for probe {pid:?} exceeds budget {:?}: {err}",
+                    entry.id
+                ))
+            })?;
+        }
+    }
+    Ok(())
+}
+
 /// Digest snapshot freezing case, anchor, reference, and budgets before mutation injection (`EAD4`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2088,8 +2531,8 @@ impl FrozenCaseBundle {
         reference: &TraceSet,
         budgets: &BudgetRegistry,
     ) -> Result<Self, AnchorError> {
+        verify_case_against_anchor(case, anchor)?;
         let case_digest = case.canonical_digest()?;
-        anchor.verify_seal()?;
         let reference_digest = reference.canonical_digest()?;
         Ok(Self {
             case_digest,
@@ -2173,14 +2616,60 @@ mod tests {
             .collect(),
             budget_bindings: vec![
                 BudgetBinding {
+                    probe_id: Some("vmid_v".to_owned()),
                     method: AnalysisMethod::Op,
                     profile: SolverProfile::Differential,
+                    integration_method: None,
                     budget_id: "eatc1.op.voltage.differential".to_owned(),
                 },
                 BudgetBinding {
+                    probe_id: Some("vmid_v".to_owned()),
                     method: AnalysisMethod::Op,
                     profile: SolverProfile::Interactive,
+                    integration_method: None,
                     budget_id: "eatc1.op.voltage.interactive".to_owned(),
+                },
+                BudgetBinding {
+                    probe_id: Some("i_load".to_owned()),
+                    method: AnalysisMethod::Op,
+                    profile: SolverProfile::Differential,
+                    integration_method: None,
+                    budget_id: "eatc1.op.current.differential".to_owned(),
+                },
+                BudgetBinding {
+                    probe_id: Some("i_load".to_owned()),
+                    method: AnalysisMethod::Op,
+                    profile: SolverProfile::Interactive,
+                    integration_method: None,
+                    budget_id: "eatc1.op.current.interactive".to_owned(),
+                },
+                BudgetBinding {
+                    probe_id: Some("i_v1_pos".to_owned()),
+                    method: AnalysisMethod::Op,
+                    profile: SolverProfile::Differential,
+                    integration_method: None,
+                    budget_id: "eatc1.op.current.differential".to_owned(),
+                },
+                BudgetBinding {
+                    probe_id: Some("i_v1_pos".to_owned()),
+                    method: AnalysisMethod::Op,
+                    profile: SolverProfile::Interactive,
+                    integration_method: None,
+                    budget_id: "eatc1.op.current.interactive".to_owned(),
+                },
+                BudgetBinding {
+                    probe_id: Some("p_v1".to_owned()),
+                    method: AnalysisMethod::Op,
+                    profile: SolverProfile::Differential,
+                    integration_method: None,
+                    budget_id: "eatc1.op.power.differential".to_owned(),
+                },
+                BudgetBinding {
+                    probe_id: Some("p_v1".to_owned()),
+                    method: AnalysisMethod::Op,
+                    profile: SolverProfile::Interactive,
+                    integration_method: None,
+                    budget_id: "eatc1.op.power.interactive".to_owned(),
                 },
             ],
             nets: vec![
@@ -2452,13 +2941,17 @@ mod tests {
             .collect(),
             budget_bindings: vec![
                 BudgetBinding {
+                    probe_id: Some("vcap_v".to_owned()),
                     method: AnalysisMethod::Tran,
                     profile: SolverProfile::Differential,
+                    integration_method: None,
                     budget_id: "eatc2.tran.voltage.differential".to_owned(),
                 },
                 BudgetBinding {
+                    probe_id: Some("vcap_v".to_owned()),
                     method: AnalysisMethod::Tran,
                     profile: SolverProfile::Interactive,
+                    integration_method: None,
                     budget_id: "eatc2.tran.voltage.interactive".to_owned(),
                 },
             ],
@@ -2623,9 +3116,10 @@ mod tests {
                     canonical_si: 1e-6,
                     unit: SiUnit::Farad,
                 },
-                AnchorInput::InitialCondition {
-                    designator: Some("C1".to_owned()),
-                    net: None,
+                AnchorInput::DeviceVoltageIc {
+                    designator: "C1".to_owned(),
+                    positive_pin: "1".to_owned(),
+                    negative_pin: "2".to_owned(),
                     value: 0.0,
                     unit: SiUnit::Volt,
                 },
@@ -2706,8 +3200,14 @@ mod tests {
             .expect("eatc1 budget validation passes");
         eatc1_anchor.verify_seal().expect("eatc1 seal passes");
         verify_case_against_anchor(&eatc1_case, &eatc1_anchor).expect("eatc1 case matches anchor");
-        verify_reference_against_anchor(&eatc1_traces, &eatc1_precisions, &eatc1_anchor)
-            .expect("eatc1 reference matches anchor");
+        verify_reference_against_anchor_with_budgets(
+            &eatc1_case,
+            &eatc1_traces,
+            &eatc1_precisions,
+            &eatc1_anchor,
+            &budgets,
+        )
+        .expect("eatc1 reference matches anchor and fits budgets");
 
         let (eatc2_case, eatc2_anchor, eatc2_traces) = eatc2_case_and_anchor();
         eatc2_case
@@ -2799,6 +3299,20 @@ mod tests {
         no_digest_anchor.seal().unwrap();
         assert!(matches!(
             verify_case_against_anchor(&mutated_case, &no_digest_anchor),
+            Err(AnchorError::InputMismatch { .. })
+        ));
+
+        // Reversed capacitor IC polarity fails even when expected_case_digest is None.
+        let mut flipped_ic_case = case.clone();
+        flipped_ic_case.initial_conditions[0] = InitialCondition::DeviceVoltage {
+            designator: "C1".to_owned(),
+            positive_pin: "2".to_owned(),
+            negative_pin: "1".to_owned(),
+            value: 0.0,
+            unit: SiUnit::Volt,
+        };
+        assert!(matches!(
+            verify_case_against_anchor(&flipped_ic_case, &no_digest_anchor),
             Err(AnchorError::InputMismatch { .. })
         ));
 
@@ -2898,7 +3412,28 @@ mod tests {
             Err(CaseValidationError::UnmappedTerminal { .. })
         ));
 
-        // Budget profile mismatch rejected by validate_with_budgets.
+        // Budget family, method, profile, integration_method, unit, and missing probe checks.
+        let mut missing_probe_binding = base.clone();
+        missing_probe_binding.budget_bindings.pop();
+        assert!(matches!(
+            missing_probe_binding.validate(),
+            Err(CaseValidationError::InvalidValue { .. })
+        ));
+
+        let mut wrong_family = base.clone();
+        wrong_family.budget_bindings[0].budget_id = "eatc2.tran.voltage.differential".to_owned();
+        assert!(matches!(
+            wrong_family.validate_with_budgets(&root_budgets()),
+            Err(CaseValidationError::BudgetFamilyMismatch { .. })
+        ));
+
+        let mut wrong_unit = base.clone();
+        wrong_unit.budget_bindings[0].budget_id = "eatc1.op.current.differential".to_owned();
+        assert!(matches!(
+            wrong_unit.validate_with_budgets(&root_budgets()),
+            Err(CaseValidationError::IncompatibleUnit { .. })
+        ));
+
         let mut wrong_profile = base.clone();
         wrong_profile.budget_bindings[1].budget_id = "eatc1.op.voltage.differential".to_owned();
         assert!(matches!(
@@ -2906,7 +3441,94 @@ mod tests {
             Err(CaseValidationError::BudgetProfileMismatch { .. })
         ));
 
-        // Semiconductor part without model_revision fails catalog validation.
+        let mut wrong_integ = base.clone();
+        wrong_integ.budget_bindings[0].integration_method =
+            Some(TranIntegrationMethod::BackwardEuler);
+        assert!(matches!(
+            wrong_integ.validate_with_budgets(&root_budgets()),
+            Err(CaseValidationError::BudgetIntegrationMethodMismatch { .. })
+        ));
+
+        // raw_spelling vs canonical_si mismatch is rejected.
+        let mut bad_spelling = base.clone();
+        bad_spelling.parts[1].params[0].spec = ParamSpec::Real {
+            canonical_si: 1000.0,
+            unit: SiUnit::Ohm,
+            raw_spelling: "1m".to_owned(),
+        };
+        assert!(matches!(
+            bad_spelling.validate(),
+            Err(CaseValidationError::InvalidValue { .. })
+        ));
+
+        // Transfer-ratio cycle (A -> B -> A) is rejected.
+        let mut cycle_case = base.clone();
+        cycle_case.probes.push(CaseProbe {
+            id: "ratio_a".to_owned(),
+            unit: SiUnit::Dimensionless,
+            target: PhysicalProbeTarget::TransferRatio {
+                numerator_probe: "ratio_b".to_owned(),
+                denominator_probe: "vmid_v".to_owned(),
+            },
+            requires_aux_zero_volt_sensor: false,
+        });
+        cycle_case.probes.push(CaseProbe {
+            id: "ratio_b".to_owned(),
+            unit: SiUnit::Dimensionless,
+            target: PhysicalProbeTarget::TransferRatio {
+                numerator_probe: "ratio_a".to_owned(),
+                denominator_probe: "vmid_v".to_owned(),
+            },
+            requires_aux_zero_volt_sensor: false,
+        });
+        assert!(matches!(
+            cycle_case.validate(),
+            Err(CaseValidationError::InvalidValue { .. })
+        ));
+
+        // DC sweep targeting a resistor is rejected against the catalog.
+        let mut bad_dc = base.clone();
+        bad_dc.analysis = CaseAnalysis::Dc {
+            source_designator: "R1".to_owned(),
+            start: 0.0,
+            stop: 5.0,
+            step: 1.0,
+            unit: SiUnit::Volt,
+        };
+        assert!(matches!(
+            bad_dc.validate_against_catalog(&catalog),
+            Err(CaseValidationError::InvalidDcSweepSource { .. })
+        ));
+
+        // Every ParamKind::Real unit in Catalog::builtin() maps through SiUnit::from_catalog_unit.
+        for summary in catalog.search(&omnia_parts::PartQuery::default()) {
+            let def = catalog
+                .resolve(&summary.source_id)
+                .expect("builtin resolves");
+            for param in &def.embedded.params {
+                if let ParamKind::Real {
+                    unit: Some(unit_str),
+                    ..
+                } = &param.kind
+                {
+                    assert!(
+                        SiUnit::from_catalog_unit(unit_str.as_ref()).is_ok(),
+                        "unmapped catalog unit {unit_str:?} on {} param {}",
+                        summary.source_id,
+                        param.name
+                    );
+                }
+            }
+        }
+
+        // Semiconductor part model_revision must be the exact lowercase catalog content_hash hex.
+        let diode_hash = crate::accuracy::encode_hex_lower(
+            &catalog
+                .resolve("omnia:diode-signal")
+                .unwrap()
+                .content_hash
+                .0,
+        );
         let mut diode_case = base;
         diode_case.parts.push(CasePart {
             designator: "D1".to_owned(),
@@ -2931,6 +3553,20 @@ mod tests {
             diode_case.validate_against_catalog(&catalog),
             Err(CaseValidationError::MissingModelRevision { .. })
         ));
+        diode_case.parts.last_mut().unwrap().model_revision = Some("v1".to_owned());
+        assert!(matches!(
+            diode_case.validate_against_catalog(&catalog),
+            Err(CaseValidationError::ModelRevisionMismatch { .. })
+        ));
+        diode_case.parts.last_mut().unwrap().model_revision = Some("0".repeat(64));
+        assert!(matches!(
+            diode_case.validate_against_catalog(&catalog),
+            Err(CaseValidationError::ModelRevisionMismatch { .. })
+        ));
+        diode_case.parts.last_mut().unwrap().model_revision = Some(diode_hash);
+        diode_case
+            .validate_against_catalog(&catalog)
+            .expect("exact catalog content hash passes");
     }
 
     proptest! {
@@ -2940,7 +3576,7 @@ mod tests {
             case.parts[1].params[0].spec = ParamSpec::Real {
                 canonical_si: r,
                 unit: SiUnit::Ohm,
-                raw_spelling: "R".to_owned(),
+                raw_spelling: format!("{r}"),
             };
             case.initial_conditions.push(InitialCondition::NodeVoltage {
                 net: "vmid".to_owned(),
