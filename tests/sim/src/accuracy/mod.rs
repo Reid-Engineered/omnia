@@ -575,6 +575,43 @@ impl PrecisionBound {
             tol.rel_tol,
         )
     }
+
+    /// Verifies this reference error ceiling fits strictly inside `entry`'s tolerance bounds
+    /// (for all six [`BudgetKind`] variants) and does not exceed `entry`'s frozen
+    /// `max_reference_*` limits (`EAK1`, `EAD2` §3).
+    pub fn fits_within_budget(&self, entry: &BudgetEntry) -> Result<(), BudgetError> {
+        self.validate()?;
+        if let Some(expected_unit) = entry.kind.unit() {
+            if self.unit != expected_unit {
+                return Err(BudgetError::UnitMismatch {
+                    id: entry.id.clone(),
+                    expected: expected_unit,
+                    got: self.unit,
+                });
+            }
+        } else if !matches!(self.unit, SiUnit::Radian | SiUnit::Dimensionless) {
+            return Err(BudgetError::UnitMismatch {
+                id: entry.id.clone(),
+                expected: SiUnit::Radian,
+                got: self.unit,
+            });
+        }
+        entry
+            .kind
+            .validate(&entry.id, self.abs_bound, self.rel_bound)?;
+        if self.abs_bound > entry.max_reference_abs_err
+            || self.rel_bound > entry.max_reference_rel_err
+        {
+            return Err(BudgetError::ReferenceExceedsTolerance {
+                id: entry.id.clone(),
+                ref_abs: self.abs_bound,
+                ref_rel: self.rel_bound,
+                tol_abs: entry.max_reference_abs_err,
+                tol_rel: entry.max_reference_rel_err,
+            });
+        }
+        Ok(())
+    }
 }
 
 fn check_reference_bound_fits(
@@ -1691,24 +1728,165 @@ fn check_le(id: &str, field: &'static str, local: f64, base: f64) -> Result<(), 
     Ok(())
 }
 
+/// Closed set of canonical budget observables (`EAK1`).
+///
+/// Closing this list prevents local budget manifests from bypassing non-relaxation checks by
+/// inventing renamed observables, and lets case validation bind probe targets to matching
+/// observable classes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetObservable {
+    // Voltage probes
+    Voltage,
+    InitialVoltage,
+    IsomorphismVoltage,
+    AlgebraicLawVoltage,
+    CancellationVoltage,
+    SyntheticVoltageStat,
+    SolvedVoltageStat,
+    ExportRoundtrip,
+    VoltageRefinement,
+    OscillatorSteadyState,
+    // Current probes
+    Current,
+    LeakageCurrent,
+    TinyLeakageCurrent,
+    IsomorphismCurrent,
+    AlgebraicLawCurrent,
+    // Power probes
+    Power,
+    // Transfer / instrument ratio probes
+    TransferComplex,
+    BodeGain,
+    BodePhase,
+    DutyCycle,
+    // Case-level only
+    KclResidual,
+    KvlResidual,
+    PowerResidual,
+    StoredEnergy,
+    EnergyResidual,
+    LcEnergyDrift,
+    EdgeTime,
+}
+
+impl BudgetObservable {
+    /// Expected primary SI unit for budgets declaring this observable, or `None` for Wien.
+    pub fn expected_unit(self) -> Option<SiUnit> {
+        match self {
+            Self::Voltage
+            | Self::InitialVoltage
+            | Self::IsomorphismVoltage
+            | Self::AlgebraicLawVoltage
+            | Self::CancellationVoltage
+            | Self::SyntheticVoltageStat
+            | Self::SolvedVoltageStat
+            | Self::ExportRoundtrip
+            | Self::VoltageRefinement
+            | Self::KvlResidual => Some(SiUnit::Volt),
+            Self::Current
+            | Self::LeakageCurrent
+            | Self::TinyLeakageCurrent
+            | Self::IsomorphismCurrent
+            | Self::AlgebraicLawCurrent
+            | Self::KclResidual => Some(SiUnit::Ampere),
+            Self::Power | Self::PowerResidual | Self::EnergyResidual => Some(SiUnit::Watt),
+            Self::StoredEnergy | Self::LcEnergyDrift => Some(SiUnit::Joule),
+            Self::TransferComplex | Self::DutyCycle => Some(SiUnit::Dimensionless),
+            Self::BodeGain => Some(SiUnit::Decibel),
+            Self::BodePhase => Some(SiUnit::Degree),
+            Self::EdgeTime => Some(SiUnit::Second),
+            Self::OscillatorSteadyState => None,
+        }
+    }
+
+    /// Expected `BudgetKind` tag name for budgets declaring this observable.
+    pub fn expected_kind_name(self) -> &'static str {
+        match self {
+            Self::TransferComplex => "complex_ac",
+            Self::KclResidual | Self::KvlResidual | Self::PowerResidual | Self::EnergyResidual => {
+                "residual"
+            }
+            Self::LcEnergyDrift => "energy_drift",
+            Self::VoltageRefinement => "refinement",
+            Self::OscillatorSteadyState => "wien",
+            _ => "scalar",
+        }
+    }
+
+    /// Returns true if `kind` matches this observable's required budget kind.
+    pub fn compatible_with_kind(self, kind: &BudgetKind) -> bool {
+        kind.kind_name() == self.expected_kind_name()
+    }
+
+    /// Returns true if `method` is permitted to evaluate this observable.
+    pub fn compatible_with_method(self, method: AnalysisMethod) -> bool {
+        match self {
+            Self::Voltage
+            | Self::Current
+            | Self::Power
+            | Self::IsomorphismVoltage
+            | Self::IsomorphismCurrent
+            | Self::AlgebraicLawVoltage
+            | Self::AlgebraicLawCurrent => matches!(
+                method,
+                AnalysisMethod::Op | AnalysisMethod::Dc | AnalysisMethod::Tran
+            ),
+            Self::InitialVoltage | Self::EdgeTime | Self::OscillatorSteadyState => {
+                method == AnalysisMethod::Tran
+            }
+            Self::LeakageCurrent | Self::TinyLeakageCurrent | Self::CancellationVoltage => {
+                matches!(method, AnalysisMethod::Op | AnalysisMethod::Dc)
+            }
+            Self::TransferComplex => method == AnalysisMethod::Ac,
+            Self::KclResidual
+            | Self::KvlResidual
+            | Self::PowerResidual
+            | Self::StoredEnergy
+            | Self::EnergyResidual
+            | Self::LcEnergyDrift => method == AnalysisMethod::Conservation,
+            Self::VoltageRefinement => method == AnalysisMethod::Refinement,
+            Self::SyntheticVoltageStat
+            | Self::SolvedVoltageStat
+            | Self::DutyCycle
+            | Self::BodeGain
+            | Self::BodePhase
+            | Self::ExportRoundtrip => method == AnalysisMethod::Instrument,
+        }
+    }
+
+    /// Returns true if this observable represents a case-level check that must not bind a probe.
+    pub fn is_case_level_only(self) -> bool {
+        matches!(
+            self,
+            Self::KclResidual
+                | Self::KvlResidual
+                | Self::PowerResidual
+                | Self::StoredEnergy
+                | Self::EnergyResidual
+                | Self::LcEnergyDrift
+                | Self::EdgeTime
+        )
+    }
+}
+
 /// Unique slice key identifying one budget row (`EAK1`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BudgetSliceKey {
     pub family: CaseFamily,
     pub method: AnalysisMethod,
-    pub observable: String,
+    pub observable: BudgetObservable,
     pub range: String,
     pub profile: SolverProfile,
     pub integration_method: Option<TranIntegrationMethod>,
 }
 
-/// Observable key (ignoring `range`) used to catch local bypass entries that invent a new id or
-/// range for an existing observable without declaring a parent budget.
+/// Observable key (ignoring `range`) used to group budget rows for one observable.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BudgetObservableKey {
     pub family: CaseFamily,
     pub method: AnalysisMethod,
-    pub observable: String,
+    pub observable: BudgetObservable,
     pub profile: SolverProfile,
     pub integration_method: Option<TranIntegrationMethod>,
 }
@@ -1719,7 +1897,7 @@ pub struct BudgetEntry {
     pub id: String,
     pub family: CaseFamily,
     pub method: AnalysisMethod,
-    pub observable: String,
+    pub observable: BudgetObservable,
     pub range: String,
     pub profile: SolverProfile,
     pub integration_method: Option<TranIntegrationMethod>,
@@ -1735,7 +1913,7 @@ impl BudgetEntry {
         BudgetSliceKey {
             family: self.family,
             method: self.method,
-            observable: self.observable.clone(),
+            observable: self.observable,
             range: self.range.clone(),
             profile: self.profile,
             integration_method: self.integration_method,
@@ -1746,7 +1924,7 @@ impl BudgetEntry {
         BudgetObservableKey {
             family: self.family,
             method: self.method,
-            observable: self.observable.clone(),
+            observable: self.observable,
             profile: self.profile,
             integration_method: self.integration_method,
         }
@@ -1781,7 +1959,7 @@ struct RawBudgetEntry {
     id: String,
     family: CaseFamily,
     method: AnalysisMethod,
-    observable: String,
+    observable: BudgetObservable,
     range: String,
     profile: SolverProfile,
     #[serde(default)]
@@ -1858,11 +2036,14 @@ impl RawBudgetEntry {
         if !is_valid_id_slug(&id) {
             return Err(BudgetError::InvalidId(id));
         }
-        if !is_valid_id_slug(&self.observable) {
+        if !self.observable.compatible_with_method(self.method) {
             return Err(BudgetError::InvalidBound {
                 id,
                 field: "observable",
-                reason: format!("invalid observable slug {:?}", self.observable),
+                reason: format!(
+                    "observable {:?} is incompatible with method {:?}",
+                    self.observable, self.method
+                ),
             });
         }
         if !is_valid_id_slug(&self.range) {
@@ -1982,6 +2163,18 @@ impl RawBudgetEntry {
             }),
         };
 
+        if !self.observable.compatible_with_kind(&kind) {
+            return Err(BudgetError::KindMismatch {
+                id,
+                expected: self.observable.expected_kind_name(),
+                got: kind.kind_name(),
+            });
+        }
+        if let (Some(expected), Some(got)) = (self.observable.expected_unit(), kind.unit())
+            && expected != got
+        {
+            return Err(BudgetError::UnitMismatch { id, expected, got });
+        }
         kind.validate(&id, max_reference_abs_err, max_reference_rel_err)?;
 
         Ok(BudgetEntry {
@@ -2022,7 +2215,7 @@ pub enum BudgetError {
     InvalidId(String),
     DuplicateId(String),
     DuplicateSlice(String),
-    MissingParentForExistingObservable {
+    MissingParentForExistingGroup {
         id: String,
         existing_id: String,
     },
@@ -2109,9 +2302,9 @@ impl fmt::Display for BudgetError {
             Self::InvalidId(id) => write!(f, "invalid budget id {id:?}"),
             Self::DuplicateId(id) => write!(f, "duplicate budget id {id:?}"),
             Self::DuplicateSlice(slice) => write!(f, "duplicate budget slice {slice}"),
-            Self::MissingParentForExistingObservable { id, existing_id } => write!(
+            Self::MissingParentForExistingGroup { id, existing_id } => write!(
                 f,
-                "local budget {id:?} targets an existing observable ({existing_id:?}) without declaring parent_budget_id"
+                "local budget {id:?} shares a (family, method, profile, integration_method, unit) group with {existing_id:?} without declaring parent_budget_id"
             ),
             Self::MissingUnit { id } => write!(f, "budget {id:?} is missing a canonical SI unit"),
             Self::InvalidUnit { id, raw } => {
@@ -2213,7 +2406,7 @@ impl BudgetRegistry {
             }
             if !slices.insert(entry.slice_key()) {
                 return Err(BudgetError::DuplicateSlice(format!(
-                    "{:?}:{:?}:{}:{}:{:?}:{:?}",
+                    "{:?}:{:?}:{:?}:{}:{:?}:{:?}",
                     entry.family,
                     entry.method,
                     entry.observable,
@@ -2232,7 +2425,7 @@ impl BudgetRegistry {
                         id: entry.id.clone(),
                         parent: parent_id.clone(),
                     })?;
-                ensure_same_metadata(entry, parent)?;
+                ensure_parent_metadata_compatible(entry, parent)?;
                 entry
                     .kind
                     .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
@@ -2286,6 +2479,8 @@ impl BudgetRegistry {
 
         let mut local_ids = BTreeSet::new();
         let mut local_slices = BTreeSet::new();
+        let mut merged_slices: BTreeSet<BudgetSliceKey> =
+            self.entries.values().map(BudgetEntry::slice_key).collect();
         let mut entries = self.entries.clone();
         for item in raw.budgets {
             let entry = item.into_validated()?;
@@ -2295,7 +2490,7 @@ impl BudgetRegistry {
             let slice_key = entry.slice_key();
             if !local_slices.insert(slice_key.clone()) {
                 return Err(BudgetError::DuplicateSlice(format!(
-                    "{:?}:{:?}:{}:{}:{:?}:{:?}",
+                    "{:?}:{:?}:{:?}:{}:{:?}:{:?}",
                     entry.family,
                     entry.method,
                     entry.observable,
@@ -2304,53 +2499,82 @@ impl BudgetRegistry {
                     entry.integration_method
                 )));
             }
-            if let Some(parent_id) = &entry.parent_budget_id {
-                let parent = entries
-                    .get(parent_id)
-                    .ok_or_else(|| BudgetError::UnknownParent {
-                        id: entry.id.clone(),
-                        parent: parent_id.clone(),
-                    })?;
-                ensure_same_metadata(&entry, parent)?;
-                entry
-                    .kind
-                    .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
-            }
             if let Some(existing) = self.entries.get(&entry.id) {
-                ensure_same_metadata(&entry, existing)?;
+                ensure_same_override_metadata(&entry, existing)?;
                 entry
                     .kind
                     .ensure_not_relaxed_relative_to(&entry.id, &existing.kind)?;
-            } else if let Some(same_slice) = self
-                .entries
-                .values()
-                .find(|base| base.slice_key() == slice_key)
-            {
-                entry
-                    .kind
-                    .ensure_not_relaxed_relative_to(&entry.id, &same_slice.kind)?;
-            } else if let Some(existing_obs) = self
-                .entries
-                .values()
-                .find(|base| base.observable_key() == entry.observable_key())
-            {
-                let Some(parent_id) = &entry.parent_budget_id else {
-                    return Err(BudgetError::MissingParentForExistingObservable {
-                        id: entry.id.clone(),
-                        existing_id: existing_obs.id.clone(),
-                    });
-                };
-                let parent =
-                    self.entries
-                        .get(parent_id)
-                        .ok_or_else(|| BudgetError::UnknownParent {
+                if let Some(parent_id) = &entry.parent_budget_id {
+                    if parent_id == &entry.id {
+                        return Err(BudgetError::UnknownParent {
                             id: entry.id.clone(),
                             parent: parent_id.clone(),
-                        })?;
-                if parent.observable_key() != entry.observable_key() {
-                    return Err(BudgetError::MissingParentForExistingObservable {
+                        });
+                    }
+                    let parent =
+                        entries
+                            .get(parent_id)
+                            .ok_or_else(|| BudgetError::UnknownParent {
+                                id: entry.id.clone(),
+                                parent: parent_id.clone(),
+                            })?;
+                    ensure_parent_metadata_compatible(&entry, parent)?;
+                    if parent.observable != entry.observable {
+                        return Err(BudgetError::MetadataMismatch {
+                            id: entry.id.clone(),
+                            field: "observable",
+                            expected: format!("{:?}", entry.observable),
+                            got: format!("{:?}", parent.observable),
+                        });
+                    }
+                    entry
+                        .kind
+                        .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
+                }
+            } else {
+                if !merged_slices.insert(slice_key) {
+                    return Err(BudgetError::DuplicateSlice(format!(
+                        "{:?}:{:?}:{:?}:{}:{:?}:{:?}",
+                        entry.family,
+                        entry.method,
+                        entry.observable,
+                        entry.range,
+                        entry.profile,
+                        entry.integration_method
+                    )));
+                }
+                let same_obs_base = self.entries.values().find(|base| {
+                    in_same_budget_group(base, &entry) && base.observable == entry.observable
+                });
+                let same_group_base = same_obs_base.or_else(|| {
+                    self.entries
+                        .values()
+                        .find(|base| in_same_budget_group(base, &entry))
+                });
+                if let Some(parent_id) = &entry.parent_budget_id {
+                    let parent =
+                        entries
+                            .get(parent_id)
+                            .ok_or_else(|| BudgetError::UnknownParent {
+                                id: entry.id.clone(),
+                                parent: parent_id.clone(),
+                            })?;
+                    ensure_parent_metadata_compatible(&entry, parent)?;
+                    if same_obs_base.is_some() && parent.observable != entry.observable {
+                        return Err(BudgetError::MetadataMismatch {
+                            id: entry.id.clone(),
+                            field: "observable",
+                            expected: format!("{:?}", entry.observable),
+                            got: format!("{:?}", parent.observable),
+                        });
+                    }
+                    entry
+                        .kind
+                        .ensure_not_relaxed_relative_to(&entry.id, &parent.kind)?;
+                } else if let Some(existing_base) = same_group_base {
+                    return Err(BudgetError::MissingParentForExistingGroup {
                         id: entry.id.clone(),
-                        existing_id: existing_obs.id.clone(),
+                        existing_id: existing_base.id.clone(),
                     });
                 }
             }
@@ -2391,37 +2615,129 @@ impl BudgetRegistry {
     }
 }
 
-fn ensure_same_metadata(entry: &BudgetEntry, base: &BudgetEntry) -> Result<(), BudgetError> {
-    if entry.family != base.family {
+fn integration_methods_overlap(
+    a: Option<TranIntegrationMethod>,
+    b: Option<TranIntegrationMethod>,
+) -> bool {
+    a == b || a.is_none() || b.is_none()
+}
+
+fn child_integration_compatible_with_parent(
+    child: Option<TranIntegrationMethod>,
+    parent: Option<TranIntegrationMethod>,
+) -> bool {
+    parent.is_none() || child == parent
+}
+
+fn in_same_budget_group(a: &BudgetEntry, b: &BudgetEntry) -> bool {
+    a.family == b.family
+        && a.method == b.method
+        && a.profile == b.profile
+        && a.kind.unit() == b.kind.unit()
+        && integration_methods_overlap(a.integration_method, b.integration_method)
+}
+
+fn ensure_same_override_metadata(
+    entry: &BudgetEntry,
+    existing: &BudgetEntry,
+) -> Result<(), BudgetError> {
+    if entry.family != existing.family {
         return Err(BudgetError::MetadataMismatch {
             id: entry.id.clone(),
             field: "family",
-            expected: format!("{:?}", base.family),
+            expected: format!("{:?}", existing.family),
             got: format!("{:?}", entry.family),
         });
     }
-    if entry.method != base.method {
+    if entry.method != existing.method {
         return Err(BudgetError::MetadataMismatch {
             id: entry.id.clone(),
             field: "method",
-            expected: format!("{:?}", base.method),
+            expected: format!("{:?}", existing.method),
             got: format!("{:?}", entry.method),
         });
     }
-    if entry.profile != base.profile {
+    if entry.observable != existing.observable {
+        return Err(BudgetError::MetadataMismatch {
+            id: entry.id.clone(),
+            field: "observable",
+            expected: format!("{:?}", existing.observable),
+            got: format!("{:?}", entry.observable),
+        });
+    }
+    if entry.range != existing.range {
+        return Err(BudgetError::MetadataMismatch {
+            id: entry.id.clone(),
+            field: "range",
+            expected: existing.range.clone(),
+            got: entry.range.clone(),
+        });
+    }
+    if entry.profile != existing.profile {
         return Err(BudgetError::MetadataMismatch {
             id: entry.id.clone(),
             field: "profile",
-            expected: format!("{:?}", base.profile),
+            expected: format!("{:?}", existing.profile),
             got: format!("{:?}", entry.profile),
         });
     }
-    if entry.integration_method != base.integration_method {
+    if entry.integration_method != existing.integration_method {
         return Err(BudgetError::MetadataMismatch {
             id: entry.id.clone(),
             field: "integration_method",
-            expected: format!("{:?}", base.integration_method),
+            expected: format!("{:?}", existing.integration_method),
             got: format!("{:?}", entry.integration_method),
+        });
+    }
+    Ok(())
+}
+
+fn ensure_parent_metadata_compatible(
+    entry: &BudgetEntry,
+    parent: &BudgetEntry,
+) -> Result<(), BudgetError> {
+    if entry.family != parent.family {
+        return Err(BudgetError::MetadataMismatch {
+            id: entry.id.clone(),
+            field: "family",
+            expected: format!("{:?}", parent.family),
+            got: format!("{:?}", entry.family),
+        });
+    }
+    if entry.method != parent.method {
+        return Err(BudgetError::MetadataMismatch {
+            id: entry.id.clone(),
+            field: "method",
+            expected: format!("{:?}", parent.method),
+            got: format!("{:?}", entry.method),
+        });
+    }
+    if entry.profile != parent.profile {
+        return Err(BudgetError::MetadataMismatch {
+            id: entry.id.clone(),
+            field: "profile",
+            expected: format!("{:?}", parent.profile),
+            got: format!("{:?}", entry.profile),
+        });
+    }
+    if !child_integration_compatible_with_parent(
+        entry.integration_method,
+        parent.integration_method,
+    ) {
+        return Err(BudgetError::MetadataMismatch {
+            id: entry.id.clone(),
+            field: "integration_method",
+            expected: format!("{:?}", parent.integration_method),
+            got: format!("{:?}", entry.integration_method),
+        });
+    }
+    if let (Some(expected), Some(got)) = (parent.kind.unit(), entry.kind.unit())
+        && expected != got
+    {
+        return Err(BudgetError::UnitMismatch {
+            id: entry.id.clone(),
+            expected,
+            got,
         });
     }
     Ok(())
@@ -3284,6 +3600,77 @@ mod tests {
         assert!(be.evaluate(1.0 - 0.01955, 1.0));
         assert!(!be.evaluate(0.95, 1.0)); // 5% parasitic loss fails
         assert!(!be.evaluate(1.001, 1.0)); // unphysical growth fails
+
+        // Split EATC4 OP/DC rows exist and validate cleanly.
+        for id in [
+            "eatc4.leakage.op.current.differential",
+            "eatc4.leakage.op.current.interactive",
+            "eatc4.nonlinear.op.voltage.differential",
+            "eatc4.nonlinear.op.voltage.interactive",
+            "eatc4.nonlinear.op.current.differential",
+            "eatc4.nonlinear.op.current.interactive",
+            "eatc4.nonlinear.dc.voltage.differential",
+            "eatc4.nonlinear.dc.voltage.interactive",
+            "eatc4.nonlinear.dc.current.differential",
+            "eatc4.nonlinear.dc.current.interactive",
+        ] {
+            assert!(
+                registry.get(id).is_some(),
+                "missing split EATC4 budget {id}"
+            );
+        }
+
+        // PrecisionBound::fits_within_budget checks all 6 BudgetKind variants (N1).
+        let prec = |unit: SiUnit, abs_bound: f64, rel_bound: f64| PrecisionBound {
+            unit,
+            abs_bound,
+            rel_bound,
+            justification: "test".to_owned(),
+        };
+        assert!(
+            prec(SiUnit::Volt, 1e-15, 1e-15)
+                .fits_within_budget(registry.get("eatc1.op.voltage.differential").unwrap())
+                .is_ok()
+        );
+        assert!(
+            prec(SiUnit::Dimensionless, 1e-15, 1e-14)
+                .fits_within_budget(registry.get("eatc3.ac.complex.differential").unwrap())
+                .is_ok()
+        );
+        assert!(
+            prec(SiUnit::Volt, 1e-15, 1e-15)
+                .fits_within_budget(registry.get("eatc1.kvl.residual.differential").unwrap())
+                .is_ok()
+        );
+        assert!(
+            prec(SiUnit::Volt, 1e-10, 1e-12)
+                .fits_within_budget(registry.get("eatc1.kvl.residual.differential").unwrap())
+                .is_err()
+        );
+        assert!(
+            prec(SiUnit::Joule, 1e-15, 1e-12)
+                .fits_within_budget(registry.get("eatc3.lc_energy.gear2.differential").unwrap())
+                .is_ok()
+        );
+        assert!(
+            prec(SiUnit::Volt, 1e-10, 1e-12)
+                .fits_within_budget(
+                    registry
+                        .get("eatc6.refinement.smooth_tran.differential")
+                        .unwrap()
+                )
+                .is_ok()
+        );
+        assert!(
+            prec(SiUnit::Radian, 1e-6, 1e-5)
+                .fits_within_budget(registry.get("eatc4.wien.differential").unwrap())
+                .is_ok()
+        );
+        assert!(
+            prec(SiUnit::Volt, 1e-6, 1e-5)
+                .fits_within_budget(registry.get("eatc4.wien.differential").unwrap())
+                .is_err()
+        );
     }
 
     #[test]
@@ -3327,7 +3714,7 @@ derivation = "Tightened local limit."
             assert!(matches!(err, BudgetError::RelaxedLimit { .. }), "{err:?}");
         }
 
-        // New id reusing the same slice key cannot relax even without parent_budget_id.
+        // New id reusing the same slice key is rejected to preserve global slice uniqueness (N2).
         let bypass_same_slice = r#"
 schema_version = 1
 [[budgets]]
@@ -3347,10 +3734,7 @@ derivation = "Bypass attempt with new id."
 "#;
         assert!(matches!(
             base.merge_local("bypass-slice.toml", bypass_same_slice),
-            Err(BudgetError::RelaxedLimit {
-                field: "rel_tol",
-                ..
-            })
+            Err(BudgetError::DuplicateSlice(_))
         ));
 
         // New range on an existing observable without declaring parent_budget_id is rejected.
@@ -3359,7 +3743,94 @@ derivation = "Bypass attempt with new id."
             .replace("rel_tol = 0.5", "rel_tol = 1e-4");
         assert!(matches!(
             base.merge_local("bypass-range.toml", &bypass_new_range),
-            Err(BudgetError::MissingParentForExistingObservable { .. })
+            Err(BudgetError::MissingParentForExistingGroup { .. })
+        ));
+
+        // New id with a different valid observable in the same (family, method, profile, unit)
+        // group without parent_budget_id is rejected (B1).
+        let bypass_alt_observable = bypass_same_slice
+            .replace(
+                "observable = \"voltage\"",
+                "observable = \"initial_voltage\"",
+            )
+            .replace("rc_step_0_to_5ms", "rc_step_alt_obs");
+        assert!(matches!(
+            base.merge_local("bypass-obs.toml", &bypass_alt_observable),
+            Err(BudgetError::MissingParentForExistingGroup { .. })
+        ));
+
+        // New id setting integration_method = "trapezoidal" when base has None must name parent.
+        let bypass_integ_no_parent = bypass_same_slice
+            .replace("rc_step_0_to_5ms", "rc_step_trap")
+            .replace(
+                "kind = \"scalar\"",
+                "integration_method = \"trapezoidal\"\nkind = \"scalar\"",
+            );
+        assert!(matches!(
+            base.merge_local("bypass-integ.toml", &bypass_integ_no_parent),
+            Err(BudgetError::MissingParentForExistingGroup { .. })
+        ));
+        // Naming the base parent with trapezoidal rejects relaxation and accepts tightening.
+        let bypass_integ_relaxed = bypass_integ_no_parent.replace(
+            "family = \"eatc2\"",
+            "parent_budget_id = \"eatc2.tran.voltage.differential\"\nfamily = \"eatc2\"",
+        );
+        assert!(matches!(
+            base.merge_local("bypass-integ-relax.toml", &bypass_integ_relaxed),
+            Err(BudgetError::RelaxedLimit {
+                field: "rel_tol",
+                ..
+            })
+        ));
+        let bypass_integ_tighter = bypass_integ_relaxed.replace("rel_tol = 0.5", "rel_tol = 1e-4");
+        assert!(
+            base.merge_local("bypass-integ-tight.toml", &bypass_integ_tighter)
+                .is_ok()
+        );
+
+        // Borrowing a looser observable's parent in the same group is rejected.
+        let borrow_looser_parent = r#"
+schema_version = 1
+[[budgets]]
+id = "eatc5.iso.borrow"
+parent_budget_id = "eatc5.linear.wide_decade.differential"
+family = "eatc5"
+method = "op"
+observable = "isomorphism_voltage"
+range = "iso_alt"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Attempt to borrow looser parent observable."
+"#;
+        assert!(matches!(
+            base.merge_local("borrow-parent.toml", borrow_looser_parent),
+            Err(BudgetError::MetadataMismatch {
+                field: "observable",
+                ..
+            })
+        ));
+
+        // Overriding an existing id while changing range or observable is rejected.
+        let reclass_range = tighter.replace("linear_nominal", "linear_other");
+        assert!(matches!(
+            base.merge_local("reclass-range.toml", &reclass_range),
+            Err(BudgetError::MetadataMismatch { field: "range", .. })
+        ));
+        let reclass_obs = tighter.replace(
+            "observable = \"voltage\"",
+            "observable = \"isomorphism_voltage\"",
+        );
+        assert!(matches!(
+            base.merge_local("reclass-obs.toml", &reclass_obs),
+            Err(BudgetError::MetadataMismatch {
+                field: "observable",
+                ..
+            })
         ));
 
         // Child referencing parent via parent_budget_id cannot relax AC or refinement limits.
@@ -3471,16 +3942,51 @@ wien_freq_rel_tol = 5e-3
 wien_vpp_rel_tol = 1e-2
 "#;
         let missing_unit = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &missing_unit),
             Err(BudgetError::MissingUnit { .. })
         ));
 
+        // Unknown observable (e.g., renamed "node_voltage") is rejected at parse time (B1).
+        let unknown_obs = format!(
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"node_voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+        );
+        assert!(matches!(
+            BudgetRegistry::from_toml_str("t", &unknown_obs),
+            Err(BudgetError::Parse { .. })
+        ));
+
+        // Observable/unit, observable/kind, and observable/method mismatches are rejected.
+        let obs_unit_mismatch = format!(
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"A\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+        );
+        assert!(matches!(
+            BudgetRegistry::from_toml_str("t", &obs_unit_mismatch),
+            Err(BudgetError::UnitMismatch { .. })
+        ));
+        let obs_kind_mismatch = format!(
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"residual\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+        );
+        assert!(matches!(
+            BudgetRegistry::from_toml_str("t", &obs_kind_mismatch),
+            Err(BudgetError::KindMismatch { .. })
+        ));
+        let obs_method_mismatch = format!(
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"tran\"\nobservable=\"voltage_refinement\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+        );
+        assert!(matches!(
+            BudgetRegistry::from_toml_str("t", &obs_method_mismatch),
+            Err(BudgetError::InvalidBound {
+                field: "observable",
+                ..
+            })
+        ));
+
         for bad_unit in ["", "mV", "uF", "kohm", "mA", "ms", "kHz", "volts"] {
             let doc = format!(
-                "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"{bad_unit}\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+                "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"{bad_unit}\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
             );
             assert!(
                 matches!(
@@ -3492,7 +3998,7 @@ wien_vpp_rel_tol = 1e-2
         }
 
         let missing_bound = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &missing_bound),
@@ -3503,7 +4009,7 @@ wien_vpp_rel_tol = 1e-2
         ));
 
         let neg_bound = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=-1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=-1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &neg_bound),
@@ -3511,7 +4017,7 @@ wien_vpp_rel_tol = 1e-2
         ));
 
         let ref_too_large = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=1e-12\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=1e-12\nmax_reference_rel_err=0.0\nderivation=\"x\"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &ref_too_large),
@@ -3519,7 +4025,7 @@ wien_vpp_rel_tol = 1e-2
         ));
 
         let empty_deriv = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"   \"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"   \"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &empty_deriv),
@@ -3527,7 +4033,7 @@ wien_vpp_rel_tol = 1e-2
         ));
 
         let dup_id = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r2\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"b\"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r2\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"b\"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &dup_id),
@@ -3535,7 +4041,7 @@ wien_vpp_rel_tol = 1e-2
         ));
 
         let dup_slice = format!(
-            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n[[budgets]]\nid=\"b2\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"b\"\n"
+            "{header}[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n[[budgets]]\nid=\"b2\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"b\"\n"
         );
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &dup_slice),
@@ -3543,13 +4049,13 @@ wien_vpp_rel_tol = 1e-2
         ));
 
         let bad_sb7 = header.replace("sk4_rel_tol = 1e-7", "sk4_rel_tol = 1e-6")
-            + "[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n";
+            + "[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n";
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", &bad_sb7),
             Err(BudgetError::Sb7Mismatch { .. })
         ));
 
-        let missing_sb7 = "schema_version = 1\n[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"v\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n";
+        let missing_sb7 = "schema_version = 1\n[[budgets]]\nid=\"b1\"\nfamily=\"eatc1\"\nmethod=\"op\"\nobservable=\"voltage\"\nrange=\"r\"\nprofile=\"differential\"\nkind=\"scalar\"\nunit=\"V\"\nabs_tol=1e-12\nrel_tol=1e-7\nmax_reference_abs_err=0.0\nmax_reference_rel_err=0.0\nderivation=\"a\"\n";
         assert!(matches!(
             BudgetRegistry::from_toml_str("t", missing_sb7),
             Err(BudgetError::MissingSb7Section)

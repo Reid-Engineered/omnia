@@ -667,7 +667,37 @@ max_reference_rel_err = 1e-6
 derivation = "Interactive leakage discrimination: allowance is 0.55 nA at 2.52 nA and 0.70 nA at 10 nA, strictly below 10 nA."
 
 [[budgets]]
-id = "eatc4.nonlinear.op_dc.voltage.differential"
+id = "eatc4.leakage.op.current.differential"
+family = "eatc4"
+method = "op"
+observable = "leakage_current"
+range = "reverse_bias"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-10
+rel_tol = 5e-3
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-6
+derivation = "EAK1 OP reverse-bias leakage discrimination matching eatc4.leakage.current.differential: DIODE_SIGNAL has IS = 2.52 nA; allowance is 0.113 nA at 2.52 nA and 0.15 nA at 10 nA (<< 10 nA, catching zero-current bugs SK5 misses)."
+
+[[budgets]]
+id = "eatc4.leakage.op.current.interactive"
+family = "eatc4"
+method = "op"
+observable = "leakage_current"
+range = "reverse_bias"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 5e-10
+rel_tol = 2e-2
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-6
+derivation = "Interactive OP reverse-bias leakage discrimination matching eatc4.leakage.current.interactive: allowance is 0.55 nA at 2.52 nA and 0.70 nA at 10 nA, strictly below 10 nA."
+
+[[budgets]]
+id = "eatc4.nonlinear.op.voltage.differential"
 family = "eatc4"
 method = "op"
 observable = "voltage"
@@ -679,10 +709,10 @@ abs_tol = 1e-6
 rel_tol = 1e-4
 max_reference_abs_err = 1e-9
 max_reference_rel_err = 1e-8
-derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear OP/DC node voltages against separately authored SPICE decks."
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear OP node voltages against separately authored SPICE decks."
 
 [[budgets]]
-id = "eatc4.nonlinear.op_dc.voltage.interactive"
+id = "eatc4.nonlinear.op.voltage.interactive"
 family = "eatc4"
 method = "op"
 observable = "voltage"
@@ -694,10 +724,70 @@ abs_tol = 1e-5
 rel_tol = 2e-3
 max_reference_abs_err = 1e-9
 max_reference_rel_err = 1e-8
-derivation = "Nonlinear OP/DC node voltage allowance under interactive Newton tolerances (RELTOL=1e-3, VNTOL=1 uV)."
+derivation = "Nonlinear OP node voltage allowance under interactive Newton tolerances (RELTOL=1e-3, VNTOL=1 uV)."
 
 [[budgets]]
-id = "eatc4.nonlinear.op_dc.current.differential"
+id = "eatc4.nonlinear.op.current.differential"
+family = "eatc4"
+method = "op"
+observable = "current"
+range = "nonlinear_operating_point"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-6
+rel_tol = 1e-4
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-8
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear OP diode, BJT, MOSFET, and op-amp currents."
+
+[[budgets]]
+id = "eatc4.nonlinear.op.current.interactive"
+family = "eatc4"
+method = "op"
+observable = "current"
+range = "nonlinear_operating_point"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-5
+rel_tol = 2e-3
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-8
+derivation = "Nonlinear OP current allowance under interactive tolerances."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.voltage.differential"
+family = "eatc4"
+method = "dc"
+observable = "voltage"
+range = "nonlinear_dc_sweep"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-6
+rel_tol = 1e-4
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-8
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear DC-sweep node voltages against separately authored SPICE decks."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.voltage.interactive"
+family = "eatc4"
+method = "dc"
+observable = "voltage"
+range = "nonlinear_dc_sweep"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-5
+rel_tol = 2e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-8
+derivation = "Nonlinear DC-sweep node voltage allowance under interactive Newton tolerances (RELTOL=1e-3, VNTOL=1 uV)."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.current.differential"
 family = "eatc4"
 method = "dc"
 observable = "current"
@@ -709,10 +799,10 @@ abs_tol = 1e-6
 rel_tol = 1e-4
 max_reference_abs_err = 1e-10
 max_reference_rel_err = 1e-8
-derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear forward-conduction diode, BJT, MOSFET, and op-amp DC currents."
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear forward-conduction diode, BJT, MOSFET, and op-amp DC-sweep currents."
 
 [[budgets]]
-id = "eatc4.nonlinear.op_dc.current.interactive"
+id = "eatc4.nonlinear.dc.current.interactive"
 family = "eatc4"
 method = "dc"
 observable = "current"
@@ -724,7 +814,7 @@ abs_tol = 1e-5
 rel_tol = 2e-3
 max_reference_abs_err = 1e-10
 max_reference_rel_err = 1e-8
-derivation = "Nonlinear forward-conduction current allowance under interactive tolerances."
+derivation = "Nonlinear forward-conduction DC-sweep current allowance under interactive tolerances."
 
 [[budgets]]
 id = "eatc4.bridge.voltage.differential"

@@ -10,9 +10,10 @@ use omnia_parts::Catalog;
 use serde::{Deserialize, Serialize};
 
 use crate::accuracy::{
-    AccuracyTrace, AnalysisMethod, BudgetKind, BudgetRegistry, CaseFamily, ClaimKind,
-    ContentDigest, DigestError, PrecisionBound, ReferenceProvenance, SiUnit, SolverProfile,
-    TraceSet, TranIntegrationMethod, canonicalize_f64, is_valid_id_slug, sha256_canonical_json,
+    AccuracyTrace, AnalysisMethod, BudgetKind, BudgetObservable, BudgetRegistry, CaseFamily,
+    ClaimKind, ContentDigest, DigestError, PrecisionBound, ReferenceProvenance, SiUnit,
+    SolverProfile, TraceSet, TranIntegrationMethod, canonicalize_f64, is_valid_id_slug,
+    sha256_canonical_json,
 };
 
 /// Current schema version for [`AccuracyCase`] and [`ReviewedAnchor`] documents.
@@ -145,6 +146,12 @@ pub enum CaseAnalysis {
         f_stop_hz: f64,
         unit: SiUnit,
     },
+    /// Transient analysis.
+    ///
+    /// `CaseAnalysis::Tran` intentionally carries no integration-method field: each
+    /// [`BudgetBinding`] specifies `integration_method` (`Trapezoidal`, `Gear2`, `BackwardEuler`)
+    /// so the runner executes every bound transient integration method against its frozen budget
+    /// (`N4`, `EATC3`, `EATC6`).
     Tran {
         step_s: f64,
         stop_s: f64,
@@ -156,6 +163,18 @@ pub enum CaseAnalysis {
         #[serde(default)]
         event_windows: Vec<EventWindow>,
     },
+}
+
+impl CaseAnalysis {
+    /// Returns the primary [`AnalysisMethod`] corresponding to this analysis specification.
+    pub fn primary_method(&self) -> AnalysisMethod {
+        match self {
+            Self::Op => AnalysisMethod::Op,
+            Self::Dc { .. } => AnalysisMethod::Dc,
+            Self::Ac { .. } => AnalysisMethod::Ac,
+            Self::Tran { .. } => AnalysisMethod::Tran,
+        }
+    }
 }
 
 /// Sign convention for a terminal current probe (`EAD2`, `EATC1`).
@@ -228,6 +247,9 @@ pub enum ExpectedOutcome {
 
 /// Binds one `(probe_id, method, profile, integration_method)` slice of an [`AccuracyCase`] to a
 /// frozen budget id (`EAK1`).
+///
+/// For `CaseAnalysis::Tran`, `integration_method` tells the runner which transient integration
+/// scheme (`Trapezoidal`, `Gear2`, `BackwardEuler`) to execute for method-specific checks (`N4`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetBinding {
@@ -538,6 +560,65 @@ impl AccuracyCase {
                     ),
                 });
             }
+            let primary_method = self.analysis.primary_method();
+            match binding.method {
+                AnalysisMethod::Op
+                | AnalysisMethod::Dc
+                | AnalysisMethod::Ac
+                | AnalysisMethod::Tran => {
+                    if binding.method != primary_method {
+                        return Err(CaseValidationError::BudgetMethodMismatch {
+                            budget_id: binding.budget_id.clone(),
+                            expected: primary_method,
+                            got: binding.method,
+                        });
+                    }
+                }
+                AnalysisMethod::Conservation => {
+                    if binding.probe_id.is_some() {
+                        return Err(CaseValidationError::InvalidValue {
+                            context: format!("budget_bindings[{}]", binding.budget_id),
+                            reason:
+                                "conservation bindings are case-level and must not specify probe_id"
+                                    .to_owned(),
+                        });
+                    }
+                    if matches!(self.analysis, CaseAnalysis::Ac { .. }) {
+                        return Err(CaseValidationError::BudgetMethodMismatch {
+                            budget_id: binding.budget_id.clone(),
+                            expected: primary_method,
+                            got: binding.method,
+                        });
+                    }
+                }
+                AnalysisMethod::Refinement => {
+                    if !matches!(self.analysis, CaseAnalysis::Tran { .. }) {
+                        return Err(CaseValidationError::BudgetMethodMismatch {
+                            budget_id: binding.budget_id.clone(),
+                            expected: primary_method,
+                            got: binding.method,
+                        });
+                    }
+                }
+                AnalysisMethod::Instrument => {
+                    if self.family != CaseFamily::Eatc7 {
+                        return Err(CaseValidationError::BudgetMethodMismatch {
+                            budget_id: binding.budget_id.clone(),
+                            expected: primary_method,
+                            got: binding.method,
+                        });
+                    }
+                }
+                AnalysisMethod::ModelFidelity => {
+                    if self.family != CaseFamily::Eatc8 {
+                        return Err(CaseValidationError::BudgetMethodMismatch {
+                            budget_id: binding.budget_id.clone(),
+                            expected: primary_method,
+                            got: binding.method,
+                        });
+                    }
+                }
+            }
             let key = (
                 binding.probe_id.clone(),
                 binding.method,
@@ -665,8 +746,8 @@ impl AccuracyCase {
                 match &param.spec {
                     ParamSpec::Real {
                         canonical_si,
+                        unit,
                         raw_spelling,
-                        ..
                     } => {
                         if !canonical_si.is_finite() {
                             return Err(CaseValidationError::InvalidValue {
@@ -679,15 +760,15 @@ impl AccuracyCase {
                                 "parts[].params[].raw_spelling",
                             ));
                         }
-                        let parsed =
-                            parse_independent_si_spelling(raw_spelling).ok_or_else(|| {
-                                CaseValidationError::InvalidValue {
-                                    context: format!(
-                                        "part {} param {} raw_spelling",
-                                        part.designator, param.name
-                                    ),
-                                    reason: format!("cannot parse SI spelling {raw_spelling:?}"),
-                                }
+                        let parsed = parse_independent_si_spelling(raw_spelling, *unit)
+                            .ok_or_else(|| CaseValidationError::InvalidValue {
+                                context: format!(
+                                    "part {} param {} raw_spelling",
+                                    part.designator, param.name
+                                ),
+                                reason: format!(
+                                    "cannot parse SI spelling {raw_spelling:?} for unit {unit}"
+                                ),
                             })?;
                         let tol = 1e-12 * canonical_si.abs().max(1.0);
                         if (parsed - *canonical_si).abs() > tol {
@@ -1060,6 +1141,7 @@ impl AccuracyCase {
 
         // Verify per-probe budget bindings reference declared probes and cover every probe in
         // every declared profile for converged cases.
+        let primary_method = self.analysis.primary_method();
         let mut probe_profile_bound: BTreeSet<(&str, SolverProfile)> = BTreeSet::new();
         for binding in &self.budget_bindings {
             if let Some(pid) = &binding.probe_id {
@@ -1069,7 +1151,14 @@ impl AccuracyCase {
                         detail: format!("references unknown probe {pid:?}"),
                     });
                 }
-                probe_profile_bound.insert((pid.as_str(), binding.profile));
+                let valid_probe_method = binding.method == primary_method
+                    || (binding.method == AnalysisMethod::Instrument
+                        && self.family == CaseFamily::Eatc7)
+                    || (binding.method == AnalysisMethod::Refinement
+                        && matches!(self.analysis, CaseAnalysis::Tran { .. }));
+                if valid_probe_method {
+                    probe_profile_bound.insert((pid.as_str(), binding.profile));
+                }
             }
         }
         if matches!(self.expected_outcome, ExpectedOutcome::Converged) {
@@ -1349,21 +1438,85 @@ impl AccuracyCase {
                     got: entry.integration_method,
                 });
             }
-            if let Some(pid) = &binding.probe_id
-                && let Some(budget_unit) = entry.kind.unit()
-            {
+            if let Some(pid) = &binding.probe_id {
                 let probe = self
                     .probes
                     .iter()
                     .find(|p| p.id == *pid)
                     .expect("validated by self.validate()");
-                if budget_unit != probe.unit {
+                if entry.observable.is_case_level_only() {
+                    return Err(CaseValidationError::InvalidValue {
+                        context: format!("budget_bindings[probe={pid}, budget={}]", entry.id),
+                        reason: format!(
+                            "case-level observable {:?} cannot be bound to a probe",
+                            entry.observable
+                        ),
+                    });
+                }
+                if let Some(budget_unit) = entry.kind.unit()
+                    && budget_unit != probe.unit
+                {
                     return Err(CaseValidationError::IncompatibleUnit {
                         context: format!("budget_bindings[probe={pid}, budget={}]", entry.id),
                         expected: probe.unit.to_string(),
                         got: budget_unit,
                     });
                 }
+                if !observable_compatible_with_probe_target(entry.observable, &probe.target) {
+                    return Err(CaseValidationError::InvalidValue {
+                        context: format!("budget_bindings[probe={pid}, budget={}]", entry.id),
+                        reason: format!(
+                            "budget observable {:?} is incompatible with probe target {:?}",
+                            entry.observable, probe.target
+                        ),
+                    });
+                }
+                let kind_ok = match binding.method {
+                    AnalysisMethod::Ac => matches!(entry.kind, BudgetKind::ComplexAc(_)),
+                    AnalysisMethod::Op | AnalysisMethod::Dc | AnalysisMethod::Instrument => {
+                        matches!(entry.kind, BudgetKind::Scalar(_))
+                    }
+                    AnalysisMethod::Tran => {
+                        matches!(entry.kind, BudgetKind::Scalar(_) | BudgetKind::Wien(_))
+                    }
+                    AnalysisMethod::Refinement => matches!(entry.kind, BudgetKind::Refinement(_)),
+                    AnalysisMethod::Conservation | AnalysisMethod::ModelFidelity => false,
+                };
+                if !kind_ok {
+                    return Err(CaseValidationError::InvalidValue {
+                        context: format!("budget_bindings[probe={pid}, budget={}]", entry.id),
+                        reason: format!(
+                            "budget kind {:?} is incompatible with probe binding method {:?}",
+                            entry.kind, binding.method
+                        ),
+                    });
+                }
+            } else if matches!(self.expected_outcome, ExpectedOutcome::Converged)
+                && matches!(
+                    entry.observable,
+                    BudgetObservable::Voltage
+                        | BudgetObservable::InitialVoltage
+                        | BudgetObservable::Current
+                        | BudgetObservable::LeakageCurrent
+                        | BudgetObservable::TinyLeakageCurrent
+                        | BudgetObservable::Power
+                        | BudgetObservable::IsomorphismVoltage
+                        | BudgetObservable::IsomorphismCurrent
+                        | BudgetObservable::AlgebraicLawVoltage
+                        | BudgetObservable::AlgebraicLawCurrent
+                        | BudgetObservable::CancellationVoltage
+                        | BudgetObservable::TransferComplex
+                        | BudgetObservable::BodeGain
+                        | BudgetObservable::BodePhase
+                )
+            {
+                return Err(CaseValidationError::InvalidValue {
+                    context: format!("budget_bindings[budget={}]", entry.id),
+                    reason: format!(
+                        "converged case binding for probe observable {:?} must specify probe_id",
+                        entry.observable
+                    ),
+                });
             }
         }
         Ok(())
@@ -1431,7 +1584,45 @@ impl AccuracyCase {
     }
 }
 
-fn parse_independent_si_spelling(raw: &str) -> Option<f64> {
+fn observable_compatible_with_probe_target(
+    obs: BudgetObservable,
+    target: &PhysicalProbeTarget,
+) -> bool {
+    match target {
+        PhysicalProbeTarget::TerminalPairVoltage { .. }
+        | PhysicalProbeTarget::NetPairVoltage { .. } => matches!(
+            obs,
+            BudgetObservable::Voltage
+                | BudgetObservable::InitialVoltage
+                | BudgetObservable::IsomorphismVoltage
+                | BudgetObservable::AlgebraicLawVoltage
+                | BudgetObservable::CancellationVoltage
+                | BudgetObservable::SyntheticVoltageStat
+                | BudgetObservable::SolvedVoltageStat
+                | BudgetObservable::ExportRoundtrip
+                | BudgetObservable::VoltageRefinement
+                | BudgetObservable::OscillatorSteadyState
+        ),
+        PhysicalProbeTarget::TerminalCurrent { .. } => matches!(
+            obs,
+            BudgetObservable::Current
+                | BudgetObservable::LeakageCurrent
+                | BudgetObservable::TinyLeakageCurrent
+                | BudgetObservable::IsomorphismCurrent
+                | BudgetObservable::AlgebraicLawCurrent
+        ),
+        PhysicalProbeTarget::DevicePower { .. } => obs == BudgetObservable::Power,
+        PhysicalProbeTarget::TransferRatio { .. } => matches!(
+            obs,
+            BudgetObservable::TransferComplex
+                | BudgetObservable::BodeGain
+                | BudgetObservable::BodePhase
+                | BudgetObservable::DutyCycle
+        ),
+    }
+}
+
+fn parse_independent_si_spelling(raw: &str, expected_unit: SiUnit) -> Option<f64> {
     let s = raw.trim();
     if s.is_empty() {
         return None;
@@ -1475,55 +1666,62 @@ fn parse_independent_si_spelling(raw: &str) -> Option<f64> {
     if !num.is_finite() {
         return None;
     }
-    let suffix = s[end..].trim();
-    let scale = match suffix {
-        "" => 1.0,
-        "t" | "T" => 1e12,
-        "g" | "G" => 1e9,
-        "meg" | "MEG" | "Meg" | "M" => 1e6,
-        "k" | "K" => 1e3,
-        "m" => 1e-3,
-        "u" | "µ" | "μ" => 1e-6,
-        "n" => 1e-9,
-        "p" => 1e-12,
-        "f" => 1e-15,
-        _ => {
-            // Allow an optional unit suffix after a recognized SI prefix.
-            let rest_scale = if let Some(rest) = suffix.strip_prefix("meg") {
-                (1e6, rest)
-            } else if let Some(rest) = suffix.strip_prefix("MEG") {
-                (1e6, rest)
-            } else if let Some(rest) = suffix.strip_prefix('µ') {
-                (1e-6, rest)
-            } else if let Some(rest) = suffix.strip_prefix('μ') {
-                (1e-6, rest)
-            } else {
-                let mut chs = suffix.chars();
-                let first = chs.next()?;
-                let rest = chs.as_str();
-                match first {
-                    't' | 'T' => (1e12, rest),
-                    'g' | 'G' => (1e9, rest),
-                    'M' => (1e6, rest),
-                    'k' | 'K' => (1e3, rest),
-                    'm' => (1e-3, rest),
-                    'u' => (1e-6, rest),
-                    'n' => (1e-9, rest),
-                    'p' => (1e-12, rest),
-                    'f' => (1e-15, rest),
-                    _ => (1.0, suffix),
-                }
-            };
-            if matches!(
-                rest_scale.1,
-                "V" | "A" | "ohm" | "Ohm" | "Ω" | "S" | "F" | "H" | "W" | "J" | "s" | "Hz"
-            ) {
-                rest_scale.0
-            } else {
-                return None;
-            }
+    let after_num = &s[end..];
+    // Match PK4: at most one ASCII space may separate the number from its suffix.
+    let suffix = after_num.strip_prefix(' ').unwrap_or(after_num);
+    if suffix.chars().any(char::is_whitespace) {
+        return None;
+    }
+    if suffix == "%" {
+        return (expected_unit == SiUnit::Dimensionless)
+            .then_some(num * 1e-2)
+            .filter(|v| v.is_finite());
+    }
+    let (scale, unit_part) = if suffix.is_empty() {
+        (1.0, "")
+    } else if let Some(rest) = suffix
+        .strip_prefix("meg")
+        .or_else(|| suffix.strip_prefix("MEG"))
+    {
+        (1e6, rest)
+    } else {
+        let mut chs = suffix.chars();
+        let first = chs.next()?;
+        let rest = chs.as_str();
+        match first {
+            'f' => (1e-15, rest),
+            'p' => (1e-12, rest),
+            'n' => (1e-9, rest),
+            'u' | 'µ' | 'μ' => (1e-6, rest),
+            'm' => (1e-3, rest),
+            'k' | 'K' => (1e3, rest),
+            'M' => (1e6, rest),
+            'G' => (1e9, rest),
+            'T' => (1e12, rest),
+            _ => (1.0, suffix),
         }
     };
+    let unit_ok = match unit_part {
+        "" => true,
+        "V" => expected_unit == SiUnit::Volt,
+        "A" => expected_unit == SiUnit::Ampere,
+        "ohm" | "Ohm" | "Ω" => expected_unit == SiUnit::Ohm,
+        "S" => expected_unit == SiUnit::Siemens,
+        "F" => expected_unit == SiUnit::Farad,
+        "H" => expected_unit == SiUnit::Henry,
+        "W" => expected_unit == SiUnit::Watt,
+        "J" => expected_unit == SiUnit::Joule,
+        "s" => expected_unit == SiUnit::Second,
+        "Hz" => expected_unit == SiUnit::Hertz,
+        "dB" => expected_unit == SiUnit::Decibel,
+        "deg" => expected_unit == SiUnit::Degree,
+        "rad" => expected_unit == SiUnit::Radian,
+        "1/K" => expected_unit == SiUnit::PerKelvin,
+        _ => false,
+    };
+    if !unit_ok {
+        return None;
+    }
     let value = num * scale;
     value.is_finite().then_some(value)
 }
@@ -2485,8 +2683,9 @@ pub fn verify_reference_against_anchor(
     Ok(())
 }
 
-/// Verifies reference traces against `anchor` and additionally confirms every scalar reference
-/// precision bound fits strictly inside the case's bound budget (`EAK1`, `EAD2` §3).
+/// Verifies reference traces against `anchor` and additionally confirms every bound budget
+/// (probe and case-level, across all six [`BudgetKind`] variants) has a matching reference
+/// precision entry that fits strictly inside that budget (`EAK1`, `EAD2` §3).
 pub fn verify_reference_against_anchor_with_budgets(
     case: &AccuracyCase,
     traces: &TraceSet,
@@ -2498,18 +2697,36 @@ pub fn verify_reference_against_anchor_with_budgets(
     verify_case_against_anchor(case, anchor)?;
     verify_reference_against_anchor(traces, ref_precisions, anchor)?;
     for binding in &case.budget_bindings {
-        if let Some(pid) = &binding.probe_id
-            && let Some(entry) = budgets.get(&binding.budget_id)
-            && let BudgetKind::Scalar(tol) = entry.kind
-            && let Some(prec) = ref_precisions.iter().find(|p| p.unit == tol.unit)
-        {
-            prec.fits_within(&tol).map_err(|err| {
-                AnchorError::InvalidAnchor(format!(
-                    "reference precision for probe {pid:?} exceeds budget {:?}: {err}",
-                    entry.id
-                ))
-            })?;
-        }
+        let entry = budgets
+            .get(&binding.budget_id)
+            .expect("validated by case.validate_with_budgets()");
+        let prec = if let Some(unit) = entry.kind.unit() {
+            ref_precisions
+                .iter()
+                .find(|p| p.unit == unit)
+                .ok_or_else(|| {
+                    AnchorError::InvalidAnchor(format!(
+                        "missing reference precision bound in unit {unit} required by budget {:?}",
+                        entry.id
+                    ))
+                })?
+        } else {
+            ref_precisions
+                .iter()
+                .find(|p| matches!(p.unit, SiUnit::Radian | SiUnit::Dimensionless))
+                .ok_or_else(|| {
+                    AnchorError::InvalidAnchor(format!(
+                        "missing reference precision bound in rad or 1 required by Wien budget {:?}",
+                        entry.id
+                    ))
+                })?
+        };
+        prec.fits_within_budget(entry).map_err(|err| {
+            AnchorError::InvalidAnchor(format!(
+                "reference precision for binding ({:?}, {:?}) exceeds budget {:?}: {err}",
+                binding.probe_id, binding.method, entry.id
+            ))
+        })?;
     }
     Ok(())
 }
@@ -3495,10 +3712,171 @@ mod tests {
             step: 1.0,
             unit: SiUnit::Volt,
         };
+        for b in &mut bad_dc.budget_bindings {
+            b.method = AnalysisMethod::Dc;
+        }
         assert!(matches!(
             bad_dc.validate_against_catalog(&catalog),
             Err(CaseValidationError::InvalidDcSweepSource { .. })
         ));
+
+        // B2: OP voltage probe cannot bind a Tran budget or a KVL residual budget.
+        let mut op_binds_tran = base.clone();
+        op_binds_tran.family = CaseFamily::Eatc4;
+        op_binds_tran.budget_bindings[0].method = AnalysisMethod::Tran;
+        op_binds_tran.budget_bindings[0].budget_id = "eatc4.bridge.voltage.differential".to_owned();
+        assert!(matches!(
+            op_binds_tran.validate_with_budgets(&root_budgets()),
+            Err(CaseValidationError::BudgetMethodMismatch { .. })
+        ));
+        let mut op_binds_kvl = base.clone();
+        op_binds_kvl.budget_bindings[0].method = AnalysisMethod::Conservation;
+        op_binds_kvl.budget_bindings[0].budget_id = "eatc1.kvl.residual.differential".to_owned();
+        assert!(matches!(
+            op_binds_kvl.validate_with_budgets(&root_budgets()),
+            Err(CaseValidationError::InvalidValue { .. })
+        ));
+        // Even with method = Op, validate_with_budgets rejects a residual budget on a probe.
+        let mut op_binds_kvl_as_op = base.clone();
+        op_binds_kvl_as_op.budget_bindings[0].budget_id =
+            "eatc1.kvl.residual.differential".to_owned();
+        assert!(matches!(
+            op_binds_kvl_as_op.validate_with_budgets(&root_budgets()),
+            Err(CaseValidationError::BudgetMethodMismatch { .. })
+        ));
+
+        // B2 data fix: EATC4 OP and DC cases with both voltage and current probes validate cleanly.
+        let mut eatc4_op = base.clone();
+        eatc4_op.family = CaseFamily::Eatc4;
+        eatc4_op.probes.truncate(2);
+        eatc4_op.budget_bindings = vec![
+            BudgetBinding {
+                probe_id: Some("vmid_v".to_owned()),
+                method: AnalysisMethod::Op,
+                profile: SolverProfile::Differential,
+                integration_method: None,
+                budget_id: "eatc4.nonlinear.op.voltage.differential".to_owned(),
+            },
+            BudgetBinding {
+                probe_id: Some("vmid_v".to_owned()),
+                method: AnalysisMethod::Op,
+                profile: SolverProfile::Interactive,
+                integration_method: None,
+                budget_id: "eatc4.nonlinear.op.voltage.interactive".to_owned(),
+            },
+            BudgetBinding {
+                probe_id: Some("i_load".to_owned()),
+                method: AnalysisMethod::Op,
+                profile: SolverProfile::Differential,
+                integration_method: None,
+                budget_id: "eatc4.nonlinear.op.current.differential".to_owned(),
+            },
+            BudgetBinding {
+                probe_id: Some("i_load".to_owned()),
+                method: AnalysisMethod::Op,
+                profile: SolverProfile::Interactive,
+                integration_method: None,
+                budget_id: "eatc4.nonlinear.op.current.interactive".to_owned(),
+            },
+        ];
+        eatc4_op
+            .validate_with_budgets(&root_budgets())
+            .expect("eatc4 OP case with voltage and current probes validates");
+
+        let mut eatc4_dc = eatc4_op;
+        eatc4_dc.analysis = CaseAnalysis::Dc {
+            source_designator: "V1".to_owned(),
+            start: 0.0,
+            stop: 6.0,
+            step: 1.0,
+            unit: SiUnit::Volt,
+        };
+        for b in &mut eatc4_dc.budget_bindings {
+            b.method = AnalysisMethod::Dc;
+            b.budget_id = b.budget_id.replace(".op.", ".dc.");
+        }
+        eatc4_dc
+            .validate_with_budgets(&root_budgets())
+            .expect("eatc4 DC case with voltage and current probes validates");
+
+        // N5: PK4-aligned independent spelling parser checks exact prefixes and unit compatibility.
+        assert!(parse_independent_si_spelling("1Meg", SiUnit::Ohm).is_none());
+        assert!(parse_independent_si_spelling("1kF", SiUnit::Ohm).is_none());
+        assert!(parse_independent_si_spelling("50%", SiUnit::Volt).is_none());
+        assert!(parse_independent_si_spelling("1k%", SiUnit::Dimensionless).is_none());
+        assert!(parse_independent_si_spelling("0.5ratio", SiUnit::Dimensionless).is_none());
+        assert_eq!(
+            parse_independent_si_spelling("1meg", SiUnit::Ohm),
+            Some(1e6)
+        );
+        assert_eq!(parse_independent_si_spelling("1M", SiUnit::Ohm), Some(1e6));
+        assert_eq!(parse_independent_si_spelling("1kΩ", SiUnit::Ohm), Some(1e3));
+        assert_eq!(
+            parse_independent_si_spelling("1uF", SiUnit::Farad),
+            Some(1e-6)
+        );
+        assert_eq!(
+            parse_independent_si_spelling("50%", SiUnit::Dimensionless),
+            Some(0.5)
+        );
+
+        // N1: verify_reference_against_anchor_with_budgets rejects missing precision entries and
+        // checks non-scalar (conservation residual) budgets.
+        let (eatc1_case, eatc1_anchor, eatc1_traces) = eatc1_case_and_anchor();
+        let mut eatc1_with_kvl = eatc1_case.clone();
+        eatc1_with_kvl.budget_bindings.push(BudgetBinding {
+            probe_id: None,
+            method: AnalysisMethod::Conservation,
+            profile: SolverProfile::Differential,
+            integration_method: None,
+            budget_id: "eatc1.kvl.residual.differential".to_owned(),
+        });
+        let mut eatc1_kvl_anchor = eatc1_anchor.clone();
+        eatc1_kvl_anchor.expected_case_digest = Some(eatc1_with_kvl.canonical_digest().unwrap());
+        eatc1_kvl_anchor.seal().unwrap();
+        let incomplete_precisions = [eatc1_kvl_anchor.provenance.precision.clone()];
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &eatc1_with_kvl,
+                &eatc1_traces,
+                &incomplete_precisions,
+                &eatc1_kvl_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "missing precision entry for bound current/power unit must fail"
+        );
+        let too_loose_kvl_precisions = [
+            PrecisionBound {
+                unit: SiUnit::Volt,
+                abs_bound: 1e-10,
+                rel_bound: 1e-15,
+                justification: "exceeds kvl residual max_reference_abs_err".to_owned(),
+            },
+            PrecisionBound {
+                unit: SiUnit::Ampere,
+                abs_bound: 0.0,
+                rel_bound: 0.0,
+                justification: "exact".to_owned(),
+            },
+            PrecisionBound {
+                unit: SiUnit::Watt,
+                abs_bound: 0.0,
+                rel_bound: 0.0,
+                justification: "exact".to_owned(),
+            },
+        ];
+        assert!(
+            verify_reference_against_anchor_with_budgets(
+                &eatc1_with_kvl,
+                &eatc1_traces,
+                &too_loose_kvl_precisions,
+                &eatc1_kvl_anchor,
+                &root_budgets(),
+            )
+            .is_err(),
+            "reference precision exceeding residual budget must fail"
+        );
 
         // Every ParamKind::Real unit in Catalog::builtin() maps through SiUnit::from_catalog_unit.
         for summary in catalog.search(&omnia_parts::PartQuery::default()) {
