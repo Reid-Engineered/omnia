@@ -1,0 +1,1446 @@
+# Frozen electrical accuracy budgets (EA0.2, EAK1, EAD2, EAINV1-4, SB7).
+# Authored before candidate accuracy solver runs are executed. Any edit changes the
+# LF-normalized SHA-256 digest recorded in verification reports. Local budgets added
+# by downstream tasks must never relax any limit in this file.
+
+schema_version = 1
+
+# Verbatim SB7 differential parity constants preserved from tests/sim/src/lib.rs.
+[sb7]
+sk4_rel_tol = 1e-7
+sk4_abs_tol = 1e-12
+sk5_rel_tol = 1e-4
+sk5_abs_tol = 1e-6
+ac_mag_db_tol = 0.05
+ac_phase_deg_tol = 0.5
+wien_freq_rel_tol = 5e-3
+wien_vpp_rel_tol = 1e-2
+
+# ---------------------------------------------------------------------------
+# EATC1: Linear OP / DC and conservation (6 V across 1k + 2k -> 4 V, 2 mA, -2 mA, 12 mW)
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc1.op.voltage.differential"
+family = "eatc1"
+method = "op"
+observable = "voltage"
+range = "linear_nominal"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| for well-conditioned linear OP node voltages (6 V across 1k/2k gives 4 V exact; 1% R1 error shifts midpoint to 3.9867 V, a 13.3 mV shift >> 0.4 uV)."
+
+[[budgets]]
+id = "eatc1.op.voltage.interactive"
+family = "eatc1"
+method = "op"
+observable = "voltage"
+range = "linear_nominal"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Linear MNA solves directly without Newton truncation; SK4 constants (A = 1e-12, R = 1e-7) against reference |r| apply identically in the interactive profile and reject any 1% R1 error (13.3 mV shift)."
+
+[[budgets]]
+id = "eatc1.op.current.differential"
+family = "eatc1"
+method = "op"
+observable = "current"
+range = "linear_nominal"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| for linear branch currents (2 mA load, -2 mA into positive source pin; exact rational MNA rounded to IEEE-754 f64)."
+
+[[budgets]]
+id = "eatc1.op.current.interactive"
+family = "eatc1"
+method = "op"
+observable = "current"
+range = "linear_nominal"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| for linear branch currents under interactive options; detects polarity flips and 1% element errors."
+
+[[budgets]]
+id = "eatc1.op.power.differential"
+family = "eatc1"
+method = "op"
+observable = "power"
+range = "linear_nominal"
+profile = "differential"
+kind = "scalar"
+unit = "W"
+abs_tol = 1e-11
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "First-order propagation of SK4 voltage and current errors into P = V * I yields rel <= 2e-7 (12 mW delivered allows 2.4 nW)."
+
+[[budgets]]
+id = "eatc1.op.power.interactive"
+family = "eatc1"
+method = "op"
+observable = "power"
+range = "linear_nominal"
+profile = "interactive"
+kind = "scalar"
+unit = "W"
+abs_tol = 1e-11
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Same direct-solve SK4 error propagation for device power in the interactive profile."
+
+[[budgets]]
+id = "eatc1.dc.voltage.differential"
+family = "eatc1"
+method = "dc"
+observable = "voltage"
+range = "linear_sweep"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| at every point of a linear DC sweep."
+
+[[budgets]]
+id = "eatc1.dc.voltage.interactive"
+family = "eatc1"
+method = "dc"
+observable = "voltage"
+range = "linear_sweep"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| at every point of a linear DC sweep under interactive tolerances."
+
+[[budgets]]
+id = "eatc1.dc.current.differential"
+family = "eatc1"
+method = "dc"
+observable = "current"
+range = "linear_sweep"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| for linear DC sweep branch currents."
+
+[[budgets]]
+id = "eatc1.dc.current.interactive"
+family = "eatc1"
+method = "dc"
+observable = "current"
+range = "linear_sweep"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| for linear DC sweep branch currents under interactive tolerances."
+
+[[budgets]]
+id = "eatc1.kcl.residual.differential"
+family = "eatc1"
+method = "conservation"
+observable = "kcl_residual"
+range = "linear_nominal"
+profile = "differential"
+kind = "residual"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "EAINV1 node KCL residual bounded relative to sum of absolute incident currents."
+
+[[budgets]]
+id = "eatc1.kcl.residual.interactive"
+family = "eatc1"
+method = "conservation"
+observable = "kcl_residual"
+range = "linear_nominal"
+profile = "interactive"
+kind = "residual"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "EAINV1 node KCL residual for linear networks under interactive tolerances."
+
+[[budgets]]
+id = "eatc1.kvl.residual.differential"
+family = "eatc1"
+method = "conservation"
+observable = "kvl_residual"
+range = "linear_nominal"
+profile = "differential"
+kind = "residual"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "EAINV1 independent-drop loop KVL residual bounded relative to sum of absolute branch drops."
+
+[[budgets]]
+id = "eatc1.kvl.residual.interactive"
+family = "eatc1"
+method = "conservation"
+observable = "kvl_residual"
+range = "linear_nominal"
+profile = "interactive"
+kind = "residual"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "EAINV1 independent-drop loop KVL residual under interactive tolerances."
+
+[[budgets]]
+id = "eatc1.power.residual.differential"
+family = "eatc1"
+method = "conservation"
+observable = "power_residual"
+range = "linear_nominal"
+profile = "differential"
+kind = "residual"
+unit = "W"
+abs_tol = 1e-11
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "EAINV2 instantaneous power balance sum(V*I) bounded by SK4 product propagation."
+
+[[budgets]]
+id = "eatc1.power.residual.interactive"
+family = "eatc1"
+method = "conservation"
+observable = "power_residual"
+range = "linear_nominal"
+profile = "interactive"
+kind = "residual"
+unit = "W"
+abs_tol = 1e-11
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "EAINV2 instantaneous power balance sum(V*I) under interactive tolerances."
+
+# ---------------------------------------------------------------------------
+# EATC2: RC step (5 V, 1 kohm, 1 uF, IC = 0 V, UIC = true, 0..5 ms)
+# At t = 1 ms: v(1 ms) = 5*(1 - exp(-1)) = 3.160602794 V (anchor rounding <= 0.5 nV).
+# 1% R or C fault shifts v(1 ms) by -18.39 mV (0.582%). 1 uF -> 1 mF shifts v(1 ms) by -3.1556 V.
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc2.tran.voltage.differential"
+family = "eatc2"
+method = "tran"
+observable = "voltage"
+range = "rc_step_0_to_5ms"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 5e-5
+rel_tol = 2e-4
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-12
+derivation = "At t = 1 ms, allowance is 0.682 mV (27x below the 18.39 mV shift from a 1% R/C fault and 4600x below 1 mF); reference error <= 1 nV covers the 0.5 nV anchor rounding bound."
+
+[[budgets]]
+id = "eatc2.tran.voltage.interactive"
+family = "eatc2"
+method = "tran"
+observable = "voltage"
+range = "rc_step_0_to_5ms"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 5e-4
+rel_tol = 3e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-12
+derivation = "Interactive profile (RELTOL=1e-3): at t = 1 ms, allowance is 9.98 mV < 18.39 mV, catching both 1% R/C errors and the 1 uF -> 1 mF shared fault."
+
+[[budgets]]
+id = "eatc2.tran.current.differential"
+family = "eatc2"
+method = "tran"
+observable = "current"
+range = "rc_step_0_to_5ms"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 5e-8
+rel_tol = 2e-4
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 1e-12
+derivation = "Scaled by 1/R (1 kohm) from the EATC2 differential voltage budget; at t = 1 ms (1.839 mA), allowance is 0.418 uA."
+
+[[budgets]]
+id = "eatc2.tran.current.interactive"
+family = "eatc2"
+method = "tran"
+observable = "current"
+range = "rc_step_0_to_5ms"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 5e-7
+rel_tol = 3e-3
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 1e-12
+derivation = "Scaled by 1/R (1 kohm) from the EATC2 interactive voltage budget; at t = 1 ms (1.839 mA), allowance is 6.02 uA."
+
+[[budgets]]
+id = "eatc2.tran.energy.differential"
+family = "eatc2"
+method = "conservation"
+observable = "stored_energy"
+range = "rc_step_0_to_5ms"
+profile = "differential"
+kind = "scalar"
+unit = "J"
+abs_tol = 5e-9
+rel_tol = 5e-4
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-12
+derivation = "Capacitor energy 0.5*C*V^2 (12.33 uJ at 5 ms): 2 * rel_tol_v + quadrature margin yields 5e-4 relative."
+
+[[budgets]]
+id = "eatc2.tran.energy.interactive"
+family = "eatc2"
+method = "conservation"
+observable = "stored_energy"
+range = "rc_step_0_to_5ms"
+profile = "interactive"
+kind = "scalar"
+unit = "J"
+abs_tol = 5e-8
+rel_tol = 6e-3
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-12
+derivation = "Capacitor energy 0.5*C*V^2 under interactive tolerances: 2 * 3e-3 = 6e-3 relative."
+
+[[budgets]]
+id = "eatc2.tran.energy_residual.differential"
+family = "eatc2"
+method = "conservation"
+observable = "energy_residual"
+range = "rc_step_0_to_5ms"
+profile = "differential"
+kind = "residual"
+unit = "W"
+abs_tol = 1e-9
+rel_tol = 5e-4
+accumulated_unit = "J"
+accumulated_abs_tol = 5e-9
+accumulated_rel_tol = 5e-4
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-12
+derivation = "EAINV2 power residual and time-integrated energy balance over 0..5 ms under differential options."
+
+[[budgets]]
+id = "eatc2.tran.energy_residual.interactive"
+family = "eatc2"
+method = "conservation"
+observable = "energy_residual"
+range = "rc_step_0_to_5ms"
+profile = "interactive"
+kind = "residual"
+unit = "W"
+abs_tol = 1e-8
+rel_tol = 6e-3
+accumulated_unit = "J"
+accumulated_abs_tol = 5e-8
+accumulated_rel_tol = 6e-3
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-12
+derivation = "EAINV2 power residual and time-integrated energy balance over 0..5 ms under interactive options."
+
+[[budgets]]
+id = "eatc2.tran.ic.differential"
+family = "eatc2"
+method = "tran"
+observable = "initial_voltage"
+range = "rc_step_t0"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-7
+rel_tol = 1e-6
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 1e-12
+derivation = "Verifies UIC initial capacitor voltage IC = 0 V at t = 0 without falling back to the DC operating point (5 V)."
+
+[[budgets]]
+id = "eatc2.tran.ic.interactive"
+family = "eatc2"
+method = "tran"
+observable = "initial_voltage"
+range = "rc_step_t0"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-6
+rel_tol = 1e-3
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 1e-12
+derivation = "Verifies UIC initial capacitor voltage IC = 0 V at t = 0 under interactive VNTOL = 1 uV."
+
+# ---------------------------------------------------------------------------
+# EATC3: AC RC (1-j)/2, RL/RLC transient, asymmetric lossless LC energy drift
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc3.ac.complex.differential"
+family = "eatc3"
+method = "ac"
+observable = "transfer_complex"
+range = "rc_lowpass_sweep"
+profile = "differential"
+kind = "complex_ac"
+unit = "1"
+complex_abs_tol = 1e-9
+complex_rel_tol = 1e-5
+mag_db_tol = 1e-3
+phase_deg_tol = 1e-2
+null_magnitude_floor = 1e-6
+null_complex_abs_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Linear small-signal RC transfer H(fc) = (1-j)/2 has exact analytic reference; complex, dB, and phase limits are 50x tighter than SB7 (0.05 dB / 0.5 deg)."
+
+[[budgets]]
+id = "eatc3.ac.complex.interactive"
+family = "eatc3"
+method = "ac"
+observable = "transfer_complex"
+range = "rc_lowpass_sweep"
+profile = "interactive"
+kind = "complex_ac"
+unit = "1"
+complex_abs_tol = 1e-8
+complex_rel_tol = 1e-4
+mag_db_tol = 1e-2
+phase_deg_tol = 1e-1
+null_magnitude_floor = 1e-6
+null_complex_abs_tol = 1e-6
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Interactive AC transfer limit remains 5x tighter than SB7 (0.05 dB / 0.5 deg) with a declared complex null-region floor."
+
+[[budgets]]
+id = "eatc3.tran.rl_rlc.voltage.differential"
+family = "eatc3"
+method = "tran"
+observable = "voltage"
+range = "rl_rlc_step"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-4
+rel_tol = 1e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-12
+derivation = "Covers RL continuity and under/critical/overdamped RLC waveforms including peak overshoot and decay under tightened tolerances."
+
+[[budgets]]
+id = "eatc3.tran.rl_rlc.voltage.interactive"
+family = "eatc3"
+method = "tran"
+observable = "voltage"
+range = "rl_rlc_step"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-3
+rel_tol = 5e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-12
+derivation = "Interactive RL/RLC voltage limit allows larger adaptive local truncation error while catching wrong damping regime or polarity."
+
+[[budgets]]
+id = "eatc3.tran.rl_rlc.current.differential"
+family = "eatc3"
+method = "tran"
+observable = "current"
+range = "rl_rlc_step"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-7
+rel_tol = 1e-3
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 1e-12
+derivation = "Inductor and series RLC current envelope matching the differential voltage scale across 1 kohm nominal impedance."
+
+[[budgets]]
+id = "eatc3.tran.rl_rlc.current.interactive"
+family = "eatc3"
+method = "tran"
+observable = "current"
+range = "rl_rlc_step"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-6
+rel_tol = 5e-3
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 1e-12
+derivation = "Interactive inductor and series RLC current limit across nominal impedance."
+
+[[budgets]]
+id = "eatc3.lc_energy.trapezoidal.differential"
+family = "eatc3"
+method = "conservation"
+observable = "lc_energy_drift"
+range = "lc_10cycles_ns200"
+profile = "differential"
+integration_method = "trapezoidal"
+kind = "energy_drift"
+unit = "J"
+max_loss_abs_tol = 1e-10
+max_loss_rel_tol = 1e-4
+max_growth_abs_tol = 1e-10
+max_growth_rel_tol = 1e-4
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-12
+derivation = "Lossless linear LC (N_s >= 200 steps/cycle, w*h <= pi/100, 10 cycles, M = 2000): trapezoidal rule is strictly energy-conserving (|z| = 1), so both loss and growth stay within 1e-4 relative."
+
+[[budgets]]
+id = "eatc3.lc_energy.trapezoidal.interactive"
+family = "eatc3"
+method = "conservation"
+observable = "lc_energy_drift"
+range = "lc_10cycles_ns200"
+profile = "interactive"
+integration_method = "trapezoidal"
+kind = "energy_drift"
+unit = "J"
+max_loss_abs_tol = 1e-9
+max_loss_rel_tol = 2e-3
+max_growth_abs_tol = 1e-9
+max_growth_rel_tol = 2e-3
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-12
+derivation = "Lossless linear LC (N_s >= 200 steps/cycle, 10 cycles) under interactive RELTOL = 1e-3: symmetric 2e-3 bound reflects |z| = 1 plus Newton tolerance floor."
+
+[[budgets]]
+id = "eatc3.lc_energy.gear2.differential"
+family = "eatc3"
+method = "conservation"
+observable = "lc_energy_drift"
+range = "lc_10cycles_ns200"
+profile = "differential"
+integration_method = "gear2"
+kind = "energy_drift"
+unit = "J"
+max_loss_abs_tol = 1e-10
+max_loss_rel_tol = 2e-3
+max_growth_abs_tol = 1e-10
+max_growth_rel_tol = 1e-4
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-12
+derivation = "Lossless linear LC (N_s >= 200 steps/cycle, w*h <= pi/100, 10 cycles, M = 2000): Gear-2 physical root has |z| = 0.9999997571 (O((w*h)^4) per-step, O((w*h)^3) cumulative), giving 1 - |z|^(2M) = 9.71e-4 energy loss. Max loss 2e-3 allows expected damping while rejecting a 1% parasitic-loss fault; asymmetric max growth 1e-4 rejects unphysical energy creation."
+
+[[budgets]]
+id = "eatc3.lc_energy.gear2.interactive"
+family = "eatc3"
+method = "conservation"
+observable = "lc_energy_drift"
+range = "lc_10cycles_ns200"
+profile = "interactive"
+integration_method = "gear2"
+kind = "energy_drift"
+unit = "J"
+max_loss_abs_tol = 1e-9
+max_loss_rel_tol = 5e-3
+max_growth_abs_tol = 1e-9
+max_growth_rel_tol = 2e-3
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-12
+derivation = "Lossless linear LC (N_s >= 200 steps/cycle, 10 cycles): Gear-2 theoretical damping 9.71e-4 plus interactive RELTOL margin fits within 5e-3 loss (catching a 1% parasitic-loss fault); max growth 2e-3 forbids unphysical amplification."
+
+[[budgets]]
+id = "eatc3.lc_energy.backward_euler.differential"
+family = "eatc3"
+method = "conservation"
+observable = "lc_energy_drift"
+range = "lc_1cycle_ns2000"
+profile = "differential"
+integration_method = "backward_euler"
+kind = "energy_drift"
+unit = "J"
+max_loss_abs_tol = 1e-10
+max_loss_rel_tol = 2.5e-2
+max_growth_abs_tol = 1e-10
+max_growth_rel_tol = 1e-4
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-12
+derivation = "Lossless linear LC (N_s = 2000 steps/cycle, w*h = pi/1000, 1 cycle, M = 2000): backward Euler exact dissipation is 1 - (1 + (w*h)^2)^(-2000) = 1.955%. Max loss 2.5e-2 admits numerical damping while catching a 5% parasitic-loss fault; asymmetric max growth 1e-4 strictly enforces non-growth."
+
+[[budgets]]
+id = "eatc3.lc_energy.backward_euler.interactive"
+family = "eatc3"
+method = "conservation"
+observable = "lc_energy_drift"
+range = "lc_1cycle_ns2000"
+profile = "interactive"
+integration_method = "backward_euler"
+kind = "energy_drift"
+unit = "J"
+max_loss_abs_tol = 1e-9
+max_loss_rel_tol = 3e-2
+max_growth_abs_tol = 1e-9
+max_growth_rel_tol = 2e-3
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-12
+derivation = "Lossless linear LC (N_s = 2000 steps/cycle, 1 cycle): backward Euler theoretical dissipation 1.955% plus interactive RELTOL margin fits within 3.0e-2 loss (catching a 5% parasitic-loss fault); max growth 2e-3 enforces non-growth."
+
+# ---------------------------------------------------------------------------
+# EATC4: Nonlinear devices (diode leakage/forward, BJT, MOSFET, op-amp, bridge, Wien)
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc4.leakage.current.differential"
+family = "eatc4"
+method = "dc"
+observable = "leakage_current"
+range = "reverse_bias"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-10
+rel_tol = 5e-3
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-6
+derivation = "EAK1 discrimination: DIODE_SIGNAL has IS = 2.52 nA; allowance is 0.113 nA at 2.52 nA and 0.15 nA at 10 nA (<< 10 nA, catching zero-current bugs SK5 misses)."
+
+[[budgets]]
+id = "eatc4.leakage.current.interactive"
+family = "eatc4"
+method = "dc"
+observable = "leakage_current"
+range = "reverse_bias"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 5e-10
+rel_tol = 2e-2
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-6
+derivation = "Interactive leakage discrimination: allowance is 0.55 nA at 2.52 nA and 0.70 nA at 10 nA, strictly below 10 nA."
+
+[[budgets]]
+id = "eatc4.leakage.op.current.differential"
+family = "eatc4"
+method = "op"
+observable = "leakage_current"
+range = "reverse_bias"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-10
+rel_tol = 5e-3
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-6
+derivation = "EAK1 OP reverse-bias leakage discrimination matching eatc4.leakage.current.differential: DIODE_SIGNAL has IS = 2.52 nA; allowance is 0.113 nA at 2.52 nA and 0.15 nA at 10 nA (<< 10 nA, catching zero-current bugs SK5 misses)."
+
+[[budgets]]
+id = "eatc4.leakage.op.current.interactive"
+family = "eatc4"
+method = "op"
+observable = "leakage_current"
+range = "reverse_bias"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 5e-10
+rel_tol = 2e-2
+max_reference_abs_err = 1e-13
+max_reference_rel_err = 1e-6
+derivation = "Interactive OP reverse-bias leakage discrimination matching eatc4.leakage.current.interactive: allowance is 0.55 nA at 2.52 nA and 0.70 nA at 10 nA, strictly below 10 nA."
+
+[[budgets]]
+id = "eatc4.nonlinear.op.voltage.differential"
+family = "eatc4"
+method = "op"
+observable = "voltage"
+range = "nonlinear_operating_point"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-6
+rel_tol = 1e-4
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-8
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear OP node voltages against separately authored SPICE decks."
+
+[[budgets]]
+id = "eatc4.nonlinear.op.voltage.interactive"
+family = "eatc4"
+method = "op"
+observable = "voltage"
+range = "nonlinear_operating_point"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-5
+rel_tol = 2e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-8
+derivation = "Nonlinear OP node voltage allowance under interactive Newton tolerances (RELTOL=1e-3, VNTOL=1 uV)."
+
+[[budgets]]
+id = "eatc4.nonlinear.op.current.differential"
+family = "eatc4"
+method = "op"
+observable = "current"
+range = "nonlinear_operating_point"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-6
+rel_tol = 1e-4
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-8
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear OP diode, BJT, MOSFET, and op-amp currents."
+
+[[budgets]]
+id = "eatc4.nonlinear.op.current.interactive"
+family = "eatc4"
+method = "op"
+observable = "current"
+range = "nonlinear_operating_point"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-5
+rel_tol = 2e-3
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-8
+derivation = "Nonlinear OP current allowance under interactive tolerances."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.voltage.differential"
+family = "eatc4"
+method = "dc"
+observable = "voltage"
+range = "nonlinear_dc_sweep"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-6
+rel_tol = 1e-4
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-8
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear DC-sweep node voltages against separately authored SPICE decks."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.voltage.interactive"
+family = "eatc4"
+method = "dc"
+observable = "voltage"
+range = "nonlinear_dc_sweep"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-5
+rel_tol = 2e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-8
+derivation = "Nonlinear DC-sweep node voltage allowance under interactive Newton tolerances (RELTOL=1e-3, VNTOL=1 uV)."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.current.differential"
+family = "eatc4"
+method = "dc"
+observable = "current"
+range = "nonlinear_forward"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-6
+rel_tol = 1e-4
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-8
+derivation = "SK5 constants (A = 1e-6, R = 1e-4) against reference |r| for nonlinear forward-conduction diode, BJT, MOSFET, and op-amp DC-sweep currents."
+
+[[budgets]]
+id = "eatc4.nonlinear.dc.current.interactive"
+family = "eatc4"
+method = "dc"
+observable = "current"
+range = "nonlinear_forward"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-5
+rel_tol = 2e-3
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-8
+derivation = "Nonlinear forward-conduction DC-sweep current allowance under interactive tolerances."
+
+[[budgets]]
+id = "eatc4.bridge.voltage.differential"
+family = "eatc4"
+method = "tran"
+observable = "voltage"
+range = "bridge_60hz"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-4
+rel_tol = 5e-4
+max_reference_abs_err = 1e-8
+max_reference_rel_err = 1e-7
+derivation = "Full-wave bridge rectifier peak and ripple voltage budget relative to independent reference deck."
+
+[[budgets]]
+id = "eatc4.bridge.voltage.interactive"
+family = "eatc4"
+method = "tran"
+observable = "voltage"
+range = "bridge_60hz"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-3
+rel_tol = 5e-3
+max_reference_abs_err = 1e-8
+max_reference_rel_err = 1e-7
+derivation = "Interactive full-wave bridge rectifier peak and ripple voltage budget."
+
+[[budgets]]
+id = "eatc4.bridge.timing.differential"
+family = "eatc4"
+method = "tran"
+observable = "edge_time"
+range = "bridge_60hz"
+profile = "differential"
+kind = "scalar"
+unit = "s"
+abs_tol = 2e-5
+rel_tol = 0.0
+max_reference_abs_err = 1e-8
+max_reference_rel_err = 0.0
+derivation = "Pure absolute timing bound (rel_tol = 0): at 60 Hz (16.67 ms period), 20 us bounds diode bridge recharge conduction onset to 0.432 electrical degrees at every timestamp."
+
+[[budgets]]
+id = "eatc4.bridge.timing.interactive"
+family = "eatc4"
+method = "tran"
+observable = "edge_time"
+range = "bridge_60hz"
+profile = "interactive"
+kind = "scalar"
+unit = "s"
+abs_tol = 1e-4
+rel_tol = 0.0
+max_reference_abs_err = 1e-8
+max_reference_rel_err = 0.0
+derivation = "Pure absolute interactive diode bridge recharge conduction timing bound (100 us = 2.16 electrical degrees at 60 Hz at every timestamp)."
+
+[[budgets]]
+id = "eatc4.wien.differential"
+family = "eatc4"
+method = "tran"
+observable = "oscillator_steady_state"
+range = "wien_20_to_40ms"
+profile = "differential"
+kind = "wien"
+freq_rel_tol = 5e-3
+vpp_rel_tol = 1e-2
+phase_drift_rad_per_cycle = 0.05
+max_reference_abs_err = 1e-6
+max_reference_rel_err = 1e-5
+derivation = "Preserves SB7 / S2.2 Wien oscillator steady-state frequency (0.5%) and Vpp (1.0%) limits plus explicit phase-drift bound (max_reference_abs_err in rad/cycle, max_reference_rel_err dimensionless)."
+
+[[budgets]]
+id = "eatc4.wien.interactive"
+family = "eatc4"
+method = "tran"
+observable = "oscillator_steady_state"
+range = "wien_20_to_40ms"
+profile = "interactive"
+kind = "wien"
+freq_rel_tol = 1e-2
+vpp_rel_tol = 2e-2
+phase_drift_rad_per_cycle = 0.1
+max_reference_abs_err = 1e-6
+max_reference_rel_err = 1e-5
+derivation = "Wien oscillator steady-state acceptance under interactive tolerances without altering SB7 differential limits (max_reference_abs_err in rad/cycle, max_reference_rel_err dimensionless)."
+
+# ---------------------------------------------------------------------------
+# EATC5: Generated grounded networks, equivalences, and isomorphisms
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc5.linear.well_conditioned.differential"
+family = "eatc5"
+method = "op"
+observable = "voltage"
+range = "well_conditioned"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "SK4 constants (A = 1e-12, R = 1e-7) against reference |r| for generated resistive networks with R <= 100 kohm and condition number kappa <= 1e5."
+
+[[budgets]]
+id = "eatc5.linear.well_conditioned.interactive"
+family = "eatc5"
+method = "op"
+observable = "voltage"
+range = "well_conditioned"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Direct linear MNA matches SK4 constants in both profiles on well-conditioned generated networks."
+
+[[budgets]]
+id = "eatc5.linear.wide_decade.differential"
+family = "eatc5"
+method = "op"
+observable = "voltage"
+range = "wide_decade"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-11
+rel_tol = 2e-5
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Default GMIN = 1e-12 S in parallel with a 10 Mohm resistor creates a 1e-5 shunt perturbation; 2e-5 bounds wide-decade error."
+
+[[budgets]]
+id = "eatc5.linear.wide_decade.interactive"
+family = "eatc5"
+method = "op"
+observable = "voltage"
+range = "wide_decade"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-11
+rel_tol = 2e-5
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Same GMIN shunt bound for wide-decade linear networks in the interactive profile."
+
+[[budgets]]
+id = "eatc5.isomorphism.voltage.differential"
+family = "eatc5"
+method = "op"
+observable = "isomorphism_voltage"
+range = "all_generated"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Rename, reorder, rotate, save/reload, and probe-reversal invariants preserve node voltages within SK4 constants."
+
+[[budgets]]
+id = "eatc5.isomorphism.voltage.interactive"
+family = "eatc5"
+method = "op"
+observable = "isomorphism_voltage"
+range = "all_generated"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Topological isomorphism voltage invariant in interactive profile."
+
+[[budgets]]
+id = "eatc5.isomorphism.current.differential"
+family = "eatc5"
+method = "op"
+observable = "isomorphism_current"
+range = "all_generated"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Topological isomorphism branch-current invariant within SK4 constants."
+
+[[budgets]]
+id = "eatc5.isomorphism.current.interactive"
+family = "eatc5"
+method = "op"
+observable = "isomorphism_current"
+range = "all_generated"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-12
+rel_tol = 1e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-15
+derivation = "Topological isomorphism branch-current invariant in interactive profile."
+
+[[budgets]]
+id = "eatc5.algebraic_law.voltage.differential"
+family = "eatc5"
+method = "op"
+observable = "algebraic_law_voltage"
+range = "all_generated"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 2e-12
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Two-run superposition, scaling, series/parallel, and reciprocity voltage identities (2x SK4 for paired difference)."
+
+[[budgets]]
+id = "eatc5.algebraic_law.voltage.interactive"
+family = "eatc5"
+method = "op"
+observable = "algebraic_law_voltage"
+range = "all_generated"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 2e-12
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Paired algebraic voltage identity limit under interactive options."
+
+[[budgets]]
+id = "eatc5.algebraic_law.current.differential"
+family = "eatc5"
+method = "op"
+observable = "algebraic_law_current"
+range = "all_generated"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 2e-12
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Two-run superposition, scaling, series/parallel, and reciprocity current identities (2x SK4)."
+
+[[budgets]]
+id = "eatc5.algebraic_law.current.interactive"
+family = "eatc5"
+method = "op"
+observable = "algebraic_law_current"
+range = "all_generated"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 2e-12
+rel_tol = 2e-7
+max_reference_abs_err = 1e-15
+max_reference_rel_err = 1e-14
+derivation = "Paired algebraic current identity limit under interactive options."
+
+# ---------------------------------------------------------------------------
+# EATC6: Numerical stress and EAINV4 5-level refinement ladder
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc6.cancellation.voltage.differential"
+family = "eatc6"
+method = "op"
+observable = "cancellation_voltage"
+range = "1uv_on_10v_cm"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-9
+rel_tol = 1e-3
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-13
+derivation = "Discriminates a 1 uV differential signal atop a 10 V common-mode offset (allowance 2 nV << 1 uV); rational MNA reference avoids subtraction loss."
+
+[[budgets]]
+id = "eatc6.cancellation.voltage.interactive"
+family = "eatc6"
+method = "op"
+observable = "cancellation_voltage"
+range = "1uv_on_10v_cm"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-8
+rel_tol = 1e-2
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-13
+derivation = "Interactive cancellation stress limit (allowance 20 nV << 1 uV) detects common-mode loss of precision."
+
+[[budgets]]
+id = "eatc6.tiny_leakage.current.differential"
+family = "eatc6"
+method = "op"
+observable = "tiny_leakage_current"
+range = "sub_10na"
+profile = "differential"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-10
+rel_tol = 1e-3
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-12
+derivation = "Enforces EAK1 10 nA discrimination: allowance at 10 nA is 0.11 nA << 10 nA."
+
+[[budgets]]
+id = "eatc6.tiny_leakage.current.interactive"
+family = "eatc6"
+method = "op"
+observable = "tiny_leakage_current"
+range = "sub_10na"
+profile = "interactive"
+kind = "scalar"
+unit = "A"
+abs_tol = 1e-9
+rel_tol = 1e-2
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-12
+derivation = "Interactive tiny-leakage bound: allowance at 10 nA is 1.1 nA < 10 nA."
+
+[[budgets]]
+id = "eatc6.stiff_pulse.voltage.differential"
+family = "eatc6"
+method = "tran"
+observable = "voltage"
+range = "stiff_narrow_pulse"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-4
+rel_tol = 1e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-11
+derivation = "Narrow pulse amplitude preservation under stiff time constants; catches missed or attenuated pulses."
+
+[[budgets]]
+id = "eatc6.stiff_pulse.voltage.interactive"
+family = "eatc6"
+method = "tran"
+observable = "voltage"
+range = "stiff_narrow_pulse"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-3
+rel_tol = 5e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-11
+derivation = "Interactive narrow-pulse amplitude bound under stiff time constants."
+
+[[budgets]]
+id = "eatc6.stiff_pulse.timing.differential"
+family = "eatc6"
+method = "tran"
+observable = "edge_time"
+range = "stiff_narrow_pulse"
+profile = "differential"
+kind = "scalar"
+unit = "s"
+abs_tol = 1e-7
+rel_tol = 0.0
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 0.0
+derivation = "Pure absolute narrow-pulse edge timing bound (100 ns floor, rel_tol = 0) preventing trace shifting to hide delay at any simulation timestamp."
+
+[[budgets]]
+id = "eatc6.stiff_pulse.timing.interactive"
+family = "eatc6"
+method = "tran"
+observable = "edge_time"
+range = "stiff_narrow_pulse"
+profile = "interactive"
+kind = "scalar"
+unit = "s"
+abs_tol = 2e-7
+rel_tol = 0.0
+max_reference_abs_err = 1e-12
+max_reference_rel_err = 0.0
+derivation = "Pure absolute interactive narrow-pulse edge timing bound (200 ns floor, rel_tol = 0)."
+
+[[budgets]]
+id = "eatc6.refinement.smooth_tran.differential"
+family = "eatc6"
+method = "refinement"
+observable = "voltage_refinement"
+range = "smooth_tran_h_to_h16"
+profile = "differential"
+integration_method = "trapezoidal"
+kind = "refinement"
+unit = "V"
+levels = 5
+base_max_step_s = 1e-4
+halving_ratio = 2.0
+level_reltols = [1e-4, 2.5e-5, 6.25e-6, 1.5625e-6, 1e-6]
+error_norm = "l_inf"
+floor = 1e-7
+min_reduction_factor = 16.0
+final_abs_tol = 1e-5
+final_rel_tol = 5e-5
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-12
+derivation = "EAINV4 5-level halving ladder (base_max_step_s = 100 us down to 6.25 us, tightening reltol each level): second-order trapezoidal error drops by ~256x; floor-clamped total reduction factor across the full ladder must be >= 16x."
+
+[[budgets]]
+id = "eatc6.refinement.smooth_tran.interactive"
+family = "eatc6"
+method = "refinement"
+observable = "voltage_refinement"
+range = "smooth_tran_h_to_h16"
+profile = "interactive"
+integration_method = "trapezoidal"
+kind = "refinement"
+unit = "V"
+levels = 5
+base_max_step_s = 1e-4
+halving_ratio = 2.0
+level_reltols = [1e-3, 1e-3, 5e-4, 2.5e-4, 1e-4]
+error_norm = "l_inf"
+floor = 1e-5
+min_reduction_factor = 8.0
+final_abs_tol = 5e-4
+final_rel_tol = 3e-3
+max_reference_abs_err = 1e-10
+max_reference_rel_err = 1e-12
+derivation = "EAINV4 5-level halving ladder (100 us down to 6.25 us) under interactive starting tolerance; total reduction factor across the full ladder must be >= 8x above the 10 uV floor."
+
+# ---------------------------------------------------------------------------
+# EATC7: Instruments, display, exports, and agent paths
+# (10 V peak sine + 5 V DC: mean = 5 V, AC RMS = sqrt(50) V, total RMS = sqrt(75) V, Vpp = 20 V)
+# ---------------------------------------------------------------------------
+
+[[budgets]]
+id = "eatc7.instrument.synthetic_voltage.differential"
+family = "eatc7"
+method = "instrument"
+observable = "synthetic_voltage_stat"
+range = "sine_plus_dc"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-9
+rel_tol = 1e-9
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-14
+derivation = "Synthetic whole-cycle waveform statistics are purely numerical; detects mean/AC-RMS/total-RMS confusion (1.59 V - 3.66 V separation) by >1e8 margin."
+
+[[budgets]]
+id = "eatc7.instrument.synthetic_voltage.interactive"
+family = "eatc7"
+method = "instrument"
+observable = "synthetic_voltage_stat"
+range = "sine_plus_dc"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 1e-9
+rel_tol = 1e-9
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-14
+derivation = "Instrument math on known synthetic samples does not depend on solver profile."
+
+[[budgets]]
+id = "eatc7.instrument.duty_cycle.differential"
+family = "eatc7"
+method = "instrument"
+observable = "duty_cycle"
+range = "synthetic_pulse"
+profile = "differential"
+kind = "scalar"
+unit = "1"
+abs_tol = 1e-6
+rel_tol = 1e-6
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-14
+derivation = "Dimensionless duty-cycle ratio accuracy on known synthetic waveforms."
+
+[[budgets]]
+id = "eatc7.instrument.duty_cycle.interactive"
+family = "eatc7"
+method = "instrument"
+observable = "duty_cycle"
+range = "synthetic_pulse"
+profile = "interactive"
+kind = "scalar"
+unit = "1"
+abs_tol = 1e-6
+rel_tol = 1e-6
+max_reference_abs_err = 1e-14
+max_reference_rel_err = 1e-14
+derivation = "Dimensionless duty-cycle ratio accuracy on known synthetic waveforms."
+
+[[budgets]]
+id = "eatc7.instrument.solved_voltage.differential"
+family = "eatc7"
+method = "instrument"
+observable = "solved_voltage_stat"
+range = "sine_plus_dc"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 5e-4
+rel_tol = 1e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-12
+derivation = "End-to-end instrument reading over solved waveforms; catches mean (5 V) vs AC RMS (7.071 V) vs total RMS (8.660 V) substitution (minimum separation 1.59 V)."
+
+[[budgets]]
+id = "eatc7.instrument.solved_voltage.interactive"
+family = "eatc7"
+method = "instrument"
+observable = "solved_voltage_stat"
+range = "sine_plus_dc"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 5e-3
+rel_tol = 5e-3
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 1e-12
+derivation = "End-to-end solved-waveform meter bound under interactive tolerances (allowance ~48 mV at 8.66 V << 1.59 V AC-vs-total RMS difference)."
+
+[[budgets]]
+id = "eatc7.instrument.bode_gain.differential"
+family = "eatc7"
+method = "instrument"
+observable = "bode_gain"
+range = "ac_passband_rolloff"
+profile = "differential"
+kind = "scalar"
+unit = "dB"
+abs_tol = 1e-2
+rel_tol = 0.0
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 0.0
+derivation = "Pure absolute Bode plotter gain tolerance (rel_tol = 0 on logarithmic dB quantity), 5x tighter than SB7 0.05 dB AC parity gate."
+
+[[budgets]]
+id = "eatc7.instrument.bode_gain.interactive"
+family = "eatc7"
+method = "instrument"
+observable = "bode_gain"
+range = "ac_passband_rolloff"
+profile = "interactive"
+kind = "scalar"
+unit = "dB"
+abs_tol = 5e-2
+rel_tol = 0.0
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 0.0
+derivation = "Pure absolute interactive Bode gain tolerance (rel_tol = 0 on dB), equal to the SB7 0.05 dB AC parity floor."
+
+[[budgets]]
+id = "eatc7.instrument.bode_phase.differential"
+family = "eatc7"
+method = "instrument"
+observable = "bode_phase"
+range = "ac_passband_rolloff"
+profile = "differential"
+kind = "scalar"
+unit = "deg"
+abs_tol = 5e-2
+rel_tol = 0.0
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 0.0
+derivation = "Pure absolute Bode plotter wrapped phase tolerance (rel_tol = 0 on angular quantity), 10x tighter than SB7 0.5 deg AC parity gate."
+
+[[budgets]]
+id = "eatc7.instrument.bode_phase.interactive"
+family = "eatc7"
+method = "instrument"
+observable = "bode_phase"
+range = "ac_passband_rolloff"
+profile = "interactive"
+kind = "scalar"
+unit = "deg"
+abs_tol = 5e-1
+rel_tol = 0.0
+max_reference_abs_err = 1e-9
+max_reference_rel_err = 0.0
+derivation = "Pure absolute interactive Bode wrapped phase tolerance (rel_tol = 0 on degrees), equal to the SB7 0.5 deg AC parity floor."
+
+[[budgets]]
+id = "eatc7.export.roundtrip.differential"
+family = "eatc7"
+method = "instrument"
+observable = "export_roundtrip"
+range = "f64_exact"
+profile = "differential"
+kind = "scalar"
+unit = "V"
+abs_tol = 0.0
+rel_tol = 0.0
+max_reference_abs_err = 0.0
+max_reference_rel_err = 0.0
+derivation = "Exact zero-allowance EAK1 comparison: export and agent float_roundtrip paths must preserve IEEE-754 f64 values bit-for-bit without rounding or prefix corruption."
+
+[[budgets]]
+id = "eatc7.export.roundtrip.interactive"
+family = "eatc7"
+method = "instrument"
+observable = "export_roundtrip"
+range = "f64_exact"
+profile = "interactive"
+kind = "scalar"
+unit = "V"
+abs_tol = 0.0
+rel_tol = 0.0
+max_reference_abs_err = 0.0
+max_reference_rel_err = 0.0
+derivation = "Exact zero-allowance EAK1 comparison: export and agent float_roundtrip precision is independent of solver tolerance profile."
