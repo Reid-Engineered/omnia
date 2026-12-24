@@ -15,4 +15,5 @@ toml = "1"
 zip = { version = "=9.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+omnia-circuit = { path = "../omnia-circuit" }
 proptest = "1"

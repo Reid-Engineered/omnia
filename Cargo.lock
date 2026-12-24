@@ -4016,6 +4016,7 @@ dependencies = [
 name = "omnia-parts"
 version = "0.1.0"
 dependencies = [
+ "omnia-circuit",
  "omnia-doc",
  "omnia-symbols",
  "proptest",
