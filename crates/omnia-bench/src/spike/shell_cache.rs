@@ -1657,6 +1657,8 @@ fn run_spike(config: Config) -> Result<Value, String> {
         if let Err(err) = cx.open_window(options, move |window, cx| {
             #[cfg(not(target_os = "linux"))]
             window.resize(size(px(config.size.0), px(config.size.1)));
+            #[cfg(target_os = "linux")]
+            let _ = window;
             cx.new(|cx| ShellCacheView::new(config, win_slot, cx))
         }) {
             *slot.borrow_mut() = Some(Err(format!("open window: {err}")));
