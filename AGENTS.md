@@ -167,7 +167,7 @@ Say in the pull request which checks you ran locally and which you left to CI.
 | --- | --- |
 | Orion laptop (Linux, Wayland) | Reference machine; the only one that certifies a budget |
 | Windows development machines | Builds, tests, golden images and diagnostics; certify nothing |
-| CI (`windows-latest`) | Standard checks; window tests skip themselves on the headless runner |
+| CI (`windows-latest`, `ubuntu-latest`, `macos-latest`, `macos-15-intel`) | Standard checks; window tests skip themselves on the headless runner |
 
 Reference runs need the owner at the desk with other apps closed. Prepare the scripts so
 that a run is one command, and ask for the run rather than approximating it elsewhere.

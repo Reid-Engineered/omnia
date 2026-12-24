@@ -222,26 +222,46 @@ jobs:
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
 
-  check-linux:
-    name: Standard checks (ubuntu-latest)
-    runs-on: ubuntu-latest
+  check-unix:
+    name: Standard checks (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ubuntu-latest
+            runner: ubuntu-latest
+            os: linux
+            ngspice_lib: libngspice.so
+          - label: macos-arm64
+            runner: macos-latest
+            os: macos
+            ngspice_lib: libngspice.dylib
+          - label: macos-x86_64
+            runner: macos-15-intel
+            os: macos
+            ngspice_lib: libngspice.dylib
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
-      OMNIA_NGSPICE_LIB_NAME: libngspice.so
+      OMNIA_NGSPICE_LIB_NAME: ${{ matrix.ngspice_lib }}
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
 
-      # Same pinned toolchain and rust-cache as the Windows job.
+      # Same pinned toolchain as the Windows job. New Unix caches are saved
+      # only from main so PR runs do not evict the Windows cache.
       - name: Install the pinned Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@v1
         with:
           cache-key: root-${{ hashFiles('Cargo.toml') }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # GPUI's Linux build dependencies, plus bison/flex for the SD12
       # libngspice build and binutils (readelf, nm) for its linked-library
       # audit. Same package list as .github/workflows/release.yml.
       - name: Install Linux build dependencies
+        if: matrix.os == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -249,169 +269,11 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libxcb1-dev \
             libfontconfig-dev libfreetype-dev libvulkan-dev libssl-dev libzstd-dev
 
-      # Fetch every dependency before the checks: the INV12 test in xtask
-      # runs `cargo tree --offline`, so the Cargo git and registry caches
-      # must already be populated.
-      - name: Fetch dependencies (required before the offline INV12 test)
-        run: cargo fetch --locked
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Run Clippy with warnings denied
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      # The opt-in bench features (GPUI bench-support and readback with
-      # resvg) are off in the workspace build; lint them explicitly. The
-      # Windows-only readback path is cfg-gated; this still type-checks the
-      # feature on Linux.
-      - name: Run Clippy on omnia-bench with scene-counts and readback
-        run: cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings
-
-      # Cached checksum-pinned SD12 libngspice artifact (sim-plan.md SD12, SQ9, S1.6).
-      # Built by scripts/build-ngspice.sh on cache miss, audited for the SD12
-      # linked-library allow-list, and wired to OMNIA_NGSPICE_LIB so S1.6/S2.1/S2.2
-      # run real ngspice tests in CI.
-      - name: Cache SD12 libngspice artifact
-        id: ngspice-cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/omnia-ngspice-artifact
-          key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh') }}
-
-      - name: Build and audit SD12 libngspice.so (cache miss only)
-        if: steps.ngspice-cache.outputs.cache-hit != 'true'
-        run: bash scripts/build-ngspice.sh --out "${{ runner.temp }}/omnia-ngspice-artifact"
-
-      - name: Verify SD12 libngspice artifact checksum
-        run: |
-          set -euo pipefail
-          dir="${{ runner.temp }}/omnia-ngspice-artifact"
-          lib="$dir/${OMNIA_NGSPICE_LIB_NAME}"
-          sha_file="$dir/libngspice.sha256"
-          if [ ! -f "$lib" ]; then
-            echo "Expected ${OMNIA_NGSPICE_LIB_NAME} at $lib" >&2
-            exit 1
-          fi
-          if [ ! -f "$sha_file" ]; then
-            echo "Expected libngspice.sha256 at $sha_file" >&2
-            exit 1
-          fi
-          expected="$(awk 'NR == 1 { print tolower($1) }' "$sha_file")"
-          actual="$(sha256sum "$lib" | awk '{ print tolower($1) }')"
-          if [ "$actual" != "$expected" ]; then
-            echo "${OMNIA_NGSPICE_LIB_NAME} SHA-256 mismatch: expected $expected, got $actual" >&2
-            exit 1
-          fi
-          echo "Verified ${OMNIA_NGSPICE_LIB_NAME} ($actual)"
-
-      # Headless limitation: this runs on a hosted runner with no
-      # interactive desktop, where GPUI refuses to open windows. Only
-      # window-free tests run here; any future test that opens a window or
-      # uses render_to_image must be gated to the reference machine by its
-      # own task. Do not weaken or delete such a test to make this pass.
-      #
-      # The three test steps together run what `cargo test --workspace`
-      # runs. nextest runs the tests of all binaries in parallel (cargo test
-      # runs the binaries one at a time). It cannot list the
-      # `harness = false` window and golden suites, so .config/nextest.toml
-      # filters them out and the last step runs them; keep its --test list
-      # in step with that filter. nextest does not run doc-tests.
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest@0.9.152
-
-      - name: Build the ngspice worker the simulation tests launch
-        run: cargo build --locked --bin omnia-ngspice-worker
-
-      - name: Run tests with nextest (headless hosted runner - window tests skip themselves)
-        env:
-          OMNIA_HEADLESS_CI: "1"
-          OMNIA_NGSPICE_REQUIRED: "1"
-          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/libngspice.so
-        run: cargo nextest run --workspace --profile ci
-
-      - name: Run doc-tests
-        env:
-          OMNIA_HEADLESS_CI: "1"
-          OMNIA_NGSPICE_REQUIRED: "1"
-          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/libngspice.so
-        run: cargo test --workspace --doc
-
-      - name: Run the harness = false window and golden suites (they skip themselves here)
-        env:
-          OMNIA_HEADLESS_CI: "1"
-          OMNIA_NGSPICE_REQUIRED: "1"
-          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/libngspice.so
-        # --workspace (not -p) keeps feature unification identical to the
-        # nextest build above, so this reuses its artifacts instead of
-        # recompiling GPUI and the app crates with a different feature set.
-        run: >-
-          cargo test --workspace
-          --test sheet_render --test sheet_text_render --test scale_factor
-          --test agent_approval_golden --test fonts --test golden_shell
-          --test home_firstboot_golden --test home_preview_golden --test icons
-          --test instruments_golden --test scale --test scope_golden
-          --test sim_workspace_golden --test small_sizes_golden --test theme_golden
-          --test sheet --test overlay
-
-      # Pinned to the cargo-deny version used for the local audit in the
-      # T0.7 log entry; deny.toml holds the section-10 licence allow-list.
-      - name: Install cargo-deny
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deny@0.20.2
-
-      - name: Check licences, advisories, bans and sources with cargo-deny
-        run: cargo deny check
-
-      - name: Set up Python for Rust notices verification
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Verify Rust crate licence notices generation (RQ2)
-        run: python scripts/generate-rust-notices.py --verify
-
-      - name: Check repository for PII, Tailscale metadata, and secrets (RC13)
-        run: python scripts/check-pii-secrets.py
-
-      - name: Run PII/secrets guard unit tests (RC13)
-        run: python -m unittest scripts/test_check_pii_secrets.py -v
-
-      - name: Check compiled built-in part library
-        run: cargo xtask parts --check
-
-  check-macos:
-    name: Standard checks (${{ matrix.label }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: macos-arm64
-            runner: macos-latest
-          - label: macos-x86_64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
-      OMNIA_NGSPICE_LIB_NAME: libngspice.dylib
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@v4
-
-      # Same pinned toolchain and rust-cache as the Windows job.
-      - name: Install the pinned Rust toolchain
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          cache-key: root-${{ hashFiles('Cargo.toml') }}
-
       # The libngspice build uses the Xcode command-line tools (clang, make,
       # bison, flex) that the hosted image provides; the macOS branch of the
       # audit uses otool and nm from them. Same assumption as release.yml.
       - name: Verify macOS libngspice build prerequisites
+        if: matrix.os == 'macos'
         run: |
           set -euo pipefail
           for tool in clang make bison flex otool nm install_name_tool codesign curl; do
@@ -437,22 +299,22 @@ jobs:
       # The opt-in bench features (GPUI bench-support and readback with
       # resvg) are off in the workspace build; lint them explicitly. The
       # Windows-only readback path is cfg-gated; this still type-checks the
-      # feature on macOS.
+      # feature on Linux and macOS.
       - name: Run Clippy on omnia-bench with scene-counts and readback
         run: cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings
 
       # Cached checksum-pinned SD12 libngspice artifact (sim-plan.md SD12, SQ9, S1.6).
       # Built by scripts/build-ngspice.sh on cache miss, audited for the SD12
       # linked-library allow-list, and wired to OMNIA_NGSPICE_LIB so S1.6/S2.1/S2.2
-      # run real ngspice tests in CI.
-      - name: Cache SD12 libngspice artifact
+      # run real ngspice tests in CI. Saved only from main.
+      - name: Restore SD12 libngspice artifact
         id: ngspice-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/omnia-ngspice-artifact
           key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh') }}
 
-      - name: Build and audit SD12 libngspice.dylib (cache miss only)
+      - name: Build and audit SD12 libngspice (cache miss only)
         if: steps.ngspice-cache.outputs.cache-hit != 'true'
         run: bash scripts/build-ngspice.sh --out "${{ runner.temp }}/omnia-ngspice-artifact"
 
@@ -471,12 +333,23 @@ jobs:
             exit 1
           fi
           expected="$(awk 'NR == 1 { print tolower($1) }' "$sha_file")"
-          actual="$(shasum -a 256 "$lib" | awk '{ print tolower($1) }')"
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual="$(sha256sum "$lib" | awk '{ print tolower($1) }')"
+          else
+            actual="$(shasum -a 256 "$lib" | awk '{ print tolower($1) }')"
+          fi
           if [ "$actual" != "$expected" ]; then
             echo "${OMNIA_NGSPICE_LIB_NAME} SHA-256 mismatch: expected $expected, got $actual" >&2
             exit 1
           fi
           echo "Verified ${OMNIA_NGSPICE_LIB_NAME} ($actual)"
+
+      - name: Save SD12 libngspice artifact
+        if: github.ref == 'refs/heads/main' && steps.ngspice-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/omnia-ngspice-artifact
+          key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh') }}
 
       # Headless limitation: this runs on a hosted runner with no
       # interactive desktop, where GPUI refuses to open windows. Only
@@ -502,21 +375,21 @@ jobs:
         env:
           OMNIA_HEADLESS_CI: "1"
           OMNIA_NGSPICE_REQUIRED: "1"
-          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/libngspice.dylib
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/${{ matrix.ngspice_lib }}
         run: cargo nextest run --workspace --profile ci
 
       - name: Run doc-tests
         env:
           OMNIA_HEADLESS_CI: "1"
           OMNIA_NGSPICE_REQUIRED: "1"
-          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/libngspice.dylib
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/${{ matrix.ngspice_lib }}
         run: cargo test --workspace --doc
 
       - name: Run the harness = false window and golden suites (they skip themselves here)
         env:
           OMNIA_HEADLESS_CI: "1"
           OMNIA_NGSPICE_REQUIRED: "1"
-          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/libngspice.dylib
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}/omnia-ngspice-artifact/${{ matrix.ngspice_lib }}
         # --workspace (not -p) keeps feature unification identical to the
         # nextest build above, so this reuses its artifacts instead of
         # recompiling GPUI and the app crates with a different feature set.
@@ -555,4 +428,3 @@ jobs:
 
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
-
