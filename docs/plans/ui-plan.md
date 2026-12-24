@@ -1028,6 +1028,16 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   hands the new `LayerVisibility` to every open `SheetCanvas` (canvas-plan.md D5) and repaints
   the shown sheet once; other sheets paint when next shown. Checkbox hover paints the sheet 0
   times.
+  - Chosen (U7.2): Restore all is the first stop, then the five checkboxes in display order;
+    Restore all stays enabled and does nothing when every layer is on. A toggle is the pane's
+    request: the workspace stores it in the `Prefs` global, saves `prefs.ron` and
+    `apply_prefs` hands the `LayerVisibility` to every `SheetCanvas`; a change to the stored
+    layers from anywhere else reaches the pane the same way. Off labels and the count and
+    headings use `text/secondary`, which keeps 4.5:1 on `bg/panel` and on the hovered
+    `bg/raised` row (tested); group headings are drawn in capitals without the study's 0.5
+    letter-spacing, which GPUI text styles do not offer at the pinned revision. The checkbox is
+    drawn inside `panels/visibility.rs`: the one in `approval.rs` is private to that dialog and
+    drawn at 16 px, so no `widgets/checkbox.rs` is added.
 - **Not document data.** Tabs, the project tree and layer visibility never change a document,
   its undo history, modified or autosave state, ERC or simulation results (UINV16). The one
   document change a tab switch can carry is the Inspector draft commit under Hidden focus: an

@@ -1,6 +1,6 @@
 //! Headless keyboard-reach, tab-order, focus-restoration, and accessibility tests (`U4.5`: `UINV12`,
 //! `UINV3`, `UQ14`, `UD20`, `UG8`, `UG9`, `UQ6`; `U7.1`: the Toolbox tabs and pane, `UD22`,
-//! `UINV15`).
+//! `UINV15`; `U7.2`: the Visibility checkboxes).
 
 use gpui::{
     Action, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -2050,4 +2050,61 @@ fn uinv12_project_rows_are_stops_collapsed_rows_are_not(cx: &mut TestAppContext)
         "UINV15: Project exposes no stop while hidden"
     );
     assert_eq!(cx.update(|_, cx| project.read(cx).render_count()), renders);
+}
+
+/// UINV12, UD22, UINV15 (U7.2): on Visibility, Restore all and the five layer checkboxes are
+/// stops in display order between the Toolbox tabs and the sheet, Space toggles the focused
+/// checkbox, and with the Toolbox on Inspector the pane is not mounted and exposes no stop.
+#[gpui::test]
+fn uinv12_visibility_checkboxes_are_stops(cx: &mut TestAppContext) {
+    use omnia_app::panels::visibility::Layer;
+    let (h, cx) = open_shell(cx);
+    cx.update(|_, cx| {
+        h.workspace
+            .update(cx, |ws, cx| ws.toggle_panel(Panel::Toolbox, cx))
+    });
+    cx.run_until_parked();
+    to_mouse(&h, cx);
+    click_on(cx, "toolbox-tab-visibility");
+    let (toolbox, pane) = cx.update(|_, cx| {
+        let toolbox = h.workspace.read(cx).toolbox().unwrap().clone();
+        let pane = toolbox.read(cx).visibility_pane().clone();
+        (toolbox, pane)
+    });
+    let last_tab = cx.update(|_, cx| toolbox.read(cx).tab_focus(ToolboxTab::Visibility).clone());
+    cx.update(|window, cx| window.focus(&last_tab, cx));
+    cx.run_until_parked();
+
+    let mut stops = vec![cx.update(|_, cx| pane.read(cx).restore_focus().clone())];
+    for layer in Layer::ALL {
+        stops.push(cx.update(|_, cx| pane.read(cx).layer_focus(layer).clone()));
+    }
+    for (n, stop) in stops.iter().enumerate() {
+        press(cx, "tab");
+        assert!(h.focused(stop, cx), "stop {n} follows the tabs in order");
+    }
+    press(cx, "tab");
+    assert!(h.sheet_focused(cx), "the sheet follows the last checkbox");
+    press(cx, "shift-tab");
+    assert!(h.focused(&stops[5], cx));
+
+    // Space toggles the focused checkbox (the Grid layer) and focus stays on it.
+    press(cx, "space");
+    assert!(!cx.update(|_, cx| pane.read(cx).layers().grid));
+    assert!(h.focused(&stops[5], cx));
+    press(cx, "space");
+    assert!(cx.update(|_, cx| pane.read(cx).layers().grid));
+
+    // Hidden: on Inspector the pane is not mounted and no stop remains.
+    click_on(cx, "toolbox-tab-inspector");
+    assert!(cx.debug_bounds("visibility-count").is_none());
+    let renders = cx.update(|_, cx| pane.read(cx).render_count());
+    cx.update(|window, cx| window.focus(&last_tab, cx));
+    cx.run_until_parked();
+    press(cx, "tab");
+    assert!(
+        h.sheet_focused(cx),
+        "UINV15: Visibility exposes no stop while hidden"
+    );
+    assert_eq!(cx.update(|_, cx| pane.read(cx).render_count()), renders);
 }
