@@ -409,6 +409,11 @@ Rules enforced by the schema parser (`#[serde(deny_unknown_fields)]`):
 - Electrical roles (`passive`, `input`, `output`, `bidir`, `power`, `ground`, `no_connect`) are
   stored in the embedded definition so ERC and context checks can use them without touching
   external libraries.
+- **Dependent source outputs** (added 2026-12-24, owner decision on #337). `vcvs` declares
+  `out+` as `output` and `out-` as `passive`: `out-` is the return of the source and may share
+  ground or another output's net. `vccs` declares both `out+` and `out-` as `passive`, because
+  current sources in parallel are legal. The control pins stay `input`. `passive` still counts
+  as a driver for `input.undriven` (context plan section 9.4).
 - **Explicit terminal mapping** (amended 2026-11-23, owner-delegated, review of #85). Three
   orders exist and the embedded definition records the mapping between them, so a pin count
   alone never stands in for it:
