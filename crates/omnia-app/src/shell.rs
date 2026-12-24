@@ -1811,7 +1811,7 @@ mod tests {
         key_target::KeyTarget,
         panels::Panel,
     };
-    use gpui::{TestAppContext, VisualTestContext, px};
+    use gpui::{Decorations, TestAppContext, Tiling, VisualTestContext, px};
     use omnia_canvas::tool::Tool;
 
     #[gpui::test]
@@ -1914,6 +1914,18 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let (h, cx) = open(cx);
+        if cfg!(target_os = "linux") {
+            let handle = cx.update(|window, _| window.window_handle());
+            cx.simulate_window_decorations_change(
+                handle,
+                Decorations::Client {
+                    tiling: Tiling::default(),
+                },
+            );
+            let title_bar = cx.update(|_, cx| h.workspace.read(cx).title_bar().unwrap().clone());
+            cx.update(|_, cx| title_bar.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+        }
         // Already in mouse modality: this step credits no switch and must paint nothing.
         assert_eq!(to_mouse(&h, cx), (0, 0));
         let (tab_strip, strip) = cx.update(|_, cx| {
@@ -1965,6 +1977,32 @@ mod tests {
             "strip hover re-rendered the strip"
         );
         assert!(h.sheet_focused(cx));
+
+        // Linux `Decorations::Server` fallback (US1): controls stay hidden; hovering the
+        // remaining chrome still paints the sheet zero times.
+        if cfg!(target_os = "linux") {
+            let handle = cx.update(|window, _| window.window_handle());
+            cx.simulate_window_decorations_change(handle, Decorations::Server);
+            let title_bar = cx.update(|_, cx| h.workspace.read(cx).title_bar().unwrap().clone());
+            cx.update(|_, cx| title_bar.update(cx, |_, cx| cx.notify()));
+            cx.run_until_parked();
+            for control in WindowControl::ALL {
+                assert!(
+                    cx.debug_bounds(control.selector()).is_none(),
+                    "Linux server decorations must hide {}",
+                    control.selector()
+                );
+            }
+            let before = h.sheet_paints(cx);
+            for target in ["menu-file", "menu-help", "window-title"] {
+                move_to(cx, target);
+                assert_eq!(
+                    h.sheet_paints(cx),
+                    before,
+                    "hover over {target} under server decorations: 0 sheet paints"
+                );
+            }
+        }
     }
 
     #[gpui::test]
