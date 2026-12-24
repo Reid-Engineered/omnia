@@ -1,0 +1,16 @@
+# Optional local denylist for scripts/check-pii-secrets.py (RC13).
+#
+# Copy this file to scripts/pii-denylist.local (gitignored) and add one entry
+# per line. Do not commit the filled-in file: it is meant to hold values that
+# must never appear in the repository.
+#
+# Literal lines match case-insensitively. Wrap a Python regular expression in
+# slashes to match a pattern. Blank lines and lines starting with # are ignored.
+#
+# Findings are reported as category "denylist" and never print the matched value.
+#
+# Examples (synthetic placeholders only):
+# fake.person@mail.example
+# Fake Person
+# /home/fakeuser/
+# /fakeperson-[0-9]+/

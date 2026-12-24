@@ -12,3 +12,5 @@ Thumbs.db
 .claude/
 *.bak
 *.orig
+scripts/pii-denylist.local
+.pii-denylist
