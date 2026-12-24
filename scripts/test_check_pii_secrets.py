@@ -5,6 +5,8 @@ from __future__ import annotations
 import gzip
 import importlib.util
 import io
+import os
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -319,6 +321,166 @@ class CheckPiiSecretsTests(unittest.TestCase):
             with zipfile.ZipFile(zp, "w") as zf:
                 zf.writestr("meta.txt", "host=DESKTOP-ABCDEF1\n")
             self.assertIn("desktop_hostname", _cats(GUARD.scan_path(zp, "docs/measurements/X/bundle.zip")))
+
+    def test_scans_tar_xz_member_contents_headers_and_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            leak = Path(td) / "leak.tar.xz"
+            payload = b"cwd=/home/fakeperson/src\n"
+            with tarfile.open(leak, "w:xz") as tf:
+                ti = tarfile.TarInfo("raw/note.txt")
+                ti.size = len(payload)
+                ti.uid = 1000
+                ti.gid = 1000
+                ti.uname = "fakeperson"
+                ti.gname = "fakegroup"
+                tf.addfile(ti, io.BytesIO(payload))
+            cats = _cats(GUARD.scan_path(leak, "docs/measurements/X/leak.tar.xz"))
+            self.assertIn("tar_owner_metadata", cats)
+            self.assertIn("home_path", cats)
+
+            path_leak = Path(td) / "path-leak.tar.xz"
+            clean_payload = b"ok\n"
+            with tarfile.open(path_leak, "w:xz") as tf:
+                ti = tarfile.TarInfo("/home/fakeperson/raw/note.txt")
+                ti.size = len(clean_payload)
+                ti.uid = 0
+                ti.gid = 0
+                ti.uname = ""
+                ti.gname = ""
+                tf.addfile(ti, io.BytesIO(clean_payload))
+            self.assertIn(
+                "home_path",
+                _cats(GUARD.scan_path(path_leak, "docs/measurements/X/path-leak.tar.xz")),
+            )
+
+            clean = Path(td) / "clean.tar.xz"
+            with tarfile.open(clean, "w:xz") as tf:
+                ti = tarfile.TarInfo("raw/note.txt")
+                ti.size = len(clean_payload)
+                ti.uid = 0
+                ti.gid = 0
+                ti.uname = ""
+                ti.gname = ""
+                tf.addfile(ti, io.BytesIO(clean_payload))
+            self.assertEqual(GUARD.scan_path(clean, "docs/measurements/X/clean.tar.xz"), [])
+
+    def test_commit_identity_requires_noreply_or_allowlisted_email(self) -> None:
+        self.assertTrue(GUARD.is_allowed_identity_email("123+user" + "@" + "users.noreply.github.com"))
+        self.assertTrue(GUARD.is_allowed_identity_email("noreply" + "@" + "github.com"))
+        self.assertTrue(GUARD.is_allowed_identity_email("noreply" + "@" + "anthropic.com"))
+        self.assertTrue(GUARD.is_allowed_identity_email("vibe" + "@" + "mistral.ai"))
+        personal = "alice.smith" + "@" + "gmail.example" + ".com"
+        self.assertFalse(GUARD.is_allowed_identity_email(personal))
+        findings = GUARD.scan_identity_pair("commit:deadbeef:author", "Alice Example", personal)
+        cats = _cats(findings)
+        self.assertIn("commit_identity", cats)
+        self.assertIn("email", cats)
+        rendered = "\n".join(f.format() for f in findings)
+        self.assertNotIn(personal, rendered)
+        self.assertNotIn("alice.smith", rendered)
+
+    def test_commit_message_flags_personal_email_and_allows_bot_trailers(self) -> None:
+        personal = "alice.smith" + "@" + "gmail.example" + ".com"
+        bad = "fix: leak\n\nReported by " + personal + "\n"
+        self.assertIn("email", _cats(GUARD.scan_commit_message(bad)))
+
+        allowed = (
+            "fix: scanner\n\n"
+            "Co-Authored-By: Claude <noreply" + "@" + "anthropic.com>\n"
+            "Co-Authored-By: GPT <noreply" + "@" + "openai.com>\n"
+            "Co-authored-by: User <123+user" + "@" + "users.noreply.github.com>\n"
+            "Co-Authored-By: Mistral Vibe <vibe" + "@" + "mistral.ai>\n"
+        )
+        self.assertEqual(GUARD.scan_commit_message(allowed), [])
+
+        commented = "# Please enter the commit message for your changes.\n# " + personal + "\n"
+        self.assertEqual(GUARD.scan_commit_message(commented), [])
+
+    def test_commit_range_scan_in_temp_repo(self) -> None:
+        personal = "alice.smith" + "@" + "gmail.example" + ".com"
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            env = os.environ.copy()
+            env.update(
+                {
+                    "GIT_AUTHOR_NAME": "Alice Example",
+                    "GIT_AUTHOR_EMAIL": personal,
+                    "GIT_COMMITTER_NAME": "Alice Example",
+                    "GIT_COMMITTER_EMAIL": personal,
+                }
+            )
+            subprocess.check_call(["git", "init"], cwd=repo, stdout=subprocess.DEVNULL)
+            subprocess.check_call(["git", "config", "user.name", "Alice Example"], cwd=repo)
+            subprocess.check_call(["git", "config", "user.email", personal], cwd=repo)
+            (repo / "README").write_text("ok\n", encoding="utf-8")
+            subprocess.check_call(["git", "add", "README"], cwd=repo)
+            subprocess.check_call(
+                ["git", "commit", "-m", "add note from " + personal],
+                cwd=repo,
+                env=env,
+                stdout=subprocess.DEVNULL,
+            )
+            cats = _cats(GUARD.scan_commits(repo, "HEAD"))
+            self.assertIn("commit_identity", cats)
+            self.assertIn("email", cats)
+
+            env_ok = os.environ.copy()
+            noreply = "1+tester" + "@" + "users.noreply.github.com"
+            env_ok.update(
+                {
+                    "GIT_AUTHOR_NAME": "Tester",
+                    "GIT_AUTHOR_EMAIL": noreply,
+                    "GIT_COMMITTER_NAME": "Tester",
+                    "GIT_COMMITTER_EMAIL": noreply,
+                }
+            )
+            subprocess.check_call(["git", "config", "user.email", noreply], cwd=repo)
+            subprocess.check_call(["git", "config", "user.name", "Tester"], cwd=repo)
+            (repo / "README").write_text("still ok\n", encoding="utf-8")
+            subprocess.check_call(["git", "add", "README"], cwd=repo)
+            subprocess.check_call(
+                [
+                    "git",
+                    "commit",
+                    "-m",
+                    "safe change\n\nCo-Authored-By: Claude <noreply" + "@" + "anthropic.com>",
+                ],
+                cwd=repo,
+                env=env_ok,
+                stdout=subprocess.DEVNULL,
+            )
+            self.assertEqual(GUARD.scan_commits(repo, "HEAD~1..HEAD"), [])
+
+    def test_local_denylist_flags_configured_literal_without_printing_it(self) -> None:
+        token = "fakeperson-denylist-token"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            deny = root / "scripts"
+            deny.mkdir()
+            (deny / "pii-denylist.local").write_text(token + "\n", encoding="utf-8")
+            GUARD.load_denylist(root)
+            try:
+                findings = GUARD.scan_text("docs/note.md", "hello " + token + "\n")
+                self.assertIn("denylist", _cats(findings))
+                self.assertNotIn(token, findings[0].format())
+            finally:
+                GUARD.load_denylist(Path(__file__).resolve().parent.parent)
+
+    def test_staged_scan_reads_index_blobs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td)
+            subprocess.check_call(["git", "init"], cwd=repo, stdout=subprocess.DEVNULL)
+            subprocess.check_call(
+                ["git", "config", "user.email", "1+tester" + "@" + "users.noreply.github.com"],
+                cwd=repo,
+            )
+            subprocess.check_call(["git", "config", "user.name", "Tester"], cwd=repo)
+            leak = repo / "note.txt"
+            leak.write_text("path=/home/fakeperson/src\n", encoding="utf-8")
+            subprocess.check_call(["git", "add", "note.txt"], cwd=repo)
+            leak.write_text("clean working tree\n", encoding="utf-8")
+            cats = _cats(GUARD.scan_staged(repo))
+            self.assertIn("home_path", cats)
 
 
 if __name__ == "__main__":
