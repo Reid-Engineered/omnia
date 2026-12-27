@@ -59,7 +59,7 @@ As in AGENTS.md: `cargo fmt --all --check`, `cargo clippy --workspace --all-targ
 | A3.x | nothing | after A1.10 |
 | A4.1 | T4.3, T5.2 | after T5.2 |
 | A4.3 | T5.3 | after T5.3 |
-| A4.6 | nothing | **now**, before the `0.1.0` tag (AQ19) |
+| A4.6 | nothing | done, before the `0.1.0` tag (AQ19) |
 | A6.1, A6.2, A6.6 | nothing in canvas or wiring | after the `0.1.0` tag, U7.2 and U7.3 (ui-plan.md UQ31) |
 | A6.3 | ui-roadmap.md U8.5 | after U8.5 |
 
@@ -322,11 +322,12 @@ own in turn.
 - Done when: B3, B5 and B9 under agent load are recorded from the reference machine by the
   owner; a miss is recorded as a miss.
 
-### A4.6 Turn auto-approve off · todo
+### A4.6 Turn auto-approve off · done
 - Lane: canvas · Depends: A4.5 · Read: mcp-plan.md 11.6.4, AQ7, AQ19; ui-plan.md UD3, UINV3, UINV5
 - Owns: `crates/omnia-app/src/approval.rs`, `actions.rs` (one Tools menu item and `CommandState`'s
   new flag), `shell.rs` (the action's handler beside Preferences, and the flag's feed: `Shell`
-  holds the `AgentHost` handle and already writes `CommandState`)
+  holds the `AgentHost` handle and already writes `CommandState`), and the UINV3 walk in
+  `tests/focus.rs`, which must reach every registry action
 - Do: AQ7 says auto-approve is revocable anytime, but the checkbox is only on the dialog it
   suppresses, so detaching is the only way out. Add Tools > "Ask Before Agent Edits", enabled only
   while a session has auto-approve on; it clears the flag for every session. It cannot turn
@@ -1118,3 +1119,5 @@ tests (bench: 67 pass, 3 fail, 1 ignored). Updated-head Windows checks remain fo
 2026-12-26 A6.0 done (`HA6` signed 2026-12-26; AD15, 11.6.8, AQ16 to AQ19) — Owner approved edit approvals in the Agent dock (AD15, 11.6.7) and the clearer previews (11.6.8), and answered AQ19 yes: A4.6 goes in before the `0.1.0` tag, as an exception to the `UQ17` freeze for that task only. AQ16, AQ17 and AQ18 keep their defaults. 11.6.6 records what HA4 items 2 and 3 become. The rest of A6 waits for the tag (ui-plan.md UQ31). Documentation only: no code changed and no cargo check was run.
 
 2026-12-26 A6 plan review (AD15, 11.6.7, 11.6.8, A4.6, #402) — Independent review by GPT-6.3 Astra found four P1 and six P2 issues; all were checked against the source and fixed here and in ui-roadmap.md. A press binds to `pending_id`, not the per-session `approval_id`. The log offers Undo only for a commit that pushed a history entry, because a no-op leaves the person's cursor in place. U8.5 depends on A6.2, which removes a cycle in the table. The mockup accepts only known URL values. A4.6 owns `shell.rs`; AINV16 leaves out undo and redo; A6.1, A6.6 and A6.3 are serialised on `approval.rs`; parked requests stay live; UINV12's changes are staged. New: ATC-panel-07 to ATC-panel-09 and ATC-diff-06, and the status bar names the selection while its outline is hidden. A re-check confirmed all ten and found three P2 task gaps, also fixed: U8.1 owns the panel-toggle render tests in `shell.rs`, A6.1 passes the client kind on from `agent_ipc.rs`, and scenarios that need the dock's own controls run in U8.5 and A6.3. Documentation and mockup only: no code changed and no cargo check was run.
+
+2026-12-26 A4.6 done (AQ7, AQ19, UD3, UINV3, UINV5) — Added Tools > "Ask Before Agent Edits" (`tools.ask_before_agent_edits`), enabled only while a session has auto-approve on. It clears the flag for every session and cannot turn it on. `AgentHost` notifies when the flag changes, and `Shell` observes it and feeds `CommandState::agent_auto_approve`. Clearing also unticks an open edit dialog's checkbox, so approving that edit does not turn the flag back on. Edits still queued ask when they reach the front; the commit step is one synchronous turn, so a clear cannot land inside it. Three simulated-input tests in `approval.rs` cover the done-when list, and they fail when the clearing is removed. Deviation: `tests/focus.rs` was added to Owns, because the UINV3 walk must reach every registry action; it now walks Tools with the flag off and on. No golden opens the Tools menu, so RC3 has nothing to recapture for this. Local checks on macOS (pinned toolchain, certifies nothing): fmt, both Clippy runs, `cargo deny check` and all non-golden tests pass. The golden suites fail on macOS with the same per-image differences on `origin/main` `49086c14`, so they are left to Windows CI. Mcp-plan.md 11.6.4 and 11.6.7 and ui-plan.md are updated.

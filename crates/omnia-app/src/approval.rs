@@ -1535,7 +1535,18 @@ impl ApprovalCoordinator {
 
     /// Fallback session teardown when called synchronously without `&mut App`.
     pub(crate) fn mark_session_closed_async(&mut self, session: SessionId) {
-        self.sessions.remove(&session);
+        let had_auto_approve = self
+            .sessions
+            .remove(&session)
+            .is_some_and(|s| s.tier1_auto_approve);
+        if had_auto_approve
+            && let (Some(app), Some(host)) = (self.async_app.clone(), self.host_self.clone())
+        {
+            app.spawn(async move |cx| {
+                let _ = host.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
         let active_matches = self
             .active
             .as_ref()
@@ -1576,6 +1587,16 @@ impl ApprovalCoordinator {
     pub(crate) fn set_session_tier1_auto_approve(&mut self, session: SessionId, enabled: bool) {
         if let Some(state) = self.sessions.get_mut(&session) {
             state.tier1_auto_approve = enabled;
+        }
+    }
+
+    pub(crate) fn any_tier1_auto_approve(&self) -> bool {
+        self.sessions.values().any(|s| s.tier1_auto_approve)
+    }
+
+    fn clear_tier1_auto_approve(&mut self) {
+        for state in self.sessions.values_mut() {
+            state.tier1_auto_approve = false;
         }
     }
 
@@ -1802,8 +1823,8 @@ impl crate::AgentHost {
         let weak_host = cx.weak_entity();
         self.approval
             .set_shell(shell.clone(), weak_host.clone(), cx.to_async());
-        if let Some(shell) = shell.upgrade() {
-            shell.update(cx, |shell, _| shell.attach_agent_host(weak_host));
+        if let (Some(shell), Some(host)) = (shell.upgrade(), weak_host.upgrade()) {
+            shell.update(cx, |shell, cx| shell.attach_agent_host(&host, cx));
         }
     }
 
@@ -1877,6 +1898,7 @@ impl crate::AgentHost {
     ) {
         self.approval
             .set_session_tier1_auto_approve(session, enabled);
+        cx.notify();
         if let Some(act) = &self.approval.active
             && act.item.session == session
             && act.item.tier == Tier::Edit
@@ -1889,6 +1911,28 @@ impl crate::AgentHost {
             });
         }
         self.pump_approvals(cx);
+    }
+
+    /// True while any session has Tier-1 auto-approve on (`AQ7`, A4.6).
+    pub fn any_tier1_auto_approve(&self) -> bool {
+        self.approval.any_tier1_auto_approve()
+    }
+
+    /// Turns Tier-1 auto-approve off for every session (`AQ7`, A4.6). Edits still queued ask when
+    /// they reach the front; one already committed stays. An open edit dialog's checkbox is
+    /// cleared too, so approving it cannot turn the session's flag back on.
+    ///
+    /// Never pumps the queue: `Shell` calls this from its own update, and pumping reads `Shell`.
+    pub fn clear_tier1_auto_approve(&mut self, cx: &mut Context<Self>) {
+        self.approval.clear_tier1_auto_approve();
+        if let Some(dialog) = self.approval.active_dialog() {
+            dialog.update(cx, |dialog, cx| {
+                if dialog.session_auto_approve() {
+                    dialog.toggle_session_auto_approve(cx);
+                }
+            });
+        }
+        cx.notify();
     }
 
     /// Currently active modal [`AgentApprovalDialog`], if one is open in `Shell`.
@@ -1936,6 +1980,7 @@ impl crate::AgentHost {
             service.host_mut().detaching = false;
             closed
         };
+        cx.notify();
         self.pump_approvals(cx);
         closed
     }
@@ -3488,6 +3533,7 @@ impl crate::AgentHost {
         if item.tier == Tier::Edit {
             self.approval
                 .set_session_tier1_auto_approve(item.session, session_auto_approve);
+            cx.notify();
         }
 
         if let Some(ws) = workspace {
@@ -5438,6 +5484,181 @@ mod tests {
             code_of(&finish_started(&s2, cx)),
             Some(ErrorCode::ApprovalDenied)
         );
+    }
+
+    const ASK_ITEM: &str = "tools.ask_before_agent_edits";
+
+    fn ask_item_enabled(h: &H, cx: &mut VisualTestContext) -> bool {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let state = h.workspace.read(cx).command_state().unwrap().read(cx);
+            (crate::actions::action_spec(ASK_ITEM).unwrap().enabled)(state)
+        })
+    }
+
+    /// Opens Tools and clicks the item, as a person would.
+    fn click_ask_item(cx: &mut VisualTestContext) {
+        for selector in ["menu-tools", "menu-item-tools.ask_before_agent_edits"] {
+            let at = bounds(cx, selector).center();
+            cx.simulate_click(at, Modifiers::none());
+            cx.run_until_parked();
+        }
+    }
+
+    fn submit_part(
+        agent: &AppAgent,
+        session: SessionId,
+        doc_id: DocId,
+        rev: u64,
+        cx: &mut VisualTestContext,
+    ) -> Arc<Mutex<Option<Response>>> {
+        let at = Pt {
+            x: rev as i32 * 8 * GRID_NM,
+            y: 0,
+        };
+        let op = place(&format!("R{}", rev + 1), at);
+        let task = agent.host.update(cx, |h, cx| {
+            h.submit(session, apply_req(doc_id, rev, vec![op], None), cx)
+        });
+        start_task(task, cx)
+    }
+
+    fn dialog_open(agent: &AppAgent, cx: &mut VisualTestContext) -> bool {
+        agent
+            .host
+            .read_with(cx, |h, _| h.active_approval_dialog().is_some())
+    }
+
+    /// AQ7, A4.6: the checkbox hides the dialog it lives on, so the menu item is the way back.
+    #[gpui::test]
+    fn ask_before_agent_edits_menu_item_turns_auto_approve_off(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("ask-again");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+        assert!(!ask_item_enabled(&h, cx), "no session has it on (UINV5)");
+
+        // Tick the checkbox and approve.
+        let first = submit_part(&agent, agent.session, doc, 0, cx);
+        assert!(dialog_open(&agent, cx));
+        assert!(!ask_item_enabled(&h, cx), "nothing is on until Approve");
+        cx.simulate_keystrokes("shift-tab space tab tab enter");
+        assert_eq!(finish_started(&first, cx).revision(), Some(1));
+        assert!(ask_item_enabled(&h, cx));
+
+        // The next edit applies without a dialog.
+        let second = submit_part(&agent, agent.session, doc, 1, cx);
+        assert!(!dialog_open(&agent, cx));
+        assert_eq!(finish_started(&second, cx).revision(), Some(2));
+
+        // Choosing the item changes no document, and the edit after it asks again, unticked.
+        click_ask_item(cx);
+        assert!(!ask_item_enabled(&h, cx));
+        let third = submit_part(&agent, agent.session, doc, 2, cx);
+        let dialog = agent
+            .host
+            .read_with(cx, |h, _| h.active_approval_dialog())
+            .expect("the edit after the menu item asks");
+        assert!(!dialog.read_with(cx, |d, _| d.session_auto_approve()));
+        assert!(third.lock().unwrap().is_none(), "still waiting");
+        cx.simulate_keystrokes("tab enter");
+        assert_eq!(finish_started(&third, cx).revision(), Some(3));
+        assert!(!ask_item_enabled(&h, cx), "approving did not turn it on");
+    }
+
+    /// A4.6: one choice covers every session, detaching the last one disables the item, and a
+    /// disabled item does nothing (UINV5).
+    #[gpui::test]
+    fn ask_before_agent_edits_clears_every_session_and_follows_detach(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("ask-again-two");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let other = agent.host.update(cx, |h, _| h.open_session());
+        let set = |session, on, cx: &mut VisualTestContext| {
+            agent.host.update(cx, |h, cx| {
+                h.set_session_tier1_auto_approve(session, on, cx);
+            });
+        };
+        let on = |session, cx: &mut VisualTestContext| {
+            agent
+                .host
+                .read_with(cx, |h, _| h.is_session_tier1_auto_approve(session))
+        };
+        sync_call(&agent, Operation::New(NoArgs {}), cx);
+
+        set(agent.session, true, cx);
+        set(other, true, cx);
+        assert!(ask_item_enabled(&h, cx));
+        click_ask_item(cx);
+        assert!(!on(agent.session, cx) && !on(other, cx));
+        assert!(!ask_item_enabled(&h, cx));
+
+        // It never turns auto-approve on, by menu or by dispatch.
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::AskBeforeAgentEdits), cx);
+        });
+        cx.run_until_parked();
+        assert!(!on(agent.session, cx) && !on(other, cx));
+
+        // It stays enabled until the last session with the flag has gone.
+        set(agent.session, true, cx);
+        set(other, true, cx);
+        agent.host.update(cx, |h, cx| h.detach_session(other, cx));
+        assert!(ask_item_enabled(&h, cx));
+        agent
+            .host
+            .update(cx, |h, cx| h.detach_session(agent.session, cx));
+        assert!(!ask_item_enabled(&h, cx));
+
+        // The synchronous teardown path reports it as well.
+        let last = agent.host.update(cx, |h, _| h.open_session());
+        set(last, true, cx);
+        assert!(ask_item_enabled(&h, cx));
+        agent.host.update(cx, |h, _| h.close_session(last));
+        assert!(!ask_item_enabled(&h, cx));
+    }
+
+    /// A4.6: an edit queued behind another dialog was not yet approved, so it asks once cleared; the
+    /// edit committed before the clear stays committed exactly once.
+    #[gpui::test]
+    fn clearing_auto_approve_makes_a_queued_edit_ask_and_keeps_the_committed_one(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("ask-again-queued");
+        let agent = attach_app(&h, dir.roots(), cx);
+        let doc = sync_call(&agent, Operation::New(NoArgs {}), cx)
+            .doc_id()
+            .unwrap();
+        agent.host.update(cx, |h, cx| {
+            h.set_session_tier1_auto_approve(agent.session, true, cx);
+        });
+        let done = submit_part(&agent, agent.session, doc, 0, cx);
+        assert_eq!(finish_started(&done, cx).revision(), Some(1));
+
+        // Another modal holds the queue, then the flag is cleared before the edit reaches the front.
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::Preferences), cx);
+        });
+        cx.run_until_parked();
+        assert!(h.shell.read_with(cx, |s, cx| s.has_open_modal(cx)));
+        let queued = submit_part(&agent, agent.session, doc, 1, cx);
+        assert!(queued.lock().unwrap().is_none());
+        agent
+            .host
+            .update(cx, |h, cx| h.clear_tier1_auto_approve(cx));
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(dialog_open(&agent, cx), "the queued edit asks");
+        let entity = agent
+            .host
+            .read_with(cx, |h, _| h.document(agent.session, doc))
+            .unwrap();
+        cx.update(|_, cx| assert_eq!(entity.read(cx).doc().read(cx).revision(), 1));
+        cx.simulate_keystrokes("tab enter");
+        assert_eq!(finish_started(&queued, cx).revision(), Some(2));
     }
 
     #[gpui::test]

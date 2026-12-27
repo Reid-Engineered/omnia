@@ -10,8 +10,8 @@ use gpui::{
 use omnia_app::{
     Shell, Workspace,
     actions::{
-        ACTIONS, About, AcSweepAnalysis, CanvasEdits, CloseTab, CommandState, Copy,
-        CreateComponent, Cut, CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete,
+        ACTIONS, About, AcSweepAnalysis, AskBeforeAgentEdits, CanvasEdits, CloseTab, CommandState,
+        Copy, CreateComponent, Cut, CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete,
         InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open,
         OpenRecent, Paste, PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences,
         PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs,
@@ -890,6 +890,7 @@ impl Render for SpyRoot {
         root = on_spy::<PauseSimulation>(root, &self.executed);
         root = on_spy::<StopSimulation>(root, &self.executed);
         root = on_spy::<CreateComponent>(root, &self.executed);
+        root = on_spy::<AskBeforeAgentEdits>(root, &self.executed);
         root = on_spy::<ReportsUnavailable>(root, &self.executed);
         root = on_spy::<ToggleInstrument>(root, &self.executed);
         root = on_spy::<NextTab>(root, &self.executed);
@@ -1031,6 +1032,26 @@ fn uinv3_every_registry_action_executes_from_keyboard_alone(cx: &mut TestAppCont
         .expect("Simulate menu");
     let mut prefix = Vec::new();
     walk_menu_level(cx, &menu, sim_idx, &mut prefix);
+
+    // Turn agent auto-approve on and traverse Tools again: Ask Before Agent Edits is enabled only
+    // then (A4.6), and until then the walk above must have skipped it (UINV5).
+    assert!(
+        !executed.borrow().contains("tools.ask_before_agent_edits"),
+        "UINV5: Ask Before Agent Edits ran while auto-approve was off"
+    );
+    cx.update(|_, cx| {
+        state.update(cx, |s, cx| {
+            s.agent_auto_approve = true;
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    let tools_idx = TopMenu::ALL
+        .iter()
+        .position(|m| *m == TopMenu::Tools)
+        .expect("Tools menu");
+    let mut prefix = Vec::new();
+    walk_menu_level(cx, &menu, tools_idx, &mut prefix);
 
     // Restore SimState::Idle so bound shortcuts cover Run as well.
     let idle_state = CommandState {

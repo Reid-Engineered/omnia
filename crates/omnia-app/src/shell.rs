@@ -16,8 +16,8 @@
 
 use crate::{
     actions::{
-        About, CommandState, KeyContext, Preferences, Quit, ScreenKind, SetTheme, ShowShortcuts,
-        action_spec,
+        About, AskBeforeAgentEdits, CommandState, KeyContext, Preferences, Quit, ScreenKind,
+        SetTheme, ShowShortcuts, action_spec,
     },
     agent_host::AgentHost,
     approval::{AGENT_DIALOG_MARGIN_PX, AGENT_SHEET_TOP_OFFSET_PX, AgentApprovalDialog},
@@ -272,6 +272,7 @@ pub struct Shell {
     recovery_dialog: Option<Entity<RecoveryDialog>>,
     approval_dialog: Option<Entity<AgentApprovalDialog>>,
     agent_host: Option<WeakEntity<AgentHost>>,
+    _agent_host_subscription: Option<Subscription>,
     _workspace_subscription: Subscription,
     _home_subscription: Subscription,
     _first_boot_subscription: Option<Subscription>,
@@ -362,6 +363,7 @@ impl Shell {
             recovery_dialog: None,
             approval_dialog: None,
             agent_host: None,
+            _agent_host_subscription: None,
             _workspace_subscription: workspace_subscription,
             _home_subscription: home_subscription,
             _first_boot_subscription: first_boot_subscription,
@@ -579,8 +581,35 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn attach_agent_host(&mut self, host: WeakEntity<AgentHost>) {
-        self.agent_host = Some(host);
+    pub(crate) fn attach_agent_host(&mut self, host: &Entity<AgentHost>, cx: &mut Context<Self>) {
+        self.agent_host = Some(host.downgrade());
+        self._agent_host_subscription = Some(cx.observe(host, |shell, host, cx| {
+            let on = host.read(cx).any_tier1_auto_approve();
+            shell.sync_agent_auto_approve(on, cx);
+        }));
+    }
+
+    /// Feeds `CommandState::agent_auto_approve`, notifying only when it changes (UINV5, A4.6).
+    fn sync_agent_auto_approve(&self, on: bool, cx: &mut Context<Self>) {
+        let Some(state) = self.workspace.read(cx).command_state().cloned() else {
+            return;
+        };
+        if state.read(cx).agent_auto_approve != on {
+            state.update(cx, |state, cx| {
+                state.agent_auto_approve = on;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Tools > Ask Before Agent Edits: every session asks again from its next edit (AQ7, A4.6).
+    fn ask_before_agent_edits(&mut self, cx: &mut Context<Self>) {
+        if !self.action_enabled("tools.ask_before_agent_edits", cx) {
+            return;
+        }
+        if let Some(host) = self.agent_host.as_ref().and_then(WeakEntity::upgrade) {
+            host.update(cx, |host, cx| host.clear_tier1_auto_approve(cx));
+        }
     }
 
     /// Returns `true` when any modal dialog (including [`AgentApprovalDialog`]) is open.
@@ -1441,6 +1470,9 @@ impl Render for Shell {
                 )
                 .on_action(cx.listener(|this, _: &Preferences, window, cx| {
                     this.open_preferences_dialog(window, cx);
+                }))
+                .on_action(cx.listener(|this, _: &AskBeforeAgentEdits, _, cx| {
+                    this.ask_before_agent_edits(cx);
                 }))
                 .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
                     this.open_shortcuts_dialog(window, cx);

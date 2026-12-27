@@ -1234,9 +1234,16 @@ in-app approval enforced by `AgentHost` so the agent can never approve itself (`
 | Tier | Operations | App-mode rule | Session auto-approve (`AQ7`) |
 | --- | --- | --- | --- |
 | 0 | Reads, `validate`, `preview`, `new`, `open` inside roots, clean `close`, `request_status`, `job_*`, `route`/`snap`/`hit`, `render_svg`, `sim_*` | Auto-allow (no dialog, no ghosts) | n/a |
-| 1 | `apply`, `apply_job` (pre-commit gate), `undo`, `redo` | Interactive approval dialog + `AgentPreviewGhost` on target tab, bound to `(doc_id, base_revision, base_lineage, preview_id/step)` via `effect_digest` (`AQ10`) | Opt-in `"Approve undoable edits for this session"` (off by default at every session start; memory-only, never persisted to `prefs.ron`; revocable anytime; resets on disconnect) |
+| 1 | `apply`, `apply_job` (pre-commit gate), `undo`, `redo` | Interactive approval dialog + `AgentPreviewGhost` on target tab, bound to `(doc_id, base_revision, base_lineage, preview_id/step)` via `effect_digest` (`AQ10`) | Opt-in `"Approve undoable edits for this session"` (off by default at every session start; memory-only, never persisted to `prefs.ron`; revocable anytime with Tools > "Ask Before Agent Edits", below; resets on disconnect) |
 | 2 | `save` writing a new file inside roots (`WriteFile`) | Interactive approval dialog per request (no ghosts) | Never bypassed by Tier-1 session toggle |
 | 3 | `save` overwriting an existing file (`OverwriteFile`); dirty `close` with `discard_unsaved: true` (`DiscardUnsaved`) | Interactive approval dialog per request in the app window (`AD7`). Wire `ApprovalEcho` does **not** bypass the app dialog; dirty `close` still requires `discard_unsaved: true` before any dialog opens | Never bypassed by Tier-1 session toggle |
+
+**Turning auto-approve off (`AQ7`, `A4.6`).** The checkbox is on the dialog it stops from opening,
+so the menu has the way back: Tools > "Ask Before Agent Edits" (`tools.ask_before_agent_edits`).
+It clears the flag for every session, is enabled only while a session has it on
+(`CommandState::agent_auto_approve`, `UINV5`), and can never turn it on. An edit already committed
+stays; one still queued asks when it reaches the front. Home has no Tools menu, so the item is
+reached from the workspace.
 
 **Two-phase non-blocking flow.** Because `AgentService` is synchronous (`AD1`, `AINV8`) while the
 GPUI UI thread must remain responsive to paint ghosts and handle modal input:
@@ -1425,8 +1432,8 @@ provides and how approvals behave there.
   `initialize`, and `omnia-cli` does not pass it on.
 - `agent_ipc.rs` accepts a `hello` with exactly four fields and closes the connection on a message
   type it does not know, so new fields and messages need negotiation.
-- `AQ7` promises auto-approve is "revocable anytime", but its only control is on the Tier 1
-  dialog, which stops opening once it is on. A4.6 fixes this without waiting for the dock.
+- `AQ7` promises auto-approve is "revocable anytime". Its checkbox is on the Tier 1 dialog, which
+  stops opening once it is on, so A4.6 added Tools > "Ask Before Agent Edits" (11.6.4).
 - The app always starts with `Roots::empty()` and has no setting for roots. An attached agent's
   `open` and `save` are therefore always refused with `path_outside_root`, and the save dialogs
   of 11.6.4 are not reachable today (AQ18).
