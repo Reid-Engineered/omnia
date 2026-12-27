@@ -14,12 +14,12 @@ default = true
 [[pins]]
 number = "1"
 name = "out+"
-role = "output"
+role = "passive"
 
 [[pins]]
 number = "2"
 name = "out-"
-role = "output"
+role = "passive"
 
 [[pins]]
 number = "3"
