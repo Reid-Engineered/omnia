@@ -134,7 +134,7 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
 | `SK10` | Reference ground node | SPICE node `"0"` (`NodeId(0)`). A net maps to `NodeId(0)` exactly when it carries declared ground evidence as context `CK4` defines it, which is `SQ3`'s default: a part whose symbol class is `Ground`, or a label whose text is exactly `0`. Lowering reads that evidence from `Circuit::bindings` (context `C1.9`, `XD4`). A `ground`-role pin (parts `PD5`) does not set the reference, and a name such as `GND` or `AGND` never does: it gets the `ERC001` hint, shared with context `ground.name_only`. Context `CD13` name/topology heuristics feed context findings only, never solver connectivity. |
 | `SK11` | Engine timeout & cancel grace | Cooperative cancel grace `50 ms`, hard process kill (for `ngspice` worker) or `ControlFlow::Break(())` abort (for `RIS-C`) within `100 ms` (`SB4`). |
 | `SK12` | Circuit limits | Max `65,535` nodes, `65,535` devices, `64` live probe channels per run (guarding both engines and IPC framing). |
-| `SK13` | Recovery limits (`SD16`; HYPOTHESIS until `SS3`) | At most `6` attempts, counting re-checks, each with its own wall-time limit; there is no separate total. The per-attempt limit is not set here: S6.2 measures how long failing attempts take on each engine and proposes it, and `HS5` approves it. An attempt that reaches the limit is stopped, recorded as `timed out` (not as failed to converge), and the next one starts. Stop cancels within `SK11`. |
+| `SK13` | Recovery limits (`SD16`; HYPOTHESIS until `SS3`) | At most `6` attempts, counting re-checks, each with its own wall-time limit; the worst case is therefore `6` times that limit, and the panel shows it while recovery runs. The per-attempt limit is not set here: S6.2 measures how long failing attempts take on each engine and proposes it, and `HS5` approves it. An attempt that reaches the limit is stopped, recorded as `timed out` (not as failed to converge), and the next one starts. Stop cancels within `SK11`. |
 | `SK14` | Recovery adjustments (`SD16`; HYPOTHESIS until `SS3`) | Exact class: `ITL1 = 500`; transient maximum step divided by `10`. Approximate class: Gear order 2 integration; `RELTOL = 1e-2`; `1 GΩ` from each suspect net to ground. The shunt is never below `1 GΩ`. |
 
 ## 5. Architecture
@@ -601,8 +601,7 @@ on every engine failure, whether or not recovery (`SD16`) is requested.
   a proven cause (`SD13`).
 - `SimError::TimestepTooSmall` gains `nodes`. `ngspice` can name a node or a device instance in
   its message (`src/spicelib/analysis/ckttroub.c`) and Omnia currently discards both. A device
-  gives its part and that part's nets, marked as coming from the device, not as nets the solver
-  named.
+  gives its part only. No net is reported, because the solver did not name one.
 - A transient run whose initial operating point fails is reported as `NoConvergence` with phase
   `OperatingPoint`, not as `TimestepTooSmall`. `ngspice`'s last operating-point fallback is itself
   a transient (`optran`), so it can print "timestep too small" before the requested transient
