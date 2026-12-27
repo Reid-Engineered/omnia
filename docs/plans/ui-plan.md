@@ -309,7 +309,8 @@ while the canvas §10 reference/golden upgrade gate is pending.
   Tab, Home, Preferences, Quit); Edit (Undo, Redo, Cut, Copy, Paste, Delete, Select All, Rotate,
   Mirror Horizontal, Mirror Vertical); View (Zoom In, Zoom Out, Zoom Area, Fit, Full Screen,
   Toolbox, Spreadsheet, Results, Theme ▸); Place (Part ▸ by category, Wire, Net Label); Simulate
-  (analysis items, Run, Pause, Stop: all disabled, UD19); Tools (Create component…, U6.4), Reports (empty except a disabled
+  (analysis items, Run, Pause, Stop: all disabled, UD19); Tools (Create component…, U6.4;
+  Ask Before Agent Edits, mcp-plan.md 11.6.4), Reports (empty except a disabled
   "Not available yet" item); Window (Next Tab, Previous Tab, open tabs, open instruments); Help
   (Keyboard Shortcuts, About Omnia).
 
@@ -1365,6 +1366,7 @@ pub struct CommandState {
     pub has_selection: bool, pub has_clip: bool, pub canvas_edits: CanvasEdits,
     pub toolbox: bool, pub spreadsheet: bool, pub results: bool, pub full_screen: bool,
     pub sim: SimState, pub theme: ThemeChoice,
+    pub agent_auto_approve: bool,                   // any agent session; fed by Shell (mcp-plan.md A4.6)
 }
 pub struct CanvasEdits { pub undo: bool, pub delete: bool, pub clipboard: bool, pub place: bool }
                                                     // which canvas methods exist yet (U5.x flips)
