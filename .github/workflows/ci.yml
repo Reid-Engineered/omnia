@@ -31,6 +31,9 @@ jobs:
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
+        with:
+          # Full history so the RC13 guard can scan every commit in the PR range.
+          fetch-depth: 0
 
       # rust-toolchain.toml pins the channel (1.98.1) and the rustfmt and
       # clippy components; this action installs exactly that toolchain.
@@ -211,7 +214,7 @@ jobs:
         run: python scripts/generate-rust-notices.py --verify
 
       - name: Check repository for PII, Tailscale metadata, and secrets (RC13)
-        run: python scripts/check-pii-secrets.py
+        run: python scripts/check-pii-secrets.py --ci
 
       - name: Run PII/secrets guard unit tests (RC13)
         run: python -m unittest scripts/test_check_pii_secrets.py -v

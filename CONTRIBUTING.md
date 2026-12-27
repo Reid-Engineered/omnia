@@ -32,6 +32,14 @@ cargo xtask parts
 
 For `ngspice` integration tests locally, build `libngspice` once with `scripts/build-ngspice.sh` (Linux/macOS) or `scripts/build-ngspice.ps1` (Windows).
 
+Install the PII/secrets Git hooks once per clone (RC13). The pre-commit hook scans staged files only; the commit-msg hook scans the message and requires a GitHub noreply author/committer email (`users.noreply.github.com`) or an allowlisted bot address:
+
+```sh
+python3 scripts/install-git-hooks.py
+```
+
+That command sets `core.hooksPath` to `.githooks` for this clone. To add names or other values that pattern rules cannot catch, copy [`scripts/pii-denylist.example`](scripts/pii-denylist.example) to `scripts/pii-denylist.local` (gitignored) and fill it in. Do not commit the filled-in denylist.
+
 ## Standard checks
 
 Every pull request must pass the same checks that CI runs in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):

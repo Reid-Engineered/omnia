@@ -82,6 +82,7 @@ Omnia pins its Rust toolchain in [`rust-toolchain.toml`](https://github.com/Reid
 ```sh
 git clone https://github.com/Reid-Engineered/omnia.git
 cd omnia
+python3 scripts/install-git-hooks.py
 cargo build --release --locked -p omnia-app -p omnia-cli -p omnia-ngspice-worker
 ./target/release/omnia-app examples/circuits/rc-lowpass.omnia
 ```
