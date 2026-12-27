@@ -123,6 +123,10 @@ struct NamedSvg {
 
 /// Asset path of the bare globe mark (UK2: title bar; `brand/omnia-mark.svg`, viewBox 126x126).
 pub const BRAND_MARK: &str = "brand/omnia-mark.svg";
+/// Asset path of the thin-line globe behind the First boot hero (UK9), same viewBox as the mark.
+pub const BRAND_GLOBE_LINE: &str = "brand/omnia-globe-line.svg";
+/// Asset path of the hairline drawn along the First boot globe (UK9).
+pub const BRAND_GLOBE_HAIRLINE: &str = "brand/omnia-globe-hairline.svg";
 /// Asset path of the globe-O `omnia` wordmark (UK8, UK9; `brand/omnia-wordmark.svg`).
 pub const BRAND_WORDMARK: &str = "brand/omnia-wordmark.svg";
 /// Width over height of the wordmark's viewBox (`290.85 x 82.93`).
@@ -170,6 +174,14 @@ const NAMED_SVGS: &[NamedSvg] = &[
     NamedSvg {
         path: BRAND_MARK,
         bytes: include_bytes!("../../../brand/omnia-mark.svg"),
+    },
+    NamedSvg {
+        path: BRAND_GLOBE_LINE,
+        bytes: include_bytes!("../../../brand/omnia-globe-line.svg"),
+    },
+    NamedSvg {
+        path: BRAND_GLOBE_HAIRLINE,
+        bytes: include_bytes!("../../../brand/omnia-globe-hairline.svg"),
     },
     NamedSvg {
         path: BRAND_WORDMARK,
@@ -487,6 +499,8 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for (path, on_disk) in [
             (BRAND_MARK, Some("brand/omnia-mark.svg")),
+            (BRAND_GLOBE_LINE, Some("brand/omnia-globe-line.svg")),
+            (BRAND_GLOBE_HAIRLINE, Some("brand/omnia-globe-hairline.svg")),
             (BRAND_WORDMARK, Some("brand/omnia-wordmark.svg")),
             (UI_STAR_4, None),
             (

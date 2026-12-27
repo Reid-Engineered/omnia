@@ -27,17 +27,17 @@ use crate::{
     persist::{Prefs, SimEngineFile, SymbolStyle},
     sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
-    widgets::{BrandMark, ButtonVariant, Icon, TextButton, Wordmark, button::no_pointer_focus},
+    widgets::{ButtonVariant, GlobeBackdrop, Icon, TextButton, Wordmark, button::no_pointer_focus},
 };
 use gpui::{
-    App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, PathBuilder,
-    Render, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, WindowControlArea, canvas,
-    div, point, prelude::*, px,
+    App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    ParentElement as _, PathBuilder, Pixels, Point, Render, Role, ScrollHandle, SharedString,
+    Stateful, Toggled, Window, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 use omnia_sim::EngineKind;
 use omnia_symbols::SymbolLibrary;
-use omnia_theme::{GRAPHITE, GRAY, Theme};
+use omnia_theme::{GRAPHITE, GRAY, Rgba, Theme};
 use std::{rc::Rc, sync::Arc};
 
 /// Hero panel width at the 1440x900 reference frame (`UK9`).
@@ -46,6 +46,13 @@ pub const HERO_WIDTH: f32 = 588.0;
 pub const HERO_INSET: f32 = 12.0;
 /// Corner radius of the hero panel (`UK9`).
 pub const HERO_RADIUS: f32 = 18.0;
+/// Panel height the hero is drawn for at the 1440x900 reference frame (`UK9`).
+const HERO_HEIGHT: f32 = 876.0;
+/// Side of the square backdrop globe, and its position in the hero (`UK9`): the drawn curve is
+/// 567 px wide from x = 136 and runs off the panel's right edge.
+const GLOBE_SIZE: f32 = 638.4;
+const GLOBE_X: f32 = 100.8;
+const GLOBE_Y: f32 = 210.8;
 /// Height of the hero's globe-O `omnia` wordmark (`UK9`).
 pub const HERO_WORDMARK_HEIGHT: f32 = 52.0;
 /// Horizontal origin of the setup column at 1440x900 (`UK9`: `12 + 588 + 40 = 640`).
@@ -68,8 +75,6 @@ const SIM_ENGINE_OPTIONS: [EngineChoice; 2] = [EngineChoice::Ngspice, EngineChoi
 pub enum FirstBootEvent {
     /// The user accepted the shown setup choices (`Enter` or `"Start designing"`).
     Accept(Prefs),
-    /// The user accepted setup and asked to open a bundled sample design.
-    OpenSample(Prefs),
 }
 
 impl EventEmitter<FirstBootEvent> for FirstBootScreen {}
@@ -84,8 +89,6 @@ pub struct FirstBootScreen {
     theme_focus: [FocusHandle; 3],
     symbol_focus: [FocusHandle; 2],
     sim_focus: [FocusHandle; 2],
-    other_engine_focus: FocusHandle,
-    sample_focus: FocusHandle,
     start_focus: FocusHandle,
     scroll_handle: ScrollHandle,
     renders: u64,
@@ -144,8 +147,6 @@ impl FirstBootScreen {
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
-            other_engine_focus: cx.focus_handle().tab_stop(true),
-            sample_focus: cx.focus_handle().tab_stop(true),
             start_focus: cx.focus_handle().tab_stop(true),
             scroll_handle: ScrollHandle::new(),
             renders: 0,
@@ -227,16 +228,6 @@ impl FirstBootScreen {
         cx.emit(FirstBootEvent::Accept(self.prefs.clone()));
     }
 
-    /// Accepts setup and asks [`crate::Shell`] to open a bundled sample.
-    pub fn open_sample(&mut self, cx: &mut Context<Self>) {
-        cx.emit(FirstBootEvent::OpenSample(self.prefs.clone()));
-    }
-
-    fn toggle_other_engine(&mut self, cx: &mut Context<Self>) {
-        let next = self.sim_engine().toggled();
-        self.set_sim_engine(next, cx);
-    }
-
     /// How many times this view has rendered.
     pub fn render_count(&self) -> u64 {
         self.renders
@@ -307,21 +298,23 @@ impl FirstBootScreen {
         let view_select = cx.entity();
         let view_left = cx.entity();
         let view_right = cx.entity();
+        let small = compact.w || compact.h;
         let card_height = if compact.h {
             60.0
         } else if compact.w {
             92.0
         } else {
-            104.0
+            112.0
         };
-        let card_pad = if compact.w || compact.h { 8.0 } else { 12.0 };
-        let card_gap = if compact.w || compact.h { 8.0 } else { 12.0 };
+        let pad_x = if small { 8.0 } else { 12.0 } - CARD_BORDER;
+        let pad_y = if small { 8.0 } else { 14.0 } - CARD_BORDER;
 
         let card = selectable_card(
             CardSpec {
                 selector,
                 aria_label: title,
                 selected,
+                framed: true,
                 focus_handle: &handle,
                 active,
             },
@@ -340,41 +333,26 @@ impl FirstBootScreen {
         .flex_1()
         .min_w_0()
         .h(px(card_height))
-        .p(px(card_pad))
+        .px(px(pad_x))
+        .py(px(pad_y))
         .flex()
         .flex_row()
-        .items_center()
-        .gap(px(card_gap));
+        .items_start()
+        .gap(px(if small { 8.0 } else { 14.0 }));
 
         if let Some(preview_theme) = preview_theme {
-            card.child(render_theme_thumbnail(
-                preview_theme,
-                compact.w || compact.h,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.0))
-                    .child(radio_dot(selected, active))
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.0))
-                            .text_color(theme::color(active.text_primary))
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .text_size(px(11.5))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(subtitle),
-                    ),
-            )
+            card.child(render_theme_thumbnail(preview_theme, compact))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .pt(px(if small { 0.0 } else { 2.0 }))
+                        .child(radio_dot(selected, active))
+                        .child(card_title(title, active).mt(px(if compact.h { 1.0 } else { 12.0 })))
+                        .child(card_subtitle(subtitle, 11.5, 14.0, active)),
+                )
         } else {
             card.child(
                 div()
@@ -382,29 +360,31 @@ impl FirstBootScreen {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(6.0))
+                    .pt(px(if small { 0.0 } else { 1.0 }))
+                    .pl(px(if small { 0.0 } else { 4.0 }))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(if small { 8.0 } else { 10.0 }))
                             .child(radio_dot(selected, active))
-                            .child(
-                                div()
-                                    .font_family("Inter")
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(13.0))
-                                    .text_color(theme::color(active.text_primary))
-                                    .child(title),
-                            ),
+                            .child(card_title(title, active)),
                     )
                     .child(
-                        div()
-                            .font_family("Inter")
-                            .text_size(px(11.5))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(subtitle),
+                        card_subtitle(
+                            subtitle,
+                            if small { 11.0 } else { 12.0 },
+                            if small { 13.0 } else { 15.0 },
+                            active,
+                        )
+                        .mt(px(if compact.h {
+                            0.0
+                        } else if small {
+                            8.0
+                        } else {
+                            12.0
+                        })),
                     ),
             )
         }
@@ -436,21 +416,22 @@ impl FirstBootScreen {
         let view_select = cx.entity();
         let view_left = cx.entity();
         let view_right = cx.entity();
+        let small = compact.w || compact.h;
         let card_height = if compact.h {
             50.0
         } else if compact.w {
             82.0
         } else {
-            92.0
+            96.0
         };
-        let card_pad = if compact.w || compact.h { 8.0 } else { 12.0 };
-        let card_gap = if compact.w || compact.h { 10.0 } else { 14.0 };
+        let card_pad = if small { 8.0 } else { 12.0 } - CARD_BORDER;
 
         selectable_card(
             CardSpec {
                 selector,
                 aria_label: title,
                 selected,
+                framed: true,
                 focus_handle: &handle,
                 active,
             },
@@ -472,8 +453,8 @@ impl FirstBootScreen {
         .p(px(card_pad))
         .flex()
         .flex_row()
-        .items_center()
-        .gap(px(card_gap))
+        .items_start()
+        .gap(px(if small { 10.0 } else { 18.0 }))
         .child(render_symbol_thumbnail(style, active, compact))
         .child(
             div()
@@ -481,29 +462,19 @@ impl FirstBootScreen {
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .gap(px(4.0))
+                .pt(px(if small { 0.0 } else { 5.0 }))
                 .child(
                     div()
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(if small { 8.0 } else { 10.0 }))
                         .child(radio_dot(selected, active))
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(13.0))
-                                .text_color(theme::color(active.text_primary))
-                                .child(title),
-                        ),
+                        .child(card_title(title, active)),
                 )
                 .child(
-                    div()
-                        .font_family("Inter")
-                        .text_size(px(11.5))
-                        .text_color(theme::color(active.text_secondary))
-                        .child(subtitle),
+                    card_subtitle(subtitle, if small { 11.5 } else { 12.0 }, 15.0, active)
+                        .mt(px(if compact.h { 0.0 } else { 12.0 })),
                 ),
         )
     }
@@ -529,61 +500,46 @@ impl FirstBootScreen {
                 ("first-boot-sim-risc", "RIS-C", "preview", &self.risc_status)
             }
         };
+        // The row reads as designed while the self-test runs or passes; a problem replaces the
+        // text, so a broken engine is never shown as ready (`D8`).
         let meta: SharedString = match (engine, status) {
-            (EngineChoice::Ngspice, SelfTestStatus::Running) => {
-                "Bundled \u{b7} running self-test on this machine\u{2026}".into()
+            (EngineChoice::Ngspice, SelfTestStatus::Running | SelfTestStatus::Passed { .. }) => {
+                "Bundled".into()
             }
-            (EngineChoice::Ngspice, SelfTestStatus::Passed { elapsed }) => format!(
-                "Bundled \u{b7} tested on this machine in {}",
-                SelfTestStatus::format_elapsed(*elapsed)
-            )
-            .into(),
             (EngineChoice::Ngspice, SelfTestStatus::Unavailable) => {
-                "Bundled ngspice not available in this build".into()
+                "Not available in this build".into()
             }
             (EngineChoice::Ngspice, SelfTestStatus::Failed(reason)) => {
                 format!("Bundled \u{b7} self-test failed: {reason}").into()
             }
-            (EngineChoice::RiscPreview, SelfTestStatus::Running) => {
-                "Omnia's own SPICE engine, written in Rust \u{b7} testing\u{2026}".into()
-            }
-            (EngineChoice::RiscPreview, SelfTestStatus::Passed { elapsed }) => format!(
-                "Omnia's own SPICE engine, written in Rust \u{b7} verified in {}",
-                SelfTestStatus::format_elapsed(*elapsed)
-            )
-            .into(),
+            (
+                EngineChoice::RiscPreview,
+                SelfTestStatus::Running | SelfTestStatus::Passed { .. },
+            ) => "Omnia's own SPICE engine, written in Rust \u{b7} in development".into(),
             (EngineChoice::RiscPreview, SelfTestStatus::Unavailable) => {
-                "Omnia's own SPICE engine, written in Rust \u{b7} unavailable".into()
+                "Omnia's own SPICE engine, written in Rust \u{b7} not available in this build"
+                    .into()
             }
             (EngineChoice::RiscPreview, SelfTestStatus::Failed(reason)) => format!(
                 "Omnia's own SPICE engine, written in Rust \u{b7} self-test failed: {reason}"
             )
             .into(),
         };
-        let status_dot = match status {
-            SelfTestStatus::Passed { .. } => active.accent_mint,
-            SelfTestStatus::Running | SelfTestStatus::Unavailable | SelfTestStatus::Failed(_) => {
-                active.text_secondary
-            }
-        };
-        let status_label = match status {
-            SelfTestStatus::Running => None,
-            SelfTestStatus::Passed { .. } => None,
-            SelfTestStatus::Unavailable => Some("unavailable"),
-            SelfTestStatus::Failed(_) => Some("failed"),
-        };
+        // Mint marks the stable engine once its self-test has passed; the preview engine keeps
+        // the hollow mark.
+        let ready =
+            engine == EngineChoice::Ngspice && matches!(status, SelfTestStatus::Passed { .. });
 
         let handle = self.sim_focus[index].clone();
         let view_select = cx.entity();
         let view_left = cx.entity();
         let view_right = cx.entity();
-        let row_py = if compact.h { 2.0 } else { 10.0 };
-
         selectable_card(
             CardSpec {
                 selector,
                 aria_label: title,
                 selected,
+                framed: false,
                 focus_handle: &handle,
                 active,
             },
@@ -599,10 +555,9 @@ impl FirstBootScreen {
         .on_action(move |_: &NavRight, window, cx| {
             view_right.update(cx, |this, cx| this.cycle_sim_engine(1, window, cx));
         })
-        .tab_stop(true)
         .w_full()
-        .px(px(14.0))
-        .py(px(row_py))
+        .h(px(if compact.h { 36.0 } else { ROW_HEIGHT }))
+        .px(px(16.0 - CARD_BORDER))
         .flex()
         .flex_row()
         .items_center()
@@ -617,29 +572,7 @@ impl FirstBootScreen {
                 .flex_1()
                 .min_w_0()
                 .child(radio_dot(selected, active))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(if compact.h { 0.0 } else { 2.0 }))
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(13.0))
-                                .text_color(theme::color(active.text_primary))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .text_size(px(11.5))
-                                .text_color(theme::color(active.text_secondary))
-                                .child(meta),
-                        ),
-                ),
+                .child(row_text(title, meta, active)),
         )
         .child(
             div()
@@ -647,60 +580,59 @@ impl FirstBootScreen {
                 .flex_row()
                 .flex_none()
                 .items_center()
-                .gap(px(8.0))
-                .when_some(status_label, |row, label| {
-                    row.child(status_pill(label, active))
-                })
+                .gap(px(12.0))
                 .child(status_pill(tag, active))
-                .child(
-                    div()
-                        .size(px(8.0))
-                        .rounded_full()
-                        .bg(theme::color(status_dot)),
-                ),
+                .child(status_mark(ready, active)),
         )
     }
 
-    /// The first-boot hero: globe-O wordmark, tagline, large bleeding mark, three feature
-    /// rows, and the version / local-only footer.
+    /// The `Setup · verified 0.1` hero (`UK9`): the globe-O wordmark, a short rule, the Asimovian
+    /// tagline, the thin-line globe running off the right edge, and the version.
     fn render_hero(
         &self,
         hero_width: f32,
+        hero_height: f32,
         compact_h: bool,
         active: &'static Theme,
     ) -> Stateful<Div> {
-        let pad_x = if hero_width < 420.0 { 24.0 } else { 44.0 };
-        let pad_top = if compact_h { 36.0 } else { 56.0 };
-        let pad_bottom = if compact_h { 16.0 } else { 24.0 };
-        let wordmark_h = if hero_width < 420.0 {
+        let narrow = hero_width < 420.0;
+        let pad_x = if narrow { 24.0 } else { 50.0 };
+        let wordmark_h = if narrow {
             HERO_WORDMARK_HEIGHT * 0.75
         } else {
             HERO_WORDMARK_HEIGHT
         };
-        let version_label: SharedString =
-            format!("v{} \u{b7} first run", env!("CARGO_PKG_VERSION")).into();
-        let mark_size = if compact_h { 420.0 } else { 760.0 };
+        // The rule and tagline are one 310 px wide block, shrunk together in a narrow panel.
+        let copy_scale = ((hero_width - 2.0 * pad_x) / 312.0).clamp(0.5, 1.0);
+        let globe_scale = (hero_width / HERO_WIDTH)
+            .min(hero_height / HERO_HEIGHT)
+            .min(1.0);
+        let globe_y =
+            GLOBE_Y * globe_scale + (hero_height - HERO_HEIGHT * globe_scale).max(0.0) * 0.5;
+        let version_label: SharedString = format!("v{}", env!("CARGO_PKG_VERSION")).into();
 
         div()
             .id("first-boot-hero")
             .debug_selector(|| "first-boot-hero".to_owned())
             .relative()
-            .flex()
-            .flex_col()
             .flex_none()
             .w(px(hero_width))
             .h_full()
             .overflow_hidden()
             .rounded(px(HERO_RADIUS))
             .bg(theme::color(active.bg_panel))
-            .border_1()
-            .border_color(theme::color(active.rule))
             .child(
                 div()
+                    .id("first-boot-globe")
+                    .debug_selector(|| "first-boot-globe".to_owned())
                     .absolute()
-                    .left(px(if compact_h { -40.0 } else { -80.0 }))
-                    .bottom(px(if compact_h { -80.0 } else { -160.0 }))
-                    .child(BrandMark::new(active.rule).size(px(mark_size))),
+                    .left(px(GLOBE_X * globe_scale))
+                    .top(px(globe_y))
+                    .child(GlobeBackdrop::new(
+                        px(GLOBE_SIZE * globe_scale),
+                        active.rule,
+                        active.highlight,
+                    )),
             )
             .child(
                 div()
@@ -708,60 +640,53 @@ impl FirstBootScreen {
                     .flex()
                     .flex_col()
                     .size_full()
-                    .pt(px(pad_top))
-                    .pb(px(pad_bottom))
+                    .pt(px(if compact_h { 44.0 } else { 83.0 }))
+                    .pb(px(if compact_h { 16.0 } else { 24.0 }))
                     .px(px(pad_x))
                     .child(
                         div()
                             .id("first-boot-wordmark")
                             .debug_selector(|| "first-boot-wordmark".to_owned())
+                            .flex_none()
                             .role(Role::Image)
                             .aria_label("Omnia")
-                            .pt(px(3.0))
                             .child(Wordmark::new(px(wordmark_h), active.text_primary)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(16.0))
+                            .ml(px(3.0 * copy_scale))
+                            .w(px(308.0 * copy_scale))
+                            .h(px(1.0))
+                            .bg(theme::color(active.text_muted))
+                            .opacity(0.55),
                     )
                     .child(
                         div()
                             .id("first-boot-tagline")
                             .debug_selector(|| "first-boot-tagline".to_owned())
-                            .pt(px(if compact_h { 10.0 } else { 16.0 }))
+                            .flex_none()
+                            .mt(px(14.0))
                             .font_family(fonts::BRAND)
-                            .text_size(px(if compact_h { 15.0 } else { 17.0 }))
+                            .text_size(px(20.0 * copy_scale))
+                            .line_height(px(26.0 * copy_scale))
+                            .whitespace_nowrap()
                             .text_color(theme::color(active.text_secondary))
-                            .child("Capture, simulate and measure circuits."),
+                            .child("Schematic capture and simulation."),
                     )
                     .child(div().flex_1().min_h(px(8.0)))
                     .child(
                         div()
-                            .id("first-boot-features")
-                            .debug_selector(|| "first-boot-features".to_owned())
-                            .child(render_feature_rows(compact_h, active)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
+                            .id("first-boot-version")
+                            .debug_selector(|| "first-boot-version".to_owned())
                             .flex_none()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.0))
-                            .pt(px(if compact_h { 12.0 } else { 20.0 }))
-                            .child(
-                                div()
-                                    .font_family(fonts::MONO)
-                                    .text_size(px(11.0))
-                                    // UQ1: drawn over the globe mark (`rule`).
-                                    .text_color(theme::color(active.text_primary))
-                                    .child(version_label),
-                            )
-                            .child(
-                                div()
-                                    .font_family("Inter")
-                                    .text_size(px(11.5))
-                                    // UQ1: drawn over the globe mark (`rule`).
-                                    .text_color(theme::color(active.text_primary))
-                                    .child("Local \u{b7} designs stay on this machine"),
-                            ),
+                            .font_family(fonts::MONO)
+                            .text_size(px(11.5))
+                            .line_height(px(16.0))
+                            // UQ1: `text/muted`, as designed, is below 4.5:1 on the panel.
+                            .text_color(theme::color(active.text_secondary))
+                            .child(version_label),
                     ),
             )
     }
@@ -769,6 +694,7 @@ impl FirstBootScreen {
     fn render_setup(
         &self,
         setup_width: f32,
+        setup_height: f32,
         compact_h: bool,
         active: &'static Theme,
         window: &mut Window,
@@ -778,8 +704,16 @@ impl FirstBootScreen {
             w: setup_width < 660.0,
             h: compact_h,
         };
-        let section_gap = if compact_h { 4.0 } else { 20.0 };
-        let header_gap = if compact_h { 2.0 } else { 10.0 };
+        // Between the compact layout and 820 px the gaps close up so section 4 stays in view.
+        let tight = setup_height < 820.0;
+        let section_gap = if compact_h {
+            4.0
+        } else if tight {
+            10.0
+        } else {
+            23.0
+        };
+        let header_gap = if compact_h { 2.0 } else { 12.0 };
         let basics_subtitle: SharedString = format!(
             "{} built-in symbols \u{b7} ships with the app",
             self.builtin_symbol_count
@@ -804,7 +738,7 @@ impl FirstBootScreen {
             .flex()
             .flex_row()
             .w_full()
-            .gap(px(if compact.w { 8.0 } else { 12.0 }))
+            .gap(px(8.0))
             .child(self.render_symbol_card(0, SymbolStyle::Ieee, compact, active, window, cx))
             .child(self.render_symbol_card(1, SymbolStyle::Iec, compact, active, window, cx));
 
@@ -814,8 +748,9 @@ impl FirstBootScreen {
             .flex()
             .flex_col()
             .w_full()
+            .py(px(if compact_h { 0.0 } else { 5.0 }))
             .rounded(px(12.0))
-            .bg(theme::color(active.bg_panel))
+            .bg(theme::color(active.bg_card))
             .border_1()
             .border_color(theme::color(active.rule))
             .child(library_row(LibraryRowSpec {
@@ -828,7 +763,6 @@ impl FirstBootScreen {
                 compact_h,
             }));
 
-        let other_engine = cx.entity();
         let simulator_card = div()
             .id("first-boot-simulator")
             .debug_selector(|| "first-boot-simulator".to_owned())
@@ -837,13 +771,13 @@ impl FirstBootScreen {
             .flex()
             .flex_col()
             .w_full()
+            .py(px(if compact_h { 0.0 } else { 5.0 }))
             .rounded(px(12.0))
-            .bg(theme::color(active.bg_panel))
+            .bg(theme::color(active.bg_card))
             .border_1()
             .border_color(theme::color(active.rule))
-            .overflow_hidden()
             .child(self.render_simulator_row(0, EngineChoice::Ngspice, compact, active, window, cx))
-            .child(library_divider(active))
+            .child(row_divider(active))
             .child(self.render_simulator_row(
                 1,
                 EngineChoice::RiscPreview,
@@ -853,19 +787,12 @@ impl FirstBootScreen {
                 cx,
             ));
 
-        let open_sample = TextButton::new("first-boot-open-sample", "Open a sample")
-            .variant(ButtonVariant::Plain)
-            .height(px(36.0))
-            .padding_x(px(16.0))
-            .focus_handle(&self.sample_focus)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.open_sample(cx);
-            }));
-
         let start_designing = TextButton::new("first-boot-start", "Start designing")
             .variant(ButtonVariant::Primary)
-            .height(px(36.0))
-            .padding_x(px(18.0))
+            .width(px(166.0))
+            .height(px(if compact_h { 36.0 } else { 40.0 }))
+            .padding_x(px(10.0))
+            .radius(px(8.0))
             .shortcut("\u{21b5}")
             .focus_handle(&self.start_focus)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -881,29 +808,36 @@ impl FirstBootScreen {
             .w(px(setup_width))
             .h_full()
             .pt(px(if compact_h { 16.0 } else { 40.0 }))
-            .pb(px(if compact_h { 6.0 } else { 14.0 }))
+            .pb(px(if compact_h { 6.0 } else { 8.0 }))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .gap(px(if compact_h { 2.0 } else { 4.0 }))
-                    .pb(px(if compact_h { 6.0 } else { 22.0 }))
+                    .gap(px(if compact_h { 2.0 } else { 5.0 }))
+                    .pb(px(if compact_h {
+                        6.0
+                    } else if tight {
+                        20.0
+                    } else {
+                        31.0
+                    }))
                     .child(
                         div()
                             .font_family("Inter")
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(if compact_h { 24.0 } else { 30.0 }))
+                            .text_size(px(if compact_h { 22.0 } else { 26.0 }))
+                            .line_height(px(if compact_h { 27.0 } else { 31.0 }))
                             .text_color(theme::color(active.text_primary))
-                            .child("Set up Omnia"),
+                            .child("Let\u{2019}s set up Omnia"),
                     )
                     .child(
                         div()
                             .font_family("Inter")
-                            .text_size(px(13.0))
-                            // UQ1: text on bg_backdrop uses text_primary in both themes.
-                            .text_color(theme::color(active.text_primary))
-                            .child("Appearance, symbols and the simulator can be changed later in Settings."),
+                            .text_size(px(14.0))
+                            .line_height(px(17.0))
+                            .text_color(theme::color(secondary_on_backdrop(active)))
+                            .child("You can change any of these later in Preferences."),
                     ),
             )
             .child(
@@ -922,12 +856,7 @@ impl FirstBootScreen {
                             .flex()
                             .flex_col()
                             .gap(px(header_gap))
-                            .child(section_header(
-                                "1",
-                                "Appearance",
-                                Some("defaults to Graphite"),
-                                active,
-                            ))
+                            .child(section_header("1", "Appearance", active))
                             .child(appearance_cards),
                     )
                     .child(
@@ -935,12 +864,7 @@ impl FirstBootScreen {
                             .flex()
                             .flex_col()
                             .gap(px(header_gap))
-                            .child(section_header(
-                                "2",
-                                "Schematic symbols",
-                                Some("stored for new sheets"),
-                                active,
-                            ))
+                            .child(section_header("2", "Schematic symbols", active))
                             .child(symbol_cards),
                     )
                     .child(
@@ -948,7 +872,7 @@ impl FirstBootScreen {
                             .flex()
                             .flex_col()
                             .gap(px(header_gap))
-                            .child(section_header("3", "Part libraries", None, active))
+                            .child(section_header("3", "Part libraries", active))
                             .child(libraries_card),
                     )
                     .child(
@@ -956,11 +880,7 @@ impl FirstBootScreen {
                             .flex()
                             .flex_col()
                             .gap(px(header_gap))
-                            .child(simulator_section_header(
-                                other_engine,
-                                &self.other_engine_focus,
-                                active,
-                            ))
+                            .child(section_header("4", "Simulator", active))
                             .child(simulator_card),
                     ),
             )
@@ -972,27 +892,9 @@ impl FirstBootScreen {
                     .flex_row()
                     .flex_none()
                     .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .pt(px(if compact_h { 10.0 } else { 18.0 }))
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .text_size(px(12.0))
-                            // UQ1: text on bg_backdrop uses text_primary in both themes.
-                            .text_color(theme::color(active.text_primary))
-                            .child("Press Enter to accept these defaults."),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(open_sample)
-                            .child(start_designing),
-                    ),
+                    .justify_end()
+                    .pt(px(if compact_h { 8.0 } else { 18.0 }))
+                    .child(start_designing),
             )
     }
 }
@@ -1038,8 +940,20 @@ impl Render for FirstBootScreen {
                     .size_full()
                     .p(px(HERO_INSET))
                     .gap(px(gap))
-                    .child(self.render_hero(hero_width, compact_h, active))
-                    .child(self.render_setup(setup_width, compact_h, active, window, cx)),
+                    .child(self.render_hero(
+                        hero_width,
+                        (total_height - 2.0 * HERO_INSET).max(0.0),
+                        compact_h,
+                        active,
+                    ))
+                    .child(self.render_setup(
+                        setup_width,
+                        total_height,
+                        compact_h,
+                        active,
+                        window,
+                        cx,
+                    )),
             )
             .child(render_frameless_window_bar(active, window))
     }
@@ -1139,58 +1053,105 @@ fn frameless_window_control(control: WindowControl, active: &'static Theme) -> S
     }
 }
 
-fn section_header(
-    number: &'static str,
-    title: &'static str,
-    hint: Option<&'static str>,
-    active: &'static Theme,
-) -> Div {
+/// Border of a selectable card; constant so selecting one never moves its content.
+const CARD_BORDER: f32 = 1.5;
+/// Height of a row in the Part libraries and Simulator cards (`UK9`).
+const ROW_HEIGHT: f32 = 48.0;
+
+/// `text/secondary` where it reaches 4.5:1 on `bg/backdrop`, else `text/primary` (`UQ1`): the
+/// Gray pair is 4.27:1.
+fn secondary_on_backdrop(active: &Theme) -> Rgba {
+    if theme::contrast_ratio(active.text_secondary, active.bg_backdrop) >= 4.5 {
+        active.text_secondary
+    } else {
+        active.text_primary
+    }
+}
+
+fn section_header(number: &'static str, title: &'static str, active: &'static Theme) -> Div {
     div()
         .flex()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap(px(8.0))
+        .gap(px(12.0))
         .child(
             div()
                 .flex()
-                .flex_row()
+                .flex_none()
                 .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(22.0))
-                        .rounded_full()
-                        .bg(theme::color(active.bg_raised))
-                        .font_family("Source Code Pro")
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(11.0))
-                        .text_color(theme::color(active.text_primary))
-                        .child(number),
-                )
-                .child(
-                    div()
-                        .font_family("Inter")
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(13.5))
-                        .text_color(theme::color(active.text_primary))
-                        .child(title),
-                ),
+                .justify_center()
+                .size(px(24.0))
+                .rounded_full()
+                .bg(theme::color(active.bg_raised))
+                .font_family(fonts::MONO)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(11.5))
+                .line_height(px(14.0))
+                .text_color(theme::color(active.text_primary))
+                .child(number),
         )
-        .when_some(hint, |row, hint| {
-            row.child(
-                div()
-                    .font_family("Inter")
-                    .text_size(px(11.5))
-                    // UQ1: text directly on bg_backdrop uses text_primary.
-                    .text_color(theme::color(active.text_primary))
-                    .child(hint),
-            )
-        })
+        .child(
+            div()
+                .font_family("Inter")
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(15.0))
+                .line_height(px(18.0))
+                .text_color(theme::color(active.text_primary))
+                .child(title),
+        )
+}
+
+fn card_title(title: &'static str, active: &'static Theme) -> Div {
+    div()
+        .font_family("Inter")
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(14.0))
+        .line_height(px(17.0))
+        .text_color(theme::color(active.text_primary))
+        .child(title)
+}
+
+fn card_subtitle(
+    subtitle: &'static str,
+    size: f32,
+    line_height: f32,
+    active: &'static Theme,
+) -> Div {
+    div()
+        .mt(px(3.0))
+        .font_family("Inter")
+        .text_size(px(size))
+        .line_height(px(line_height))
+        .text_color(theme::color(active.text_secondary))
+        .child(subtitle)
+}
+
+/// The name over its description, shared by the library and simulator rows.
+fn row_text(title: &'static str, meta: SharedString, active: &'static Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(px(3.0))
+        .child(
+            div()
+                .font_family("Inter")
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(13.5))
+                .line_height(px(16.0))
+                .text_color(theme::color(active.text_primary))
+                .child(title),
+        )
+        .child(
+            div()
+                .font_family("Inter")
+                .text_size(px(12.0))
+                .line_height(px(15.0))
+                .truncate()
+                .text_color(theme::color(active.text_secondary))
+                .child(meta),
+        )
 }
 
 fn status_pill(label: &'static str, active: &'static Theme) -> Div {
@@ -1199,16 +1160,31 @@ fn status_pill(label: &'static str, active: &'static Theme) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .px(px(10.0))
-        .h(px(24.0))
-        .rounded(px(6.0))
-        .bg(theme::color(active.bg_raised))
+        .px(px(9.0))
+        .h(px(22.0))
+        .rounded(px(11.0))
         .border_1()
         .border_color(theme::color(active.rule))
-        .font_family("Source Code Pro")
+        .font_family(fonts::MONO)
         .text_size(px(11.0))
+        .line_height(px(14.0))
         .text_color(theme::color(active.text_secondary))
         .child(label)
+}
+
+/// A filled mint dot when `ready`, else a hollow ring.
+fn status_mark(ready: bool, active: &'static Theme) -> Div {
+    let mark = div().flex_none().rounded_full();
+    if ready {
+        mark.size(px(8.0))
+            .mx(px(2.0))
+            .bg(theme::color(active.accent_mint))
+    } else {
+        mark.size(px(10.0))
+            .mx(px(1.0))
+            .border(px(1.4))
+            .border_color(theme::color(active.text_secondary))
+    }
 }
 
 fn radio_dot(selected: bool, active: &'static Theme) -> Div {
@@ -1219,7 +1195,8 @@ fn radio_dot(selected: bool, active: &'static Theme) -> Div {
         .justify_center()
         .size(px(16.0))
         .rounded_full()
-        .border_2()
+        .border(px(1.4))
+        // `text/muted`, as designed, is below 3:1 on the Gray card.
         .border_color(theme::color(if selected {
             active.text_primary
         } else {
@@ -1228,7 +1205,7 @@ fn radio_dot(selected: bool, active: &'static Theme) -> Div {
         .when(selected, |dot| {
             dot.child(
                 div()
-                    .size(px(7.0))
+                    .size(px(8.0))
                     .rounded_full()
                     .bg(theme::color(active.text_primary)),
             )
@@ -1241,6 +1218,8 @@ struct CardSpec<'a> {
     selector: &'static str,
     aria_label: &'static str,
     selected: bool,
+    /// Draws the card's own frame; a row inside a card has none.
+    framed: bool,
     focus_handle: &'a FocusHandle,
     active: &'static Theme,
 }
@@ -1283,9 +1262,11 @@ fn selectable_card(
             .tab_stop(true)
             .cursor_pointer()
             .rounded(px(12.0))
-            .bg(theme::color(active.bg_panel))
-            .border_2()
-            .border_color(theme::color(if spec.selected {
+            .bg(theme::color(active.bg_card))
+            .border(px(CARD_BORDER))
+            .border_color(theme::color(if !spec.framed {
+                active.bg_card
+            } else if spec.selected {
                 active.text_primary
             } else {
                 active.rule
@@ -1314,260 +1295,175 @@ fn selectable_card(
 }
 
 /// Live miniature workspace thumbnail rendered strictly in `preview_theme` tokens (`UD15`,
-/// `UINV1`).
-fn render_theme_thumbnail(preview_theme: &'static Theme, compact: bool) -> Div {
-    let width = if compact { 60.0 } else { 88.0 };
-    let height = if compact { 48.0 } else { 64.0 };
+/// `UINV1`), drawn on the design's 118x84 grid and scaled for small cards.
+fn render_theme_thumbnail(preview_theme: &'static Theme, compact: CompactLayout) -> Div {
+    let k = if compact.h {
+        0.51
+    } else if compact.w {
+        0.75
+    } else {
+        1.0
+    };
     let ink = theme::color(preview_theme.stage_ink);
     let trace = theme::color(preview_theme.probe_a);
+    let block = move |x: f32, y: f32, w: f32, h: f32, radius: f32, fill: Rgba| {
+        div()
+            .absolute()
+            .left(px(x * k))
+            .top(px(y * k))
+            .w(px(w * k))
+            .h(px(h * k))
+            .rounded(px(radius * k))
+            .bg(theme::color(fill))
+    };
 
     div()
-        .flex()
+        .relative()
         .flex_none()
-        .flex_col()
-        .w(px(width))
-        .h(px(height))
-        .rounded(px(8.0))
-        .p(px(4.0))
-        .gap(px(3.0))
+        .w(px(118.0 * k))
+        .h(px(84.0 * k))
+        .rounded(px(6.0))
+        .overflow_hidden()
         .bg(theme::color(preview_theme.bg_backdrop))
-        .border_1()
-        .border_color(theme::color(preview_theme.rule))
-        .child(
-            div()
-                .w_full()
-                .h(px(5.0))
-                .rounded(px(2.0))
-                .bg(theme::color(preview_theme.bg_panel)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .min_h_0()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .h_full()
-                        .rounded(px(4.0))
-                        .bg(theme::color(preview_theme.stage_paper))
-                        .overflow_hidden()
-                        .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    let w = f32::from(bounds.size.width);
-                                    let h = f32::from(bounds.size.height);
-                                    if w < 12.0 || h < 12.0 {
-                                        return;
-                                    }
-                                    let x0 = f32::from(bounds.origin.x);
-                                    let y0 = f32::from(bounds.origin.y);
-                                    let mut p = PathBuilder::stroke(px(1.0));
-                                    let ym = y0 + h * 0.56;
-                                    let yb = y0 + h * 0.80;
-                                    // Miniature wire loop and capacitor plates.
-                                    p.move_to(point(px(x0 + w * 0.12), px(ym)));
-                                    p.line_to(point(px(x0 + w * 0.30), px(ym)));
-                                    p.move_to(point(px(x0 + w * 0.30), px(ym - 4.0)));
-                                    p.line_to(point(px(x0 + w * 0.30), px(ym + 4.0)));
-                                    p.move_to(point(px(x0 + w * 0.36), px(ym - 4.0)));
-                                    p.line_to(point(px(x0 + w * 0.36), px(ym + 4.0)));
-                                    p.move_to(point(px(x0 + w * 0.36), px(ym)));
-                                    p.line_to(point(px(x0 + w * 0.52), px(ym)));
-                                    p.move_to(point(px(x0 + w * 0.12), px(ym)));
-                                    p.line_to(point(px(x0 + w * 0.12), px(yb)));
-                                    p.line_to(point(px(x0 + w * 0.78), px(yb)));
-                                    if let Ok(path) = p.build() {
-                                        window.paint_path(path, ink);
-                                    }
-                                },
-                            )
-                            .size_full(),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(4.0))
-                                .right(px(4.0))
-                                .w(px(if compact { 20.0 } else { 28.0 }))
-                                .h(px(if compact { 14.0 } else { 20.0 }))
-                                .rounded(px(3.0))
-                                .bg(theme::color(preview_theme.instrument_screen))
-                                .child(
-                                    canvas(
-                                        |_, _, _| {},
-                                        move |bounds, _, window, _| {
-                                            let w = f32::from(bounds.size.width);
-                                            let h = f32::from(bounds.size.height);
-                                            if w < 8.0 || h < 6.0 {
-                                                return;
-                                            }
-                                            let x0 = f32::from(bounds.origin.x) + 2.0;
-                                            let y0 = f32::from(bounds.origin.y);
-                                            let span = (w - 4.0).max(2.0);
-                                            let mid = y0 + h * 0.5;
-                                            let amp = h * 0.28;
-                                            let mut p = PathBuilder::stroke(px(1.2));
-                                            let steps = 12usize;
-                                            for i in 0..=steps {
-                                                let t = i as f32 / steps as f32;
-                                                let x = x0 + t * span;
-                                                let y = mid
-                                                    - (t * std::f32::consts::TAU * 1.5).sin() * amp;
-                                                if i == 0 {
-                                                    p.move_to(point(px(x), px(y)));
-                                                } else {
-                                                    p.line_to(point(px(x), px(y)));
-                                                }
-                                            }
-                                            if let Ok(path) = p.build() {
-                                                window.paint_path(path, trace);
-                                            }
-                                        },
-                                    )
-                                    .size_full(),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(6.0))
-                        .h_full()
-                        .rounded(px(2.0))
-                        .bg(theme::color(preview_theme.bg_panel)),
-                ),
-        )
+        .child(block(0.0, 0.0, 118.0, 12.0, 0.0, preview_theme.bg_panel).rounded_t(px(6.0)))
+        .child(block(6.0, 18.0, 90.0, 60.0, 3.0, preview_theme.stage_paper))
+        .child(stroke_layer(1.0, ink, move |p, at| {
+            p.move_to(at(12.0 * k, 40.0 * k));
+            p.line_to(at(34.0 * k, 40.0 * k));
+            p.move_to(at(44.0 * k, 40.0 * k));
+            p.line_to(at(84.0 * k, 40.0 * k));
+            p.line_to(at(84.0 * k, 62.0 * k));
+            p.line_to(at(12.0 * k, 62.0 * k));
+            p.line_to(at(12.0 * k, 40.0 * k));
+            for x in [34.0, 40.0] {
+                p.move_to(at(x * k, 34.0 * k));
+                p.line_to(at(x * k, 46.0 * k));
+            }
+            p.move_to(at(40.0 * k, 40.0 * k));
+            p.line_to(at(44.0 * k, 40.0 * k));
+        }))
+        .child(block(
+            50.0,
+            24.0,
+            40.0,
+            26.0,
+            2.0,
+            preview_theme.instrument_screen,
+        ))
+        .child(stroke_layer(1.0, trace, move |p, at| {
+            for i in 0..=28u8 {
+                let t = f32::from(i) / 28.0;
+                let y = 37.0 - (t * std::f32::consts::TAU * 2.0).sin() * 6.0;
+                let to = at((53.0 + 28.0 * t) * k, y * k);
+                if i == 0 {
+                    p.move_to(to);
+                } else {
+                    p.line_to(to);
+                }
+            }
+        }))
+        .child(block(102.0, 18.0, 10.0, 60.0, 3.0, preview_theme.bg_panel))
+}
+
+/// A full-size layer that strokes the path `draw` builds, in coordinates local to the layer.
+fn stroke_layer(
+    width: f32,
+    ink: Hsla,
+    draw: impl Fn(&mut PathBuilder, &dyn Fn(f32, f32) -> Point<Pixels>) + 'static,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let mut path = PathBuilder::stroke(px(width));
+            let origin = bounds.origin;
+            draw(&mut path, &|x, y| origin + point(px(x), px(y)));
+            if let Ok(path) = path.build() {
+                window.paint_path(path, ink);
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// Miniature IEEE or IEC resistor + capacitor glyph preview drawn on `stage/paper` using
-/// `stage/ink` (`UD15`, `UINV1`).
+/// `stage/ink` (`UD15`, `UINV1`), on the design's 150x72 grid.
 fn render_symbol_thumbnail(
     style: SymbolStyle,
     active: &'static Theme,
     compact: CompactLayout,
 ) -> Div {
-    let width = if compact.w {
-        92.0
-    } else if compact.h {
-        104.0
-    } else {
-        124.0
-    };
-    let height = if compact.h {
-        46.0
+    let k = if compact.h {
+        0.46
     } else if compact.w {
-        54.0
+        0.85
     } else {
-        64.0
+        1.0
     };
     let ink = theme::color(active.stage_ink);
+    let stroke = if k < 1.0 { 1.2 } else { 1.6 };
 
     div()
-        .flex()
+        .relative()
         .flex_none()
-        .w(px(width))
-        .h(px(height))
-        .rounded(px(8.0))
+        .w(px(150.0 * k))
+        .h(px(72.0 * k))
+        .rounded(px(6.0))
         .bg(theme::color(active.stage_paper))
-        .border_1()
-        .border_color(theme::color(active.rule))
         .overflow_hidden()
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    let w = f32::from(bounds.size.width);
-                    let h = f32::from(bounds.size.height);
-                    if w < 24.0 || h < 16.0 {
-                        return;
+        .child(stroke_layer(stroke, ink, move |p, at| {
+            let mut line = |points: &[(f32, f32)]| {
+                for (i, &(x, y)) in points.iter().enumerate() {
+                    if i == 0 {
+                        p.move_to(at(x * k, y * k));
+                    } else {
+                        p.line_to(at(x * k, y * k));
                     }
-                    let x0 = f32::from(bounds.origin.x);
-                    let ym = f32::from(bounds.origin.y) + h * 0.5;
-                    let mut p = PathBuilder::stroke(px(1.5));
-
-                    // Left half: resistor (IEEE zigzag or IEC rectangular box).
-                    let r_left = x0 + w * 0.08;
-                    let r_body_l = x0 + w * 0.17;
-                    let r_body_r = x0 + w * 0.43;
-                    let r_right = x0 + w * 0.52;
-                    p.move_to(point(px(r_left), px(ym)));
-                    p.line_to(point(px(r_body_l), px(ym)));
-                    match style {
-                        SymbolStyle::Ieee => {
-                            let peaks = 6usize;
-                            let step = (r_body_r - r_body_l) / peaks as f32;
-                            let amp = h * 0.14;
-                            for i in 0..peaks {
-                                let px_mid = r_body_l + (i as f32 + 0.5) * step;
-                                let dy = if i % 2 == 0 { -amp } else { amp };
-                                p.line_to(point(px(px_mid), px(ym + dy)));
-                            }
-                            p.line_to(point(px(r_body_r), px(ym)));
-                        }
-                        SymbolStyle::Iec => {
-                            let half_h = h * 0.12;
-                            p.move_to(point(px(r_body_l), px(ym - half_h)));
-                            p.line_to(point(px(r_body_r), px(ym - half_h)));
-                            p.line_to(point(px(r_body_r), px(ym + half_h)));
-                            p.line_to(point(px(r_body_l), px(ym + half_h)));
-                            p.line_to(point(px(r_body_l), px(ym - half_h)));
-                        }
+                }
+            };
+            match style {
+                SymbolStyle::Ieee => {
+                    // Zigzag resistor, then a capacitor with a curved left plate.
+                    line(&[
+                        (6.0, 36.0),
+                        (18.5, 36.0),
+                        (22.6, 26.0),
+                        (28.0, 46.0),
+                        (33.3, 26.0),
+                        (38.7, 46.0),
+                        (44.0, 26.0),
+                        (49.4, 46.0),
+                        (53.5, 36.0),
+                        (66.0, 36.0),
+                    ]);
+                    line(&[(80.0, 36.0), (106.6, 36.0)]);
+                    let mut plate = [(0.0, 0.0); 13];
+                    for (i, at) in (0u8..).zip(plate.iter_mut()) {
+                        let u = f32::from(i) / 6.0 - 1.0;
+                        *at = (101.6 + 5.0 * (1.0 - u * u), 36.0 + 12.4 * u);
                     }
-                    p.move_to(point(px(r_body_r), px(ym)));
-                    p.line_to(point(px(r_right), px(ym)));
-
-                    // Right half: capacitor (IEEE curved second plate vs IEC parallel plates).
-                    let c_left = x0 + w * 0.60;
-                    let c_p1 = x0 + w * 0.72;
-                    let c_p2 = x0 + w * 0.79;
-                    let c_right = x0 + w * 0.92;
-                    let plate_h = h * 0.20;
-                    p.move_to(point(px(c_left), px(ym)));
-                    p.line_to(point(px(c_p1), px(ym)));
-                    p.move_to(point(px(c_p1), px(ym - plate_h)));
-                    p.line_to(point(px(c_p1), px(ym + plate_h)));
-
-                    match style {
-                        SymbolStyle::Ieee => {
-                            let segments = 8usize;
-                            let curve_depth = (c_p2 - c_p1) * 0.45;
-                            for i in 0..=segments {
-                                let t = i as f32 / segments as f32;
-                                let u = t * 2.0 - 1.0;
-                                let x = c_p2 + curve_depth * (1.0 - u * u);
-                                let y = ym + u * plate_h;
-                                if i == 0 {
-                                    p.move_to(point(px(x), px(y)));
-                                } else {
-                                    p.line_to(point(px(x), px(y)));
-                                }
-                            }
-                            p.move_to(point(px(c_p2 + curve_depth), px(ym)));
-                            p.line_to(point(px(c_right), px(ym)));
-                        }
-                        SymbolStyle::Iec => {
-                            p.move_to(point(px(c_p2), px(ym - plate_h)));
-                            p.line_to(point(px(c_p2), px(ym + plate_h)));
-                            p.move_to(point(px(c_p2), px(ym)));
-                            p.line_to(point(px(c_right), px(ym)));
-                        }
-                    }
-
-                    if let Ok(path) = p.build() {
-                        window.paint_path(path, ink);
-                    }
-                },
-            )
-            .size_full(),
-        )
+                    line(&plate);
+                }
+                SymbolStyle::Iec => {
+                    // Box resistor, then a capacitor with two straight plates.
+                    line(&[(6.0, 36.0), (16.0, 36.0)]);
+                    line(&[
+                        (16.0, 28.5),
+                        (56.0, 28.5),
+                        (56.0, 43.5),
+                        (16.0, 43.5),
+                        (16.0, 28.5),
+                    ]);
+                    line(&[(56.0, 36.0), (66.0, 36.0)]);
+                    line(&[(80.0, 36.0), (106.2, 36.0)]);
+                    line(&[(106.2, 23.6), (106.2, 48.4)]);
+                }
+            }
+            line(&[(113.8, 23.6), (113.8, 48.4)]);
+            line(&[(113.8, 36.0), (140.0, 36.0)]);
+        }))
 }
 
-/// Subtle decorative woven-rings motif in the hero panel spacer, using only `active.rule`
-/// (`UINV1`). Collapses cleanly when the window is short (`UK1` 600 px height).
 fn match_system_subtitle() -> &'static str {
     if cfg!(target_os = "windows") {
         "Graphite at night, Gray by day, following Windows."
@@ -1578,80 +1474,13 @@ fn match_system_subtitle() -> &'static str {
     }
 }
 
-fn render_feature_rows(compact_h: bool, active: &'static Theme) -> Div {
-    let rows = [
-        (
-            "route",
-            "Draw with real symbols",
-            "IEEE symbols, wires that snap to pins, live ERC.",
-        ),
-        (
-            "device-desktop-analytics",
-            "Simulate as you draw",
-            "Transient, AC and DC runs from the schematic you are editing.",
-        ),
-        (
-            "gauge",
-            "Measure on the sheet",
-            "Read voltages and waveforms with virtual instruments.",
-        ),
-    ];
-    let mut col = div()
-        .flex()
-        .flex_col()
+/// The rule between two rows of a card, 16 px in from the card's edges.
+fn row_divider(active: &'static Theme) -> Div {
+    div()
         .flex_none()
-        .gap(px(if compact_h { 10.0 } else { 16.0 }));
-    for (icon, title, body) in rows {
-        col = col.child(
-            div()
-                .flex()
-                .flex_row()
-                .items_start()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(if compact_h { 32.0 } else { 40.0 }))
-                        .rounded(px(10.0))
-                        .bg(theme::color(active.bg_raised))
-                        .child(
-                            Icon::new(icon)
-                                .size(px(if compact_h { 16.0 } else { 20.0 }))
-                                .color(active.text_primary),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(px(if compact_h { 13.0 } else { 15.0 }))
-                                .text_color(theme::color(active.text_primary))
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .font_family("Inter")
-                                .text_size(px(if compact_h { 11.5 } else { 13.0 }))
-                                // UQ1: drawn over the globe mark (`rule`).
-                                .text_color(theme::color(active.text_primary))
-                                .child(body),
-                        ),
-                ),
-        );
-    }
-    col
-}
-
-fn library_divider(active: &'static Theme) -> Div {
-    div().w_full().h(px(1.0)).bg(theme::color(active.rule))
+        .h(px(1.0))
+        .mx(px(15.0))
+        .bg(theme::color(active.rule))
 }
 
 /// The always-on switch beside a library that ships with the app. It is not a control.
@@ -1687,7 +1516,7 @@ struct LibraryRowSpec {
 
 fn library_row(spec: LibraryRowSpec) -> Stateful<Div> {
     let selector = spec.selector;
-    let row = div()
+    div()
         .id(selector)
         .debug_selector(move || selector.to_owned())
         .flex()
@@ -1696,107 +1525,40 @@ fn library_row(spec: LibraryRowSpec) -> Stateful<Div> {
         .justify_between()
         .gap(px(12.0))
         .w_full()
-        .px(px(14.0))
-        .py(px(if spec.compact_h { 4.0 } else { 10.0 }));
-    row.child(
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .flex_1()
-            .min_w_0()
-            .child(
-                Icon::new(spec.icon)
-                    .size(px(18.0))
-                    .color(spec.active.text_secondary),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.0))
-                            .text_color(theme::color(spec.active.text_primary))
-                            .child(spec.name),
-                    )
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .text_size(px(11.5))
-                            .text_color(theme::color(spec.active.text_secondary))
-                            .child(spec.meta),
-                    ),
-            ),
-    )
-    .child(
-        div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .font_family(fonts::MONO)
-                    .text_size(px(11.0))
-                    .text_color(theme::color(spec.active.text_secondary))
-                    .child(spec.status),
-            )
-            .child(locked_toggle(spec.active)),
-    )
-}
-
-fn simulator_section_header(
-    view: gpui::Entity<FirstBootScreen>,
-    focus: &FocusHandle,
-    active: &'static Theme,
-) -> Div {
-    let click = view.clone();
-    let key = view;
-    section_header("4", "Simulator", None, active).child(no_pointer_focus(
-        div()
-            .id("first-boot-other-engine")
-            .debug_selector(|| "first-boot-other-engine".to_owned())
-            .track_focus(focus)
-            .tab_stop(true)
-            .role(Role::Button)
-            .aria_label("Use another SPICE engine")
-            .focus_visible(|style| {
-                style
-                    .border_1()
-                    .border_color(theme::color(active.focus_ring))
-            })
-            .cursor_pointer()
-            .on_action({
-                let view = click.clone();
-                move |_: &NavConfirm, _, cx| {
-                    cx.stop_propagation();
-                    view.update(cx, |this, cx| this.toggle_other_engine(cx));
-                }
-            })
-            .font_family("Inter")
-            .text_size(px(11.5))
-            .text_color(theme::color(active.text_primary))
-            .child("Use another SPICE engine\u{2026}")
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                click.update(cx, |this, cx| this.toggle_other_engine(cx));
-            })
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                if !event.is_held
-                    && !event.keystroke.modifiers.modified()
-                    && (event.keystroke.key == "space" || event.keystroke.key == "enter")
-                {
-                    cx.stop_propagation();
-                    key.update(cx, |this, cx| this.toggle_other_engine(cx));
-                }
-            }),
-    ))
+        .h(px(if spec.compact_h { 36.0 } else { ROW_HEIGHT }))
+        .px(px(15.0))
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .flex_1()
+                .min_w_0()
+                .child(
+                    Icon::new(spec.icon)
+                        .size(px(20.0))
+                        .color(spec.active.text_secondary),
+                )
+                .child(row_text(spec.name, spec.meta, spec.active)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_none()
+                .items_center()
+                .gap(px(18.0))
+                .child(
+                    div()
+                        .font_family(fonts::MONO)
+                        .text_size(px(11.5))
+                        .line_height(px(14.0))
+                        .text_color(theme::color(spec.active.text_secondary))
+                        .child(spec.status),
+                )
+                .child(locked_toggle(spec.active)),
+        )
 }
 
 #[cfg(test)]
@@ -2028,13 +1790,14 @@ mod tests {
         });
     }
 
-    /// `UD15`, `UQ9`, `SQ6`, `S4.3`: `"Open a sample"` opens a bundled example, section 3
+    /// `UD15`, `UK9`, `UQ9`, `SQ6`, `S4.3`: only what `Setup · verified 0.1` draws is shown
+    /// (no feature rows, engine link or sample button), section 3
     /// lists the built-in symbol set, section 4 defaults to `ngspice` and runs the off-UI-thread
     /// `STC-lin-01` self-test (`RIS-C` passes in `< 500 ms`; `ngspice` passes when bundled or
     /// reports `Unavailable` cleanly), and clicking `"Start designing"` writes `prefs.ron`
     /// (including `Match system` and chosen simulator) and opens Home.
     #[gpui::test]
-    fn u3_5_start_button_system_theme_disabled_sample_and_reserved_rows(cx: &mut TestAppContext) {
+    fn u3_5_start_button_system_theme_and_reserved_rows(cx: &mut TestAppContext) {
         let dir = TestDir::new("start_and_reserved");
         let (prefs_path, shell, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
 
@@ -2042,12 +1805,12 @@ mod tests {
         assert!(vcx.debug_bounds("first-boot-lib-basics").is_some());
         assert!(vcx.debug_bounds("first-boot-lib-kicad").is_none());
         assert!(vcx.debug_bounds("first-boot-lib-own").is_none());
-        assert!(vcx.debug_bounds("first-boot-features").is_some());
+        assert!(vcx.debug_bounds("first-boot-features").is_none());
         assert!(vcx.debug_bounds("first-boot-simulator").is_some());
         assert!(vcx.debug_bounds("first-boot-sim-ngspice").is_some());
         assert!(vcx.debug_bounds("first-boot-sim-risc").is_some());
-        assert!(vcx.debug_bounds("first-boot-other-engine").is_some());
-        assert!(vcx.debug_bounds("first-boot-open-sample").is_some());
+        assert!(vcx.debug_bounds("first-boot-other-engine").is_none());
+        assert!(vcx.debug_bounds("first-boot-open-sample").is_none());
         assert!(vcx.debug_bounds("first-boot-start").is_some());
 
         vcx.update(|_, cx| {
@@ -2184,14 +1947,7 @@ mod tests {
         let pointer_saved = Prefs::load(&pointer_prefs).expect("saved prefs.ron");
         assert_eq!(pointer_saved.theme, ThemeChoice::Gray);
 
-        // Tabbing past IEC reaches "Use another SPICE engine" (the
-        // section header sits above the rows), then the Simulator radio rows, "Open a sample"
-        // and "Start designing".
-        keys(&mut vcx, "tab");
-        vcx.update(|window, cx| {
-            let fb = shell.read(cx).first_boot().unwrap().read(cx);
-            assert!(fb.other_engine_focus.is_focused(window));
-        });
+        // Tabbing past IEC reaches the Simulator radio rows, then "Start designing".
         keys(&mut vcx, "tab");
         vcx.update(|window, cx| {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
@@ -2219,11 +1975,6 @@ mod tests {
         vcx.update(|_, cx| {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
             assert_eq!(fb.sim_engine(), EngineChoice::RiscPreview);
-        });
-        keys(&mut vcx, "tab");
-        vcx.update(|window, cx| {
-            let fb = shell.read(cx).first_boot().unwrap().read(cx);
-            assert!(fb.sample_focus.is_focused(window));
         });
         keys(&mut vcx, "tab");
         vcx.update(|window, cx| {
@@ -2372,9 +2123,6 @@ mod tests {
         let footer_s = vcx
             .debug_bounds("first-boot-footer")
             .expect("footer at 960");
-        let sample_s = vcx
-            .debug_bounds("first-boot-open-sample")
-            .expect("sample btn at 960");
         let start_s = vcx
             .debug_bounds("first-boot-start")
             .expect("start btn at 960");
@@ -2395,7 +2143,11 @@ mod tests {
             sim_s,
             body_s
         );
-        assert!(sample_s.right() < start_s.left());
+        assert!(start_s.right() <= setup_s.right());
+        let tagline_s = vcx
+            .debug_bounds("first-boot-tagline")
+            .expect("tagline at 960");
+        assert!(tagline_s.right() <= hero_s.right());
 
         // UD15: missing prefs.ron with CLI file paths skips FirstBoot and opens Workspace.
         let cli_dir = TestDir::new("cli_paths");
@@ -2475,56 +2227,54 @@ mod tests {
         });
     }
 
-    /// Enter and Space on the focused engine link run it instead of accepting first boot
-    /// (`NavConfirm` otherwise writes `prefs.ron`); clicking it leaves Enter accepting setup.
-    #[gpui::test]
-    fn first_boot_enter_and_space_activate_the_engine_link(cx: &mut TestAppContext) {
-        let dir = TestDir::new("enter_engine");
-        let (prefs_path, shell, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
-        let engine = |vcx: &mut VisualTestContext| {
-            vcx.update(|_, cx| shell.read(cx).first_boot().unwrap().read(cx).sim_engine())
-        };
-
-        click_selector(&mut vcx, "first-boot-other-engine");
-        assert_eq!(engine(&mut vcx), EngineChoice::RiscPreview);
-        vcx.update(|window, cx| {
-            let fb = shell.read(cx).first_boot().unwrap().read(cx);
-            assert!(!fb.other_engine_focus.is_focused(window));
-            let handle = fb.other_engine_focus.clone();
-            window.focus(&handle, cx);
-        });
-        keys(&mut vcx, "enter");
-        assert_eq!(engine(&mut vcx), EngineChoice::Ngspice);
-        keys(&mut vcx, "space");
-        assert_eq!(engine(&mut vcx), EngineChoice::RiscPreview);
-        assert!(!prefs_path.exists());
-        assert!(vcx.debug_bounds("first-boot-screen").is_some());
-    }
-
-    /// `UQ1`: hero copy crosses the globe mark, so its token must reach 4.5:1 on `rule` drawn
-    /// over the panel (`rule` is translucent).
+    /// `UQ1`: First boot's secondary copy reaches 4.5:1 on every surface it is drawn on.
     #[test]
-    fn uq1_hero_copy_is_readable_over_the_globe_mark() {
+    fn uq1_first_boot_secondary_copy_is_readable() {
         for active in [&GRAPHITE, &GRAY] {
-            let mark = theme::alpha_blend(active.rule, active.bg_panel);
-            for bg in [mark, active.bg_panel] {
-                let ratio = theme::contrast_ratio(active.text_primary, bg);
+            for (fg, bg) in [
+                (active.text_secondary, active.bg_panel),
+                (active.text_secondary, active.bg_card),
+                (secondary_on_backdrop(active), active.bg_backdrop),
+            ] {
+                let ratio = theme::contrast_ratio(fg, bg);
                 assert!(ratio >= 4.5, "{ratio:.2}");
             }
         }
     }
 
-    /// Bundled examples exist, so `"Open a sample"` accepts setup and opens the first one.
+    /// `UK9`, `UQ1`: the tagline and version stay clear of the globe's curve at the reference
+    /// size, so neither is read across its line.
     #[gpui::test]
-    fn first_boot_open_sample_opens_bundled_example(cx: &mut TestAppContext) {
-        let dir = TestDir::new("open_sample");
-        let (prefs_path, shell, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
-        click_selector(&mut vcx, "first-boot-open-sample");
-        assert!(prefs_path.is_file());
-        vcx.update(|_, cx| {
-            let shell = shell.read(cx);
-            assert!(matches!(shell.screen(), Screen::Workspace(_)));
-            assert!(!shell.workspace_entity().read(cx).documents().is_empty());
-        });
+    fn uk9_hero_copy_clears_the_globe(cx: &mut TestAppContext) {
+        let dir = TestDir::new("globe_clear");
+        let (_, _, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
+        for (w, h) in [
+            (1440.0, 900.0),
+            (1440.0, 800.0),
+            (1440.0, 760.0),
+            (1200.0, 760.0),
+            (1440.0, 700.0),
+            (960.0, 600.0),
+        ] {
+            vcx.simulate_resize(size(px(w), px(h)));
+            vcx.run_until_parked();
+            let globe = vcx.debug_bounds("first-boot-globe").expect("globe");
+            let tagline = vcx.debug_bounds("first-boot-tagline").expect("tagline");
+            // The curve starts 8.65/126 of the way down its box (`brand/omnia-globe-line.svg`).
+            let curve_top = globe.top() + globe.size.height * (8.65 / 126.0);
+            assert!(
+                tagline.bottom() < curve_top,
+                "{w}x{h}: {tagline:?} {curve_top:?}"
+            );
+            let sim = vcx.debug_bounds("first-boot-simulator").expect("simulator");
+            let body = vcx.debug_bounds("first-boot-body").expect("body");
+            assert!(sim.bottom() <= body.bottom(), "{w}x{h}: {sim:?} {body:?}");
+            let version = vcx.debug_bounds("first-boot-version").expect("version");
+            let curve_bottom = globe.bottom() - globe.size.height * (8.65 / 126.0);
+            assert!(
+                curve_bottom < version.top(),
+                "{w}x{h}: {version:?} {curve_bottom:?}"
+            );
+        }
     }
 }

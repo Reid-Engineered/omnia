@@ -1375,27 +1375,15 @@ impl Shell {
         }
         match event {
             FirstBootEvent::Accept(prefs) => {
-                self.finish_first_boot(prefs.clone(), window, cx);
-            }
-            FirstBootEvent::OpenSample(prefs) => {
-                self.finish_first_boot(prefs.clone(), window, cx);
-                if let Some(sample) = crate::home::bundled_examples().into_iter().next() {
-                    let ws = self.workspace.clone();
-                    ws.update(cx, |ws, cx| {
-                        ws.open_template(sample.title.clone(), sample.bytes, window, cx);
-                    });
-                }
+                let prefs = prefs.clone();
+                theme::set_choice(prefs.theme, cx);
+                let ws = self.workspace.clone();
+                self.apply_preferences_change(&ws, prefs, cx);
+                self.first_boot = None;
+                self._first_boot_subscription = None;
+                self.show_home(window, cx);
             }
         }
-    }
-
-    fn finish_first_boot(&mut self, prefs: Prefs, window: &mut Window, cx: &mut Context<Self>) {
-        theme::set_choice(prefs.theme, cx);
-        let ws = self.workspace.clone();
-        self.apply_preferences_change(&ws, prefs, cx);
-        self.first_boot = None;
-        self._first_boot_subscription = None;
-        self.show_home(window, cx);
     }
 
     fn on_home_event(&mut self, event: &HomeEvent, window: &mut Window, cx: &mut Context<Self>) {

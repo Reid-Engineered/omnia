@@ -12,6 +12,10 @@ const markEl = (d, sw, color) => `<path d="${d}" fill="none" stroke="${color}" s
 writeFileSync(OUT + "omnia-mark.svg", svg("12 12 126 126", markEl(MARK, 7, "currentColor"), "Omnia"));
 writeFileSync(OUT + "omnia-mark-black.svg", svg("12 12 126 126", markEl(MARK, 7, "#111112"), "Omnia"));
 writeFileSync(OUT + "omnia-mark-white.svg", svg("12 12 126 126", markEl(MARK, 7, "#F2F2F2"), "Omnia"));
+// 1b. first-boot backdrop globe (Setup · verified 0.1): the mark's path with thin strokes, 6 and
+// 1.2 px when the globe is 567.46 px wide
+writeFileSync(OUT + "omnia-globe-line.svg", svg("12 12 126 126", markEl(MARK, 1.184, "currentColor"), "Omnia"));
+writeFileSync(OUT + "omnia-globe-hairline.svg", svg("12 12 126 126", markEl(MARK, 0.237, "currentColor"), "Omnia"));
 // 2. app icon: rounded square, mark at the menu-bar proportions (stroke 1.15 at 22 px)
 const iconMark = transformD(MARK, { x: 112, y: 112, size: 800 }); // globe spans ~58% of the tile
 const icon = (bg, fg) => svg("0 0 1024 1024", `<rect width="1024" height="1024" rx="280" fill="${bg}"/>\n${markEl(iconMark, 44, fg)}`, "Omnia");
