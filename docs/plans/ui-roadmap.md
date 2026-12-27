@@ -76,7 +76,8 @@ mockup first (U1), then File and Edit actions on real documents (U2).
 | U3 | Text field, theme switching, Preferences (with WD12), Home, First boot, contrast | U3.8 | UB1 (Home), UB7; UINV11; UH3 |
 | U4 | Instrument frames, part picker, small sizes, scale factors, keyboard and focus, Home previews | U4.7 | UB2 (popovers, dialogs), UB3 (instrument drag, resize), UB8; UINV12 |
 | U5 | Integration as canvas tasks land; final report on `1k` and `10k` sheets | U5.6 | All UB with real sheets; UH4 |
-| U7 | Design Toolbox (UD22): tab shell and Inspector, layer visibility, Project tree; Toolbox goldens | U7.4 | UB3 and UINV2 with the Toolbox; UINV12, UINV15, UINV16; UH5 |
+| U7 | Design Toolbox (UD22): tab shell and Inspector, layer visibility, Project tree; Toolbox goldens (moved to U8.6, UQ32) | U7.3 | UB3 and UINV2 with the Toolbox; UINV12, UINV15, UINV16; UH7 in place of UH5 |
+| U8 | Stacked toolbars (UD23), Toolbox with the Inspector below (UD24), Agent dock (UD25) | U8.6 | UH6 (signed 2026-12-26); UB2, UB3 and UB5 with the new layout; UINV12, UINV15, UINV17 to UINV20; UH7 |
 
 ## Dependency overview
 
@@ -93,7 +94,9 @@ U1.7 -> U4.1, U4.3, U4.4, U4.5 ; U1.6 -> U4.2 ; U3.4 -> U4.6 ; U4.1..U4.6 -> U4.
 T4.3 + T5.2 + T5.3 + T5.6 + U2.5 -> U5.1      T5.3 + U4.2 + P2.4 -> U5.2      T7.1 + U5.1 -> U5.3
 W2.3 + U3.3 -> U5.4      T7.3 + U4.1 -> U5.5      T2.7 + U5.1 + U4.7 + U3.8 + U2.8 -> U5.6 [UH4]
 U1.7 + U4.5 -> U7.1 -> U7.3 -----------+
-U7.1 + U3.3 + T8.2 -> U7.2 ------------+-> U7.4 [UH5]          T8.1 -> T8.2 (canvas)
+U7.1 + U3.3 + T8.2 -> U7.2 ------------+-> U7.4 [UH5; replaced by U8.6]          T8.1 -> T8.2 (canvas)
+U8.0 [UH6] + U7.2 + U7.3 -> U8.1 -> U8.2 -> U8.3 -> U8.4
+U8.4 + A6.2 -> U8.5 ; U8.5 + A6.3 -> U8.6 [UH7]
 ```
 
 ## Where each task fits
@@ -123,7 +126,11 @@ without being drawn.
 | U5.6 | T2.7 (sheets render at `10k`), and T3.4 for text | after T2.7 |
 | U7.1, U7.3 | nothing | **now**; U7.3 after U7.1 (merge timing: UQ28) |
 | U7.2 | T8.2 (`LayerVisibility`, `SheetCanvas::set_layer_visibility`) | after T8.2 and U7.1 |
-| U7.4 | nothing beyond U7.2 and U7.3 | after both |
+| U7.4 | nothing beyond U7.2 and U7.3 | not run; replaced by U8.6 (UQ32) |
+| U8.0 | nothing | done |
+| U8.1 to U8.4 | nothing in canvas or wiring | after U7.2, U7.3 and the `0.1.0` tag (UQ31) |
+| U8.5 | mcp-roadmap.md A6.2 | after U8.4 and A6.2; not while A6.6 is editing `workspace.rs` |
+| U8.6 | mcp-roadmap.md A6.3 | after U8.5 and A6.3 |
 
 ## Human checkpoints
 
@@ -134,7 +141,9 @@ without being drawn.
 | UH2 | During U1.9 | Approves the first workspace goldens against `workspace-graphite.png` and `workspace-gray.png`, including every UQ1 substitution. **Signed 2026-12-05**; remaining Windows golden capture waived 2026-12-08 by owner. |
 | UH3 | During U3.7 | Approves Home and First boot goldens against their mockups. **Signed 2026-12-08** by owner (remaining Windows golden capture waived 2026-12-08). |
 | UH4 | After U5.6 | Reads the final UI report. **Signed 2026-12-14** by owner (`docs/ui-report.md`, `UB1`–`UB10` / `UINV1`–`UINV14`, and Windows `UB8` goldens verified and approved). |
-| UH5 | During U7.4 | Approves the Windows Toolbox goldens (closed, and open on Inspector, Project and Visibility, both themes, 1.0, 1.25, 1.5) against the direction A boards, with the list of every visible difference. |
+| UH5 | During U7.4 | Approves the Windows Toolbox goldens (closed, and open on Inspector, Project and Visibility, both themes, 1.0, 1.25, 1.5) against the direction A boards, with the list of every visible difference. **Replaced by UH7** (UQ32, 2026-12-26). |
+| UH6 | U8.0 | Opens `design/omnia-stacked-bars-agent.html`. Approves, changes or declines UD23, UD24 and UD25 separately, and answers UQ29 to UQ32 or leaves their defaults. HA6 (mcp-roadmap.md) is the same sitting. **Approved 2026-12-26**: all three; UQ30 yes, other defaults kept. |
+| UH7 | During U8.6 | Approves the Windows goldens of the new layout against the boards, with the list of every visible difference. |
 | — | Each gate | Runs the prepared reference script at the Orion laptop with other apps closed. |
 
 ---
@@ -772,7 +781,7 @@ time (AGENTS.md), so whichever starts second waits for the first to merge.
   held to the UG15/UQ14 refresh; no count is shown that the document does not supply; both
   themes are checked against the study; the UD22 Project selectors exist.
 
-### U7.4 Toolbox goldens and visual sign-off · todo → UH5
+### U7.4 Toolbox goldens and visual sign-off · blocked (replaced by U8.6: UD24 approved, UQ32)
 - Lane: bench · Depends: U7.2, U7.3 · Read: UD21, UB8, UK15, UQ1, UQ17, UQ24, UQ28, U1.9,
   `docs/release-plan.md` RC3, the direction A boards
 - Owns: the Toolbox cases in `crates/omnia-app/tests/golden_shell.rs`, `tests/golden/shell/`
@@ -784,6 +793,112 @@ time (AGENTS.md), so whichever starts second waits for the first to merge.
   count, prepare the one-command Orion `bench ui --script panels|chrome-hover` campaign and ask
   the owner for the run. macOS and Linux renders are not golden evidence.
 - Done when: set `needs-human`; after UH5 approves, commit the goldens and set `done`.
+
+---
+
+## Milestone U8: stacked toolbars, Toolbox layout and Agent dock
+
+The owner approved UD23, UD24 and UD25 at UH6 on 2026-12-26. Building starts after the `0.1.0`
+tag (UQ31). Every task reads the mockup
+`design/omnia-stacked-bars-agent.html` and its boards, uses only existing Theme tokens, and
+builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
+`workspace.rs` and `tests/focus.rs`, so they run one at a time, after U7.2 and U7.3 merge.
+
+### U8.0 Owner review of the new layout · done → UH6 signed 2026-12-26
+- Lane: any · Depends: none · Read: UD23, UD24, UD25, UK16 to UK18, UQ29 to UQ32, mcp-plan.md
+  11.6.7, the mockup
+- Owns: ui-plan.md sections 3, 6 and 13; this milestone
+- Do: the owner reviews at UH6. Record each decision with its date. An approved UD turns DECIDED;
+  a declined one is marked so and its pointer note under UD12 or UD22 is removed. If UD24 is
+  approved, note on U7.4 and UH5 that U8.6 replaces them (UQ32).
+- Done when: UD23, UD24 and UD25 each carry a dated answer, and UQ29 to UQ32 an answer or a kept
+  default.
+
+### U8.1 Stacked toolbars · todo
+- Lane: shell · Depends: U8.0, U7.2, U7.3 · Read: UD23, UD3, UD12, UK3, UK4, UK5, UK16, UB3,
+  UINV3, UINV5, UINV12, UINV17, UQ1, UQ14, UQ29
+- Owns: `crates/omnia-app/src/chrome/toolbar.rs`, `chrome/dock.rs` (deleted), `chrome/mod.rs`,
+  `chrome/tab_strip.rs` (panel toggles removed), `actions.rs`, the toolbar and dock wiring in
+  `workspace.rs`, the contrast pairs in `theme.rs`, the panel-toggle render tests in `shell.rs`,
+  `crates/omnia-app/tests/{focus,scale}.rs`, the dock clearance in `crates/omnia-bench/src/ui.rs`
+- Do: build the two rows (UK16). Move the three panel toggles into row 1 and leave space for
+  Agent's. Move Select, Wire, Probe, Rotate and Mirror to row 2 and add `place.ground`. Delete the
+  floating dock, `DOCK_ITEMS`, and the "Place", "In use" and "Zoom" overflow code with its
+  constants. Update UK3, UK4, UK5, UD12 and UINV12.
+- Done when: UTC-bars-fit and UTC-ground pass headless; a UINV17 test lays both rows out at 948
+  with room for the Agent toggle; UINV3's menu test and UINV4's keymap test pass; `tests/focus.rs`
+  walks row 1 then row 2; a UINV20 test hovers each neighbour of an active button; toolbar hover and tool changes paint `SheetView` 0 times; the contrast
+  test covers the new pairs; the `shell.rs` toggle test expects the toolbar to redraw instead of the
+  tab strip, and still at most one `SheetView` paint per dock change (UB3); no reference to the dock remains.
+
+### U8.2 Toolbox with the Inspector below · todo
+- Lane: shell · Depends: U8.1 · Read: UD24, UD22, UD12, UK11, UK17, UB3, UB5, UINV12, UINV15,
+  UINV16, UQ25
+- Owns: `crates/omnia-app/src/panels/toolbox.rs`, `panels/project.rs`, `panels/visibility.rs`,
+  `panels/inspector.rs` (header only), `panels/mod.rs`, the Toolbox wiring in `workspace.rs`,
+  `crates/omnia-app/tests/focus.rs`
+- Do: split the dock into the two panels with a splitter, put the tabs on the bottom edge, and
+  make the Inspector a collapsible panel. Hierarchy shows open designs and "Sheet 1" until U8.3.
+  Drop "Sheet 1" and Instruments from Project. Give the Project tree one tab stop with arrow
+  keys. Change the Inspector's feed and `PartActivated` to the new rules. Update UK15, UD12, UD22,
+  UINV12, UINV15 and UINV16.
+- Done when: UTC-inspector-panel passes headless; existing inspector, Visibility and Project
+  tests pass with only layout and focus expectations changed, each listed in the pull request; a
+  UINV20 test covers the bottom tabs; a hidden pane and a collapsed Inspector render no body and expose no stops; tab switches paint
+  `SheetView` 0 times and the splitter at most once per frame.
+
+### U8.3 Hierarchy tree · todo
+- Lane: shell · Depends: U8.2 · Read: UD24, UK17, UB2, UB3, UB5, UINV12, UINV16, UINV18, UQ3
+- Owns: `crates/omnia-app/src/panels/hierarchy.rs` (new), the Hierarchy pane in
+  `panels/toolbox.rs`, the hierarchy feed in `workspace.rs`, a public category lookup in
+  `parts/picker.rs`, `crates/omnia-app/tests/focus.rs`
+- Do: read `uniform_list` at the pinned revision first. Build the cached list, category grouping,
+  natural designator order, search, selection highlight and activation through
+  `Workspace::jump_to_part`.
+- Done when: UTC-hierarchy passes headless; a property test rebuilds the same parts inserted in
+  another order and gets the same rows (UINV18); hovering beside the selected row keeps UINV20; a closed or hidden Hierarchy does no work on an
+  edit; on `10k`, only visible rows are built and scrolling allocates nothing once warm (UB5);
+  the rebuild after one edit on `10k` is measured and logged, and moves to the background
+  executor if its UI-thread part exceeds one refresh interval.
+
+### U8.4 Closed designs in Project · todo
+- Lane: shell · Depends: U8.3 · Read: UD24, UD22, UQ22, UQ30, UB4, UB10
+- Owns: `crates/omnia-app/src/panels/project.rs`, the project-view feed in `workspace.rs`
+- Do: the owner answered yes (UQ30). List `.omnia` files directly inside the folders of open
+  designs, in `text/secondary`, without subfolders or symlinks out of the folder. Read names
+  only, on the background executor, when the tab is shown or a design is opened, saved or closed;
+  no watcher or timer. Activating one opens it through the normal Open path.
+- Done when: tests cover ordering, a file already open, one deleted since the scan (UTC-open-bad's
+  dialog), an unreadable folder and one with 5,000 files; a hidden tab scans nothing.
+
+### U8.5 Agent dock · todo
+- Lane: shell · Depends: U8.4, mcp-roadmap.md A6.2 · Read: UD25, UD12, UK11,
+  UK18, UB3, UINV1, UINV12, UINV16, UINV19, mcp-plan.md 11.6.7 and AD14
+- Owns: `crates/omnia-app/src/panels/agent.rs` (new), `panels/mod.rs` (`Panel::Agent`, the right
+  dock in `DockLayout`), `chrome/toolbar.rs` (toggle and badge), `actions.rs` (`view.agent`),
+  `crates/omnia-app/assets/ui/agent.svg` (new) and `assets.rs`, the dock wiring in `workspace.rs`,
+  `crates/omnia-app/tests/focus.rs`
+- Do: add the dock, its toggle and badge, the setup, attached and idle states, the per-session
+  checkbox, Disconnect and the Activity list with Undo. Requests keep using today's dialog until
+  A6.3. Add the icon to UD17 and the dock to UINV12.
+- Done when: UTC-agent-dock and UTC-agent-setup pass headless; a UINV19 test appends 1,000 log
+  entries with the panel open and counts 0 `SheetView` paints; client and document names render as
+  inert text (AD14); no timer exists while an idle agent is attached (UINV9); the checkbox turns
+  auto-approve off as well as on; ATC-panel-06 and ATC-panel-09 pass by simulated input on the
+  Disconnect and Undo buttons.
+
+### U8.6 Goldens, timing and sign-off · todo → UH7
+- Lane: bench · Depends: U8.5, mcp-roadmap.md A6.3 · Read: UD21, UB2, UB3, UB8, UQ32, U1.9,
+  `docs/release-plan.md` RC3
+- Owns: `crates/omnia-app/tests/golden_shell.rs`, `tests/golden/shell/`,
+  `docs/measurements/U8.6.md`, the shell scripts in `crates/omnia-bench/src/ui.rs`
+- Do: on the Windows development machine, render the new layout in both themes at 1.0, 1.25 and
+  1.5: docks closed; each Toolbox tab; the Agent dock with no agent, idle, and with a request;
+  and 960x600; and one case with a control hovered beside each kind of selected one (UINV20). Recapture every existing golden that shows the toolbar or Toolbox. List each
+  visible difference from the boards. Prepare the one-command Orion campaign for UB2 and UB3 with
+  the new docks, and ask the owner for the run.
+- Done when: set `needs-human`; after UH7 approves and the Orion run is recorded, commit the
+  goldens and set `done`. A missed budget is recorded as a miss.
 
 ---
 
@@ -1210,3 +1325,7 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-18 U4.6 recent-preview follow-up — Refresh legacy box-only or absent recent summaries from the saved files on the background executor when Home refreshes; retain the cached fallback on read/parse failures and reject stale generations. No circuit file writes. Added coverage for upgrade without opening a design, unreadable fallback and unchanged source bytes. Non-reference macOS: 457/457 app library tests pass; rebuilt and visually verified actual artwork in both owner recent cards (ECDA90 and test1). Windows goldens and Orion UB1 verification remain pending as above.
 
 2026-12-18 U4.6 pre-merge review — Updated from current main, retaining both roadmap histories. Independent review by Claude Sonnet 5.5 of head de94632a reported no correctness blocker and accepted merge with Windows golden/Orion UB1 needs-human verification left pending. Nonblocking U4.6 follow-ups: compact/bounded symbol-metadata decoding (currently a serde sequence validated after parsing); memoize generated SVG bytes and sprite keys between Home paints; evaluate small-symbol LOD and session caching of recent-preview upgrades. Review size/cost estimates were not measurements and certify no budget. Post-update macOS app library tests: 466/466. Existing Windows CI was green before the main update; rerun required on the final head. No gate thresholds or baselines changed.
+
+2026-12-26 U8 proposed — Wrote the owner-requested proposal for stacked toolbars, the Design Toolbox layout and an Agent dock: UD23 to UD25 (PROPOSED), UK16 to UK18, UINV17 to UINV20, six `UTC` scenarios, UQ29 to UQ32, tasks U8.0 to U8.6 and checkpoints UH6 and UH7; the approval side is mcp-plan.md 11.6.7 with milestone A6. The owner saw the mockup and asked for this write-up; that is not a UH6 signature, so U8.0 is `needs-human` and every decision the proposal would replace (UK3, UK4, UK5, UK15, UD12, UD22) still stands. Mockup: `design/omnia-stacked-bars-agent.html`, with boards. Documentation only: no code, golden or measurement changed and no cargo check was run.
+
+2026-12-26 U8.0 done (`UH6` signed 2026-12-26; UD23, UD24, UD25, UQ29 to UQ32) — Owner approved the stacked toolbars, the Design Toolbox layout and the Agent dock, all three now DECIDED, and answered UQ30 yes: the Project tab also lists closed designs in the folders of open ones, so U8.4 is `todo` and U8.5 follows it. UQ29, UQ31 and UQ32 keep their defaults. U8.6 and UH7 therefore replace U7.4 and UH5. U7.2 and U7.3 are still built as planned, and U8.1 starts after both merge and `0.1.0` is tagged. Sections that describe today's app stay until the task that changes them updates them. Documentation only: no code changed and no cargo check was run.
