@@ -237,11 +237,16 @@ jobs:
           $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
           $ver = & omnia version
           $help = & omnia help | Out-String
-          $appVer = & "C:\Program Files\Omnia\omnia-app.exe" --version
-          $appHelp = & "C:\Program Files\Omnia\omnia-app.exe" --help | Out-String
+          $appVerFile = Join-Path (Resolve-Path e2e-out) "omnia-app-version.txt"
+          $appHelpFile = Join-Path (Resolve-Path e2e-out) "omnia-app-help.txt"
+          Start-Process -FilePath "C:\Program Files\Omnia\omnia-app.exe" -ArgumentList "--version" -Wait -NoNewWindow -RedirectStandardOutput $appVerFile -RedirectStandardError "$appVerFile.err"
+          Start-Process -FilePath "C:\Program Files\Omnia\omnia-app.exe" -ArgumentList "--help" -Wait -NoNewWindow -RedirectStandardOutput $appHelpFile -RedirectStandardError "$appHelpFile.err"
+          $appVer = (Get-Content -Raw $appVerFile).Trim()
+          $appHelp = Get-Content -Raw $appHelpFile
           $lines += "omnia version: $ver"
           $lines += "omnia-app --version: $appVer"
           if ($help -notmatch "usage: omnia") { throw "omnia help did not print usage" }
+          if ($appVer -notmatch "omnia-app") { throw "omnia-app --version printed '$appVer'" }
           if ($appHelp -notmatch "usage: omnia-app") { throw "omnia-app --help did not print usage" }
           $lines | Tee-Object e2e-out/install-verify.txt
 
@@ -323,6 +328,10 @@ jobs:
           if ($machinePath -like "*\Omnia*") { $left += "machine PATH still contains Omnia" }
           if ($left.Count -eq 0) { $left = @("no install leftovers found") }
           $left | Tee-Object -Append e2e-out/uninstall.txt
+          # `assoc .omnia` exits 1 after a clean uninstall because the extension is gone.
+          # GitHub's pwsh step fails on a leftover native exit code, so clear it here.
+          $global:LASTEXITCODE = 0
+          if ($left -notcontains "no install leftovers found") { throw "uninstall leftovers: $($left -join '; ')" }
 
       - name: Upload screenshots and logs
         if: always()

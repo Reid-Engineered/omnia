@@ -12,6 +12,7 @@ import argparse
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -165,15 +166,24 @@ def click(x: int, y: int) -> None:
     mclick(coords=(int(x), int(y)))
 
 
-def drag(x1: int, y1: int, x2: int, y2: int) -> None:
-    from pywinauto.mouse import press, release, move
+MOUSEEVENTF_LEFTDOWN = 0x0002
+MOUSEEVENTF_LEFTUP = 0x0004
 
-    move(coords=(int(x1), int(y1)))
-    press(coords=(int(x1), int(y1)))
+
+def drag(x1: int, y1: int, x2: int, y2: int) -> None:
+    """Drag with Win32 mouse events so the custom title bar sees a real press-move-release."""
+    user32.SetCursorPos(int(x1), int(y1))
     time.sleep(0.1)
-    move(coords=(int(x2), int(y2)))
+    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    time.sleep(0.15)
+    steps = 16
+    for i in range(1, steps + 1):
+        x = int(x1 + (x2 - x1) * i / steps)
+        y = int(y1 + (y2 - y1) * i / steps)
+        user32.SetCursorPos(x, y)
+        time.sleep(0.03)
     time.sleep(0.1)
-    release(coords=(int(x2), int(y2)))
+    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
 
 
 class Report:
@@ -291,31 +301,79 @@ def kill_omnia() -> None:
     )
 
 
+def dialog_windows() -> list[tuple[int, str, str]]:
+    found = []
+    for hwnd, title, cls in list_windows():
+        if cls == "#32770" or title.lower() in {"open", "save as", "save"}:
+            found.append((hwnd, title, cls))
+    return found
+
+
+def dismiss_dialogs() -> None:
+    for _ in range(6):
+        dialogs = dialog_windows()
+        if not dialogs:
+            return
+        hwnd, _title, _cls = dialogs[0]
+        focus(hwnd)
+        send_keys("{ESC}")
+        time.sleep(0.3)
+        if dialog_windows():
+            send_keys("{ENTER}")
+            time.sleep(0.3)
+
+
 def dialog_open_path(path: Path, timeout: float = 15.0) -> bool:
+    path = path.resolve()
     deadline = time.time() + timeout
     while time.time() < deadline:
-        for hwnd, title, cls in list_windows():
-            if cls == "#32770" or title.lower() in {"open", "save as", "save"}:
-                focus(hwnd)
-                try:
-                    from pywinauto import Application
+        dialogs = dialog_windows()
+        if dialogs:
+            hwnd, _title, _cls = dialogs[0]
+            focus(hwnd)
+            try:
+                from pywinauto import Application
 
-                    app = Application(backend="win32").connect(handle=hwnd)
-                    dlg = app.window(handle=hwnd)
-                    edit = dlg.Edit
-                    edit.set_edit_text(str(path))
-                    time.sleep(0.2)
-                    send_keys("{ENTER}")
-                    time.sleep(0.8)
-                    return True
-                except Exception:
-                    send_keys("^a")
-                    send_keys(str(path).replace(" ", "{SPACE}"), with_spaces=True)
-                    send_keys("{ENTER}")
-                    time.sleep(0.8)
-                    return True
+                app = Application(backend="win32").connect(handle=hwnd)
+                dlg = app.window(handle=hwnd)
+                edit = dlg.Edit
+                edit.set_edit_text(str(path))
+                time.sleep(0.2)
+                send_keys("{ENTER}")
+                time.sleep(0.8)
+            except Exception:
+                send_keys("^a")
+                send_keys(str(path), with_spaces=True)
+                send_keys("{ENTER}")
+                time.sleep(0.8)
+            # A missing parent folder pops an error box; dismiss it and report failure.
+            err = find_window("Save As") or find_window("Open")
+            if err and "path does not exist" in (window_title(err) or "").lower():
+                dismiss_dialogs()
+                return False
+            if not dialog_windows():
+                return True
+            dismiss_dialogs()
+            return path.exists()
         time.sleep(0.3)
     return False
+
+
+def ocr_click(shot: Path, script: Path, needle: str) -> bool:
+    ocr = ocr_image(shot, script)
+    hit = ocr_find(ocr, needle)
+    if not hit:
+        return False
+    click(*hit)
+    return True
+
+
+def status_parts(shot: Path, script: Path) -> int | None:
+    text = (ocr_image(shot, script).get("text") or "").lower()
+    match = re.search(r"(\d+)\s*parts?", text)
+    if match:
+        return int(match.group(1))
+    return None
 
 
 def run_gui(args: argparse.Namespace) -> int:
@@ -408,12 +466,12 @@ def run_gui(args: argparse.Namespace) -> int:
         )
         _ = status
 
-    # Simulate resistor-bridge: reopen it, then Simulate > Run via Alt+S and OCR/keyboard.
+    # Simulate resistor-bridge: select DC OP, Run, fit the sheet, open Results, then read V(vdiv).
     path = examples / "resistor-bridge.omnia"
     focus(hwnd)
     send_keys("^o")
     time.sleep(1)
-    dialog_open_path(path)
+    dialog_open_path(path.resolve())
     time.sleep(2)
     hwnd = find_window("Omnia") or hwnd
     focus(hwnd)
@@ -421,34 +479,49 @@ def run_gui(args: argparse.Namespace) -> int:
     time.sleep(0.6)
     shot = report.shots / "05-simulate-menu.png"
     screenshot(shot, hwnd)
-    ocr = ocr_image(shot, script)
-    run_at = ocr_find(ocr, "Run")
-    if run_at:
-        click(*run_at)
-        detail = f"clicked OCR hit for Run at {run_at}"
-    else:
-        # Menu order: analyses, switch engine, Run. Walk down and confirm.
-        send_keys("{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}")
-        detail = "OCR did not find Run; used Alt+S and arrow keys"
-    time.sleep(6)
-    shot = report.shots / "06-simulate-resistor-bridge.png"
+    if not ocr_click(shot, script, "DC OP"):
+        send_keys("{DOWN}{DOWN}{DOWN}{ENTER}")
+    time.sleep(0.5)
+    focus(hwnd)
+    send_keys("%s")
+    time.sleep(0.5)
+    shot = report.shots / "05b-simulate-run-menu.png"
     screenshot(shot, hwnd)
-    ocr = ocr_image(shot, script)
-    text = ocr.get("text") or ""
+    if ocr_click(shot, script, "Run"):
+        detail = "selected DC OP, then Simulate > Run"
+    else:
+        send_keys("{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}")
+        detail = "selected DC OP, then walked the Simulate menu to Run"
+    time.sleep(2)
+    focus(hwnd)
+    send_keys("^0")
+    time.sleep(0.4)
+    send_keys("^3")
+    text = ""
+    shot = report.shots / "06-simulate-resistor-bridge.png"
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        time.sleep(1.5)
+        screenshot(shot, hwnd)
+        ocr = ocr_image(shot, script)
+        text = ocr.get("text") or ""
+        compact = text.replace(" ", "")
+        if "6.67" in compact or "6.667" in compact or "6.666" in compact:
+            break
     (out / "06-simulate-resistor-bridge.ocr.txt").write_text(text, encoding="utf-8")
     compact = text.replace(" ", "")
     if "6.67" in compact or "6.667" in compact or "6.666" in compact:
         report.add(
             "simulate-resistor-bridge",
             "pass",
-            f"Results OCR contains V(vdiv) near 6.67 V. {detail}",
+            f"Results OCR contains V(vdiv) near 6.67 V after DC OP. {detail}",
             shot.name,
         )
     else:
         report.add(
             "simulate-resistor-bridge",
             "fail",
-            f"did not see 6.67 V in OCR after Run. {detail}. OCR text: {text[:400]!r}",
+            f"Results panel opened and DC OP was requested, but 6.67 V was not visible. {detail}. OCR text: {text[:400]!r}",
             shot.name,
         )
 
@@ -461,59 +534,64 @@ def run_gui(args: argparse.Namespace) -> int:
     screenshot(shot, hwnd)
     report.add("ctrl-n", "pass" if hwnd else "fail", f"title={window_title(hwnd)!r}", shot.name)
 
-    # Place a resistor and try to wire: Place menu, Basic, Resistor, click canvas, W, clicks.
+    # Place > Part > Basic > Resistor, click the sheet, then try a wire. Verify the parts count.
     focus(hwnd)
     send_keys("%p")
     time.sleep(0.5)
     shot = report.shots / "08-place-menu.png"
     screenshot(shot, hwnd)
-    ocr = ocr_image(shot, script)
-    basic = ocr_find(ocr, "Basic") or ocr_find(ocr, "Part")
-    if basic:
-        click(*basic)
-        time.sleep(0.4)
-        shot_b = report.shots / "08b-place-basic.png"
-        screenshot(shot_b, hwnd)
-        ocr_b = ocr_image(shot_b, script)
-        resistor = ocr_find(ocr_b, "Resistor")
-        if resistor:
-            click(*resistor)
-        else:
-            send_keys("{ENTER}")
-    else:
-        send_keys("{ESC}")
-        # Place strip: Basic is the second category. Click near the toolbar.
-        left, top, right, bottom = window_rect(hwnd)
-        click(left + 420, top + 60)
-        time.sleep(0.4)
+    if not ocr_click(shot, script, "Part"):
+        send_keys("{ENTER}")
+    time.sleep(0.4)
+    shot_b = report.shots / "08b-place-basic.png"
+    screenshot(shot_b, hwnd)
+    if not ocr_click(shot_b, script, "Basic"):
+        send_keys("{DOWN}{RIGHT}")
+    time.sleep(0.4)
+    shot_c = report.shots / "08c-place-resistor.png"
+    screenshot(shot_c, hwnd)
+    if not ocr_click(shot_c, script, "Resistor"):
         send_keys("{ENTER}")
     time.sleep(0.4)
     left, top, right, bottom = window_rect(hwnd)
     cx = (left + right) // 2
     cy = (top + bottom) // 2
-    click(cx, cy)
-    time.sleep(0.4)
+    click(cx - 40, cy)
+    time.sleep(0.3)
+    click(cx + 50, cy)
+    time.sleep(0.3)
+    send_keys("{ESC}")
+    time.sleep(0.2)
     send_keys("w")
     time.sleep(0.2)
-    click(cx - 40, cy)
-    click(cx + 40, cy)
+    click(cx - 10, cy)
+    click(cx + 20, cy)
     send_keys("{ESC}")
     shot = report.shots / "09-place-and-wire.png"
     screenshot(shot, hwnd)
+    parts = status_parts(shot, script)
+    if parts is None:
+        # OCR sometimes drops the status bar; a second capture after focusing the sheet helps.
+        time.sleep(0.4)
+        screenshot(shot, hwnd)
+        parts = status_parts(shot, script)
     report.add(
         "place-and-wire",
-        "note",
-        "attempted Place > Basic > Resistor, canvas click, and wire tool; screenshot kept",
+        "pass" if parts is not None and parts >= 1 else "fail",
+        f"status bar parts count after Place > Part > Basic > Resistor: {parts}",
         shot.name,
     )
 
-    # Save and reopen
-    save_path = save_dir / "e2e-placed.omnia"
+    # Save to an absolute path, then dismiss any leftover dialog before window-chrome checks.
+    save_path = (save_dir / "e2e-placed.omnia").resolve()
+    if save_path.exists():
+        save_path.unlink()
     focus(hwnd)
     send_keys("^s")
     time.sleep(1)
     saved = dialog_open_path(save_path)
     time.sleep(1)
+    dismiss_dialogs()
     shot = report.shots / "10-save.png"
     screenshot(shot, hwnd)
     if save_path.exists():
@@ -521,25 +599,30 @@ def run_gui(args: argparse.Namespace) -> int:
     else:
         report.add(
             "save",
-            "fail" if not saved else "note",
-            f"save dialog handled={saved}; file exists={save_path.exists()}",
+            "fail",
+            f"save dialog handled={saved}; file exists={save_path.exists()} path={save_path}",
             shot.name,
         )
 
-    # Title bar drag / min / max / resize
+    # Title bar drag / min / max / resize. Dialogs must be gone or the drag hits the modal.
+    dismiss_dialogs()
     hwnd = find_window("Omnia") or hwnd
+    user32.ShowWindow(hwnd, SW_RESTORE)
     focus(hwnd)
     left, top, right, bottom = window_rect(hwnd)
     before = (left, top, right, bottom)
-    drag(left + 200, top + 16, left + 260, top + 56)
-    time.sleep(0.4)
+    drag_x = (left + right) // 2
+    drag_y = top + 18
+    drag(drag_x, drag_y, drag_x + 80, drag_y + 50)
+    time.sleep(0.5)
     after_drag = window_rect(hwnd)
     shot = report.shots / "11-titlebar-drag.png"
     screenshot(shot, hwnd)
+    moved = after_drag[0] != before[0] or after_drag[1] != before[1]
     report.add(
         "titlebar-drag",
-        "pass" if after_drag != before else "note",
-        f"before={before} after={after_drag}",
+        "pass" if moved else "fail",
+        f"dragged title bar at ({drag_x},{drag_y}); before={before} after={after_drag}",
         shot.name,
     )
 
