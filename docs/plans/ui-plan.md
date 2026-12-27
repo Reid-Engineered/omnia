@@ -1058,8 +1058,9 @@ tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
 
 ### UD23 Two stacked toolbars, no floating dock. DECIDED (UH6, 2026-12-26)
 
-The mockup for UD23 to UD25 is `design/omnia-stacked-bars-agent.html`; open it in a browser and
-its controls work. Boards: `design/boards/omnia-stacked-bars-gray.png`,
+The mockup for UD23 to UD25 is `design/omnia-stacked-bars-agent.html`; open it in a browser.
+Its Toolbox tabs, tree, layers, dock toggles, theme and agent controls work; the other buttons,
+Ground and the Inspector's collapse among them, are drawn only. Boards: `design/boards/omnia-stacked-bars-gray.png`,
 `omnia-stacked-bars-graphite.png`, `omnia-stacked-bars-960.png` and, for mcp-plan.md 11.6.8,
 `omnia-agent-preview-kinds.png`. Names, times, counts and the
 agent's edit in it are illustrative.
@@ -1180,7 +1181,11 @@ Each has a test; the task that adds it is in brackets.
 
 Approved with UD23 to UD25 at UH6; each is in force once the task named in it lands. UD24 also amends UINV15: "only the
 active Toolbox pane" then means the Hierarchy, Visibility and Project panes, and a collapsed
-Inspector renders only its header and exposes no field stops.
+Inspector renders only its header and exposes no field stops. UINV12's focus order changes in
+three steps, and the task that makes each one edits it: U8.1 has toolbar row 1, then row 2, and
+drops the toggles after the tabs; U8.2 has the Toolbox's search, tree or pane, bottom tabs, then
+the Inspector; U8.5 adds the Agent dock between the instrument frames and the strip. U8.2 also
+drops UINV16's draft-commit exception, because a tab switch no longer hides the Inspector.
 
 | ID | Rule |
 | --- | --- |

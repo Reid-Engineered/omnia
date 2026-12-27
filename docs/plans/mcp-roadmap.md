@@ -60,7 +60,7 @@ As in AGENTS.md: `cargo fmt --all --check`, `cargo clippy --workspace --all-targ
 | A4.1 | T4.3, T5.2 | after T5.2 |
 | A4.3 | T5.3 | after T5.3 |
 | A4.6 | nothing | **now**, before the `0.1.0` tag (AQ19) |
-| A6.1, A6.2, A6.6 | nothing in canvas or wiring | after the `0.1.0` tag (ui-plan.md UQ31) |
+| A6.1, A6.2, A6.6 | nothing in canvas or wiring | after the `0.1.0` tag, U7.2 and U7.3 (ui-plan.md UQ31) |
 | A6.3 | ui-roadmap.md U8.5 | after U8.5 |
 
 ## Dependency overview
@@ -76,8 +76,7 @@ A1.10 -> A3.1 -> A3.2 -> A3.3 -> A3.4
 T4.3 + T5.2 + A3.4 -> A4.1 [HA4] -> A4.2 -> A4.3 (+T5.3), A4.4 -> A4.5 [HA5]
 HA3 -> A5 (not planned in tasks until HA3 opens it)
 A4.5 -> A4.6
-A6.0 [HA6] + A4.6 -> A6.1 -> A6.2 ; A6.1 -> U8.5 (ui) ; U8.5 + A6.2 -> A6.3 -> A6.4, A6.5 [HA7]
-A6.0 [HA6] -> A6.6 -> A6.3
+A6.0 [HA6] + A4.6 -> A6.1 -> A6.2 -> U8.5 (ui) ; A6.1 -> A6.6 ; U8.5 + A6.6 -> A6.3 -> A6.4, A6.5 [HA7]
 ```
 
 The `doc` task A1.1 and the `assets` task A1.2 have no UI framework dependency and can run
@@ -325,21 +324,26 @@ own in turn.
 
 ### A4.6 Turn auto-approve off · todo
 - Lane: canvas · Depends: A4.5 · Read: mcp-plan.md 11.6.4, AQ7, AQ19; ui-plan.md UD3, UINV3, UINV5
-- Owns: `crates/omnia-app/src/approval.rs`, `actions.rs` (one Tools menu item), `CommandState`'s
-  new flag in `actions.rs` and its feed in `workspace.rs`
+- Owns: `crates/omnia-app/src/approval.rs`, `actions.rs` (one Tools menu item and `CommandState`'s
+  new flag), `shell.rs` (the action's handler beside Preferences, and the flag's feed: `Shell`
+  holds the `AgentHost` handle and already writes `CommandState`)
 - Do: AQ7 says auto-approve is revocable anytime, but the checkbox is only on the dialog it
   suppresses, so detaching is the only way out. Add Tools > "Ask Before Agent Edits", enabled only
   while a session has auto-approve on; it clears the flag for every session. It cannot turn
-  auto-approve on. Correct 11.6.4.
+  auto-approve on. The enabled state follows approval, clearing and detach. Correct 11.6.4.
+- Order: U7.2 (#393) also edits `shell.rs` and is held until after the tag (UQ28), so A4.6 merges
+  first and U7.2 updates from `main`.
 - Done when: a simulated-input test turns auto-approve on in the dialog, sees the next edit apply
-  without one, chooses the menu item, and sees the edit after that ask again; an edit already in
+  without one, chooses the menu item, and sees the edit after that ask again; with two sessions on,
+  one choice clears both; the item disables when the last such session detaches; an edit already in
   its commit step finishes once; the item is disabled with no session (UINV5); any `0.1.0` golden
   that shows the open Tools menu is listed for recapture (RC3).
 
 ## Milestone A6: Agent dock
 
-The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after the `0.1.0` tag
-(ui-plan.md UQ31). The layout tasks are ui-roadmap.md milestone U8.
+The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after the `0.1.0` tag,
+U7.2 and U7.3 (ui-plan.md UQ31). A6.1, A6.6 and A6.3 all edit `approval.rs`, so they run in that
+order. The layout tasks are ui-roadmap.md milestone U8.
 
 ### A6.0 Owner review of the Agent dock · done → HA6 signed 2026-12-26
 - Lane: any · Depends: none · Read: AD15, mcp-plan.md 11.6.7 and 11.6.8, AQ16 to AQ19, ui-plan.md UD25, the
@@ -354,10 +358,11 @@ The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after t
 - Owns: `crates/omnia-app/src/agent_activity.rs` (new), `agent_host.rs`, the outcome hooks in
   `approval.rs`
 - Do: build the read-only session view and the bounded log, fed where requests, jobs, approvals,
-  attaches and detaches finish. Record the history cursor and lineage each edit leaves. No drawing.
+  attaches and detaches finish. For each
+  commit that pushed a history entry, record the cursor it issued and the lineage. No drawing.
 - Done when: tests cover one entry per outcome, joined reads, the 200-entry limit and two sessions
-  at once; Undo is offered only for the edit the document's cursor rests on, including after the
-  person's own edit, undo and redo; responses are byte-identical with the log on or off (AINV5,
+  at once; ATC-panel-09 passes; Undo is offered only for the edit the document's cursor rests on,
+  including after the person's own edit, undo and redo, and is checked again after a draft commit; responses are byte-identical with the log on or off (AINV5,
   AINV15); labels with control characters or very long names stay inert and bounded.
 
 ### A6.2 Client name and Disconnect · todo
@@ -378,8 +383,8 @@ The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after t
   `crates/omnia-app/tests/agent_approval_golden.rs` (cases only)
 - Do: let the coordinator show the head request as a card or a dialog. Share the request's text
   between both. Add parking, "Show design" and press binding.
-- Done when: ATC-panel-01 to ATC-panel-05 pass as simulated-input tests; AINV14 is tested with a
-  double-click, a press held across a queue change, and keyboard repeat; Tier 2 and 3 still open
+- Done when: ATC-panel-01 to ATC-panel-05, ATC-panel-07 and ATC-panel-08 pass as simulated-input tests; AINV14 is tested with a
+  double-click, a press held across a queue change (ATC-panel-07), and keyboard repeat; Tier 2 and 3 still open
   the dialog with the dock open; every existing approval test passes unchanged with the dock
   closed; showing, parking and clearing a card paints `SheetView` 0 times (INV11).
 
@@ -401,16 +406,17 @@ The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after t
   as a miss.
 
 ### A6.6 Names, values and selection in the preview · todo
-- Lane: canvas · Depends: A6.0 · Read: 11.6.3, 11.6.4, 11.6.8, AD14, AINV16, INV6, INV11, B10
+- Lane: canvas · Depends: A6.1 · Read: 11.6.3, 11.6.4, 11.6.8, AD14, AINV16, INV6, INV11, B10
 - Owns: `crates/omnia-canvas/src/overlay/agent.rs`, the selection drawing and `set_agent_ghost` in
   `overlay.rs`, `build_preview_ghost_for` and the request text in
-  `crates/omnia-app/src/approval.rs`, `agent_approval_golden.rs` (cases only)
+  `crates/omnia-app/src/approval.rs`, `status_bar.rs` and its feed in
+  `workspace.rs`, `agent_approval_golden.rs` (cases only)
 - Do: carry designator, value and changed text in the ghost types, draw them by 11.6.8, and list old
   → new in the dialog. Compare every parameter, so no changed part is skipped. Hide the selection
-  outline while a preview is shown, by 11.6.8.
-- Done when: ATC-diff-01 to ATC-diff-05 pass (05 is run again in A6.3, with the real card); a
-  property test finds no changed item without a mark or a line in the request (AINV16), in any input
-  order; ghosts allocate nothing once warm (B10); goldens cover each kind in both Themes.
+  outline while a preview is shown and name the selection in the status bar, by 11.6.8.
+- Done when: ATC-diff-01 to ATC-diff-06 pass (05 and 06 are run again in A6.3, with the real card);
+  a property test finds every changed item marked, and every changed text or parameter also in the
+  request or its left-out count (AINV16), in any input order; ghosts allocate nothing once warm (B10); goldens cover each kind in both Themes.
 
 ---
 
@@ -1105,3 +1111,5 @@ tests (bench: 67 pass, 3 fail, 1 ignored). Updated-head Windows checks remain fo
 2026-12-26 A6 proposed — Wrote the agent side of the owner-requested Agent dock proposal: AD15 (PROPOSED, amends HA4 items 2 and 3), mcp-plan.md 11.6.7, AK9, AINV14, AINV15, ATC-panel-01 to ATC-panel-06, AQ16 to AQ19, tasks A6.0 to A6.5 and checkpoints HA6 and HA7. The layout is ui-plan.md UD25 and milestone U8. Reading the code for it found a gap against AQ7: once auto-approve is on, no control turns it off except detaching. A4.6 is a separate task for that and does not wait for HA6. It also found that app mode has no roots, so an attached agent can never open or save a file (AQ18). A second pass the same day added mcp-plan.md 11.6.8, AINV16, ATC-diff-01 to ATC-diff-05 and A6.6: the preview does not name added parts and does not say what a value changes to, and a selected part looks like a changed one, so the owner asked for the selection outline to be hidden while an edit waits. A6.0 is `needs-human`; 11.6.3, 11.6.4 and HA4 stand until HA6 is signed. Documentation only: no code changed and no cargo check was run.
 
 2026-12-26 A6.0 done (`HA6` signed 2026-12-26; AD15, 11.6.8, AQ16 to AQ19) — Owner approved edit approvals in the Agent dock (AD15, 11.6.7) and the clearer previews (11.6.8), and answered AQ19 yes: A4.6 goes in before the `0.1.0` tag, as an exception to the `UQ17` freeze for that task only. AQ16, AQ17 and AQ18 keep their defaults. 11.6.6 records what HA4 items 2 and 3 become. The rest of A6 waits for the tag (ui-plan.md UQ31). Documentation only: no code changed and no cargo check was run.
+
+2026-12-26 A6 plan review (AD15, 11.6.7, 11.6.8, A4.6, #402) — Independent review by GPT-6.3 Astra found four P1 and six P2 issues; all were checked against the source and fixed here and in ui-roadmap.md. A press binds to `pending_id`, not the per-session `approval_id`. The log offers Undo only for a commit that pushed a history entry, because a no-op leaves the person's cursor in place. U8.5 depends on A6.2, which removes a cycle in the table. The mockup accepts only known URL values. A4.6 owns `shell.rs`; AINV16 leaves out undo and redo; A6.1, A6.6 and A6.3 are serialised on `approval.rs`; parked requests stay live; UINV12's changes are staged. New: ATC-panel-07 to ATC-panel-09 and ATC-diff-06, and the status bar names the selection while its outline is hidden. Documentation and mockup only: no code changed and no cargo check was run.

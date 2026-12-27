@@ -317,7 +317,7 @@ Approved with AD15 and 11.6.8 at HA6; each is in force once its task lands:
 | --- | --- |
 | AINV14 | One press approves at most the one request that was on screen when the press began. A request that appears during or after the press needs a new press. [A6.3] |
 | AINV15 | The activity log never leaves memory, holds at most AK9 entries, and changes no document, response or approval outcome. [A6.1] |
-| AINV16 | Every part, wire and label a Tier 1 edit changes is marked on the sheet, and every changed name, value or parameter is given as old → new in the request, or counted as left out. [A6.6] |
+| AINV16 | For `apply` and `apply_job`, every part, wire and label the edit changes is marked on the sheet, **and** every changed designator, value, label text or parameter is given as old → new in the request or counted as left out. `undo` and `redo` still open without a preview (11.6.4). [A6.6] |
 
 ## 8. Scenarios
 
@@ -349,11 +349,15 @@ Approved with AD15 and 11.6.8 at HA6; each is in force once its task lands:
 | ATC-panel-04 | Turn auto-approve on with a request waiting, then off after the next edit | The waiting request still needs an answer; the next edit applies without one; the one after asks again |
 | ATC-panel-05 | Close the dock with a request waiting; reopen it | Ghosts clear and the badge shows 1; nothing is approved or refused; reopening shows the request and its ghosts |
 | ATC-panel-06 | Press Disconnect with a request and a job running | Both end cancelled by the system; the bridge exits saying the person disconnected it; open tabs stay open |
+| ATC-panel-07 | Hold Approve on session A's `ap-1`; A disconnects and session B's `ap-1` takes its place; release. Repeat with two identical waiting requests of one session | Nothing is approved; the request now on screen still waits (AINV14) |
+| ATC-panel-08 | Park a request, then in turn: cancel it, disconnect, close its design, edit its design, turn the checkbox on, widen the window | The first four end it at once and release the queue; the checkbox leaves it waiting; widening shows it with its ghosts |
+| ATC-panel-09 | The person edits; an agent's no-op edit succeeds; an agent undoes and redoes; a keyed request is replayed | None of those entries offers Undo; the person's edit cannot be undone from the log |
 | ATC-diff-01 | An edit adds two named parts, moves one, changes two values and removes an instrument with its wires | Each is marked by its own kind; added parts show name and value; both values read old → new on the sheet and in the request |
 | ATC-diff-02 | Change one value with the values layer hidden, then zoomed out past the `K9` text limit | The part keeps its outline; no tag is drawn; the request still says old → new |
 | ATC-diff-03 | Reject the edit of ATC-diff-01 | The sheet is as it was; `SheetView` paints 0 times (INV11) |
 | ATC-diff-04 | C2 is selected when a request that changes R2 arrives; the person rejects it | Only R2 is outlined while it waits; C2 stays selected in the Toolbox and Inspector; its outline returns on reject; `SheetView` paints 0 times |
 | ATC-diff-05 | As ATC-diff-04 with the dock open, but the person clicks C2 while the request waits | C2's outline returns at once, the preview stays, and the request still waits |
+| ATC-diff-06 | At 960x600 with the dock open and C2's outline hidden, press Delete; repeat with Cut and Rotate | The status bar says "C2 selected" before each press; the command acts on C2; the request ends with `stale_revision`; one Undo restores C2 |
 
 ## 9. Schemas
 
@@ -1451,9 +1455,12 @@ automatically, rejected, sheet changed, cancelled, or the error code).
   (AD14).
 - Repeats of the same read are joined into one entry with a count, so polling does not push edits
   out of the log.
-- Undo appears on an entry only while the document's lineage matches and its `history_cursor`
-  equals the cursor the entry's edit left, so it can only undo that edit. It shows the design's
-  tab, then runs the person's ordinary Undo through `SheetCanvas` (ui-plan.md UINV14); it needs no
+- Undo can appear only on an entry whose own commit pushed a new history entry. A validated no-op,
+  a replayed response, and an agent's undo or redo never get one: they leave or revisit a cursor
+  that another edit made. It shows while the document's lineage matches and its `history_cursor`
+  equals the cursor that commit issued, so it can only undo that edit. Pressing it shows the
+  design's tab, checks both again (showing the tab can commit an Inspector draft) and does nothing
+  but say so if they no longer match; otherwise it runs the person's ordinary Undo through `SheetCanvas` (ui-plan.md UINV14); it needs no
   approval. An undone entry says so.
 - Times are clock times, not "2 minutes ago", so an idle panel needs no timer (ui-plan.md UINV9).
 
@@ -1473,11 +1480,18 @@ automatically, rejected, sheet changed, cancelled, or the error code).
 - A request for a design that is not in front does not switch tabs. The card offers "Show design",
   and Approve is disabled until that design is in front, so nobody approves an edit whose ghosts
   they cannot see. The dialog keeps switching tabs. (Not in the mockup.)
-- A press is bound to the `approval_id` under it when it starts, and the second click of a
+- A press is bound to the coordinator's `pending_id` when it starts, as the dialog's decision is
+  today, never to the `approval_id`: ids are issued per session, so two sessions can both show
+  `ap-1`, and one session reuses an id for an identical waiting effect. On release the same
+  `pending_id` must still be the request on screen, waiting, and approvable. The second click of a
   double-click never approves (AINV14).
 - Closing the dock with a card waiting parks the request: its ghosts clear, the toggle's badge
   counts it, and no dialog opens for it. Reopening the dock shows it again. Requests behind a
-  parked one wait. If the dock gives way because the window narrowed, the request parks too.
+  parked one wait. If the dock gives way because the window narrowed, the request parks too, and
+  returning with the width shows it again.
+- A parked request is still live. Cancellation, disconnect, a closed target or a changed revision
+  ends it at once, with the same result as on screen, and lets the next request through; the badge
+  follows. It is never approved while parked, whatever the session checkbox says.
 - The session checkbox applies from the next request: turning it on does not approve the one
   waiting. It covers Tier 1 only and is cleared on detach (AQ7).
 - Reject and Approve stay on screen however long the card is: its text scrolls above them.
@@ -1502,7 +1516,7 @@ It does not depend on the dock.
 | --- | --- | --- |
 | Added part | Designator and value beside it, `stage/ink-secondary` | Its designator |
 | Moved part | Designator at the destination, `stage/select` | "Move C1" |
-| Changed designator or value | `stage/select` line through the old text; new text on a `stage/select-halo` tag beside or below it | "R1 10 kΩ → 4.7 kΩ" |
+| Changed designator, value or label text | `stage/select` line through the old text; new text on a `stage/select-halo` tag beside or below it | "R1 10 kΩ → 4.7 kΩ" |
 | Changed parameter the sheet does not draw | The part's outline, as for a changed value | Part, parameter, old → new |
 | Removed part | As 11.6.3 | "Remove XSC1" |
 
@@ -1526,7 +1540,12 @@ It does not depend on the dock.
   request's preview, or reopening the dock, hides it again.
 - With the dock open the person can still use the keyboard, so a command that acts on the selection
   (Delete, Rotate, Cut) also acts while the outline is hidden. An edit makes the request stale,
-  which clears the preview and brings the outline back; the edit can be undone.
+  which clears the preview and brings the outline back; the edit can be undone, though Cut has
+  also replaced the clipboard.
+- While the outline is hidden, the status bar's left text names the selection ("C2 selected", or
+  "3 items selected") in place of "Ready", and assistive technology can read it. At 960 px the dock
+  covers the Toolbox, so this is the only sign of what those keys act on. A passing status
+  message may replace it for its usual few seconds; the selection text then returns.
 - With the dialog, nothing behind it can be selected, so the outline stays hidden until it closes.
 
 ## 12. Security and trust

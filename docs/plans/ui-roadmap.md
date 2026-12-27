@@ -96,7 +96,7 @@ W2.3 + U3.3 -> U5.4      T7.3 + U4.1 -> U5.5      T2.7 + U5.1 + U4.7 + U3.8 + U2
 U1.7 + U4.5 -> U7.1 -> U7.3 -----------+
 U7.1 + U3.3 + T8.2 -> U7.2 ------------+-> U7.4 [UH5; replaced by U8.6]          T8.1 -> T8.2 (canvas)
 U8.0 [UH6] + U7.2 + U7.3 -> U8.1 -> U8.2 -> U8.3 -> U8.4
-U8.4 + A6.1 -> U8.5 ; U8.5 + A6.3 -> U8.6 [UH7]
+U8.4 + A6.2 -> U8.5 ; U8.5 + A6.3 -> U8.6 [UH7]
 ```
 
 ## Where each task fits
@@ -129,7 +129,8 @@ without being drawn.
 | U7.4 | nothing beyond U7.2 and U7.3 | not run; replaced by U8.6 (UQ32) |
 | U8.0 | nothing | done |
 | U8.1 to U8.4 | nothing in canvas or wiring | after U7.2, U7.3 and the `0.1.0` tag (UQ31) |
-| U8.5, U8.6 | mcp-roadmap.md A6.1 and A6.3 | after U8.4 and those tasks |
+| U8.5 | mcp-roadmap.md A6.2 | after U8.4 and A6.2; not while A6.6 is editing `workspace.rs` |
+| U8.6 | mcp-roadmap.md A6.3 | after U8.5 and A6.3 |
 
 ## Human checkpoints
 
@@ -823,7 +824,7 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 - Do: build the two rows (UK16). Move the three panel toggles into row 1 and leave space for
   Agent's. Move Select, Wire, Probe, Rotate and Mirror to row 2 and add `place.ground`. Delete the
   floating dock, `DOCK_ITEMS`, and the "Place", "In use" and "Zoom" overflow code with its
-  constants. Update UK3, UK4, UK5 and UD12.
+  constants. Update UK3, UK4, UK5, UD12 and UINV12.
 - Done when: UTC-bars-fit and UTC-ground pass headless; a UINV17 test lays both rows out at 948
   with room for the Agent toggle; UINV3's menu test and UINV4's keymap test pass; `tests/focus.rs`
   walks row 1 then row 2; a UINV20 test hovers each neighbour of an active button; toolbar hover and tool changes paint `SheetView` 0 times; the contrast
@@ -838,8 +839,8 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 - Do: split the dock into the two panels with a splitter, put the tabs on the bottom edge, and
   make the Inspector a collapsible panel. Hierarchy shows open designs and "Sheet 1" until U8.3.
   Drop "Sheet 1" and Instruments from Project. Give the Project tree one tab stop with arrow
-  keys. Change the Inspector's feed and `PartActivated` to the new rules. Update UK15, UD12, UD22
-  and UINV15.
+  keys. Change the Inspector's feed and `PartActivated` to the new rules. Update UK15, UD12, UD22,
+  UINV12, UINV15 and UINV16.
 - Done when: UTC-inspector-panel passes headless; existing inspector, Visibility and Project
   tests pass with only layout and focus expectations changed, each listed in the pull request; a
   UINV20 test covers the bottom tabs; a hidden pane and a collapsed Inspector render no body and expose no stops; tab switches paint
@@ -870,7 +871,7 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
   dialog), an unreadable folder and one with 5,000 files; a hidden tab scans nothing.
 
 ### U8.5 Agent dock · todo
-- Lane: shell · Depends: U8.4, mcp-roadmap.md A6.1 · Read: UD25, UD12, UK11,
+- Lane: shell · Depends: U8.4, mcp-roadmap.md A6.2 · Read: UD25, UD12, UK11,
   UK18, UB3, UINV1, UINV12, UINV16, UINV19, mcp-plan.md 11.6.7 and AD14
 - Owns: `crates/omnia-app/src/panels/agent.rs` (new), `panels/mod.rs` (`Panel::Agent`, the right
   dock in `DockLayout`), `chrome/toolbar.rs` (toggle and badge), `actions.rs` (`view.agent`),
@@ -878,7 +879,7 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
   `crates/omnia-app/tests/focus.rs`
 - Do: add the dock, its toggle and badge, the setup, attached and idle states, the per-session
   checkbox, Disconnect and the Activity list with Undo. Requests keep using today's dialog until
-  A6.3. Add the icon to UD17.
+  A6.3. Add the icon to UD17 and the dock to UINV12.
 - Done when: UTC-agent-dock and UTC-agent-setup pass headless; a UINV19 test appends 1,000 log
   entries with the panel open and counts 0 `SheetView` paints; client and document names render as
   inert text (AD14); no timer exists while an idle agent is attached (UINV9); the checkbox turns
