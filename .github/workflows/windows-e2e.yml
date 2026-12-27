@@ -6,7 +6,7 @@
 # golden / render_to_image tests and omnia-app --frames can run.
 #
 # workflow_dispatch works after this file is on the default branch. Until then,
-# push and pull_request on this workflow's paths start a run from the PR branch.
+# pull_request on this workflow's paths starts a run from the PR branch.
 
 name: Windows E2E
 
@@ -17,12 +17,6 @@ on:
         description: "latest, build, a release tag, or a Release workflow run id"
         required: false
         default: latest
-  push:
-    branches:
-      - "cursor/windows-e2e-workflow-62ea"
-    paths:
-      - ".github/workflows/windows-e2e.yml"
-      - "scripts/windows-e2e/**"
   pull_request:
     paths:
       - ".github/workflows/windows-e2e.yml"
@@ -65,13 +59,16 @@ jobs:
             gpu = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, AdapterRAM)
             git = (git --version)
             session = $env:SESSIONNAME
-            display = "$( [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width )x$( [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height )"
+            display = "unknown"
           }
           try {
             Add-Type -AssemblyName System.Windows.Forms
-            $info.display = "$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)x$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)"
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen
+            if ($screen) {
+              $info.display = "$($screen.Bounds.Width)x$($screen.Bounds.Height)"
+            }
           } catch {
-            $info.display = "unknown"
+            $info.display = "unknown ($($_.Exception.Message))"
           }
           $info | ConvertTo-Json -Depth 5 | Tee-Object e2e-out/environment.json
 
@@ -306,22 +303,26 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force -Path e2e-out | Out-Null
           $msi = Get-ChildItem e2e-package\omnia-*-windows-*.msi -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($msi) {
             $log = (Resolve-Path e2e-out).Path + "\msiexec-uninstall.log"
             $p = Start-Process msiexec.exe -ArgumentList @("/x", "`"$($msi.FullName)`"", "/qn", "/norestart", "/l*v", "`"$log`"") -Wait -PassThru
             "msiexec /x exit $($p.ExitCode)" | Tee-Object e2e-out/uninstall.txt
+          } else {
+            "no MSI was present to uninstall" | Tee-Object e2e-out/uninstall.txt
           }
           $left = @()
           if (Test-Path "C:\Program Files\Omnia") { $left += "C:\Program Files\Omnia still exists" }
           $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Omnia"
           if (Test-Path $start) { $left += "Start Menu folder still exists" }
-          $assoc = cmd /c "assoc .omnia" 2>$null
+          $assoc = ""
+          try { $assoc = (cmd /c "assoc .omnia" | Out-String).Trim() } catch { $assoc = "" }
           if ("$assoc" -match "Omnia") { $left += "file association still present: $assoc" }
           $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
           if ($machinePath -like "*\Omnia*") { $left += "machine PATH still contains Omnia" }
+          if ($left.Count -eq 0) { $left = @("no install leftovers found") }
           $left | Tee-Object -Append e2e-out/uninstall.txt
-          if ($left.Count -gt 0) { Write-Host "uninstall leftovers found" }
 
       - name: Upload screenshots and logs
         if: always()
