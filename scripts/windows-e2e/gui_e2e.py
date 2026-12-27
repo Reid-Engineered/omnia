@@ -394,6 +394,44 @@ def status_counts(shot: Path, script: Path) -> dict[str, int | None]:
     }
 
 
+def find_facing_pins(image: Path) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """Find the facing pins of two horizontal resistors from a screenshot."""
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    im = Image.open(image).convert("RGB")
+    width, height = im.size
+    # Ignore the title bar, menus, floating dock, and status bar.
+    top, bottom = 140, min(height - 180, 520)
+    best = None
+    for y in range(top, bottom):
+        xs = [
+            x
+            for x in range(80, width - 80)
+            if sum(im.getpixel((x, y))) < 420
+        ]
+        if len(xs) < 20:
+            continue
+        groups: list[tuple[int, int]] = []
+        start = prev = xs[0]
+        for x in xs[1:]:
+            if x > prev + 4:
+                groups.append((start, prev))
+                start = x
+            prev = x
+        groups.append((start, prev))
+        leads = [g for g in groups if 8 <= (g[1] - g[0]) <= 30]
+        if len(leads) >= 4:
+            # Two resistors: left lead, body, right lead, gap, left lead, body, right lead.
+            left_pin = (leads[1][1], y)
+            right_pin = (leads[2][0], y)
+            if right_pin[0] - left_pin[0] > 20:
+                best = (left_pin, right_pin)
+                break
+    return best
+
+
 def saved_wire_count(path: Path) -> int | None:
     if not path.exists():
         return None
@@ -711,21 +749,25 @@ def run_gui(args: argparse.Namespace) -> int:
     shot_placed = report.shots / "09a-placed-unwired.png"
     screenshot(shot_placed, hwnd)
     before = status_counts(shot_placed, script)
-    send_keys("w")
-    time.sleep(0.25)
-    # IEEE resistor pins sit about half a body-width from the placement click at 100% zoom.
-    pin_offsets = (36, 32, 40, 28, 44)
+    pins = find_facing_pins(shot_placed)
+    # IEEE resistor pins sit about 40 px from the placement click at 100% zoom.
+    fallback_pins = [((r1[0] + offset, r1[1]), (r2[0] - offset, r2[1])) for offset in (40, 36, 44)]
+    attempts = ([pins] if pins else []) + fallback_pins
     wired = False
     after = before
-    for offset in pin_offsets:
+    for left_pin, right_pin in attempts:
+        focus(hwnd)
+        # Click empty canvas so the sheet, not a menu, receives the wire shortcut.
+        click(left_pin[0] - 80, left_pin[1] + 40)
+        time.sleep(0.2)
         send_keys("{ESC}")
         time.sleep(0.15)
         send_keys("w")
-        time.sleep(0.2)
-        click(r1[0] + offset, r1[1])
-        time.sleep(0.2)
-        click(r2[0] - offset, r2[1])
-        time.sleep(0.35)
+        time.sleep(0.25)
+        click(*left_pin)
+        time.sleep(0.25)
+        click(*right_pin)
+        time.sleep(0.4)
         send_keys("{ESC}")
         shot = report.shots / "09-place-and-wire.png"
         screenshot(shot, hwnd)
