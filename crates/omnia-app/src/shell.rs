@@ -1080,26 +1080,11 @@ impl Shell {
         next: Prefs,
         cx: &mut Context<Self>,
     ) {
-        let previous = cx.try_global::<Prefs>().cloned();
-        if previous
-            .as_ref()
-            .map(|prefs| prefs.theme)
-            .unwrap_or_default()
-            != next.theme
-        {
+        let previous = cx.try_global::<Prefs>().map(|prefs| prefs.theme);
+        if previous.unwrap_or_default() != next.theme {
             theme::set_choice(next.theme, cx);
         }
-        let parts_changed =
-            previous.as_ref().map(|prefs| &prefs.parts_dir) != Some(&next.parts_dir);
         cx.set_global(next);
-        if parts_changed {
-            let message = crate::parts::install_catalog(cx);
-            if let Some(message) = message {
-                ws.update(cx, |ws, cx| {
-                    ws.push_toast(ToastKind::Warning, "Parts folder", Some(message.into()), cx);
-                });
-            }
-        }
         ws.update(cx, |ws, cx| ws.sync_autosave_prefs(cx));
         self.schedule_prefs_save(ws.clone(), cx);
     }

@@ -8,8 +8,7 @@
 //!
 //! Sections 1 and 2 are selectors for Appearance (`Graphite`, `Gray`, `Match system`, with live
 //! previews in each theme) and Schematic symbols (`IEEE`, `IEC`, stored in [`Prefs`], `UQ12`).
-//! Section 3 lists the built-in symbol library (`UQ9`) and a user library folder mounted
-//! through [`omnia_parts::Catalog::mount_dir`] (`PQ4`). Section 4 selects
+//! Section 3 lists the built-in symbol library (`UQ9`). Section 4 selects
 //! the default simulator (`ngspice` `stable` with an off-UI-thread `STC-lin-01` self-test on this
 //! machine, or `RIS-C` `preview`, `SQ6`, `D8`). Accepting via `"Start designing"` or `Enter`
 //! emits [`FirstBootEvent::Accept`] so [`crate::Shell`] persists `prefs.ron`, activates the
@@ -25,7 +24,6 @@ use crate::{
     },
     fonts,
     keymap::{NavConfirm, NavLeft, NavRight},
-    parts::mount_parts_dir,
     persist::{Prefs, SimEngineFile, SymbolStyle},
     sim::selftest::{self, SelfTestOverride, SelfTestStatus},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
@@ -34,13 +32,13 @@ use crate::{
 use gpui::{
     App, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, InteractiveElement as _,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement as _, PathBuilder,
-    PathPromptOptions, Render, Role, ScrollHandle, SharedString, Stateful, Toggled, Window,
-    WindowControlArea, canvas, div, point, prelude::*, px,
+    Render, Role, ScrollHandle, SharedString, Stateful, Toggled, Window, WindowControlArea, canvas,
+    div, point, prelude::*, px,
 };
 use omnia_sim::EngineKind;
 use omnia_symbols::SymbolLibrary;
 use omnia_theme::{GRAPHITE, GRAY, Theme};
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 /// Hero panel width at the 1440x900 reference frame (`UK9`).
 pub const HERO_WIDTH: f32 = 588.0;
@@ -86,13 +84,10 @@ pub struct FirstBootScreen {
     theme_focus: [FocusHandle; 3],
     symbol_focus: [FocusHandle; 2],
     sim_focus: [FocusHandle; 2],
-    own_parts_focus: FocusHandle,
     other_engine_focus: FocusHandle,
     sample_focus: FocusHandle,
     start_focus: FocusHandle,
     scroll_handle: ScrollHandle,
-    parts_error: Option<SharedString>,
-    mounted_part_count: Option<usize>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -130,10 +125,6 @@ impl FirstBootScreen {
                 }
                 (SelfTestStatus::Running, SelfTestStatus::Running)
             };
-        let mounted_part_count = initial
-            .parts_dir
-            .as_deref()
-            .and_then(|dir| mount_parts_dir(dir).ok().map(|summary| summary.part_count));
         Self {
             prefs: initial,
             builtin_symbol_count,
@@ -153,13 +144,10 @@ impl FirstBootScreen {
                 cx.focus_handle().tab_stop(true),
                 cx.focus_handle().tab_stop(true),
             ],
-            own_parts_focus: cx.focus_handle().tab_stop(true),
             other_engine_focus: cx.focus_handle().tab_stop(true),
             sample_focus: cx.focus_handle().tab_stop(true),
             start_focus: cx.focus_handle().tab_stop(true),
             scroll_handle: ScrollHandle::new(),
-            parts_error: None,
-            mounted_part_count,
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -244,74 +232,9 @@ impl FirstBootScreen {
         cx.emit(FirstBootEvent::OpenSample(self.prefs.clone()));
     }
 
-    /// Chosen user library folder, if any (`PQ4`).
-    pub fn parts_dir(&self) -> Option<&PathBuf> {
-        self.prefs.parts_dir.as_ref()
-    }
-
-    fn choose_parts_folder(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Choose parts folder".into()),
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(result) = rx.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(Some(paths)) if !paths.is_empty() => {
-                    this.apply_parts_folder(paths[0].clone(), cx);
-                }
-                Ok(None) | Ok(Some(_)) => {}
-                Err(err) => {
-                    this.parts_error =
-                        Some(format!("Couldn't open the folder picker: {err}").into());
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn apply_parts_folder(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        match mount_parts_dir(&dir) {
-            Ok(summary) => {
-                self.prefs.parts_dir = Some(dir);
-                self.mounted_part_count = Some(summary.part_count);
-                self.parts_error = None;
-            }
-            Err(err) => {
-                self.parts_error = Some(
-                    format!(
-                        "That folder is not an Omnia library (needs manifest.toml and parts/): {err}"
-                    )
-                    .into(),
-                );
-            }
-        }
-        cx.notify();
-    }
-
-    fn clear_parts_folder(&mut self, cx: &mut Context<Self>) {
-        self.prefs.parts_dir = None;
-        self.mounted_part_count = None;
-        self.parts_error = None;
-        cx.notify();
-    }
-
     fn toggle_other_engine(&mut self, cx: &mut Context<Self>) {
         let next = self.sim_engine().toggled();
         self.set_sim_engine(next, cx);
-    }
-
-    fn activate_own_parts(&mut self, cx: &mut Context<Self>) {
-        if self.prefs.parts_dir.is_some() {
-            self.clear_parts_folder(cx);
-        } else {
-            self.choose_parts_folder(cx);
-        }
     }
 
     /// How many times this view has rendered.
@@ -827,15 +750,17 @@ impl FirstBootScreen {
                                 div()
                                     .font_family(fonts::MONO)
                                     .text_size(px(11.0))
-                                    .text_color(theme::color(active.text_secondary))
+                                    // UQ1: drawn over the globe mark (`rule`).
+                                    .text_color(theme::color(active.text_primary))
                                     .child(version_label),
                             )
                             .child(
                                 div()
                                     .font_family("Inter")
                                     .text_size(px(11.5))
-                                    .text_color(theme::color(active.text_secondary))
-                                    .child("Local \u{b7} nothing leaves this machine"),
+                                    // UQ1: drawn over the globe mark (`rule`).
+                                    .text_color(theme::color(active.text_primary))
+                                    .child("Local \u{b7} designs stay on this machine"),
                             ),
                     ),
             )
@@ -860,25 +785,6 @@ impl FirstBootScreen {
             self.builtin_symbol_count
         )
         .into();
-        let own_parts_meta: SharedString = if let Some(dir) = self.prefs.parts_dir.as_ref() {
-            let name = dir
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| dir.display().to_string());
-            match self.mounted_part_count {
-                Some(count) => {
-                    format!("{name} \u{b7} {count} parts mounted for the inspector").into()
-                }
-                None => name.into(),
-            }
-        } else if let Some(err) = self.parts_error.clone() {
-            err
-        } else {
-            "Choose an unpacked library folder. The place picker still lists built-in symbols."
-                .into()
-        };
-        let own_parts_on = self.prefs.parts_dir.is_some();
-
         let appearance_cards = div()
             .id("first-boot-appearance-group")
             .role(Role::RadioGroup)
@@ -902,8 +808,6 @@ impl FirstBootScreen {
             .child(self.render_symbol_card(0, SymbolStyle::Ieee, compact, active, window, cx))
             .child(self.render_symbol_card(1, SymbolStyle::Iec, compact, active, window, cx));
 
-        let own_parts_view = cx.entity();
-        let own_parts_toggle = cx.entity();
         let libraries_card = div()
             .id("first-boot-libraries")
             .debug_selector(|| "first-boot-libraries".to_owned())
@@ -920,66 +824,9 @@ impl FirstBootScreen {
                 name: "Omnia basics",
                 meta: basics_subtitle,
                 status: "installed",
-                on: true,
-                locked: true,
-                focus: None,
                 active,
                 compact_h,
-            }))
-            .child(library_divider(active))
-            .child(
-                library_row(LibraryRowSpec {
-                    selector: "first-boot-lib-own",
-                    icon: "folder-open",
-                    name: "Your own parts",
-                    meta: own_parts_meta,
-                    status: if own_parts_on {
-                        "folder set"
-                    } else {
-                        "choose folder\u{2026}"
-                    },
-                    on: own_parts_on,
-                    locked: false,
-                    focus: Some(self.own_parts_focus.clone()),
-                    active,
-                    compact_h,
-                })
-                .role(Role::Button)
-                .aria_label("Your own parts")
-                .aria_toggled(if own_parts_on {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                })
-                .focus_visible(|style| {
-                    style
-                        .border_1()
-                        .border_color(theme::color(active.focus_ring))
-                })
-                .cursor_pointer()
-                .on_action({
-                    let view = own_parts_view.clone();
-                    move |_: &NavConfirm, _, cx| {
-                        cx.stop_propagation();
-                        view.update(cx, |this, cx| this.activate_own_parts(cx));
-                    }
-                })
-                .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                    own_parts_view.update(cx, |this, cx| this.activate_own_parts(cx));
-                })
-                .on_key_down({
-                    let view = own_parts_toggle;
-                    move |event: &KeyDownEvent, _, cx| {
-                        if !event.is_held
-                            && !event.keystroke.modifiers.modified()
-                            && (event.keystroke.key == "space" || event.keystroke.key == "enter")
-                        {
-                            cx.stop_propagation();
-                            view.update(cx, |this, cx| this.activate_own_parts(cx));
-                        }
-                    }
-                }),
-            );
+            }));
 
         let other_engine = cx.entity();
         let simulator_card = div()
@@ -1741,12 +1588,12 @@ fn render_feature_rows(compact_h: bool, active: &'static Theme) -> Div {
         (
             "device-desktop-analytics",
             "Simulate as you draw",
-            "Transient, AC and DC runs with virtual instruments on the sheet.",
+            "Transient, AC and DC runs from the schematic you are editing.",
         ),
         (
             "gauge",
-            "Measure against the model",
-            "Read voltages and waveforms with the sheet instruments.",
+            "Measure on the sheet",
+            "Read voltages and waveforms with virtual instruments.",
         ),
     ];
     let mut col = div()
@@ -1793,7 +1640,8 @@ fn render_feature_rows(compact_h: bool, active: &'static Theme) -> Div {
                             div()
                                 .font_family("Inter")
                                 .text_size(px(if compact_h { 11.5 } else { 13.0 }))
-                                .text_color(theme::color(active.text_secondary))
+                                // UQ1: drawn over the globe mark (`rule`).
+                                .text_color(theme::color(active.text_primary))
                                 .child(body),
                         ),
                 ),
@@ -1806,27 +1654,25 @@ fn library_divider(active: &'static Theme) -> Div {
     div().w_full().h(px(1.0)).bg(theme::color(active.rule))
 }
 
-fn toggle_switch(on: bool, locked: bool, active: &'static Theme) -> Div {
+/// The always-on switch beside a library that ships with the app. It is not a control.
+fn locked_toggle(active: &'static Theme) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
+        .justify_end()
         .w(px(36.0))
         .h(px(20.0))
         .rounded(px(10.0))
         .px(px(2.0))
-        .when(on, |this| this.justify_end())
-        .bg(theme::color(if on {
-            active.text_primary
-        } else {
-            active.bg_raised
-        }))
-        .opacity(if locked { 0.5 } else { 1.0 })
-        .child(div().size(px(16.0)).rounded_full().bg(theme::color(if on {
-            active.bg_panel
-        } else {
-            active.text_secondary
-        })))
+        .bg(theme::color(active.text_primary))
+        .opacity(0.5)
+        .child(
+            div()
+                .size(px(16.0))
+                .rounded_full()
+                .bg(theme::color(active.bg_panel)),
+        )
 }
 
 struct LibraryRowSpec {
@@ -1835,16 +1681,13 @@ struct LibraryRowSpec {
     name: &'static str,
     meta: SharedString,
     status: &'static str,
-    on: bool,
-    locked: bool,
-    focus: Option<FocusHandle>,
     active: &'static Theme,
     compact_h: bool,
 }
 
 fn library_row(spec: LibraryRowSpec) -> Stateful<Div> {
     let selector = spec.selector;
-    let mut row = div()
+    let row = div()
         .id(selector)
         .debug_selector(move || selector.to_owned())
         .flex()
@@ -1855,9 +1698,6 @@ fn library_row(spec: LibraryRowSpec) -> Stateful<Div> {
         .w_full()
         .px(px(14.0))
         .py(px(if spec.compact_h { 4.0 } else { 10.0 }));
-    if let Some(handle) = spec.focus {
-        row = row.track_focus(&handle).tab_stop(true);
-    }
     row.child(
         div()
             .flex()
@@ -1908,7 +1748,7 @@ fn library_row(spec: LibraryRowSpec) -> Stateful<Div> {
                     .text_color(theme::color(spec.active.text_secondary))
                     .child(spec.status),
             )
-            .child(toggle_switch(spec.on, spec.locked, spec.active)),
+            .child(locked_toggle(spec.active)),
     )
 }
 
@@ -1919,7 +1759,7 @@ fn simulator_section_header(
 ) -> Div {
     let click = view.clone();
     let key = view;
-    section_header("4", "Simulator", None, active).child(
+    section_header("4", "Simulator", None, active).child(no_pointer_focus(
         div()
             .id("first-boot-other-engine")
             .debug_selector(|| "first-boot-other-engine".to_owned())
@@ -1956,7 +1796,7 @@ fn simulator_section_header(
                     key.update(cx, |this, cx| this.toggle_other_engine(cx));
                 }
             }),
-    )
+    ))
 }
 
 #[cfg(test)]
@@ -2201,7 +2041,7 @@ mod tests {
         assert!(vcx.debug_bounds("first-boot-libraries").is_some());
         assert!(vcx.debug_bounds("first-boot-lib-basics").is_some());
         assert!(vcx.debug_bounds("first-boot-lib-kicad").is_none());
-        assert!(vcx.debug_bounds("first-boot-lib-own").is_some());
+        assert!(vcx.debug_bounds("first-boot-lib-own").is_none());
         assert!(vcx.debug_bounds("first-boot-features").is_some());
         assert!(vcx.debug_bounds("first-boot-simulator").is_some());
         assert!(vcx.debug_bounds("first-boot-sim-ngspice").is_some());
@@ -2344,14 +2184,9 @@ mod tests {
         let pointer_saved = Prefs::load(&pointer_prefs).expect("saved prefs.ron");
         assert_eq!(pointer_saved.theme, ThemeChoice::Gray);
 
-        // Tabbing past IEC reaches Your own parts, then "Use another SPICE engine" (the
+        // Tabbing past IEC reaches "Use another SPICE engine" (the
         // section header sits above the rows), then the Simulator radio rows, "Open a sample"
         // and "Start designing".
-        keys(&mut vcx, "tab");
-        vcx.update(|window, cx| {
-            let fb = shell.read(cx).first_boot().unwrap().read(cx);
-            assert!(fb.own_parts_focus.is_focused(window));
-        });
         keys(&mut vcx, "tab");
         vcx.update(|window, cx| {
             let fb = shell.read(cx).first_boot().unwrap().read(cx);
@@ -2640,128 +2475,43 @@ mod tests {
         });
     }
 
-    /// `PQ4`: choosing a valid unpacked library folder remembers it in `prefs.ron` on accept,
-    /// and an invalid folder is refused without storing a path.
+    /// Enter and Space on the focused engine link run it instead of accepting first boot
+    /// (`NavConfirm` otherwise writes `prefs.ron`); clicking it leaves Enter accepting setup.
     #[gpui::test]
-    fn first_boot_parts_folder_is_validated_and_persisted(cx: &mut TestAppContext) {
-        let dir = TestDir::new("parts_folder");
-        let pack = dir.0.join("user-lib");
-        fs::create_dir_all(pack.join("parts/opamps")).expect("pack dirs");
-        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap()
-            .to_path_buf();
-        let part_toml =
-            fs::read_to_string(workspace_root.join("library/parts/opamps/opamp-generic.toml"))
-                .unwrap()
-                .replace(
-                    "file = \"models/opamps/opamp-generic.lib\"",
-                    "file = \"model.lib\"",
-                );
-        let model_lib =
-            fs::read_to_string(workspace_root.join("library/models/opamps/opamp-generic.lib"))
-                .unwrap();
-        fs::write(
-            pack.join("manifest.toml"),
-            "schema = 1\nid = \"unpacked\"\nname = \"Unpacked\"\nversion = \"1.0.0\"\n",
-        )
-        .unwrap();
-        fs::write(pack.join("parts/opamps/opamp-generic.toml"), part_toml).unwrap();
-        fs::write(pack.join("model.lib"), model_lib).unwrap();
-
+    fn first_boot_enter_and_space_activate_the_engine_link(cx: &mut TestAppContext) {
+        let dir = TestDir::new("enter_engine");
         let (prefs_path, shell, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
-        vcx.update(|_, cx| {
-            shell
-                .read(cx)
-                .first_boot()
-                .unwrap()
-                .clone()
-                .update(cx, |fb, cx| {
-                    fb.apply_parts_folder(dir.0.join("not-a-library"), cx);
-                    assert!(fb.parts_dir().is_none());
-                    assert!(fb.parts_error.is_some());
-                    fb.apply_parts_folder(pack.clone(), cx);
-                    assert_eq!(fb.parts_dir(), Some(&pack));
-                    assert_eq!(fb.mounted_part_count, Some(1));
-                });
-        });
-        keys(&mut vcx, "enter");
-        let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
-        assert_eq!(saved.parts_dir.as_deref(), Some(pack.as_path()));
-    }
+        let engine = |vcx: &mut VisualTestContext| {
+            vcx.update(|_, cx| shell.read(cx).first_boot().unwrap().read(cx).sim_engine())
+        };
 
-    /// Enter and Space on the focused parts and engine controls must run those controls,
-    /// not accept first boot (`NavConfirm` otherwise writes `prefs.ron`).
-    #[gpui::test]
-    fn first_boot_enter_and_space_activate_focused_parts_and_engine_controls(
-        cx: &mut TestAppContext,
-    ) {
-        let dir = TestDir::new("enter_controls");
-        let (prefs_path, shell, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
-
+        click_selector(&mut vcx, "first-boot-other-engine");
+        assert_eq!(engine(&mut vcx), EngineChoice::RiscPreview);
         vcx.update(|window, cx| {
-            let handle = shell
-                .read(cx)
-                .first_boot()
-                .unwrap()
-                .read(cx)
-                .own_parts_focus
-                .clone();
+            let fb = shell.read(cx).first_boot().unwrap().read(cx);
+            assert!(!fb.other_engine_focus.is_focused(window));
+            let handle = fb.other_engine_focus.clone();
             window.focus(&handle, cx);
         });
         keys(&mut vcx, "enter");
+        assert_eq!(engine(&mut vcx), EngineChoice::Ngspice);
+        keys(&mut vcx, "space");
+        assert_eq!(engine(&mut vcx), EngineChoice::RiscPreview);
         assert!(!prefs_path.exists());
         assert!(vcx.debug_bounds("first-boot-screen").is_some());
-        assert!(cx.did_prompt_for_paths());
+    }
 
-        let space_dir = TestDir::new("space_parts");
-        let mut space_cx = TestAppContext::single();
-        let (space_prefs, space_shell, mut space_vcx) =
-            open_isolated_app(&mut space_cx, &space_dir, false, Vec::new());
-        space_vcx.update(|window, cx| {
-            let handle = space_shell
-                .read(cx)
-                .first_boot()
-                .unwrap()
-                .read(cx)
-                .own_parts_focus
-                .clone();
-            window.focus(&handle, cx);
-        });
-        keys(&mut space_vcx, "space");
-        assert!(!space_prefs.exists());
-        assert!(space_vcx.debug_bounds("first-boot-screen").is_some());
-        assert!(space_cx.did_prompt_for_paths());
-
-        let engine_dir = TestDir::new("enter_engine");
-        let mut engine_cx = TestAppContext::single();
-        let (engine_prefs, engine_shell, mut engine_vcx) =
-            open_isolated_app(&mut engine_cx, &engine_dir, false, Vec::new());
-        engine_vcx.update(|window, cx| {
-            let handle = engine_shell
-                .read(cx)
-                .first_boot()
-                .unwrap()
-                .read(cx)
-                .other_engine_focus
-                .clone();
-            window.focus(&handle, cx);
-        });
-        keys(&mut engine_vcx, "enter");
-        assert!(!engine_prefs.exists());
-        assert!(engine_vcx.debug_bounds("first-boot-screen").is_some());
-        engine_vcx.update(|_, cx| {
-            let fb = engine_shell.read(cx).first_boot().unwrap().read(cx);
-            assert_eq!(fb.sim_engine(), EngineChoice::RiscPreview);
-        });
-        keys(&mut engine_vcx, "space");
-        assert!(!engine_prefs.exists());
-        engine_vcx.update(|_, cx| {
-            let fb = engine_shell.read(cx).first_boot().unwrap().read(cx);
-            assert_eq!(fb.sim_engine(), EngineChoice::Ngspice);
-        });
+    /// `UQ1`: hero copy crosses the globe mark, so its token must reach 4.5:1 on `rule` drawn
+    /// over the panel (`rule` is translucent).
+    #[test]
+    fn uq1_hero_copy_is_readable_over_the_globe_mark() {
+        for active in [&GRAPHITE, &GRAY] {
+            let mark = theme::alpha_blend(active.rule, active.bg_panel);
+            for bg in [mark, active.bg_panel] {
+                let ratio = theme::contrast_ratio(active.text_primary, bg);
+                assert!(ratio >= 4.5, "{ratio:.2}");
+            }
+        }
     }
 
     /// Bundled examples exist, so `"Open a sample"` accepts setup and opens the first one.

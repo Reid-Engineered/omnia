@@ -33,9 +33,7 @@ use omnia_doc::{
     Params, PartDefId, PartId, PrimitiveKind, TextField as DocTextField, parse_value,
     part_def::MAX_PARAM_STRING_BYTES,
 };
-#[cfg(test)]
-use omnia_parts::Catalog;
-use omnia_parts::{PartQuery, rail_default_name};
+use omnia_parts::{Catalog, PartQuery, rail_default_name};
 use omnia_symbols::{SymbolId, SymbolLibrary};
 use omnia_theme::Theme;
 use std::sync::Arc;
@@ -1181,7 +1179,7 @@ impl PartInspector {
         let document = panel.document.clone();
         let lineage = panel.lineage;
         let part = panel.part;
-        let to = match crate::parts::catalog_now().to_embedded(&source_id) {
+        let to = match Catalog::builtin().to_embedded(&source_id) {
             Ok(to) => to,
             Err(err) => {
                 self.set_variant_error(
@@ -1584,7 +1582,7 @@ fn binding_summary(sim: &EmbeddedSimBinding) -> SharedString {
 /// The built-in catalog entries placed with `symbol`, by `(name, source_id)`; empty when there
 /// is at most one, so the switcher shows only when there is a choice.
 fn catalog_variants(symbol: SymbolId) -> Vec<Variant> {
-    let mut found = crate::parts::catalog_now().search(&PartQuery {
+    let mut found = Catalog::builtin().search(&PartQuery {
         symbol: Some(symbol),
         ..PartQuery::default()
     });

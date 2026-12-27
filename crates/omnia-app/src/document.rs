@@ -317,7 +317,7 @@ impl Document {
             canvas.set_overlay(Some(overlay.clone()), cx);
             canvas.set_place_provider(
                 Some(Rc::new(|request| {
-                    crate::parts::catalog_now()
+                    omnia_parts::Catalog::builtin()
                         .place_symbol(
                             request.symbol,
                             request.at,
@@ -331,7 +331,7 @@ impl Document {
             );
             canvas.set_place_prefix_provider(
                 Some(Rc::new(|symbol| {
-                    crate::parts::catalog_now()
+                    omnia_parts::Catalog::builtin()
                         .default_for_symbol(symbol)
                         .map(|def| def.embedded.designator_prefix.clone())
                         .filter(|prefix| !prefix.is_empty())
