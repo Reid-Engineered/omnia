@@ -29,8 +29,8 @@ Status words are the canvas plan's (**DECIDED**, **DEFAULT**, **HYPOTHESIS**), t
 plan's **GATED**, and one more:
 
 - **PROPOSED**: written by the plan author. Becomes DECIDED, or is amended, at HA1. Build
-  nothing from a PROPOSED entry before HA1. HA1 was held on 2026-11-20 (A0.2); no entry is
-  PROPOSED now.
+  nothing from a PROPOSED entry before HA1. HA1 was held on 2026-11-20 (A0.2). Later
+  entries name their own checkpoint (AD15: HA6, signed 2026-12-26); no entry is PROPOSED now.
 
 The Model Context Protocol is named here as an open protocol standard, as Vulkan and Wayland
 are named in the canvas plan (AQ8). No other company or product is named.
@@ -103,7 +103,7 @@ budgets still apply; these are added. AB1 to AB3 are chosen figures, not derived
 | AK5 | Idempotency cache | 256 entries per session, in memory |
 | AK6 | Open documents per session | 8 |
 | AK7 | Schema version | `omnia.agent/1`. Adding an optional field or a new operation is a minor change; removing or changing one is a major change and a new version string. |
-| AK9 | Activity log (proposed, HA6) | 200 entries per app run, oldest dropped first, in memory; a client name is at most 64 characters |
+| AK9 | Activity log (HA6, 2026-12-26) | 200 entries per app run, oldest dropped first, in memory; a client name is at most 64 characters |
 | AK8 | Units | Points are `[x, y]` integer nanometres (K1). Ids are 0-based. Capabilities report `grid_nm` (K2 grid) and `pin_lattice_nm` (K2 lattice). |
 
 ## 5. Architecture
@@ -284,12 +284,12 @@ Designators, values and label text are returned only inside typed fields, never 
 tool descriptions, prompts or messages. Tool and prompt descriptions are static strings in
 the binary.
 
-### AD15 Edit approvals can sit beside the sheet. PROPOSED (HA6)
+### AD15 Edit approvals can sit beside the sheet. DECIDED (HA6, 2026-12-26)
 
 While the Agent dock (ui-plan.md UD25) is on screen, a Tier 1 request is approved in the dock and
 does not block the window. Everything else keeps the modal dialog. This amends items 2 and 3 of
 the `HA4` sign-off (11.6.6); AD7's tiers, one-shot grants and pre-commit checks do not change.
-Section 11.6.7 has the rules. Until HA6 is signed, 11.6.4 stands as written.
+Section 11.6.7 has the rules. 11.6.4 describes the app until A6.3 builds them.
 
 ## 7. Invariants
 
@@ -311,7 +311,7 @@ Each has a test; the roadmap task that adds it is in brackets.
 | AINV12 | No file outside the configured roots is read or written. [A1.6] |
 | AINV13 | In app mode the revision does not change while a gesture is in progress (extends INV5). [A4.2] |
 
-Proposed with AD15, in force once HA6 is signed:
+Approved with AD15 and 11.6.8 at HA6; each is in force once its task lands:
 
 | ID | Rule |
 | --- | --- |
@@ -339,7 +339,7 @@ files under `crates/omnia-cli/tests/transcripts/`.
 | ATC-mcp-01 | Handshake, `tools/list`, then the ATC-edit-01 loop over MCP | Exact transcript |
 | ATC-mcp-02 | A malformed JSON-RPC message; a tool call that fails in the domain | JSON-RPC error; tool result with `isError` and the structured error |
 
-Proposed with AD15, in force once HA6 is signed:
+Approved with AD15 and 11.6.8 at HA6; each is in force once its task lands:
 
 | ID | Setup and action | Expected result |
 | --- | --- | --- |
@@ -1404,7 +1404,13 @@ Owner approved all five items at `HA4` on 2026-12-07 (each item's designed defau
    subcommands, fail-closed owner-only token file with no `/tmp` or `%TEMP%` fallback, and
    `Roots::empty()` default for app-mode file paths unless explicit roots are configured.
 
-#### 11.6.7 Agent dock: sessions, activity and approvals (PROPOSED, HA6)
+**Amended at `HA6`, 2026-12-26 (owner).** While the Agent dock is on screen, a Tier 1 request is a
+card in the dock instead of the dialog in item 2, and a request for a design that is not in front
+offers "Show design" instead of switching tabs as in item 3 (AD15, 11.6.7). Item 1's grammar is
+unchanged; 11.6.8 adds names and values and hides the person's selection outline. Items 4 and 5
+stand.
+
+#### 11.6.7 Agent dock: sessions, activity and approvals (DECIDED, HA6, 2026-12-26)
 
 The dock's layout, toggle and setup text are ui-plan.md UD25. This section is what `AgentHost`
 provides and how approvals behave there.
@@ -1476,7 +1482,7 @@ automatically, rejected, sheet changed, cancelled, or the error code).
   waiting. It covers Tier 1 only and is cleared on detach (AQ7).
 - Reject and Approve stay on screen however long the card is: its text scrolls above them.
 
-#### 11.6.8 Names and values in the preview (PROPOSED, HA6)
+#### 11.6.8 Names and values in the preview (DECIDED, HA6, 2026-12-26)
 
 This adds to 11.6.3, which stays as signed at HA4: same kinds, tokens, outlines and cache rules.
 It does not depend on the dock.
@@ -1813,10 +1819,10 @@ Each has a default. Build to the default; the owner's answer replaces it here.
 | AQ13 | Build a network transport? | No (HA3) | Default kept: no. HA3 still decides it before any A5 work. |
 | AQ14 | May A1.1 change `omnia-doc` while T2.8 (`blocked`) lists the crate as owned? | Yes: A1.1 touches `fork` and `Clone` derives only, disjoint from T2.8's open measurement | Default kept. Moot since T2.8 is `done`: no other task now lists all of `omnia-doc` as owned. |
 | AQ15 | Map jobs onto the experimental core Tasks of 2025-11-25, or the 2026-07-28 tasks extension? | No: job tools in every era (11.5) | **Answered (owner-delegated):** default adopted. One path in every era; Tasks are experimental in 2025-11-25 and only an optional extension in 2026-07-28. Revisit if a pinned revision makes tasks core and stable. |
-| AQ16 | Which approvals move into the Agent dock (AD15)? | Tier 1 only. Overwriting a file and discarding changes cannot be undone, so they keep the blocking dialog, and so does writing a new file. | Open (proposed for HA6, 2026-12-26). |
-| AQ17 | Does Disconnect also stop that client from attaching again? | No. It ends the session. A client the person does not want is removed in that client's settings. | Open (proposed for HA6, 2026-12-26). |
-| AQ18 | May an attached agent open and save files, which needs a way to choose folders? | No change: no roots in app mode, so the agent works on designs the person has open and the person saves. | Open (raised 2026-12-26). |
-| AQ19 | Does A4.6, the way to turn auto-approve off, go in before the `0.1.0` tag despite the `UQ17` freeze? | No, after the tag. It adds one menu item. | Open (raised 2026-12-26). |
+| AQ16 | Which approvals move into the Agent dock (AD15)? | Tier 1 only. Overwriting a file and discarding changes cannot be undone, so they keep the blocking dialog, and so does writing a new file. | 2026-12-26, owner: approved AD15 at HA6; default kept. |
+| AQ17 | Does Disconnect also stop that client from attaching again? | No. It ends the session. A client the person does not want is removed in that client's settings. | Default kept at HA6, 2026-12-26. |
+| AQ18 | May an attached agent open and save files, which needs a way to choose folders? | No change: no roots in app mode, so the agent works on designs the person has open and the person saves. | Default kept at HA6, 2026-12-26. |
+| AQ19 | Does A4.6, the way to turn auto-approve off, go in before the `0.1.0` tag despite the `UQ17` freeze? | No, after the tag. It adds one menu item. | 2026-12-26, owner: **yes, before the tag**. An exception to the `UQ17` freeze for A4.6 only. |
 
 HA1 was held on 2026-11-20: the owner delegated it to the agent, asked only AQ2 (because
 the newest revision changed what the default meant), and kept every other default. AQ15 was

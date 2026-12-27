@@ -137,7 +137,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `window.ron`; recovery under `recovery/`. Locations in UD10. |
 | UK15 | Toolbox header and tabs (UD22) | From `design/build-toolbox-variations.mjs`, direction A, laid out at the 260 default width (UK11); horizontal insets 16 at every width. Header: "Toolbox" Chakra Petch SemiBold 15 `text/primary` at (16, 13); the `view.toolbox` shortcut chip from the live keymap (UQ11), 20 high, radius 5, `bg/inset`, Source Code Pro Medium 11 `text/secondary`, right edge 16 from the panel's; a 1 px `rule` divider at y = 44. Tab bar at y = 56, 28 high, `bg/inset`, radius 8, three equal segments; the active segment is a raised pill inset 3 (22 high, radius 6, `bg/raised`); labels Inter 12, SemiBold `text/primary` when active, Medium `text/secondary` otherwise. Panes start at y = 96. Project: search field 32 high, radius 7, `bg/inset`, 1 px `rule`, 16 px `search` icon; tree rows 30 high, 14 indent per level, the selected row `bg/raised` radius 6; 14 px `chevron-down`/`chevron-right`, 16 px `folder-open`, `file`, `components`, `gauge` icons; names Inter 12.5; counts Source Code Pro 10.5 right-aligned; the active design's 6 px `accent/mint` dot; then a `rule` divider, a "Sheet" heading (Chakra Petch SemiBold 14) and a summary card (`bg/inset`, 1 px `rule`, radius 10) with name, kind, Parts, Nets, Instruments and File. Visibility: "N of M layers visible" Source Code Pro Medium 10.5 at y = 96 with a 14 px `rotate-clockwise` Restore all button at the right; group headings Source Code Pro SemiBold 10, letter-spacing 0.5; rows 28 high, 10 between groups; checkbox 14x14, radius 4 (on: `text/primary` fill with a 10 px `check` in `button/on-primary`, stroke 1.8; off: `bg/inset` with a `rule` stroke); labels Inter Medium 12.5, `text/primary` on, `text/secondary` off. The study's `text/muted` counts, placeholders and headings take UQ1's substitution (`text/secondary`), and its 9 px card labels use UK7's 9.5 px floor. The study's `text/secondary` on `bg/inset` (the shortcut chip and the unselected tab labels) takes `text/primary` (Gray 4.43:1, UQ1); weight and the raised pill mark the selected tab (U7.1). Panes keep the 16 inset at the bottom as well (chosen, U7.1). All icons are already vendored. |
 
-### Proposed constants (UH6)
+### Constants for UD23 to UD25 (approved at UH6, 2026-12-26)
 
 For UD23 to UD25, measured from `design/omnia-stacked-bars-agent.html`. They take effect with
 the task that builds them, which also edits the constants they replace (roadmap rule 17).
@@ -597,8 +597,9 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
 
 ### UD12 Layout: docks, splitters, and a defined order of giving way. DECIDED
 
-**Proposed change (UH6):** UD23 removes the toolbar's give-way order, UD24 changes when the
-Inspector is fed, and UD25 adds a right dock. Until UH6 is signed, this section stands.
+**Approved change (UH6, 2026-12-26):** UD23 removes the toolbar's give-way order, UD24 changes when the
+Inspector is fed, and UD25 adds a right dock. This section describes the app until U8.1, U8.2
+and U8.5 build them and update it.
 
 - The Toolbox dock is left of the sheet. Spreadsheet and Results share the bottom dock and sit
   side by side when both are open. Sizes, limits and the sheet's minimum are UK11. Ctrl+1, 2 and
@@ -958,8 +959,8 @@ Inspector is fed, and UD25 adds a right dock. Until UH6 is signed, this section 
 
 ### UD22 Design Toolbox: three tabs. DECIDED (direction A locked by the owner, 2026-12-17)
 
-**Proposed change (UH6):** UD24 replaces the header, the tab set, One pane and the Inspector
-tab. Until UH6 is signed, this section stands, and U7.2 and U7.3 are built to it.
+**Approved change (UH6, 2026-12-26):** UD24 replaces the header, the tab set, One pane and the Inspector
+tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
 
 - The owner chose direction **A · Three tabs** of the Design Toolbox study on 2026-12-17
   (`design/omnia-toolbox-variations.figcraft`, boards `design/boards/omnia-toolbox-a-tabs.png`
@@ -1055,7 +1056,7 @@ tab. Until UH6 is signed, this section stands, and U7.2 and U7.3 are built to it
 - Not in this pass: closed files and directory scans, a project file model, hierarchical sheets
   (UQ3), project editing, ERC mark, probe and note layers, per-document visibility.
 
-### UD23 Two stacked toolbars, no floating dock. PROPOSED (UH6)
+### UD23 Two stacked toolbars, no floating dock. DECIDED (UH6, 2026-12-26)
 
 The mockup for UD23 to UD25 is `design/omnia-stacked-bars-agent.html`; open it in a browser and
 its controls work. Boards: `design/boards/omnia-stacked-bars-gray.png`,
@@ -1087,7 +1088,7 @@ agent's edit in it are illustrative.
 - **Focus.** Row 1, then row 2, each left to right, then the Toolbox (UINV12). The tab row's
   toggle stops go away.
 
-### UD24 Design Toolbox: bottom tabs, with the Inspector below. PROPOSED (UH6)
+### UD24 Design Toolbox: bottom tabs, with the Inspector below. DECIDED (UH6, 2026-12-26)
 
 - **Why.** With the Inspector as a tab, reading the tree and editing a part take turns. As its
   own panel it stays visible on every tab.
@@ -1108,7 +1109,7 @@ agent's edit in it are illustrative.
 - **Visibility** is UD22's pane, unchanged.
 - **Project** is UD22's tree without the "Sheet 1" and Instruments rows, which Hierarchy now
   covers. Folder groups, activation, search and the summary card stay. Whether it also lists
-  closed designs is UQ30.
+  closed designs: yes, in the folders of open designs (UQ30, U8.4).
 - **Large sheets.** The Hierarchy is a cached list, rebuilt only when the document's parts
   change and only while it is visible; no paint reads `Doc`. Only visible rows are built (GPUI's
   `uniform_list`, to be read at the pinned revision). A `10k` sheet must stay inside UB2 and UB5.
@@ -1124,7 +1125,7 @@ agent's edit in it are illustrative.
 - **Focus.** Header, search, tree or pane, bottom tabs, then the Inspector: the order on screen.
 - **Questions this settles:** UQ26 no longer applies, because no tab switch is needed.
 
-### UD25 Agent dock. PROPOSED (UH6; approval behaviour at HA6)
+### UD25 Agent dock. DECIDED (UH6 and HA6, 2026-12-26)
 
 - **Why.** An agent can attach to the running app (mcp-plan.md 11.6), but nothing in the window
   shows that one is connected, what it did, or how to connect one.
@@ -1177,7 +1178,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV15 | Only the active Toolbox pane is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). [U7.1] |
 | UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). The single exception is the Inspector's existing draft commit when a tab switch hides a focused Inspector pane (UD22 Hidden focus, UD12): a valid typed draft is committed as one ordinary edit and undo step, the same change closing the Toolbox makes; with no pending valid draft a tab switch changes nothing. [U7.1, U7.2, U7.3] |
 
-Proposed with UD23 to UD25, in force once UH6 is signed. UD24 also amends UINV15: "only the
+Approved with UD23 to UD25 at UH6; each is in force once the task named in it lands. UD24 also amends UINV15: "only the
 active Toolbox pane" then means the Hierarchy, Visibility and Project panes, and a collapsed
 Inspector renders only its header and exposes no field stops.
 
@@ -1229,7 +1230,7 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-layer-visibility | Two documents open; turn each layer off in turn on the active one, then Restore all; switch tabs; restart | Each toggle paints the active sheet once and the other sheet 0 times; hidden text is neither drawn nor hit and the part stays selectable; revision, modified state, undo depth and simulation results unchanged (UINV16). The other document shows the same layers when activated. `prefs.ron` holds the flags, round-trips byte for byte, and a file without the block loads with every layer on (UINV10). Headless. |
 | UTC-project-tree | Open `a/x.omnia`, `b/y.omnia`, `a/z.omnia` and an untitled document; on Project activate `y` by its row; search "z"; clear it; close `x` | Groups `a` (x, z), `b` (y), `Unsaved` (Untitled 1), in that order. Activating `y` gives the same active tab, title and status as a tab-strip click. The search shows only `a` and `z` with the active design unchanged; an unmatched search shows the empty state. Closing `x` removes its row. Row hover, expand and search paint `SheetView` 0 times. Headless. |
 
-Proposed with UD23 to UD25, in force once UH6 is signed. The task that builds each also updates
+Approved with UD23 to UD25 at UH6. The task that builds each also updates
 UTC-small, UTC-toolbox-tabs, UTC-toolbox-activate and UTC-project-tree to match.
 
 | ID | Steps | Expected |
@@ -2049,10 +2050,10 @@ kept every default and approved section 14 as written.
 | UQ26 | Does selecting a part switch the Toolbox to Inspector? | Only `PartActivated` (double-click) switches to Inspector and focuses the field. A plain selection does not. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ27 | What is the Project tab's Instruments count? | Placed parts of the Instrument symbol class in the document, not open floating instrument frames. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. |
-| UQ29 | Does the floating dock go away completely (UD23)? | Yes. Its working buttons and Ground move to row 2; keeping both would repeat them. | Open (proposed for UH6, 2026-12-26). |
-| UQ30 | Does the Project tab also list closed designs in the same folders (UD24)? The mockup draws them. | No: UQ22's default stands, open designs only. The proposal recommends yes, limited to `.omnia` files directly in the folders of open designs; U8.4 builds it only on a yes. | Open (proposed for UH6, 2026-12-26). |
-| UQ31 | When do U8 and A6 merge, given the `UQ17` freeze? | After the `0.1.0` tag, and after U7.2 and U7.3. | Open (proposed for UH6, 2026-12-26). |
-| UQ32 | If UD24 is approved, are Windows goldens still captured for the three-top-tab Toolbox (U7.4)? | No. U8.6 captures the new layout and replaces U7.4 and UH5. If UD24 is declined, U7.4 runs as written. | Open (proposed for UH6, 2026-12-26). |
+| UQ29 | Does the floating dock go away completely (UD23)? | Yes. Its working buttons and Ground move to row 2; keeping both would repeat them. | 2026-12-26, owner: approved UD23 at UH6; default kept. |
+| UQ30 | Does the Project tab also list closed designs in the same folders (UD24)? The mockup draws them. | No: UQ22's default stands, open designs only. The proposal recommends yes, limited to `.omnia` files directly in the folders of open designs; U8.4 builds it only on a yes. | 2026-12-26, owner at UH6: **yes**, limited as recommended. Once U8.4 lands this replaces UQ22's "open designs only"; subfolders are still not scanned. |
+| UQ31 | When do U8 and A6 merge, given the `UQ17` freeze? | After the `0.1.0` tag, and after U7.2 and U7.3. | Default kept at UH6, 2026-12-26. A4.6 is a separate exception (mcp-plan.md AQ19). |
+| UQ32 | If UD24 is approved, are Windows goldens still captured for the three-top-tab Toolbox (U7.4)? | No. U8.6 captures the new layout and replaces U7.4 and UH5. If UD24 is declined, U7.4 runs as written. | 2026-12-26, owner: approved UD24 at UH6; default kept, so U7.4 and UH5 are replaced by U8.6 and UH7. |
 
 ## 14. Changes to the canvas and wiring plans
 
