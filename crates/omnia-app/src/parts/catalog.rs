@@ -35,24 +35,36 @@ pub fn catalog_now() -> Catalog {
 }
 
 /// Builds a catalog from `prefs`, mounting [`Prefs::parts_dir`] when it is set.
-pub fn catalog_from_prefs(prefs: &Prefs) -> Catalog {
+///
+/// A missing or unreadable folder leaves the built-in catalog and returns the error text.
+pub fn catalog_from_prefs(prefs: &Prefs) -> (Catalog, Option<String>) {
     let mut catalog = Catalog::builtin();
-    if let Some(dir) = prefs.parts_dir.as_deref() {
-        let _ = catalog.mount_dir(dir);
+    if let Some(dir) = prefs.parts_dir.as_deref()
+        && let Err(err) = catalog.mount_dir(dir)
+    {
+        return (
+            Catalog::builtin(),
+            Some(format!(
+                "Parts folder could not be mounted; using built-in parts: {err}"
+            )),
+        );
     }
-    catalog
+    (catalog, None)
 }
 
 /// Installs [`ActiveCatalog`] from the current [`Prefs`] global, or built-ins alone.
-pub fn install_catalog(cx: &mut App) {
-    let catalog = cx
+///
+/// Returns a message when [`Prefs::parts_dir`] is set but cannot be mounted.
+pub fn install_catalog(cx: &mut App) -> Option<String> {
+    let (catalog, error) = cx
         .try_global::<Prefs>()
         .map(catalog_from_prefs)
-        .unwrap_or_else(Catalog::builtin);
+        .unwrap_or_else(|| (Catalog::builtin(), None));
     if let Ok(mut slot) = SESSION_CATALOG.write() {
         *slot = Some(catalog.clone());
     }
     cx.set_global(ActiveCatalog(catalog));
+    error
 }
 
 /// Mounts `dir` as an unpacked Omnia library (`manifest.toml` + `parts/`).

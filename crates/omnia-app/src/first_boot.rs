@@ -306,6 +306,14 @@ impl FirstBootScreen {
         self.set_sim_engine(next, cx);
     }
 
+    fn activate_own_parts(&mut self, cx: &mut Context<Self>) {
+        if self.prefs.parts_dir.is_some() {
+            self.clear_parts_folder(cx);
+        } else {
+            self.choose_parts_folder(cx);
+        }
+    }
+
     /// How many times this view has rendered.
     pub fn render_count(&self) -> u64 {
         self.renders
@@ -858,13 +866,16 @@ impl FirstBootScreen {
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| dir.display().to_string());
             match self.mounted_part_count {
-                Some(count) => format!("{name} \u{b7} {count} parts").into(),
+                Some(count) => {
+                    format!("{name} \u{b7} {count} parts mounted for the inspector").into()
+                }
                 None => name.into(),
             }
         } else if let Some(err) = self.parts_error.clone() {
             err
         } else {
-            "Point Omnia at an unpacked library folder (manifest.toml and parts/)".into()
+            "Choose an unpacked library folder. The place picker still lists built-in symbols."
+                .into()
         };
         let own_parts_on = self.prefs.parts_dir.is_some();
 
@@ -923,7 +934,7 @@ impl FirstBootScreen {
                     name: "Your own parts",
                     meta: own_parts_meta,
                     status: if own_parts_on {
-                        "installed"
+                        "folder set"
                     } else {
                         "choose folder\u{2026}"
                     },
@@ -933,15 +944,28 @@ impl FirstBootScreen {
                     active,
                     compact_h,
                 })
+                .role(Role::Button)
+                .aria_label("Your own parts")
+                .aria_toggled(if own_parts_on {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .focus_visible(|style| {
+                    style
+                        .border_1()
+                        .border_color(theme::color(active.focus_ring))
+                })
                 .cursor_pointer()
+                .on_action({
+                    let view = own_parts_view.clone();
+                    move |_: &NavConfirm, _, cx| {
+                        cx.stop_propagation();
+                        view.update(cx, |this, cx| this.activate_own_parts(cx));
+                    }
+                })
                 .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                    own_parts_view.update(cx, |this, cx| {
-                        if this.prefs.parts_dir.is_some() {
-                            this.clear_parts_folder(cx);
-                        } else {
-                            this.choose_parts_folder(cx);
-                        }
-                    });
+                    own_parts_view.update(cx, |this, cx| this.activate_own_parts(cx));
                 })
                 .on_key_down({
                     let view = own_parts_toggle;
@@ -951,13 +975,7 @@ impl FirstBootScreen {
                             && (event.keystroke.key == "space" || event.keystroke.key == "enter")
                         {
                             cx.stop_propagation();
-                            view.update(cx, |this, cx| {
-                                if this.prefs.parts_dir.is_some() {
-                                    this.clear_parts_folder(cx);
-                                } else {
-                                    this.choose_parts_folder(cx);
-                                }
-                            });
+                            view.update(cx, |this, cx| this.activate_own_parts(cx));
                         }
                     }
                 }),
@@ -1038,7 +1056,7 @@ impl FirstBootScreen {
                             .text_size(px(13.0))
                             // UQ1: text on bg_backdrop uses text_primary in both themes.
                             .text_color(theme::color(active.text_primary))
-                            .child("Four choices, all changeable later in Settings."),
+                            .child("Appearance, symbols and the simulator can be changed later in Settings."),
                     ),
             )
             .child(
@@ -1718,7 +1736,7 @@ fn render_feature_rows(compact_h: bool, active: &'static Theme) -> Div {
         (
             "route",
             "Draw with real symbols",
-            "IEEE or IEC parts, wires that snap to pins, live ERC.",
+            "IEEE symbols, wires that snap to pins, live ERC.",
         ),
         (
             "device-desktop-analytics",
@@ -1728,7 +1746,7 @@ fn render_feature_rows(compact_h: bool, active: &'static Theme) -> Div {
         (
             "gauge",
             "Measure against the model",
-            "Compare bench readings to the simulation, part by part.",
+            "Read voltages and waveforms with the sheet instruments.",
         ),
     ];
     let mut col = div()
@@ -1907,7 +1925,21 @@ fn simulator_section_header(
             .debug_selector(|| "first-boot-other-engine".to_owned())
             .track_focus(focus)
             .tab_stop(true)
+            .role(Role::Button)
+            .aria_label("Use another SPICE engine")
+            .focus_visible(|style| {
+                style
+                    .border_1()
+                    .border_color(theme::color(active.focus_ring))
+            })
             .cursor_pointer()
+            .on_action({
+                let view = click.clone();
+                move |_: &NavConfirm, _, cx| {
+                    cx.stop_propagation();
+                    view.update(cx, |this, cx| this.toggle_other_engine(cx));
+                }
+            })
             .font_family("Inter")
             .text_size(px(11.5))
             .text_color(theme::color(active.text_primary))
@@ -2658,6 +2690,78 @@ mod tests {
         keys(&mut vcx, "enter");
         let saved = Prefs::load(&prefs_path).expect("saved prefs.ron");
         assert_eq!(saved.parts_dir.as_deref(), Some(pack.as_path()));
+    }
+
+    /// Enter and Space on the focused parts and engine controls must run those controls,
+    /// not accept first boot (`NavConfirm` otherwise writes `prefs.ron`).
+    #[gpui::test]
+    fn first_boot_enter_and_space_activate_focused_parts_and_engine_controls(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = TestDir::new("enter_controls");
+        let (prefs_path, shell, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
+
+        vcx.update(|window, cx| {
+            let handle = shell
+                .read(cx)
+                .first_boot()
+                .unwrap()
+                .read(cx)
+                .own_parts_focus
+                .clone();
+            window.focus(&handle, cx);
+        });
+        keys(&mut vcx, "enter");
+        assert!(!prefs_path.exists());
+        assert!(vcx.debug_bounds("first-boot-screen").is_some());
+        assert!(cx.did_prompt_for_paths());
+
+        let space_dir = TestDir::new("space_parts");
+        let mut space_cx = TestAppContext::single();
+        let (space_prefs, space_shell, mut space_vcx) =
+            open_isolated_app(&mut space_cx, &space_dir, false, Vec::new());
+        space_vcx.update(|window, cx| {
+            let handle = space_shell
+                .read(cx)
+                .first_boot()
+                .unwrap()
+                .read(cx)
+                .own_parts_focus
+                .clone();
+            window.focus(&handle, cx);
+        });
+        keys(&mut space_vcx, "space");
+        assert!(!space_prefs.exists());
+        assert!(space_vcx.debug_bounds("first-boot-screen").is_some());
+        assert!(space_cx.did_prompt_for_paths());
+
+        let engine_dir = TestDir::new("enter_engine");
+        let mut engine_cx = TestAppContext::single();
+        let (engine_prefs, engine_shell, mut engine_vcx) =
+            open_isolated_app(&mut engine_cx, &engine_dir, false, Vec::new());
+        engine_vcx.update(|window, cx| {
+            let handle = engine_shell
+                .read(cx)
+                .first_boot()
+                .unwrap()
+                .read(cx)
+                .other_engine_focus
+                .clone();
+            window.focus(&handle, cx);
+        });
+        keys(&mut engine_vcx, "enter");
+        assert!(!engine_prefs.exists());
+        assert!(engine_vcx.debug_bounds("first-boot-screen").is_some());
+        engine_vcx.update(|_, cx| {
+            let fb = engine_shell.read(cx).first_boot().unwrap().read(cx);
+            assert_eq!(fb.sim_engine(), EngineChoice::RiscPreview);
+        });
+        keys(&mut engine_vcx, "space");
+        assert!(!engine_prefs.exists());
+        engine_vcx.update(|_, cx| {
+            let fb = engine_shell.read(cx).first_boot().unwrap().read(cx);
+            assert_eq!(fb.sim_engine(), EngineChoice::Ngspice);
+        });
     }
 
     /// Bundled examples exist, so `"Open a sample"` accepts setup and opens the first one.

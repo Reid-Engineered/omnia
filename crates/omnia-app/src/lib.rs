@@ -227,7 +227,7 @@ fn open_shell_window(
     install_window_state_path(cx);
     install_recovery_dir(cx);
     let prefs_outcome = install_prefs(cx);
-    parts::install_catalog(cx);
+    let parts_mount_error = parts::install_catalog(cx);
     if !had_active_theme {
         let choice = cx
             .try_global::<persist::Prefs>()
@@ -280,6 +280,16 @@ fn open_shell_window(
         if let Some((title, detail)) = prefs_outcome.warning {
             workspace.update(cx, |ws, cx| {
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
+            });
+        }
+        if let Some(detail) = parts_mount_error {
+            workspace.update(cx, |ws, cx| {
+                ws.push_toast(
+                    toast::ToastKind::Warning,
+                    "Parts folder",
+                    Some(detail.into()),
+                    cx,
+                );
             });
         }
         let shell = match target {
