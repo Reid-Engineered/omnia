@@ -24,13 +24,13 @@
 //! toast, and readouts), `HomeScreen`, and `FirstBootScreen`.
 
 use gpui::{
-    App, AppContext as _, Background, Bounds, ContentMask, Context, Corners, DevicePixels, Edges,
+    AppContext as _, Background, Bounds, ContentMask, Context, Corners, DevicePixels, Edges,
     Entity, IntoElement, Modifiers, MouseButton, ParentElement as _, Pixels, Render, ScaledPixels,
     Scene, Size, Styled as _, TestAppContext, TransformationMatrix, VisualTestContext, Window, div,
-    point, px, size,
+    point, px,
 };
 use omnia_app::{
-    FirstBootScreen, HomeScreen, Shell, Workspace,
+    Shell, Workspace,
     actions::{
         InstrumentKind, NewDocument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, TopMenu,
     },
@@ -1327,7 +1327,8 @@ mod headless {
 #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
 mod window_render {
     use super::*;
-    use gpui::{WindowBounds, WindowHandle, WindowOptions};
+    use gpui::{App, WindowBounds, WindowHandle, WindowOptions, size};
+    use omnia_app::{FirstBootScreen, HomeScreen};
     use omnia_golden::{RgbaImage, device_size, scale_tag, skip_reason};
 
     const WATCHDOG: Duration = Duration::from_secs(120);
