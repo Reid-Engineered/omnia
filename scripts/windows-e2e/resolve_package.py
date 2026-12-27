@@ -2,9 +2,10 @@
 """Resolve the Windows package the E2E workflow should install.
 
 package_source:
+  build           build .msi + .zip from this checkout the same way release.yml does
+                  (default until a release candidate exists)
   latest          newest GitHub release/pre-release that has a Windows .msi and .zip,
                   then the newest successful Release workflow artifact, then build
-  build           build .msi + .zip from this checkout the same way release.yml does
   <digits>        GitHub Actions Release workflow run id (artifact omnia-windows-x86_64)
   <tag>           GitHub release tag, for example 0.1.0-pre.5 or a future v0.1.0
 
@@ -152,7 +153,7 @@ def write_outputs(values: dict) -> None:
 
 def main() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "Reid-Engineered/omnia")
-    source = (os.environ.get("PACKAGE_SOURCE") or "latest").strip()
+    source = (os.environ.get("PACKAGE_SOURCE") or "build").strip()
     out_dir = Path(os.environ.get("PACKAGE_DIR") or "e2e-package")
     out_dir.mkdir(parents=True, exist_ok=True)
 

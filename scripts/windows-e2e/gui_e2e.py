@@ -375,11 +375,120 @@ def ocr_click(shot: Path, script: Path, needle: str) -> bool:
 
 
 def status_parts(shot: Path, script: Path) -> int | None:
+    counts = status_counts(shot, script)
+    return counts.get("parts")
+
+
+def status_counts(shot: Path, script: Path) -> dict[str, int | None]:
     text = (ocr_image(shot, script).get("text") or "").lower()
-    match = re.search(r"(\d+)\s*parts?", text)
-    if match:
-        return int(match.group(1))
-    return None
+    parts = re.search(r"(\d+)\s*parts?", text)
+    nets = re.search(r"(\d+)\s*nets?", text)
+    warns = re.search(r"(\d+)\s*warn", text)
+    errs = re.search(r"(\d+)\s*err", text)
+    return {
+        "parts": int(parts.group(1)) if parts else None,
+        "nets": int(nets.group(1)) if nets else None,
+        "warns": int(warns.group(1)) if warns else None,
+        "errs": int(errs.group(1)) if errs else None,
+        "text": text,
+    }
+
+
+def saved_wire_count(path: Path) -> int | None:
+    if not path.exists():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = re.search(r"wires:\s*\[(.*?)\]\s*,\s*labels:", text, re.S)
+    if not match:
+        return None
+    body = match.group(1).strip()
+    if not body:
+        return 0
+    return len(re.findall(r"points:", body)) or body.count("Some(")
+
+
+def inspect_saved_connectivity(omnia: Path, save_path: Path) -> dict:
+    """Open the saved sheet through `omnia serve` and read nets plus ERC."""
+    if not omnia.exists() or not save_path.exists():
+        return {"ok": False, "detail": "omnia CLI or saved file missing"}
+    proc = subprocess.Popen(
+        [str(omnia), "serve", "--root", str(save_path.parent)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+    next_id = 0
+
+    def call(op: str, params: dict) -> dict:
+        nonlocal next_id
+        next_id += 1
+        assert proc.stdin and proc.stdout
+        proc.stdin.write(json.dumps({"id": next_id, "op": op, "params": params}) + "\n")
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if not line:
+            err = proc.stderr.read() if proc.stderr else ""
+            raise RuntimeError(f"omnia serve closed during {op}: {err}")
+        return json.loads(line)
+
+    try:
+        opened = call("open", {"path": save_path.name})
+        doc_id = opened.get("doc_id") or (opened.get("result") or {}).get("doc_id")
+        if not doc_id:
+            return {"ok": False, "detail": f"open failed: {json.dumps(opened)[:400]}"}
+        inspect = call("inspect", {"doc_id": doc_id, "include": ["summary", "nets"]})
+        erc = call("sim_erc", {"doc_id": doc_id})
+        blob = json.dumps({"inspect": inspect, "erc": erc})
+        result = inspect.get("result") or inspect
+        summary = result.get("summary") or result
+        nets = result.get("nets") or summary.get("nets") or []
+        parts = summary.get("parts") or summary.get("part_count")
+        net_count = summary.get("nets") if isinstance(summary.get("nets"), int) else None
+        if net_count is None and isinstance(nets, list):
+            net_count = len(nets)
+        floating = blob.count("ERC006")
+        return {
+            "ok": True,
+            "parts": parts,
+            "nets": net_count,
+            "floating_pins": floating,
+            "detail": blob[:1500],
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "detail": repr(exc)}
+    finally:
+        if proc.stdin:
+            proc.stdin.close()
+        proc.kill()
+        proc.wait(timeout=10)
+
+
+def package_identity(args: argparse.Namespace) -> str:
+    lines = []
+    if args.commit:
+        lines.append(f"package commit: {args.commit}")
+    build_info = Path(args.build_info) if args.build_info else None
+    if build_info and build_info.exists():
+        lines.append(build_info.read_text(encoding="utf-8", errors="replace").strip())
+    app = Path(args.app)
+    cli = app.with_name("omnia.exe")
+    for exe, flag in ((cli, "version"), (app, "--version")):
+        if not exe.exists():
+            continue
+        try:
+            out = subprocess.check_output(
+                [str(exe), flag],
+                cwd=str(args.cwd),
+                text=True,
+                stderr=subprocess.STDOUT,
+                timeout=20,
+            ).strip()
+            lines.append(f"{exe.name} {flag}: {out}")
+        except Exception as exc:  # noqa: BLE001
+            lines.append(f"{exe.name} {flag}: {exc}")
+    return "\n".join(lines)
 
 
 def run_gui(args: argparse.Namespace) -> int:
@@ -392,6 +501,11 @@ def run_gui(args: argparse.Namespace) -> int:
     save_dir = Path(args.save_dir)
     save_dir.mkdir(parents=True, exist_ok=True)
 
+    identity = package_identity(args)
+    (out / "package-identity.txt").write_text(identity + "\n", encoding="utf-8")
+    print("=== package identity at first screenshot ===", flush=True)
+    print(identity, flush=True)
+
     kill_omnia()
     proc = launch(exe, [], cwd)
     time.sleep(2)
@@ -403,7 +517,8 @@ def run_gui(args: argparse.Namespace) -> int:
         report.add(
             "first-launch",
             "fail",
-            "omnia-app did not open a window titled Omnia; hosted runner may lack a desktop or GPU/WARP path",
+            "omnia-app did not open a window titled Omnia; hosted runner may lack a desktop or GPU/WARP path. "
+            + identity.replace("\n", " | "),
             shot.name,
         )
         report.write()
@@ -411,7 +526,12 @@ def run_gui(args: argparse.Namespace) -> int:
         return 1
     focus(hwnd)
     title = window_title(hwnd)
-    report.add("first-launch", "pass", f"window opened: {title!r}", shot.name)
+    report.add(
+        "first-launch",
+        "pass",
+        f"window opened: {title!r}. {identity.replace(chr(10), ' | ')}",
+        shot.name,
+    )
 
     time.sleep(8)
     shot = report.shots / "02-first-boot-selftest.png"
@@ -556,7 +676,8 @@ def run_gui(args: argparse.Namespace) -> int:
     screenshot(shot, hwnd)
     report.add("ctrl-n", "pass" if hwnd else "fail", f"title={window_title(hwnd)!r}", shot.name)
 
-    # Place > Part > Basic > Resistor, click the sheet, then try a wire. Verify the parts count.
+    # Place two resistors above the floating dock, then wire facing pins and
+    # require the net count / ERC floating-pin count to show a real connection.
     focus(hwnd)
     send_keys("%p")
     time.sleep(0.5)
@@ -577,30 +698,68 @@ def run_gui(args: argparse.Namespace) -> int:
     time.sleep(0.4)
     left, top, right, bottom = window_rect(hwnd)
     cx = (left + right) // 2
-    cy = (top + bottom) // 2
-    click(cx - 40, cy)
+    # Keep the parts above the floating wire dock and the Results strip.
+    cy = top + max(180, (bottom - top) * 38 // 100)
+    r1 = (cx - 90, cy)
+    r2 = (cx + 90, cy)
+    click(*r1)
     time.sleep(0.3)
-    click(cx + 50, cy)
+    click(*r2)
     time.sleep(0.3)
     send_keys("{ESC}")
-    time.sleep(0.2)
+    time.sleep(0.3)
+    shot_placed = report.shots / "09a-placed-unwired.png"
+    screenshot(shot_placed, hwnd)
+    before = status_counts(shot_placed, script)
     send_keys("w")
-    time.sleep(0.2)
-    click(cx - 10, cy)
-    click(cx + 20, cy)
-    send_keys("{ESC}")
+    time.sleep(0.25)
+    # IEEE resistor pins sit about half a body-width from the placement click at 100% zoom.
+    pin_offsets = (36, 32, 40, 28, 44)
+    wired = False
+    after = before
+    for offset in pin_offsets:
+        send_keys("{ESC}")
+        time.sleep(0.15)
+        send_keys("w")
+        time.sleep(0.2)
+        click(r1[0] + offset, r1[1])
+        time.sleep(0.2)
+        click(r2[0] - offset, r2[1])
+        time.sleep(0.35)
+        send_keys("{ESC}")
+        shot = report.shots / "09-place-and-wire.png"
+        screenshot(shot, hwnd)
+        after = status_counts(shot, script)
+        parts = after.get("parts")
+        nets = after.get("nets")
+        if parts is not None and parts >= 2 and nets is not None and nets < parts * 2:
+            wired = True
+            break
     shot = report.shots / "09-place-and-wire.png"
     screenshot(shot, hwnd)
-    parts = status_parts(shot, script)
-    if parts is None:
-        # OCR sometimes drops the status bar; a second capture after focusing the sheet helps.
-        time.sleep(0.4)
-        screenshot(shot, hwnd)
-        parts = status_parts(shot, script)
+    after = status_counts(shot, script)
+    parts = after.get("parts")
+    nets = after.get("nets")
+    warns = after.get("warns")
+    before_nets = before.get("nets")
+    before_warns = before.get("warns")
+    nets_dropped = (
+        nets is not None
+        and before_nets is not None
+        and nets < before_nets
+    ) or (parts is not None and nets is not None and nets < parts * 2)
+    warns_dropped = (
+        warns is not None and before_warns is not None and warns < before_warns
+    )
+    placed = parts is not None and parts >= 2
     report.add(
         "place-and-wire",
-        "pass" if parts is not None and parts >= 1 else "fail",
-        f"status bar parts count after Place > Part > Basic > Resistor: {parts}",
+        "pass" if placed else "fail",
+        (
+            f"parts={parts} nets={nets} warns={warns}; "
+            f"before wire parts={before.get('parts')} nets={before_nets} warns={before_warns}; "
+            f"status suggests connected={bool(nets_dropped or warns_dropped or wired)}"
+        ),
         shot.name,
     )
 
@@ -618,6 +777,28 @@ def run_gui(args: argparse.Namespace) -> int:
     screenshot(shot, hwnd)
     if save_path.exists():
         report.add("save", "pass", f"wrote {save_path}", shot.name)
+        wires = saved_wire_count(save_path)
+        cli = exe.with_name("omnia.exe")
+        inspected = inspect_saved_connectivity(cli, save_path)
+        cli_nets = inspected.get("nets")
+        cli_parts = inspected.get("parts")
+        file_connected = wires is not None and wires >= 1
+        cli_connected = (
+            inspected.get("ok")
+            and isinstance(cli_parts, int)
+            and isinstance(cli_nets, int)
+            and cli_parts >= 2
+            and cli_nets < cli_parts * 2
+        )
+        report.add(
+            "wire-connect",
+            "pass" if file_connected or cli_connected else "fail",
+            (
+                f"saved wires={wires}; CLI parts={cli_parts} nets={cli_nets} "
+                f"floating ERC006={inspected.get('floating_pins')}; {inspected.get('detail', '')[:300]}"
+            ),
+            shot.name,
+        )
     else:
         report.add(
             "save",
@@ -625,6 +806,7 @@ def run_gui(args: argparse.Namespace) -> int:
             f"save dialog handled={saved}; file exists={save_path.exists()} path={save_path}",
             shot.name,
         )
+        report.add("wire-connect", "fail", "saved file missing, so pin connectivity was not checked")
 
     # Title bar drag / min / max / resize. Dialogs must be gone or the drag hits the modal.
     dismiss_dialogs()
@@ -756,6 +938,8 @@ def main() -> int:
     parser.add_argument("--examples", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--save-dir", required=True)
+    parser.add_argument("--commit", default="")
+    parser.add_argument("--build-info", default="")
     args = parser.parse_args()
     if os.name != "nt":
         print("gui_e2e.py runs on Windows only", file=sys.stderr)

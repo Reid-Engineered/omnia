@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       package_source:
-        description: "latest, build, a release tag, or a Release workflow run id"
+        description: "build (default until an RC exists), latest, a release tag, or a Release workflow run id"
         required: false
-        default: latest
+        default: build
   pull_request:
     paths:
       - ".github/workflows/windows-e2e.yml"
@@ -36,7 +36,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 180
     env:
-      PACKAGE_SOURCE: ${{ github.event.inputs.package_source || 'latest' }}
+      PACKAGE_SOURCE: ${{ github.event.inputs.package_source || 'build' }}
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
@@ -135,6 +135,10 @@ jobs:
           Copy-Item dist\omnia-*-windows-*.msi e2e-package\
           Copy-Item dist\omnia-*-windows-*.zip e2e-package\
           Get-ChildItem dist\omnia-*-windows-*.sha256 | Copy-Item -Destination e2e-package\
+          $commit = (git rev-parse HEAD).Trim()
+          "built_from_commit=$commit" | Tee-Object e2e-out/package-build.txt
+          "checkout_commit=$commit" | Tee-Object -Append e2e-out/package-build.txt
+          Write-Host "Windows packages built from commit $commit"
 
       - name: Download checks (size, hash, Authenticode)
         id: download
@@ -248,6 +252,15 @@ jobs:
           if ($help -notmatch "usage: omnia") { throw "omnia help did not print usage" }
           if ($appVer -notmatch "omnia-app") { throw "omnia-app --version printed '$appVer'" }
           if ($appHelp -notmatch "usage: omnia-app") { throw "omnia-app --help did not print usage" }
+          $buildInfo = Join-Path $root "BUILD-INFO.txt"
+          if (Test-Path $buildInfo) {
+            Copy-Item $buildInfo e2e-out/BUILD-INFO.txt
+            $lines += "BUILD-INFO.txt:"
+            $lines += Get-Content $buildInfo
+          } else {
+            $lines += "BUILD-INFO.txt missing from the installed package"
+          }
+          $lines += "workflow checkout commit: $((git rev-parse HEAD).Trim())"
           $lines | Tee-Object e2e-out/install-verify.txt
 
       - name: Install GUI automation Python packages
@@ -259,6 +272,15 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
+          $commit = (git rev-parse HEAD).Trim()
+          Write-Host "=== package identity before first screenshot ==="
+          Write-Host "workflow checkout commit: $commit"
+          if (Test-Path e2e-out\package-build.txt) { Get-Content e2e-out\package-build.txt | Write-Host }
+          if (Test-Path e2e-out\BUILD-INFO.txt) { Get-Content e2e-out\BUILD-INFO.txt | Write-Host }
+          if (Test-Path e2e-out\install-verify.txt) {
+            Select-String -Path e2e-out\install-verify.txt -Pattern "omnia version:|omnia-app --version:|source commit" | ForEach-Object { $_.Line }
+          }
+          Write-Host "=== first launch screenshot follows ==="
           Remove-Item -Recurse -Force "$env:APPDATA\Omnia" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Omnia" -ErrorAction SilentlyContinue
           python scripts/windows-e2e/gui_e2e.py `
@@ -266,7 +288,9 @@ jobs:
             --cwd "C:\Program Files\Omnia" `
             --examples "C:\Program Files\Omnia\examples" `
             --out e2e-out\gui `
-            --save-dir e2e-out\saved
+            --save-dir e2e-out\saved `
+            --commit $commit `
+            --build-info "C:\Program Files\Omnia\BUILD-INFO.txt"
           if ($LASTEXITCODE -ne 0) { throw "GUI E2E reported failures" }
 
       - name: Bounded GUI launch (omnia-app --frames 5)
