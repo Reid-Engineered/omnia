@@ -313,7 +313,7 @@ def dismiss_dialogs() -> None:
     for _ in range(6):
         dialogs = dialog_windows()
         if not dialogs:
-            return
+            break
         hwnd, _title, _cls = dialogs[0]
         focus(hwnd)
         send_keys("{ESC}")
@@ -321,6 +321,12 @@ def dismiss_dialogs() -> None:
         if dialog_windows():
             send_keys("{ENTER}")
             time.sleep(0.3)
+    # In-app overlays such as Help > About Omnia are not Win32 dialogs.
+    hwnd = find_window("Omnia")
+    if hwnd:
+        focus(hwnd)
+        send_keys("{ESC}")
+        time.sleep(0.3)
 
 
 def dialog_open_path(path: Path, timeout: float = 15.0) -> bool:
@@ -497,24 +503,40 @@ def run_gui(args: argparse.Namespace) -> int:
     send_keys("^0")
     time.sleep(0.4)
     send_keys("^3")
+    time.sleep(1.0)
+    shot_plot = report.shots / "06-simulate-resistor-bridge.png"
+    screenshot(shot_plot, hwnd)
+    # The Plot tab draws bars; the numeric V(vdiv) value is on OP & Measures.
+    if not ocr_click(shot_plot, script, "OP & Measures"):
+        ocr_click(shot_plot, script, "Measures")
     text = ""
-    shot = report.shots / "06-simulate-resistor-bridge.png"
+    shot = report.shots / "06b-simulate-op-measures.png"
     deadline = time.time() + 20
     while time.time() < deadline:
         time.sleep(1.5)
         screenshot(shot, hwnd)
         ocr = ocr_image(shot, script)
         text = ocr.get("text") or ""
-        compact = text.replace(" ", "")
-        if "6.67" in compact or "6.667" in compact or "6.666" in compact:
+        compact = text.replace(" ", "").replace(",", ".")
+        if any(token in compact for token in ("6.67", "6.667", "6.666", "6.66667")):
             break
     (out / "06-simulate-resistor-bridge.ocr.txt").write_text(text, encoding="utf-8")
-    compact = text.replace(" ", "")
-    if "6.67" in compact or "6.667" in compact or "6.666" in compact:
+    compact = text.replace(" ", "").replace(",", ".")
+    plot_text = (ocr_image(shot_plot, script).get("text") or "")
+    saw_value = any(token in compact for token in ("6.67", "6.667", "6.666", "6.66667"))
+    saw_plot = "vdiv" in plot_text.lower() or "v(vdiv)" in plot_text.lower()
+    if saw_value:
         report.add(
             "simulate-resistor-bridge",
             "pass",
-            f"Results OCR contains V(vdiv) near 6.67 V after DC OP. {detail}",
+            f"OP & Measures OCR contains V(vdiv) near 6.67 V after DC OP. {detail}",
+            shot.name,
+        )
+    elif saw_plot:
+        report.add(
+            "simulate-resistor-bridge",
+            "fail",
+            f"DC OP plot shows V(vdiv), but OCR did not read a 6.67 V figure. {detail}. OCR text: {text[:400]!r}",
             shot.name,
         )
     else:
@@ -611,18 +633,31 @@ def run_gui(args: argparse.Namespace) -> int:
     focus(hwnd)
     left, top, right, bottom = window_rect(hwnd)
     before = (left, top, right, bottom)
-    drag_x = (left + right) // 2
+    # Drag the empty caption strip just left of the minimize control, away from menus and the title.
+    drag_x = right - 140
     drag_y = top + 18
-    drag(drag_x, drag_y, drag_x + 80, drag_y + 50)
+    drag(drag_x, drag_y, drag_x - 90, drag_y + 50)
     time.sleep(0.5)
     after_drag = window_rect(hwnd)
     shot = report.shots / "11-titlebar-drag.png"
     screenshot(shot, hwnd)
     moved = after_drag[0] != before[0] or after_drag[1] != before[1]
+    if not moved:
+        dismiss_dialogs()
+        focus(hwnd)
+        left, top, right, bottom = window_rect(hwnd)
+        before = (left, top, right, bottom)
+        drag_x = right - 140
+        drag_y = top + 18
+        drag(drag_x, drag_y, drag_x - 90, drag_y + 50)
+        time.sleep(0.5)
+        after_drag = window_rect(hwnd)
+        screenshot(shot, hwnd)
+        moved = after_drag[0] != before[0] or after_drag[1] != before[1]
     report.add(
         "titlebar-drag",
         "pass" if moved else "fail",
-        f"dragged title bar at ({drag_x},{drag_y}); before={before} after={after_drag}",
+        f"dragged caption at ({drag_x},{drag_y}); before={before} after={after_drag}",
         shot.name,
     )
 
@@ -659,6 +694,8 @@ def run_gui(args: argparse.Namespace) -> int:
     )
 
     # Click the custom close control at the right of the 36 px title row.
+    dismiss_dialogs()
+    hwnd = find_window("Omnia") or hwnd
     left, top, right, bottom = window_rect(hwnd)
     click(right - 18, top + 18)
     time.sleep(1.5)
@@ -666,7 +703,15 @@ def run_gui(args: argparse.Namespace) -> int:
     shot = report.shots / "15-after-close.png"
     screenshot(shot, still)
     if still:
+        dismiss_dialogs()
+        still = find_window("Omnia")
+    if still:
         user32.PostMessageW(still, WM_CLOSE, 0, 0)
+        time.sleep(1)
+        still = find_window("Omnia")
+    if still:
+        focus(still)
+        send_keys("^q")
         time.sleep(1)
         still = find_window("Omnia")
     report.add(
