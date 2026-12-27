@@ -1,0 +1,442 @@
+# Windows download, install and UX end-to-end dry run.
+#
+# Hosted windows-latest runners have a desktop session and no GPU, so Omnia is
+# expected to render through the DirectX software (WARP) path. Slowness is not
+# treated as a product bug. This workflow does not set OMNIA_HEADLESS_CI, so
+# golden / render_to_image tests and omnia-app --frames can run.
+#
+# workflow_dispatch works after this file is on the default branch. Until then,
+# push and pull_request on this workflow's paths start a run from the PR branch.
+
+name: Windows E2E
+
+on:
+  workflow_dispatch:
+    inputs:
+      package_source:
+        description: "latest, build, a release tag, or a Release workflow run id"
+        required: false
+        default: latest
+  push:
+    branches:
+      - "cursor/windows-e2e-workflow-62ea"
+    paths:
+      - ".github/workflows/windows-e2e.yml"
+      - "scripts/windows-e2e/**"
+  pull_request:
+    paths:
+      - ".github/workflows/windows-e2e.yml"
+      - "scripts/windows-e2e/**"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package-ux:
+    name: Download, install, UX, smoke, uninstall
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      PACKAGE_SOURCE: ${{ github.event.inputs.package_source || 'latest' }}
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Record runner environment
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path e2e-out | Out-Null
+          $info = [ordered]@{
+            computer = $env:COMPUTERNAME
+            os = (Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, OSArchitecture)
+            cpu = (Get-CimInstance Win32_Processor | Select-Object -First 1 Name, NumberOfCores)
+            gpu = @(Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion, AdapterRAM)
+            git = (git --version)
+            session = $env:SESSIONNAME
+            display = "$( [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width )x$( [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height )"
+          }
+          try {
+            Add-Type -AssemblyName System.Windows.Forms
+            $info.display = "$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width)x$([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Height)"
+          } catch {
+            $info.display = "unknown"
+          }
+          $info | ConvertTo-Json -Depth 5 | Tee-Object e2e-out/environment.json
+
+      - name: Resolve the Windows package source
+        id: package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path e2e-package | Out-Null
+          $env:PACKAGE_DIR = "e2e-package"
+          python scripts/windows-e2e/resolve_package.py
+
+      - name: Install the pinned Rust toolchain (build fallback)
+        if: steps.package.outputs.mode == 'build'
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: Set up MSVC (build fallback)
+        if: steps.package.outputs.mode == 'build'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up .NET and WiX (build fallback)
+        if: steps.package.outputs.mode == 'build'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.x"
+
+      - name: Install WiX CLI (build fallback)
+        if: steps.package.outputs.mode == 'build'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          "$HOME\.dotnet\tools" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Set up MSYS2 UCRT64
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          cache: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+            make
+            bison
+            flex
+            diffutils
+
+      - name: Build Windows packages from this checkout
+        if: steps.package.outputs.mode == 'build'
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          python scripts/generate-rust-notices.py --out dist/THIRD_PARTY-RUST.txt
+          & scripts/package-release.ps1 `
+            -OutDir dist `
+            -MsysRoot $env:MSYS_ROOT `
+            -RustNotices dist\THIRD_PARTY-RUST.txt `
+            -RequireRustNotices `
+            -RequireMsi
+          Copy-Item dist\omnia-*-windows-*.msi e2e-package\
+          Copy-Item dist\omnia-*-windows-*.zip e2e-package\
+          Get-ChildItem dist\omnia-*-windows-*.sha256 | Copy-Item -Destination e2e-package\
+
+      - name: Download checks (size, hash, Authenticode)
+        id: download
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem e2e-package\omnia-*-windows-*.msi | Select-Object -First 1
+          $zip = Get-ChildItem e2e-package\omnia-*-windows-*.zip | Select-Object -First 1
+          if (-not $msi -or -not $zip) { throw "Windows .msi or .zip missing after resolve/build" }
+          $report = @()
+          foreach ($pkg in @($msi, $zip)) {
+            $hash = (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sig = Get-AuthenticodeSignature $pkg.FullName
+            $sidecar = "$($pkg.FullName).sha256"
+            $sidecarOk = $null
+            if (Test-Path $sidecar) {
+              $expected = ((Get-Content -Raw $sidecar).Trim() -split '\s+')[0].ToLowerInvariant()
+              $sidecarOk = ($expected -eq $hash)
+            }
+            $sumsOk = $null
+            $sums = Join-Path "e2e-package" "SHA256SUMS.txt"
+            if (-not (Test-Path $sums)) { $sums = "e2e-package\SHA256SUMS.txt" }
+            if (Test-Path "e2e-package\SHA256SUMS.txt") {
+              $line = Get-Content "e2e-package\SHA256SUMS.txt" | Where-Object { ($_ -split '  ', 2)[1] -eq $pkg.Name }
+              if ($line) {
+                $sumsOk = ((($line -split '  ', 2)[0]) -eq $hash)
+              }
+            }
+            # Mark as a downloaded-from-internet file so SmartScreen relevance can be reported.
+            Set-Content -Path $pkg.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`n"
+            $report += [pscustomobject]@{
+              name = $pkg.Name
+              bytes = $pkg.Length
+              sha256 = $hash
+              sidecar_match = $sidecarOk
+              sha256sums_match = $sumsOk
+              authenticode = "$($sig.Status)"
+              signer = "$($sig.SignerCertificate.Subject)"
+              unsigned = ($sig.Status -ne "Valid")
+              smartscreen_relevant = ($sig.Status -ne "Valid")
+            }
+          }
+          $report | ConvertTo-Json -Depth 4 | Tee-Object e2e-out/download.json
+          $report | Format-List | Out-String | Write-Host
+          "msi=$($msi.FullName)" | Out-File -Append $env:GITHUB_OUTPUT
+          "zip=$($zip.FullName)" | Out-File -Append $env:GITHUB_OUTPUT
+
+      - name: Unpack the portable zip to a path containing a space
+        shell: pwsh
+        run: |
+          $zip = "${{ steps.download.outputs.zip }}"
+          $dest = "e2e-unpack\Omnia Portable"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $pkg = Get-ChildItem $dest -Directory | Select-Object -First 1
+          "zip_root=$($pkg.FullName)" | Out-File -Append $env:GITHUB_OUTPUT
+          Get-ChildItem $pkg.FullName | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+        id: unzip
+
+      - name: Install the MSI silently
+        shell: pwsh
+        run: |
+          $msi = "${{ steps.download.outputs.msi }}"
+          $log = (Resolve-Path e2e-out).Path + "\msiexec-install.log"
+          $p = Start-Process msiexec.exe -ArgumentList @("/i", "`"$msi`"", "/qn", "/norestart", "/l*v", "`"$log`"") -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Get-Content $log -Tail 80
+            throw "msiexec /i failed with $($p.ExitCode)"
+          }
+          if (-not (Test-Path "C:\Program Files\Omnia\omnia-app.exe")) {
+            throw "omnia-app.exe missing from C:\Program Files\Omnia"
+          }
+
+      - name: Verify installed files, Start Menu, association, CLI
+        shell: pwsh
+        run: |
+          $root = "C:\Program Files\Omnia"
+          $lines = @()
+          foreach ($f in @("omnia-app.exe", "omnia.exe", "QUICKSTART.md", "SHA256SUMS.txt", "examples\resistor-bridge.omnia", "ngspice\libngspice-0.dll")) {
+            $p = Join-Path $root $f
+            if (-not (Test-Path $p)) { throw "missing installed file $f" }
+            $lines += "present $f"
+          }
+          $sums = Get-Content (Join-Path $root "SHA256SUMS.txt")
+          foreach ($line in $sums) {
+            if (-not $line) { continue }
+            $hash, $rel = $line -split "  ", 2
+            $file = Join-Path $root ($rel -replace "/", "\")
+            $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $hash) { throw "installed checksum mismatch $rel" }
+          }
+          $lines += "SHA256SUMS.txt verified in install folder"
+          $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Omnia\Omnia.lnk"
+          if (-not (Test-Path $start)) { throw "Start Menu shortcut missing: $start" }
+          $lines += "Start Menu shortcut present"
+          $assoc = cmd /c "assoc .omnia"
+          $ftype = cmd /c "ftype Omnia.Schematic"
+          $lines += "assoc: $assoc"
+          $lines += "ftype: $ftype"
+          if ("$assoc" -notmatch "Omnia") { throw ".omnia is not associated with Omnia: $assoc" }
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+          $ver = & omnia version
+          $help = & omnia help | Out-String
+          $appVer = & "C:\Program Files\Omnia\omnia-app.exe" --version
+          $appHelp = & "C:\Program Files\Omnia\omnia-app.exe" --help | Out-String
+          $lines += "omnia version: $ver"
+          $lines += "omnia-app --version: $appVer"
+          if ($help -notmatch "usage: omnia") { throw "omnia help did not print usage" }
+          if ($appHelp -notmatch "usage: omnia-app") { throw "omnia-app --help did not print usage" }
+          $lines | Tee-Object e2e-out/install-verify.txt
+
+      - name: Install GUI automation Python packages
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check pywinauto pillow
+
+      - name: First launch and UX screenshots
+        id: gui
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Remove-Item -Recurse -Force "$env:APPDATA\Omnia" -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Omnia" -ErrorAction SilentlyContinue
+          python scripts/windows-e2e/gui_e2e.py `
+            --app "C:\Program Files\Omnia\omnia-app.exe" `
+            --cwd "C:\Program Files\Omnia" `
+            --examples "C:\Program Files\Omnia\examples" `
+            --out e2e-out\gui `
+            --save-dir e2e-out\saved
+          if ($LASTEXITCODE -ne 0) { throw "GUI E2E reported failures" }
+
+      - name: Bounded GUI launch (omnia-app --frames 5)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "C:\Program Files\Omnia\omnia-app.exe" -ArgumentList @("--frames", "5", "examples\wien-bridge-oscillator.omnia") -WorkingDirectory "C:\Program Files\Omnia" -Wait -PassThru
+          "omnia-app --frames 5 exit $($p.ExitCode)" | Tee-Object e2e-out/frames.txt
+          if ($p.ExitCode -ne 0) { throw "omnia-app --frames 5 exited $($p.ExitCode)" }
+
+      - name: Release smoke script on the installed MSI tree (RIS-C and ngspice)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test-release.ps1 -Msi "${{ steps.download.outputs.msi }}" -MsysRoot $env:MSYS_ROOT *>&1 |
+            Tee-Object e2e-out/smoke-msi.txt
+          if ($LASTEXITCODE -ne 0) { throw "MSI smoke test failed" }
+
+      - name: Release smoke script on the portable zip (RIS-C and ngspice)
+        continue-on-error: true
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test-release.ps1 -Archive "${{ steps.download.outputs.zip }}" -MsysRoot $env:MSYS_ROOT *>&1 |
+            Tee-Object e2e-out/smoke-zip.txt
+          if ($LASTEXITCODE -ne 0) { throw "zip smoke test failed" }
+
+      - name: Recheck Linux E2E findings on the installed CLI
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          python scripts/windows-e2e/extra_checks.py --omnia "C:\Program Files\Omnia\omnia.exe" --out e2e-out\extra
+          if ($LASTEXITCODE -ne 0) { throw "extra CLI checks reported failures" }
+
+      - name: Uninstall and check leftovers
+        if: always()
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem e2e-package\omnia-*-windows-*.msi -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($msi) {
+            $log = (Resolve-Path e2e-out).Path + "\msiexec-uninstall.log"
+            $p = Start-Process msiexec.exe -ArgumentList @("/x", "`"$($msi.FullName)`"", "/qn", "/norestart", "/l*v", "`"$log`"") -Wait -PassThru
+            "msiexec /x exit $($p.ExitCode)" | Tee-Object e2e-out/uninstall.txt
+          }
+          $left = @()
+          if (Test-Path "C:\Program Files\Omnia") { $left += "C:\Program Files\Omnia still exists" }
+          $start = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Omnia"
+          if (Test-Path $start) { $left += "Start Menu folder still exists" }
+          $assoc = cmd /c "assoc .omnia" 2>$null
+          if ("$assoc" -match "Omnia") { $left += "file association still present: $assoc" }
+          $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
+          if ($machinePath -like "*\Omnia*") { $left += "machine PATH still contains Omnia" }
+          $left | Tee-Object -Append e2e-out/uninstall.txt
+          if ($left.Count -gt 0) { Write-Host "uninstall leftovers found" }
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-e2e-ux
+          path: |
+            e2e-out/**
+            e2e-package/*.json
+          if-no-files-found: warn
+
+      - name: Fail the job if UX, smoke, or extra checks failed
+        if: always()
+        shell: pwsh
+        run: |
+          $failed = @()
+          if ("${{ steps.gui.outcome }}" -ne "success") { $failed += "gui" }
+          if (-not (Test-Path e2e-out\frames.txt) -or ((Get-Content e2e-out\frames.txt) -notmatch "exit 0")) { $failed += "frames" }
+          if (-not (Test-Path e2e-out\smoke-msi.txt) -or ((Get-Content -Raw e2e-out\smoke-msi.txt) -notmatch "release smoke test passed")) { $failed += "smoke-msi" }
+          if (-not (Test-Path e2e-out\smoke-zip.txt) -or ((Get-Content -Raw e2e-out\smoke-zip.txt) -notmatch "release smoke test passed")) { $failed += "smoke-zip" }
+          if (-not (Test-Path e2e-out\extra\extra-checks.json)) { $failed += "extra-missing" }
+          elseif (((Get-Content -Raw e2e-out\extra\extra-checks.json) | ConvertFrom-Json).place_part_ok -ne $true) { $failed += "place_part" }
+          elseif (((Get-Content -Raw e2e-out\extra\extra-checks.json) | ConvertFrom-Json).git_plugin_ok -ne $true) { $failed += "git-plugin" }
+          if ($failed.Count -gt 0) { throw "E2E failures: $($failed -join ', ')" }
+
+  windows-tests:
+    name: cargo test --workspace including goldens
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install the pinned Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache-key: root-${{ hashFiles('Cargo.toml') }}
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
+      - name: Cache SD12 libngspice artifact
+        id: ngspice-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\omnia-ngspice-artifact
+          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
+
+      - name: Set up MSYS2 UCRT64 for libngspice build (cache miss only)
+        id: msys2
+        if: steps.ngspice-cache.outputs.cache-hit != 'true'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          cache: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-binutils
+            make
+            bison
+            flex
+            diffutils
+
+      - name: Build and audit SD12 libngspice-0.dll (cache miss only)
+        if: steps.ngspice-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-ngspice.ps1 `
+            -OutDir "${{ runner.temp }}\omnia-ngspice-artifact" `
+            -MsysRoot "${{ steps.msys2.outputs.msys2-location }}"
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Build the ngspice worker the simulation tests launch
+        run: cargo build --locked --bin omnia-ngspice-worker
+
+      - name: Run tests with nextest (desktop session, goldens not skipped by this job)
+        env:
+          OMNIA_NGSPICE_REQUIRED: "1"
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        run: cargo nextest run --workspace --profile ci
+
+      - name: Run doc-tests
+        env:
+          OMNIA_NGSPICE_REQUIRED: "1"
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        run: cargo test --workspace --doc
+
+      - name: Run the harness = false window and golden suites
+        env:
+          OMNIA_NGSPICE_REQUIRED: "1"
+          OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
+        run: >-
+          cargo test --workspace
+          --test sheet_render --test sheet_text_render --test scale_factor
+          --test agent_approval_golden --test fonts --test golden_shell
+          --test home_firstboot_golden --test home_preview_golden --test icons
+          --test instruments_golden --test scale --test scope_golden
+          --test sim_workspace_golden --test small_sizes_golden --test theme_golden
+          --test sheet --test overlay
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-e2e-tests
+          path: |
+            target/nextest/**
+          if-no-files-found: warn

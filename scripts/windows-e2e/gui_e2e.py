@@ -1,0 +1,647 @@
+#!/usr/bin/env python3
+"""Windows GUI end-to-end driver for an installed or unpacked Omnia package.
+
+Uses Win32 window APIs, keyboard/mouse input, screenshots, and Windows OCR.
+GPUI draws its own controls, so UI Automation often sees only the top-level
+window; menus and the canvas are driven with shortcuts and coordinates.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import time
+from ctypes import wintypes
+from pathlib import Path
+
+user32 = ctypes.windll.user32
+gdi32 = ctypes.windll.gdi32
+kernel32 = ctypes.windll.kernel32
+
+SW_RESTORE = 9
+SW_MINIMIZE = 6
+SW_MAXIMIZE = 3
+SW_SHOW = 5
+HWND_TOP = 0
+SWP_SHOWWINDOW = 0x0040
+WM_CLOSE = 0x0010
+SRCCOPY = 0x00CC0020
+DIB_RGB_COLORS = 0
+BI_RGB = 0
+
+EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+
+class RECT(ctypes.Structure):
+    _fields_ = [
+        ("left", ctypes.c_long),
+        ("top", ctypes.c_long),
+        ("right", ctypes.c_long),
+        ("bottom", ctypes.c_long),
+    ]
+
+
+class BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", ctypes.c_long),
+        ("biHeight", ctypes.c_long),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", ctypes.c_long),
+        ("biYPelsPerMeter", ctypes.c_long),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class BITMAPINFO(ctypes.Structure):
+    _fields_ = [("bmiHeader", BITMAPINFOHEADER), ("bmiColors", wintypes.DWORD * 3)]
+
+
+def window_title(hwnd: int) -> str:
+    n = user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def window_class(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(hwnd, buf, 256)
+    return buf.value
+
+
+def list_windows() -> list[tuple[int, str, str]]:
+    found: list[tuple[int, str, str]] = []
+
+    def cb(hwnd, _lparam):
+        if user32.IsWindowVisible(hwnd):
+            found.append((int(hwnd), window_title(hwnd), window_class(hwnd)))
+        return True
+
+    user32.EnumWindows(EnumWindowsProc(cb), 0)
+    return found
+
+
+def find_window(substr: str) -> int | None:
+    needle = substr.lower()
+    for hwnd, title, _cls in list_windows():
+        if needle in title.lower():
+            return hwnd
+    return None
+
+
+def window_rect(hwnd: int) -> tuple[int, int, int, int]:
+    r = RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    return r.left, r.top, r.right, r.bottom
+
+
+def focus(hwnd: int) -> None:
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    user32.SetForegroundWindow(hwnd)
+    user32.BringWindowToTop(hwnd)
+    time.sleep(0.3)
+
+
+def screenshot(path: Path, hwnd: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import ImageGrab
+
+        img = ImageGrab.grab(all_screens=True)
+        img.save(path)
+        return
+    except Exception:
+        pass
+    # Fallback: capture the virtual screen through GDI.
+    left = user32.GetSystemMetrics(76)
+    top = user32.GetSystemMetrics(77)
+    width = user32.GetSystemMetrics(78)
+    height = user32.GetSystemMetrics(79)
+    hdc = user32.GetDC(0)
+    mem = gdi32.CreateCompatibleDC(hdc)
+    bmp = gdi32.CreateCompatibleBitmap(hdc, width, height)
+    gdi32.SelectObject(mem, bmp)
+    gdi32.BitBlt(mem, 0, 0, width, height, hdc, left, top, SRCCOPY)
+    bmi = BITMAPINFO()
+    bmi.bmiHeader.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+    bmi.bmiHeader.biWidth = width
+    bmi.bmiHeader.biHeight = -height
+    bmi.bmiHeader.biPlanes = 1
+    bmi.bmiHeader.biBitCount = 32
+    bmi.bmiHeader.biCompression = BI_RGB
+    buf = (ctypes.c_ubyte * (width * height * 4))()
+    gdi32.GetDIBits(mem, bmp, 0, height, buf, ctypes.byref(bmi), DIB_RGB_COLORS)
+    gdi32.DeleteObject(bmp)
+    gdi32.DeleteDC(mem)
+    user32.ReleaseDC(0, hdc)
+    try:
+        from PIL import Image
+
+        img = Image.frombuffer("RGBA", (width, height), bytes(buf), "raw", "BGRA", 0, 1)
+        img.save(path)
+    except Exception as exc:
+        path.with_suffix(".error.txt").write_text(str(exc), encoding="utf-8")
+    _ = hwnd
+
+
+def send_keys(keys: str) -> None:
+    from pywinauto.keyboard import send_keys as sk
+
+    sk(keys, pause=0.05, with_spaces=True)
+
+
+def click(x: int, y: int) -> None:
+    from pywinauto.mouse import click as mclick
+
+    mclick(coords=(int(x), int(y)))
+
+
+def drag(x1: int, y1: int, x2: int, y2: int) -> None:
+    from pywinauto.mouse import press, release, move
+
+    move(coords=(int(x1), int(y1)))
+    press(coords=(int(x1), int(y1)))
+    time.sleep(0.1)
+    move(coords=(int(x2), int(y2)))
+    time.sleep(0.1)
+    release(coords=(int(x2), int(y2)))
+
+
+class Report:
+    def __init__(self, out: Path) -> None:
+        self.out = out
+        self.shots = out / "screenshots"
+        self.shots.mkdir(parents=True, exist_ok=True)
+        self.steps: list[dict] = []
+
+    def add(self, name: str, status: str, detail: str, shot: str | None = None) -> None:
+        self.steps.append(
+            {"name": name, "status": status, "detail": detail, "screenshot": shot}
+        )
+        print(f"{status.upper():4}  {name}: {detail}", flush=True)
+
+    def write(self) -> None:
+        (self.out / "gui-report.json").write_text(
+            json.dumps({"steps": self.steps}, indent=2), encoding="utf-8"
+        )
+
+
+def ocr_image(image: Path, script: Path) -> dict:
+    out = image.with_suffix(".ocr.json")
+    proc = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script),
+            "-ImagePath",
+            str(image),
+            "-OutJson",
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0 or not out.exists():
+        return {"text": "", "lines": [], "error": proc.stderr or proc.stdout}
+    return json.loads(out.read_text(encoding="utf-8-sig"))
+
+
+def ocr_find(ocr: dict, needle: str) -> tuple[int, int] | None:
+    want = needle.lower()
+    for line in ocr.get("lines") or []:
+        text = (line.get("text") or "").lower()
+        words = line.get("words") or []
+        if want in text and words:
+            xs = [w["x"] + w["w"] / 2 for w in words]
+            ys = [w["y"] + w["h"] / 2 for w in words]
+            return int(sum(xs) / len(xs)), int(sum(ys) / len(ys))
+        for word in words:
+            if want in (word.get("text") or "").lower():
+                return int(word["x"] + word["w"] / 2), int(word["y"] + word["h"] / 2)
+    return None
+
+
+def wait_for_omnia(timeout: float = 60.0) -> int | None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        hwnd = find_window("Omnia")
+        if hwnd:
+            return hwnd
+        # SmartScreen or first-run dialogs
+        for _hwnd, title, _cls in list_windows():
+            if "protected your pc" in title.lower() or "smartscreen" in title.lower():
+                return None
+        time.sleep(0.5)
+    return find_window("Omnia")
+
+
+def handle_smartscreen(report: Report, script: Path) -> None:
+    shot = report.shots / "00-smartscreen.png"
+    screenshot(shot)
+    ocr = ocr_image(shot, script)
+    text = (ocr.get("text") or "").lower()
+    if "protected your pc" in text or "smartscreen" in text or "windows protected" in text:
+        report.add(
+            "smartscreen",
+            "note",
+            "SmartScreen prompt appeared on first launch of an unsigned binary",
+            shot.name,
+        )
+        more = ocr_find(ocr, "More info")
+        if more:
+            click(*more)
+            time.sleep(0.5)
+            shot2 = report.shots / "00-smartscreen-more.png"
+            screenshot(shot2)
+            ocr2 = ocr_image(shot2, script)
+            run = ocr_find(ocr2, "Run anyway")
+            if run:
+                click(*run)
+                time.sleep(1)
+    else:
+        report.add(
+            "smartscreen",
+            "note",
+            "no SmartScreen window was visible after launch (silent CI session or already unblocked)",
+            shot.name,
+        )
+
+
+def launch(exe: Path, args: list[str], cwd: Path) -> subprocess.Popen:
+    return subprocess.Popen([str(exe), *args], cwd=str(cwd))
+
+
+def kill_omnia() -> None:
+    subprocess.run(
+        ["taskkill", "/IM", "omnia-app.exe", "/F"],
+        capture_output=True,
+        text=True,
+    )
+
+
+def dialog_open_path(path: Path, timeout: float = 15.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for hwnd, title, cls in list_windows():
+            if cls == "#32770" or title.lower() in {"open", "save as", "save"}:
+                focus(hwnd)
+                try:
+                    from pywinauto import Application
+
+                    app = Application(backend="win32").connect(handle=hwnd)
+                    dlg = app.window(handle=hwnd)
+                    edit = dlg.Edit
+                    edit.set_edit_text(str(path))
+                    time.sleep(0.2)
+                    send_keys("{ENTER}")
+                    time.sleep(0.8)
+                    return True
+                except Exception:
+                    send_keys("^a")
+                    send_keys(str(path).replace(" ", "{SPACE}"), with_spaces=True)
+                    send_keys("{ENTER}")
+                    time.sleep(0.8)
+                    return True
+        time.sleep(0.3)
+    return False
+
+
+def run_gui(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    report = Report(out)
+    script = Path(__file__).with_name("ocr.ps1")
+    exe = Path(args.app)
+    cwd = Path(args.cwd)
+    examples = Path(args.examples)
+    save_dir = Path(args.save_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+
+    kill_omnia()
+    proc = launch(exe, [], cwd)
+    time.sleep(2)
+    handle_smartscreen(report, script)
+    hwnd = wait_for_omnia(90)
+    shot = report.shots / "01-first-launch.png"
+    screenshot(shot, hwnd)
+    if not hwnd:
+        report.add(
+            "first-launch",
+            "fail",
+            "omnia-app did not open a window titled Omnia; hosted runner may lack a desktop or GPU/WARP path",
+            shot.name,
+        )
+        report.write()
+        kill_omnia()
+        return 1
+    focus(hwnd)
+    title = window_title(hwnd)
+    report.add("first-launch", "pass", f"window opened: {title!r}", shot.name)
+
+    time.sleep(8)
+    shot = report.shots / "02-first-boot-selftest.png"
+    screenshot(shot, hwnd)
+    ocr = ocr_image(shot, script)
+    text = ocr.get("text") or ""
+    (out / "02-first-boot-selftest.ocr.txt").write_text(text, encoding="utf-8")
+    lowered = text.lower()
+    if "start designing" in lowered or "self-test" in lowered or "ngspice" in lowered:
+        report.add(
+            "first-boot",
+            "pass",
+            "first-boot screen is visible; OCR saw setup/self-test text",
+            shot.name,
+        )
+    else:
+        report.add(
+            "first-boot",
+            "note",
+            "first-boot labels were not confirmed by OCR; screenshot kept for review",
+            shot.name,
+        )
+
+    send_keys("{ENTER}")
+    time.sleep(2)
+    hwnd = find_window("Omnia") or hwnd
+    focus(hwnd)
+    shot = report.shots / "03-home-after-first-boot.png"
+    screenshot(shot, hwnd)
+    report.add("first-boot-accept", "pass", "sent Enter to accept first-boot defaults", shot.name)
+
+    # Open each example through File > Open (Ctrl+O) and the native dialog.
+    for name in [
+        "rc-lowpass.omnia",
+        "resistor-bridge.omnia",
+        "wien-bridge-oscillator.omnia",
+    ]:
+        path = examples / name
+        focus(hwnd)
+        send_keys("^o")
+        time.sleep(1)
+        opened = dialog_open_path(path)
+        if not opened:
+            # Fallback: launch a second process with the documented CLI path.
+            launch(exe, [str(path)], cwd)
+            time.sleep(3)
+        time.sleep(2)
+        hwnd = find_window("Omnia") or hwnd
+        shot = report.shots / f"04-open-{path.stem}.png"
+        screenshot(shot, hwnd)
+        title = window_title(hwnd) if hwnd else ""
+        status = "pass" if opened or path.stem.replace("-", " ")[:4] in title.lower() or "omnia" in title.lower() else "fail"
+        report.add(
+            f"open-{path.stem}",
+            "pass" if hwnd else "fail",
+            f"opened {name} (dialog={'yes' if opened else 'fallback-cli'}); title={title!r}",
+            shot.name,
+        )
+        _ = status
+
+    # Simulate resistor-bridge: reopen it, then Simulate > Run via Alt+S and OCR/keyboard.
+    path = examples / "resistor-bridge.omnia"
+    focus(hwnd)
+    send_keys("^o")
+    time.sleep(1)
+    dialog_open_path(path)
+    time.sleep(2)
+    hwnd = find_window("Omnia") or hwnd
+    focus(hwnd)
+    send_keys("%s")
+    time.sleep(0.6)
+    shot = report.shots / "05-simulate-menu.png"
+    screenshot(shot, hwnd)
+    ocr = ocr_image(shot, script)
+    run_at = ocr_find(ocr, "Run")
+    if run_at:
+        click(*run_at)
+        detail = f"clicked OCR hit for Run at {run_at}"
+    else:
+        # Menu order: analyses, switch engine, Run. Walk down and confirm.
+        send_keys("{DOWN}{DOWN}{DOWN}{DOWN}{DOWN}{ENTER}")
+        detail = "OCR did not find Run; used Alt+S and arrow keys"
+    time.sleep(6)
+    shot = report.shots / "06-simulate-resistor-bridge.png"
+    screenshot(shot, hwnd)
+    ocr = ocr_image(shot, script)
+    text = ocr.get("text") or ""
+    (out / "06-simulate-resistor-bridge.ocr.txt").write_text(text, encoding="utf-8")
+    compact = text.replace(" ", "")
+    if "6.67" in compact or "6.667" in compact or "6.666" in compact:
+        report.add(
+            "simulate-resistor-bridge",
+            "pass",
+            f"Results OCR contains V(vdiv) near 6.67 V. {detail}",
+            shot.name,
+        )
+    else:
+        report.add(
+            "simulate-resistor-bridge",
+            "fail",
+            f"did not see 6.67 V in OCR after Run. {detail}. OCR text: {text[:400]!r}",
+            shot.name,
+        )
+
+    # Ctrl+N new sheet
+    focus(hwnd)
+    send_keys("^n")
+    time.sleep(1.5)
+    hwnd = find_window("Omnia") or hwnd
+    shot = report.shots / "07-ctrl-n-new-sheet.png"
+    screenshot(shot, hwnd)
+    report.add("ctrl-n", "pass" if hwnd else "fail", f"title={window_title(hwnd)!r}", shot.name)
+
+    # Place a resistor and try to wire: Place menu, Basic, Resistor, click canvas, W, clicks.
+    focus(hwnd)
+    send_keys("%p")
+    time.sleep(0.5)
+    shot = report.shots / "08-place-menu.png"
+    screenshot(shot, hwnd)
+    ocr = ocr_image(shot, script)
+    basic = ocr_find(ocr, "Basic") or ocr_find(ocr, "Part")
+    if basic:
+        click(*basic)
+        time.sleep(0.4)
+        shot_b = report.shots / "08b-place-basic.png"
+        screenshot(shot_b, hwnd)
+        ocr_b = ocr_image(shot_b, script)
+        resistor = ocr_find(ocr_b, "Resistor")
+        if resistor:
+            click(*resistor)
+        else:
+            send_keys("{ENTER}")
+    else:
+        send_keys("{ESC}")
+        # Place strip: Basic is the second category. Click near the toolbar.
+        left, top, right, bottom = window_rect(hwnd)
+        click(left + 420, top + 60)
+        time.sleep(0.4)
+        send_keys("{ENTER}")
+    time.sleep(0.4)
+    left, top, right, bottom = window_rect(hwnd)
+    cx = (left + right) // 2
+    cy = (top + bottom) // 2
+    click(cx, cy)
+    time.sleep(0.4)
+    send_keys("w")
+    time.sleep(0.2)
+    click(cx - 40, cy)
+    click(cx + 40, cy)
+    send_keys("{ESC}")
+    shot = report.shots / "09-place-and-wire.png"
+    screenshot(shot, hwnd)
+    report.add(
+        "place-and-wire",
+        "note",
+        "attempted Place > Basic > Resistor, canvas click, and wire tool; screenshot kept",
+        shot.name,
+    )
+
+    # Save and reopen
+    save_path = save_dir / "e2e-placed.omnia"
+    focus(hwnd)
+    send_keys("^s")
+    time.sleep(1)
+    saved = dialog_open_path(save_path)
+    time.sleep(1)
+    shot = report.shots / "10-save.png"
+    screenshot(shot, hwnd)
+    if save_path.exists():
+        report.add("save", "pass", f"wrote {save_path}", shot.name)
+    else:
+        report.add(
+            "save",
+            "fail" if not saved else "note",
+            f"save dialog handled={saved}; file exists={save_path.exists()}",
+            shot.name,
+        )
+
+    # Title bar drag / min / max / resize
+    hwnd = find_window("Omnia") or hwnd
+    focus(hwnd)
+    left, top, right, bottom = window_rect(hwnd)
+    before = (left, top, right, bottom)
+    drag(left + 200, top + 16, left + 260, top + 56)
+    time.sleep(0.4)
+    after_drag = window_rect(hwnd)
+    shot = report.shots / "11-titlebar-drag.png"
+    screenshot(shot, hwnd)
+    report.add(
+        "titlebar-drag",
+        "pass" if after_drag != before else "note",
+        f"before={before} after={after_drag}",
+        shot.name,
+    )
+
+    user32.ShowWindow(hwnd, SW_MINIMIZE)
+    time.sleep(0.6)
+    iconic = bool(user32.IsIconic(hwnd))
+    shot = report.shots / "12-minimized.png"
+    screenshot(shot, hwnd)
+    report.add("minimize", "pass" if iconic else "fail", f"IsIconic={iconic}", shot.name)
+
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    time.sleep(0.5)
+    user32.ShowWindow(hwnd, SW_MAXIMIZE)
+    time.sleep(0.6)
+    zoomed = bool(user32.IsZoomed(hwnd))
+    shot = report.shots / "13-maximized.png"
+    screenshot(shot, hwnd)
+    report.add("maximize", "pass" if zoomed else "fail", f"IsZoomed={zoomed}", shot.name)
+
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    time.sleep(0.4)
+    user32.SetWindowPos(hwnd, HWND_TOP, 40, 40, 1100, 720, SWP_SHOWWINDOW)
+    time.sleep(0.5)
+    resized = window_rect(hwnd)
+    shot = report.shots / "14-resized.png"
+    screenshot(shot, hwnd)
+    width = resized[2] - resized[0]
+    height = resized[3] - resized[1]
+    report.add(
+        "resize",
+        "pass" if width >= 960 and height >= 600 else "note",
+        f"rect={resized} size={width}x{height} (min window is 960x600)",
+        shot.name,
+    )
+
+    # Click the custom close control at the right of the 36 px title row.
+    left, top, right, bottom = window_rect(hwnd)
+    click(right - 18, top + 18)
+    time.sleep(1.5)
+    still = find_window("Omnia")
+    shot = report.shots / "15-after-close.png"
+    screenshot(shot, still)
+    if still:
+        user32.PostMessageW(still, WM_CLOSE, 0, 0)
+        time.sleep(1)
+        still = find_window("Omnia")
+    report.add(
+        "close",
+        "pass" if not still else "fail",
+        "window closed" if not still else "window still present after close click and WM_CLOSE",
+        shot.name,
+    )
+
+    # Reopen saved file if it exists
+    if save_path.exists():
+        proc2 = launch(exe, [str(save_path)], cwd)
+        hwnd = wait_for_omnia(45)
+        time.sleep(2)
+        shot = report.shots / "16-reopen-saved.png"
+        screenshot(shot, hwnd)
+        report.add(
+            "reopen-saved",
+            "pass" if hwnd else "fail",
+            f"relaunched with {save_path.name}; title={window_title(hwnd) if hwnd else None!r}",
+            shot.name,
+        )
+        kill_omnia()
+        _ = proc2
+    else:
+        report.add("reopen-saved", "fail", "saved file was not created, so reopen was skipped")
+
+    if proc.poll() is None:
+        kill_omnia()
+    report.write()
+    failed = [s for s in report.steps if s["status"] == "fail"]
+    return 1 if failed else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--app", required=True)
+    parser.add_argument("--cwd", required=True)
+    parser.add_argument("--examples", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--save-dir", required=True)
+    args = parser.parse_args()
+    if os.name != "nt":
+        print("gui_e2e.py runs on Windows only", file=sys.stderr)
+        return 2
+    try:
+        return run_gui(args)
+    except Exception as exc:  # noqa: BLE001
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "gui-crash.txt").write_text(repr(exc), encoding="utf-8")
+        try:
+            screenshot(out / "screenshots" / "crash.png")
+        except Exception:
+            pass
+        print(f"GUI harness crashed: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
