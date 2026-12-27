@@ -700,8 +700,7 @@ def run_gui(args: argparse.Namespace) -> int:
     click(right - 18, top + 18)
     time.sleep(1.5)
     still = find_window("Omnia")
-    shot = report.shots / "15-after-close.png"
-    screenshot(shot, still)
+    close_via = "title-bar close click"
     if still:
         dismiss_dialogs()
         still = find_window("Omnia")
@@ -709,15 +708,19 @@ def run_gui(args: argparse.Namespace) -> int:
         user32.PostMessageW(still, WM_CLOSE, 0, 0)
         time.sleep(1)
         still = find_window("Omnia")
+        close_via = "WM_CLOSE"
     if still:
         focus(still)
         send_keys("^q")
         time.sleep(1)
         still = find_window("Omnia")
+        close_via = "Ctrl+Q"
+    shot = report.shots / "15-after-close.png"
+    screenshot(shot, still)
     report.add(
         "close",
         "pass" if not still else "fail",
-        "window closed" if not still else "window still present after close click and WM_CLOSE",
+        f"window closed via {close_via}" if not still else "window still present after close click, WM_CLOSE and Ctrl+Q",
         shot.name,
     )
 

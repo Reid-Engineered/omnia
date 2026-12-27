@@ -434,7 +434,7 @@ jobs:
           OMNIA_NGSPICE_REQUIRED: "1"
           OMNIA_NGSPICE_LIB: ${{ runner.temp }}\omnia-ngspice-artifact\libngspice-0.dll
         run: >-
-          cargo test --workspace
+          cargo test --workspace --no-fail-fast
           --test sheet_render --test sheet_text_render --test scale_factor
           --test agent_approval_golden --test fonts --test golden_shell
           --test home_firstboot_golden --test home_preview_golden --test icons
