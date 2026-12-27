@@ -581,12 +581,20 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn attach_agent_host(&mut self, host: &Entity<AgentHost>, cx: &mut Context<Self>) {
+    /// `auto_approve` is the host's current flag: the observer only sees later changes, and the
+    /// host is mid-update here, so it cannot be read.
+    pub(crate) fn attach_agent_host(
+        &mut self,
+        host: &Entity<AgentHost>,
+        auto_approve: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.agent_host = Some(host.downgrade());
         self._agent_host_subscription = Some(cx.observe(host, |shell, host, cx| {
             let on = host.read(cx).any_tier1_auto_approve();
             shell.sync_agent_auto_approve(on, cx);
         }));
+        self.sync_agent_auto_approve(auto_approve, cx);
     }
 
     /// Feeds `CommandState::agent_auto_approve`, notifying only when it changes (UINV5, A4.6).

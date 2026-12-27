@@ -1824,7 +1824,8 @@ impl crate::AgentHost {
         self.approval
             .set_shell(shell.clone(), weak_host.clone(), cx.to_async());
         if let (Some(shell), Some(host)) = (shell.upgrade(), weak_host.upgrade()) {
-            shell.update(cx, |shell, cx| shell.attach_agent_host(&host, cx));
+            let on = self.any_tier1_auto_approve();
+            shell.update(cx, |shell, cx| shell.attach_agent_host(&host, on, cx));
         }
     }
 
@@ -5617,6 +5618,31 @@ mod tests {
         set(last, true, cx);
         assert!(ask_item_enabled(&h, cx));
         agent.host.update(cx, |h, _| h.close_session(last));
+        assert!(!ask_item_enabled(&h, cx));
+    }
+
+    /// A4.6: a session that had auto-approve on before `Shell` attached can still be turned off.
+    #[gpui::test]
+    fn ask_before_agent_edits_is_enabled_when_the_shell_attaches_late(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let dir = TestRootDir::new("ask-again-late");
+        let window = cx.update(|window, _| window.window_handle());
+        let workspace = h.workspace.downgrade();
+        let host = cx.new(|_| AgentHost::new(window, workspace, app_policy(dir.roots())));
+        let session = host.update(cx, |host, cx| {
+            let session = host.open_session();
+            host.set_session_tier1_auto_approve(session, true, cx);
+            session
+        });
+        assert!(host.read_with(cx, |host, _| host.is_session_tier1_auto_approve(session)));
+        cx.run_until_parked();
+        assert!(!ask_item_enabled(&h, cx), "no Shell attached yet");
+
+        let shell = h.shell.downgrade();
+        host.update(cx, |host, cx| host.set_shell(shell, cx));
+        assert!(ask_item_enabled(&h, cx));
+        click_ask_item(cx);
+        assert!(!host.read_with(cx, |host, _| host.is_session_tier1_auto_approve(session)));
         assert!(!ask_item_enabled(&h, cx));
     }
 
