@@ -77,6 +77,7 @@ Notice that `sim-risc` and `sim-ngspice` own completely disjoint crates and run 
 | Milestone S2 | Full dual-engine differential parity (`lin`, `nl`, `ac`, `tran`, `err`), modelled Wien bridge oscillator fixture (`723.4 Hz`), and Orion solver bench | S2.3 | `SB1`–`SB4`, `SB7`, `SINV8`, `SINV10`, S2.1 and S2.2 reference circuits, `STC-erc-01`/`STC-erc-03` |
 | Milestone S3 | Live ERC, toolbar Run controls, on-sheet probes/rails/instrument blocks, Oscilloscope (`XSC1`), Multimeter (`XMM1`), Bode Plotter (`XBP1`), Results dock | S3.6 | `SINV9`, `HS3` (plus non-reference `SB5`/`SB6`/`SB8` checks; Orion certification in `S4.4`) |
 | Milestone S4 | Agent/MCP simulation tools, `SD12` `ngspice` bundling, First-boot self-test, final Orion gate | S4.4 | `SINV11`, `HS2`, `HS4`, all `SB1`–`SB8` on Orion |
+| Milestone S6 | Convergence diagnosis, `SS3`, and recovery if `HS5` approves it | S6.2 (`HS5`) | `HS5`, `SINV13`, `SINV14`, `STC-err-02`, `STC-err-03`, `STC-rec-01` |
 
 ## Where each task fits (cross-roadmap dependencies)
 
@@ -122,6 +123,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 | `HS2` | S4.2 | Verifies the `SD12` `ngspice` build recipe, binary licence audit (zero GPL, zero third-party GPL/LGPL dynamic libraries, replaceable `libngspice` for LGPLv2.1 §6 `numparam`), and `THIRD_PARTY.md` entry on Windows and Linux. **Signed 2026-12-08** by owner (Linux/Windows bundle execution and Rust-crate binary notices tracked for pre-release follow-up). |
 | `HS3` | S3.6 | Opens the Wien oscillator in Omnia, clicks Run on both `ngspice` and `RIS-C`, inspects `XSC1` live waveforms, `XMM1`, `XBP1`, and Results dock, and approves visual/functional feel. **Signed 2026-12-08** by owner (Windows golden baseline capture and `SD10` `V = 0` ammeter lowering for `XMM1` `DC I`/`AC I`/`R` tracked as pre-release/outside-`S3.6` follow-ups). |
 | `HS4` | S4.4 | Runs the final Orion certification campaign (`SB1`–`SB8` + `B3`/`B4`/`UB3`/`UB4` with live simulation). **Signed 2026-12-09** by owner (accepting the archived `0dd4970` Orion certification results and supplemental dev `sim_gate_s3` verification in `docs/measurements/S4.4/orion-2026-12-08/`, including the recorded unattended `--remote` caveats). |
+| `HS5` | S6.2 | Reads the `SS3` results, decides whether to build recovery (`SD16`), approves or amends `SD15`, `SD17`, `SK13` and `SK14`, and answers `SQ11`–`SQ13`. |
 
 ---
 
@@ -309,6 +311,57 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 - Owns: `crates/omnia-app/src/instruments/{multimeter.rs,layer.rs}`, `crates/omnia-app/src/{key_target.rs,theme.rs}` (theme token registry), `crates/omnia-theme/{canvas-tokens.toml,src/generated.rs,tests/tokens.rs}`, `crates/omnia-app/tests/instruments_golden.rs`, `crates/omnia-plugin/src/tier0.rs` (propagate the new theme tokens through the existing plugin setter), `docs/field-meter.md`, `docs/measurements/S5.3.md`, simulation and UI plans/roadmaps, plugin roadmap integration log
 - Do: implement the XMM1 olive LCD, calibrated AUTO bar and bounded five-detent selector, preserving S5.1 electrical controls and cached results. Opt the meter into instrument navigation without moving sheet focus. Static sheet symbols remain a separate canvas task under UB3.
 - Done when: range and dial edge cases and GPUI input/paint-isolation tests pass, standard checks pass, and Windows visual review is recorded (needs-human until reviewed).
+
+## Milestone S6: convergence diagnosis and recovery
+
+Post-`0.1.0`, except as `SQ14` allows. Diagnosis (`SD15`) stands alone. Recovery (`SD16`) is a
+hypothesis that S6.2 tests first.
+
+```
+S6.1 (names nets) ----------------------------+
+S6.2 (SS3) -> [HS5] -> S6.3 (diagnosis) ------+-> S6.4 (recovery) -> S6.5 (UI), S6.6 (agent)
+```
+
+If `HS5` rejects recovery, S6.4 closes as not needed, and S6.5 and S6.6 shrink to showing and
+returning the diagnosis.
+
+### S6.1 Name the net on time-step failures · todo
+- Lane: sim-core, sim-ngspice, sim-risc · Depends: S2.1 · Read: `sim-plan.md` SD13, SD15, SQ14, SINV7, STC-err-02; `crates/omnia-sim/src/error.rs`; `crates/omnia-sim-{ngspice,risc}/src/error.rs`
+- Owns: `crates/omnia-sim/src/error.rs`, `crates/omnia-sim-{ngspice,risc}/src/error.rs`, `crates/omnia-sim-risc/tests/risc_engine.rs`, `crates/omnia-app/src/sim/{controller.rs,results_panel.rs}`, `crates/omnia-agent/src/sim.rs`, `tests/sim/tests/{attribution.rs,parity.rs}`
+- Do: add `nodes` to `SimError::TimestepTooSmall`; fill it from the `ngspice` message through `SourceMap`; use it for the Diagnostics jump and the agent's `parts` and `nets`. Request the unsettled signal on `RIS-C`'s `Error::TimeStep` upstream. The `RIS-C` half, with its pin bump, may be a second pull request.
+- Done when: `STC-err-02` passes on `ngspice`; `RIS-C` returns empty `nodes` until the pin bump and then passes too; no message attributes a net the engine did not name.
+
+### S6.2 Spike SS3: does recovery rescue real circuits? · todo → HS5
+- Lane: sim-tests · Depends: S2.1 · Read: `sim-plan.md` SD13, SD15, SD16, SK2, SK13, SK14, SS3; `AGENTS.md` Measurements; `accuracy-plan.md` EATC6; `accuracy-roadmap.md` EA4.1
+- Owns: `tests/sim/src/recovery.rs`, `tests/sim/tests/recovery_spike.rs`, `tests/sim/fixtures/recovery/`, `docs/measurements/S6.2.md`, `docs/measurements/S6.2/`
+- Do: collect circuits that pass ERC and fail under `SK2` on at least one engine: aim for at least 12 solvable ones, each with an independent reference solution, and at least 4 with no valid solution, including `STC-err-03`. Freeze the circuits, attempts and order before the first scored run. Run each `SK14` adjustment alone and in sequence on both engines, with the re-check. Record rescues, wrong answers, time per attempt, and which engine fallback had already run. Share circuits with `EA4.1` where they fit. Prototype code stays in `tests/sim`.
+- Done when: `docs/measurements/S6.2.md` reports every circuit, including failures and any shortfall against the target counts, and recommends final `SK13`/`SK14` values. Proposed bar for building S6.4: at least one third of the solvable circuits rescued on at least one engine, and no unsolvable circuit reported as solved. The owner decides at `HS5`.
+
+### S6.3 Failure diagnosis · todo
+- Lane: sim-core · Depends: S6.1, S6.2 (`HS5`) · Read: `sim-plan.md` SD8, SD13, SD15, SINV1, SINV2; `crates/omnia-sim/src/{erc.rs,ir.rs,error.rs}`
+- Owns: `crates/omnia-sim/src/{diagnose.rs,lib.rs}`, `crates/omnia-sim/tests/diagnose.rs`
+- Do: implement `diagnose_failure` and the `SD15` cause codes, and record the numeric limits in `SD15`. Reuse the ERC and adapter topology checks rather than adding second versions.
+- Done when: each cause code has a positive and a negative test; the S6.2 circuits give their recorded causes; rebuilding a circuit in another order gives identical output (`SINV2`); healthy reference circuits produce no structural cause.
+
+### S6.4 Recovery driver · todo
+- Lane: sim-core, sim-ngspice, sim-risc, sim-tests · Depends: S6.3, `HS5` approving `SD16` · Read: `sim-plan.md` SD6, SD10, SD16, SD17, SK11–SK14, SINV3, SINV5, SINV10, SINV13, SINV14, STC-err-03, STC-rec-01
+- Owns: `crates/omnia-sim/src/{recover.rs,results.rs,netlist.rs,ir.rs,lib.rs}`, `crates/omnia-sim-{ngspice,risc}/src/engine.rs`, `tests/sim/tests/recovery.rs`
+- Do: build the attempt driver, the `.nodeset`, integration-method and shunt support it needs, internal node-voltage capture, the re-check, and `Provenance` on `SimResult`. Default runs keep byte-identical netlists.
+- Done when: `STC-err-03` and `STC-rec-01` pass on both engines; attempts and order are repeatable (`SINV14`); Stop during any attempt meets `SK11` with no orphan process; `Doc::revision()` never changes; existing netlist snapshots are unchanged.
+
+### S6.5 Results panel: diagnosis, Find a fix and Approximate badge · todo
+- Lane: sim-ui · Depends: S6.4 · Read: `sim-plan.md` SD11, SD17, SQ11, SQ12, SINV9, SINV13; `ui-plan.md` UB3, UINV11, UINV12
+- Owns: `crates/omnia-app/src/sim/{controller.rs,results_panel.rs}`, `crates/omnia-app/src/instruments/{scope.rs,multimeter.rs,bode.rs}`, `docs/plans/ui-plan.md`
+- Do: show causes in Diagnostics with jump-to-part; add **Find a fix** with progress and Stop; list the attempts; add the badge to Results and instruments and the CSV column suffix.
+- Done when: GPUI tests cover success, approximate success, failure, Stop, and a document edit during recovery (`SQ7`); an approximate result is marked on every surface (`SINV13`); keyboard access works; mode changes cause 0 sheet paints (`UB3`).
+
+### S6.6 Agent support in `sim.run` · todo
+- Lane: agent · Depends: S6.4 · Read: `sim-plan.md` SD14, SD17, SQ13; `mcp-plan.md` AD7, AD8, AD12, AINV5
+- Owns: `crates/omnia-agent/src/{sim.rs,error.rs,catalog.rs,schema/}`, `crates/omnia-cli/tests/sim_mcp.rs`, `docs/plans/mcp-plan.md`
+- Do: add `recover`, return the diagnosis on every engine failure, and return provenance from `sim_results` and `sim_measure`. Add no tool and expose no raw tolerances.
+- Done when: a request without `recover` behaves as before, apart from the added diagnosis; schemas and golden payloads cover all three modes; approximate results are marked in both read tools; cancelling the job stops the current attempt; the document revision is unchanged.
+
+---
 
 ## Log
 
@@ -1233,4 +1286,5 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
 2026-12-16 S5.3 blocked (SD4, SD10, UK10, UQ14, UG16, UINV1, UINV11, UB3; GPUI keyboard-modality refresh, Windows visual review pending) — Implemented PR #322's floating XMM1 field meter in `multimeter.rs`: 160 × 148 olive LCD, measured signed readout fitting, raw-value 1/2/5 AUTO range and 40-segment bar, five-detent selector with label activation, captured drag preview/one release commit, lower dead sector, center exclusion, angle unwrapping/end stops and 3° reversal hysteresis. Preserved S5.1 loading controls and measurement events. Opted the meter into instrument arrow navigation without focus movement or changes to other instruments' routing; removed only XMM1's shared body inset to retain UK10's 320 × 220 frame. Added eight `meter/*` tokens, app token/contrast registration, and the required E1.3 plugin theme-setter mappings (the full CLI lifecycle test detected missing token propagation). Added range/selector tests, extended GPUI pointer/cancellation/navigation paint checks and golden scenarios for signed current and unavailable AC, and updated SD4/UQ17 plus the implementation brief. Non-reference Apple M1 Max/macOS 27.2.1 validation with pinned Rust 1.98.1: `cargo fmt --all --check`, both standard Clippy commands, `OMNIA_HEADLESS_CI=1 cargo test --workspace` (including 451 app library tests; window suites skip headless), `cargo deny check`, token regeneration, 35 wiki tests and `git diff --check` pass. The instrument golden harness also rendered 24 diagnostic macOS images; these remain outside the checkout, not Windows baselines. See `docs/measurements/S5.3.md`: pointer gestures and directly dispatched Nav actions add 0 SheetView/OverlayView paints, but the initial real mouse-to-keyboard diagnostic observed 1 SheetView paint from pinned GPUI's pre-routing modality refresh (initial diagnostic compiler 1.100.1; final checks 1.98.1). UB3 is not waived and no budget is certified; fixing that framework behavior requires its own GPUI task. Windows visual review remains pending. No new dependencies or weakened checks.
 2026-12-17 S5.3 correction (UQ15, UG17, UB3, UINV2) — Corrected the prior keyboard-modality blocker: the owner's 2026-11-23 UQ15 answer already permits at most one GPUI modality paint per mouse/keyboard switch, counted separately from zero shell-caused paints. The recorded 1 modality paint is within that allowance; no requirement is changed or waived. S5.3 is needs-human for Windows visual review only. U6.5 independently investigates selective GPUI invalidation under the owner's follow-up request. Updated the implementation brief and S5.3 validation notes; code and existing local check results are unchanged.
 2026-12-17 S5.3 review fix (SD4, UQ14, UINV12) — Independent review of PR #367 (Claude Sonnet 5.5, a different model from the author) found that the XMM1 arrow handler ran in the router's capture phase, so while XMM1 was the key target a Tab-focused control that handles arrows (the menu bar) lost them and the measurement mode changed instead. The router now offers the opted-in instrument arrows in the bubble phase, after any focused control; Escape stays in capture to cancel a dial gesture. Added `sd4_instrument_arrows_yield_to_a_focused_control`, which fails without the fix. S5.3 stays needs-human: the owner asked to merge with the Windows visual review still pending.
+2026-12-26 S6 planned (SD15–SD17, SK13, SK14, SS3, SQ11–SQ14, HS5) — Added Milestone S6, convergence diagnosis and recovery, at the owner's request. The engine fallback behaviour in `SD16` was read in the pinned `ngspice 47` source (tarball checksum matches `scripts/build-ngspice.sh`) and in `RIS-C` `1ef3f8dc`; no solver was run. Recovery is recorded as a hypothesis, tested by S6.2 before any recovery code is written. The `SK13`/`SK14` values and the S6.2 bar are proposals, not measurements. All S6 tasks are `todo` and `SQ11`–`SQ14` await the owner. Documentation only.
 ```

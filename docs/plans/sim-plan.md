@@ -40,7 +40,8 @@ No Omnia simulation integration code exists yet.
 Status words follow the repository conventions: **DECIDED** (owner confirmed, or decided at
 `HS1` under the owner's delegation of 2026-11-23), **DEFAULT** (build to this until an owner
 decision replaces it), **HYPOTHESIS** (build only after the named `SS` spike confirms it), and
-**PROPOSED** (becomes DECIDED or is amended at HS1). Since `HS1` no entry is PROPOSED.
+**PROPOSED** (becomes DECIDED or is amended at its named checkpoint). `HS1` settled every entry
+it covered. The convergence entries added 2026-12-26 (`SD15`–`SD17`) wait for `HS5`.
 
 `SPICE`, `ngspice`, `RIS-C` (`Reid-Engineered/RIS-C`), and standard component numbers
 (`1N4148`, `2N2222`, `2N3904`, `2N7000`, `LM741`, `TL072`) are named here as open standards,
@@ -133,6 +134,8 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
 | `SK10` | Reference ground node | SPICE node `"0"` (`NodeId(0)`). A net maps to `NodeId(0)` exactly when it carries declared ground evidence as context `CK4` defines it, which is `SQ3`'s default: a part whose symbol class is `Ground`, or a label whose text is exactly `0`. Lowering reads that evidence from `Circuit::bindings` (context `C1.9`, `XD4`). A `ground`-role pin (parts `PD5`) does not set the reference, and a name such as `GND` or `AGND` never does: it gets the `ERC001` hint, shared with context `ground.name_only`. Context `CD13` name/topology heuristics feed context findings only, never solver connectivity. |
 | `SK11` | Engine timeout & cancel grace | Cooperative cancel grace `50 ms`, hard process kill (for `ngspice` worker) or `ControlFlow::Break(())` abort (for `RIS-C`) within `100 ms` (`SB4`). |
 | `SK12` | Circuit limits | Max `65,535` nodes, `65,535` devices, `64` live probe channels per run (guarding both engines and IPC framing). |
+| `SK13` | Recovery limits (`SD16`; HYPOTHESIS until `SS3`) | At most `30 s` of wall time across all attempts and at most `6` attempts, counting re-checks. Stop cancels within `SK11`. |
+| `SK14` | Recovery adjustments (`SD16`; HYPOTHESIS until `SS3`) | Exact class: `ITL1 = 500`; transient maximum step divided by `10`. Approximate class: Gear order 2 integration; `RELTOL = 1e-2`; `1 GΩ` from each suspect net to ground. The shunt is never below `1 GΩ`. |
 
 ## 5. Architecture
 
@@ -580,6 +583,85 @@ saturates for any unbalanced equation and named unrelated sources in probes. A f
   parts plan's `set_param`/`update_part_def` on the existing preview/apply path, not through a
   `sim.*` tool (`XD8`).
 
+### SD15 Failure diagnosis. PROPOSED (2026-12-26, for `HS5`)
+
+A failed solve reports likely causes, not only a failure type. This builds on `SD13` and runs
+on every engine failure, whether or not recovery (`SD16`) is requested.
+
+- `omnia-sim` owns `diagnose_failure`, a deterministic function of `CircuitIr`, `SourceMap`,
+  the analysis and the `SimError`. It runs no solver and reads no engine text (`SINV1`, `SINV2`).
+- Each cause has a stable code, the nets and parts involved, the evidence found, and a hint.
+  Initial codes: `no_dc_path`, `source_loop`, `ideal_edge` (a source edge or switch transition
+  much faster than the maximum step), `extreme_ratio` (component values on one net that differ
+  by many orders of magnitude) and `unsettled_node` (the net the solver named, with no
+  structural cause found). S6.3 records the numeric limits here.
+- Causes are ordered by structural certainty, then lowest `NetId`, then lowest `PartId`.
+- The text says "likely". A net named by a solver shows where it could not settle, which is not
+  a proven cause (`SD13`).
+- `SimError::TimestepTooSmall` gains `nodes`. `ngspice` can name the node in its message and
+  Omnia currently discards it. `RIS-C` keeps the underlying failure only as text in
+  `Error::TimeStep::reason`, so it needs an upstream field before Omnia can name a net; until
+  then `nodes` is empty.
+- Diagnosis may suggest running the other engine. It never switches engine by itself.
+
+### SD16 Bounded recovery. HYPOTHESIS (`SS3`, then `HS5`)
+
+Recovery retries a failed run with a fixed, short list of changed solver conditions. It is
+built only if `SS3` shows that it rescues enough circuits.
+
+**What the engines already do.** Read in source at the pinned versions:
+
+- `ngspice 47` tries a direct solve, dynamic gmin stepping, true gmin stepping and source
+  stepping (`src/spicelib/analysis/cktop.c`), then a pseudo-transient (`optran`) that
+  `src/frontend/init.c` enables by default. It raises any iteration limit below `100` to `100`
+  (`src/maths/ni/niiter.c`).
+- `RIS-C` `1ef3f8dc` tries a direct solve, gmin stepping and source stepping, and always
+  finishes on the original equations. Its netlist parser accepts `reltol`, `vntol`, `abstol`,
+  `itl1`, `method`, `maxord` and `.nodeset`, and refuses `gmin` and `rshunt`.
+
+Recovery therefore does not add its own gmin or source stepping.
+
+**Attempts.** `SK14` holds the values and `SK13` the limits. Order is fixed:
+
+1. *Exact class*: more iterations, or a smaller maximum time step for a transient failure. These
+   change how the solver searches, not its accuracy targets.
+2. *Approximate class*: Gear integration, a looser `RELTOL`, then shunts on the nets that
+   diagnosis marked as suspect. Shunts are added while lowering a copy of the circuit, as
+   `SD10` already does for the ohmmeter, so both engines see the same devices.
+
+**Re-check.** When an approximate attempt solves an operating point, its node voltages become
+`.nodeset` starting guesses and the whole requested analysis runs again with the original
+settings and no shunts. If that succeeds, the result is exact. A circuit with several valid
+states may settle in any of them. A transient that fails part-way cannot be re-checked this
+way, nor can a `uic` transient, so a rescue there stays approximate.
+
+**Rules.**
+
+- A `SingularMatrix` failure with a structural cause (`no_dc_path`, `source_loop`) gets no
+  retry. The circuit needs a change, so the diagnosis is the answer.
+- Recovery never edits the document (`SINV3`) and never saves its settings to the file
+  (`SINV10`) or to Preferences. It applies to one run.
+- One driver in `omnia-sim` serves the app and the agent. It runs off the UI thread (`D8`) and
+  uses no live sample rings; the rescued result is shown when it completes.
+- The re-check needs every node voltage. These are internal reads, not `ProbeSpec`s, so they do
+  not count toward `SK12`'s 64 live probes and never appear as traces.
+
+### SD17 Recovery consent and provenance. PROPOSED (2026-12-26, for `HS5`)
+
+- In the app, recovery starts only when the user clicks **Find a fix** on a failed run in
+  Results > Diagnostics (`SQ11`). The panel shows the current attempt and a Stop button, then
+  lists what was tried and what worked.
+- Every `SimResult` carries its provenance: `Requested`, `RecoveredExact` or `Approximate`, plus
+  the attempts made. An approximate result shows an "Approximate" badge in the Results panel and
+  on each instrument reading it, and CSV column names end in ` (approximate)` (`SINV13`).
+- `sim.run` gains an optional `recover` field: `off` (default, `SQ13`), `exact` or
+  `approximate`. A failed run always returns the `SD15` diagnosis. `exact` returns only results
+  that are exact, including those that pass the re-check. `sim.results` and `sim.measure` repeat
+  the provenance.
+- `sim.run` stays tier 0 because it mutates no document. It still accepts no raw solver
+  tolerances, so an agent cannot loosen them step by step. An agent repairs a circuit through
+  the existing preview and apply operations (`SD14`, `XD8`).
+
 ### XD cross-plan decisions (coordinator, owner-delegated, 2026-11-23)
 
 The owner delegated pending sign-offs to the coordinating agent on 2026-11-23. After an
@@ -630,6 +712,8 @@ Each has a unit or property test; the roadmap task that adds it is in brackets.
 | `SINV10` | **No second document schema (rewritten per `XD1`):** no simulation crate or task changes `Part`, `StoredPart`, `Command`, the RON version or any existing `tests/golden/*.ron` file; simulation reads definitions and parameters only through `omnia-doc`'s public queries. v2 load compatibility itself is parts `PTC-v2-compat` (`P2.3`). Tested by S2.2 loading the unchanged `tests/golden/wien-oscillator.ron` beside the modelled fixture and checking the golden's bytes on disk. [S1.1, S2.2] |
 | `SINV11` | **Licence purity (amended by owner 2026-12-02 per `SD12`):** all Rust simulation crates (including `risc-c` transitive deps) and Omnia executables bundle/statically link zero GPL/LGPL code and `cargo deny check` stays green. Bundled `libngspice` contains zero GPL code, disables all optional GPL/LGPL/MPL modules, links zero third-party GPL/LGPL dynamic libraries (system C/compiler runtimes excepted), and is loaded strictly as a replaceable shared library via `libloading` inside `omnia-ngspice-worker` (satisfying LGPLv2.1 §6 for upstream `src/frontend/numparam`). [S0.3, S1.5, S1.6, S4.2] |
 | `SINV12` | **Source-map completeness:** every non-ground `NodeId` maps back to one or more live `NetId`s, every `DeviceIdx` to exactly one live `PartId`, and every net and modelled part in the source `Doc` snapshot to its node or devices (`SD7`, `XD4`). [S1.2] |
+| `SINV13` | **No silent approximation (`SD17`):** a result that depends on any approximate-class adjustment is marked `Approximate` everywhere it can be read: Results panel, instruments, CSV, `sim.results` and `sim.measure`. [S6.4, S6.5, S6.6] |
+| `SINV14` | **Bounded, repeatable recovery (`SD16`):** the same failed run gives the same attempts in the same order, within `SK13`. If the time limit ends the search early, the report says the search was incomplete. [S6.4] |
 
 ## 8. Reference circuits and scenarios (`STC`)
 
@@ -656,15 +740,20 @@ accepts the instrument-port case in `STC-erc-02`.
 | `STC-tran-02` | Full-wave diode bridge rectifier with `100 uF` filter cap + `1 kΩ` load (`60 Hz` sine) | `TRAN` (`0..50 ms`) | Peak voltage and ripple match `ngspice` within `SK5`. [S2.1] |
 | `STC-wien-01` | **Headline mockup circuit (a separately modelled fixture built from the unchanged v2 golden `tests/golden/wien-oscillator.ron`, `XD1`):** Wien bridge oscillator (`R1`/`R2 = 10 kΩ`, `C1`/`C2 = 22 nF`, `R4 = 22 kΩ`, pot `R3` with `wiper = 0.5`, `D1`/`D2` bound to the signal-diode definition (`1N4148` class), `U1` bound to the dual-JFET op-amp macromodel definition (`TL072` class), `±12 V` rails; headless probe specifications on the output and `N+` nets in S2.2, the `XSC1` instrument in S3.6) | `TRAN` (`0..40 ms`) | Self-starts cleanly (via startup transient or small `.ic`), stabilises near `f_0 = 1/(2π · 10k · 22n) ≈ 723.4 Hz`; `RIS-C` and `ngspice` agree within `0.5%` frequency and `1%` Vpp. [S2.2, S3.6] |
 | `STC-err-01` | Deliberately singular / non-convergent circuit & mid-run Stop | `OP`, `TRAN` | Typed `SimError` naming the offending net/part; Stop returns to `Idle` within `100 ms` with zero orphan processes (`SB4`, `SINV5`). [S2.1, S2.3] |
+| `STC-err-02` | A transient that ends in "time step too small" at a known net | `TRAN` | `TimestepTooSmall` names that net and its parts on `ngspice`; on `RIS-C` once the upstream field exists. [S6.1] |
+| `STC-err-03` | The non-convergent `STC-err-01` fixture (1 A sink, diode-connected NPN, -1 mS at `x`), with recovery on. By hand analysis it has no valid operating point: the transistor current would have to equal `0.001·v - 1`, and it never does. S6.2 confirms this. | `OP` | Every attempt fails, no result is returned, and the diagnosis is reported. [S6.2, S6.4] |
+| `STC-rec-01` | Solvable circuits that fail under `SK2`, frozen by S6.2 with independent reference solutions | `OP`, `TRAN` | Each circuit `SS3` recorded as rescued is still rescued. Exact results match their references within `SK5`; approximate results are marked. [S6.2, S6.4] |
 
 ## 9. Spikes (`SS`)
 
-Run in Milestone S0 before locking `SD5` and `SK8`. Results recorded in `docs/measurements/S0.*.md`.
+`SS1` and `SS2` ran in Milestone S0 before locking `SD5` and `SK8`; results are in
+`docs/measurements/S0.*.md`. `SS3` runs in S6.2 before `SD16`, `SK13` and `SK14` are locked.
 
 | ID | What it tests | Answers |
 | --- | --- | --- |
 | `SS1` | Prototype `omnia-ngspice-worker` (`SD12` `libngspice` build) vs in-process `libngspice` on Windows and Orion Linux | Exact `SD12` build flags (confirming zero GPL and zero third-party GPL/LGPL dynamic libraries), startup latency (`SB3`), binary streaming overhead, kill-on-cancel reliability (`SB4`), and cross-platform packaging layout. *(Done in `S0.3`; Orion certified 2026-12-01, owner sign-off 2026-12-02.)* |
 | `SS2` | Live 2-channel `SampleRing` producer at `100 kS/s` drained by a cached floating `XSC1` GPUI view at `30 Hz` and `60 Hz` over a `1k` sheet on Orion | Whether `XSC1` meets `SB5` (`B3` < 16.7 ms, 0 missed refreshes, 0 sheet repaints, 0 warm Omnia allocs) at `30 Hz` and whether `60 Hz` is safe (`SK8`). *(Done in `S0.4`, Orion 2026-12-02: `60 Hz` passed with `1.201 ms` / `0.934 ms` p99 and `0` misses; `SK8` locked at `60 Hz`.)* |
+| `SS3` | The `SK14` adjustments on a frozen set of failing circuits, on both engines (S6.2) | Whether recovery is worth building (`SD16`), the final `SK13`/`SK14` values and order, and how often a rescue gives a wrong answer. *(Not started.)* |
 
 ## 10. Core data model and API sketch (`omnia-sim`)
 
@@ -791,6 +880,37 @@ pub struct SourceMap {
 }
 ```
 
+Proposed for Milestone S6 (`SD15`–`SD17`); not implemented:
+
+```rust
+pub struct FailureCause {
+    pub code: CauseCode,
+    pub nets: Vec<NetId>,
+    pub parts: Vec<PartId>,
+    pub evidence: String,
+    pub hint: String,
+}
+
+pub fn diagnose_failure(
+    ir: &CircuitIr,
+    map: &SourceMap,
+    analysis: &Analysis,
+    error: &SimError,
+) -> Vec<FailureCause>;
+
+pub enum RecoveryMode {
+    Off,
+    Exact,
+    Approximate,
+}
+
+pub enum Provenance {
+    Requested,
+    RecoveredExact { attempts: Vec<RecoveryAttempt> },
+    Approximate { attempts: Vec<RecoveryAttempt> },
+}
+```
+
 ## 11. Dependencies and licensing
 
 Every new crate must pass `cargo deny check` (`MIT`, `Apache-2.0`, `BSD-2-Clause`,
@@ -822,6 +942,9 @@ model licence policy (`PK11`) and are listed in `THIRD_PARTY.md`.
 | `10M` resistor read as `10 mΩ` by an engine | One user-value grammar, `M` = mega (`SK1`, parts `PK4`, `XD2`); the emitter writes plain numbers (`SINV6`); `ERC007` retired | parts `P1.1`, `S1.2`, `STC-erc-01` |
 | Parts (#85) or context (#100) plan changes before merge, or its tasks slip | S1.1 waits for parts `P2.3`, S1.2 for context `C1.9`; any change to a cited id is re-checked against `XD1`–`XD9` before those tasks start | `S1.1`, `S1.2` |
 | Existing sheets are all unmodelled after v2 migration, so they cannot run | `ERC009` names each unmodelled component with a connected pin; the shared placement helper embeds catalog definitions so new placements are modelled; the modelled Wien fixture (`S2.2`) is built from library definitions | `S1.1`, `S1.3`, `S2.2` |
+| Recovery returns a plausible answer to a circuit that has none | `1 GΩ` shunt floor (`SK14`), the re-check with original settings (`SD16`), visible provenance (`SINV13`), unsolvable circuits in the test set | `SS3`, `STC-err-03`, `S6.4` |
+| Recovery rescues too few circuits to justify its cost | `SS3` runs before any recovery code; `HS5` can stop at diagnosis | `S6.2`, `HS5` |
+| Recovery makes a failed run feel slow | User starts it, progress and Stop are shown, `SK13` caps it | `S6.4`, `S6.5` |
 
 ## 13. Changes requested in other plans and crates
 
@@ -844,12 +967,15 @@ this plan does not edit those files.
 | Parts plan (#85, `1d162f9`), answered | `PD5` and `PD10` define and validate `SupplyDecl` for `SD3`; `opamp-generic` declares the `SQ8` fallback. `PD11` and `P2.4` define the `[symbol]` default and `Catalog::place_symbol`; `Catalog::place_command` selects by source id. The parts plan also records `PK4` units and whitespace, the `rail` primitive with `dc`, and the `XD7` ownership order. |
 | Picker and agent placement, handoffs recorded in the parts plan (§14) | Canvas `T5.3` owns the shell-supplied placement-provider hook on `SheetCanvas`; UI `U5.2` (after `T5.3` and `P2.4`) installs a provider that calls `Catalog::place_symbol` (`XD3`), so the U4.2 picker and Place menu commit catalog definitions. The `omnia-agent` `place_part` operation adopts the same API in the agent lane after `P2.4`, applying a requested value atomically (parts §14). |
 | Context plan (#100, `eee05c4`), answered | `C1.9` supplies the state-matched `Circuit::bindings` (`CD18`) and declared ground evidence (`CK4`, `SQ3`; `CQ9` answered by `XD4`). Section 9.4 defines case folding and blank designators, records the `ERC001` non-`Ground`-part condition, and lists `ERC009` and `ERC010` as simulation-only. |
+| `mcp-plan.md` (`S6.6`) | Add the optional `recover` field to `omnia_sim_run`, the `SD15` causes to `sim_failed`, and provenance to `omnia_sim_results` and `omnia_sim_measure`. Error payloads stay float-free, so evidence is text (`AD8`/`AD12`). No new tool and no tier change (`AD7`). |
+| `ui-plan.md` (`S6.5`) | Specify **Find a fix**, attempt progress and the "Approximate" badge in the Results panel and instruments. |
+| `Reid-Engineered/RIS-C` (`S6.1`) | Report the unsettled signal on `Error::TimeStep`, as `Error::Convergence::signal` does, then bump the pin. |
 
 ## 14. Open questions (`SQ`)
 
 Every question has a default; build to the default until the owner's dated answer replaces it
-(Hard Rule 5). All ten were answered at `HS1` on 2026-11-23 by the coordinating agent under the
-owner's delegation of that date.
+(Hard Rule 5). `SQ1`–`SQ10` were answered at `HS1` on 2026-11-23 by the coordinating agent under
+the owner's delegation of that date. `SQ11`–`SQ14` are open for `HS5`.
 
 | ID | Question | Default | Answer |
 | --- | --- | --- | --- |
@@ -863,3 +989,7 @@ owner's delegation of that date.
 | `SQ8` | What model should placement by symbol use for a generic `IC-COM-OpAmp`? | Built-in behavioral op-amp `.subckt` (`A_OL = 100k`, `GBW = 3 MHz`, `R_in = 1 MΩ`, `R_out = 75 Ω`, diode rail clamp to connected supplies or `±15 V` if supply pins omitted). | **Default behaviour kept** (HS1, 2026-11-23) through the embedded `opamp-generic` definition (parts `PD11`, `XD3`). Using the implicit `±15 V` raises `ERC008` as a Warning (`SD8`). |
 | `SQ9` | In CI (`windows-latest`), how is `libngspice` provided for `omnia-sim-ngspice` and differential tests? | Pre-built `SD12` `ngspice` artifact cached/fetched in CI (checksum-pinned, verified at `HS2`); `omnia-sim-risc` tests always run with zero external binaries. | **Default kept** (HS1, 2026-11-23; `SD12` amended by owner 2026-12-02 after `SS1`). |
 | `SQ10` | Should `sim.run` over MCP (`S4.1`) allow selecting `engine: "ngspice" \| "risc"`? | Yes — optional `engine` field defaulting to `"ngspice"`, letting agents cross-check circuits on both engines. | **Default kept** (HS1, 2026-11-23). |
+| `SQ11` | Should recovery start by itself after a failed run, or only when the user asks? | Only when the user clicks **Find a fix**. | Open (`HS5`). |
+| `SQ12` | May recovery return approximate results at all? | Yes, always marked (`SINV13`). If not, `approximate` is removed and only exact results are returned. | Open (`HS5`). |
+| `SQ13` | What is the default `recover` mode for `sim.run`? | `off`: diagnosis only, so an agent must ask for retries. | Open (`HS5`). |
+| `SQ14` | Does any of Milestone S6 belong in `0.1.0`? | Only the `ngspice` half of S6.1, if it is ready. It never blocks the release. Everything else follows `0.1.0`. | Open. |
