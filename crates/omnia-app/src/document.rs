@@ -448,6 +448,20 @@ impl Document {
         self.doc.read(cx).net_count()
     }
 
+    /// Placed parts whose symbol is of the Instrument class in `library`, the classification the
+    /// sheet's instrument drawing uses (UQ27, UD22). Not the open floating instrument frames.
+    pub fn instrument_count(&self, library: &omnia_symbols::SymbolLibrary, cx: &App) -> usize {
+        self.doc
+            .read(cx)
+            .parts()
+            .filter(|(_, part)| {
+                library
+                    .try_get(part.symbol)
+                    .is_some_and(|def| def.class == omnia_symbols::SymbolClass::Instrument)
+            })
+            .count()
+    }
+
     /// `(part_count, net_count)` of this document (U2.1).
     pub fn counts(&self, cx: &App) -> (usize, usize) {
         let doc = self.doc.read(cx);

@@ -598,7 +598,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(Assets.list("brand").unwrap().len(), 2);
+        assert_eq!(Assets.list("brand").unwrap().len(), 4);
         assert_eq!(
             Assets.list("ui").unwrap(),
             [

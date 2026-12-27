@@ -235,8 +235,8 @@ platform package for each supported platform (Windows `.msi`, Linux `.tar.gz`, m
 2. Confirm no `OMNIA_NGSPICE_*` or `NGSPICE_LIB` variable is set.
 3. Run `omnia version` and `omnia-app --version` (`Omnia.app/Contents/MacOS/omnia{,-app}` on
    macOS `.dmg` installs); they print the release version.
-4. Start `omnia-app` (or open `/Applications/Omnia.app`). The first-boot screen appears; both
-   engine self-tests report passing.
+4. Start `omnia-app` (or open `/Applications/Omnia.app`). The first-boot screen appears; the
+   `ngspice` row shows its green dot (self-test passed) and neither engine row reports a failure.
 5. Open each example from `examples/` (`Omnia.app/Contents/Resources/examples/` on `.dmg`), run
    its analysis (section 7) on `ngspice` and on `RIS-C`, and look at the Results dock and the
    instrument (Oscilloscope on the Wien example; place a Multimeter and a Bode Plotter on the
