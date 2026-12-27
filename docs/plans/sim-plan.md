@@ -975,7 +975,8 @@ this plan does not edit those files.
 
 Every question has a default; build to the default until the owner's dated answer replaces it
 (Hard Rule 5). `SQ1`–`SQ10` were answered at `HS1` on 2026-11-23 by the coordinating agent under
-the owner's delegation of that date. `SQ11`–`SQ14` are open for `HS5`.
+the owner's delegation of that date. The owner answered `SQ14` on
+2026-12-26. `SQ11`–`SQ13` are open for `HS5`.
 
 | ID | Question | Default | Answer |
 | --- | --- | --- | --- |
@@ -992,4 +993,4 @@ the owner's delegation of that date. `SQ11`–`SQ14` are open for `HS5`.
 | `SQ11` | Should recovery start by itself after a failed run, or only when the user asks? | Only when the user clicks **Find a fix**. | Open (`HS5`). |
 | `SQ12` | May recovery return approximate results at all? | Yes, always marked (`SINV13`). If not, `approximate` is removed and only exact results are returned. | Open (`HS5`). |
 | `SQ13` | What is the default `recover` mode for `sim.run`? | `off`: diagnosis only, so an agent must ask for retries. | Open (`HS5`). |
-| `SQ14` | Does any of Milestone S6 belong in `0.1.0`? | Only the `ngspice` half of S6.1, if it is ready. It never blocks the release. Everything else follows `0.1.0`. | Open. |
+| `SQ14` | Does any of Milestone S6 belong in `0.1.0`? | Only the `ngspice` half of S6.1, if it is ready. It never blocks the release. Everything else follows `0.1.0`. | **No** (owner, 2026-12-26). None of Milestone S6 ships in `0.1.0`, including S6.1. |

@@ -78,7 +78,7 @@ The [plugin plan](docs/plans/plugin-plan.md) and [plugin roadmap](docs/plans/plu
 
 The [MCU plan](docs/plans/mcu-plan.md) and [implementation roadmap](docs/plans/mcu-roadmap.md) propose ATmega328P support. The first end-to-end test runs firmware that reads a wired input and echoes it on another pin. Analog replay and feedback have separate acceptance criteria.
 
-Milestone S6 of the [simulation roadmap](docs/plans/sim-roadmap.md) proposes explaining why a simulation failed to converge and, if a trial on failing circuits supports it, retrying within fixed limits. Results that depend on relaxed solver settings stay marked as approximate.
+After `0.1.0`, Milestone S6 of the [simulation roadmap](docs/plans/sim-roadmap.md) proposes explaining why a simulation failed to converge and, if a trial on failing circuits supports it, retrying within fixed limits. Results that depend on relaxed solver settings stay marked as approximate.
 
 ## Decisions still open
 

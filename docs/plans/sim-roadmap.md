@@ -314,7 +314,7 @@ S3.6 + S4.1 + S4.3 -> S4.4 (Final Orion Gate) [HS4]
 
 ## Milestone S6: convergence diagnosis and recovery
 
-Post-`0.1.0`, except as `SQ14` allows. Diagnosis (`SD15`) stands alone. Recovery (`SD16`) is a
+All of it follows `0.1.0` (`SQ14`, owner, 2026-12-26). Diagnosis (`SD15`) stands alone. Recovery (`SD16`) is a
 hypothesis that S6.2 tests first.
 
 ```
@@ -1287,4 +1287,5 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
 2026-12-17 S5.3 correction (UQ15, UG17, UB3, UINV2) — Corrected the prior keyboard-modality blocker: the owner's 2026-11-23 UQ15 answer already permits at most one GPUI modality paint per mouse/keyboard switch, counted separately from zero shell-caused paints. The recorded 1 modality paint is within that allowance; no requirement is changed or waived. S5.3 is needs-human for Windows visual review only. U6.5 independently investigates selective GPUI invalidation under the owner's follow-up request. Updated the implementation brief and S5.3 validation notes; code and existing local check results are unchanged.
 2026-12-17 S5.3 review fix (SD4, UQ14, UINV12) — Independent review of PR #367 (Claude Sonnet 5.5, a different model from the author) found that the XMM1 arrow handler ran in the router's capture phase, so while XMM1 was the key target a Tab-focused control that handles arrows (the menu bar) lost them and the measurement mode changed instead. The router now offers the opted-in instrument arrows in the bubble phase, after any focused control; Escape stays in capture to cancel a dial gesture. Added `sd4_instrument_arrows_yield_to_a_focused_control`, which fails without the fix. S5.3 stays needs-human: the owner asked to merge with the Windows visual review still pending.
 2026-12-26 S6 planned (SD15–SD17, SK13, SK14, SS3, SQ11–SQ14, HS5) — Added Milestone S6, convergence diagnosis and recovery, at the owner's request. The engine fallback behaviour in `SD16` was read in the pinned `ngspice 47` source (tarball checksum matches `scripts/build-ngspice.sh`) and in `RIS-C` `1ef3f8dc`; no solver was run. Recovery is recorded as a hypothesis, tested by S6.2 before any recovery code is written. The `SK13`/`SK14` values and the S6.2 bar are proposals, not measurements. All S6 tasks are `todo` and `SQ11`–`SQ14` await the owner. Documentation only.
+2026-12-26 SQ14 answered (owner) — None of Milestone S6 ships in `0.1.0`, including the `ngspice` half of S6.1 that the default allowed. All S6 tasks stay `todo` and start after `0.1.0`. `SQ11`–`SQ13` remain open for `HS5`. Documentation only.
 ```
