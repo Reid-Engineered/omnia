@@ -509,6 +509,9 @@ pub struct Prefs {
     /// WK11: draw visual wire hops at crossings (off by default, also for legacy files).
     #[serde(default)]
     pub wire_hops: bool,
+    /// User library folder mounted into the part catalog (`PQ4`). `None` keeps built-ins only.
+    #[serde(default)]
+    pub parts_dir: Option<PathBuf>,
 }
 
 impl Global for Prefs {}
@@ -523,6 +526,7 @@ impl Default for Prefs {
             simulator: SimulatorPrefsFile::default(),
             always_draw_sprites: false,
             wire_hops: false,
+            parts_dir: None,
         }
     }
 }
@@ -1153,6 +1157,7 @@ mod tests {
                 },
                 always_draw_sprites: true,
                 wire_hops: true,
+                parts_dir: None,
             },
             Prefs {
                 theme: ThemeChoice::System,
@@ -1168,6 +1173,7 @@ mod tests {
                 simulator: SimulatorPrefsFile::default(),
                 always_draw_sprites: false,
                 wire_hops: false,
+                parts_dir: None,
             },
         ];
 

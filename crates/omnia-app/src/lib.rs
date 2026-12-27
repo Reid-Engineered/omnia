@@ -227,6 +227,7 @@ fn open_shell_window(
     install_window_state_path(cx);
     install_recovery_dir(cx);
     let prefs_outcome = install_prefs(cx);
+    parts::install_catalog(cx);
     if !had_active_theme {
         let choice = cx
             .try_global::<persist::Prefs>()
