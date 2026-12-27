@@ -819,8 +819,8 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
   UINV3, UINV5, UINV12, UINV17, UQ1, UQ14, UQ29
 - Owns: `crates/omnia-app/src/chrome/toolbar.rs`, `chrome/dock.rs` (deleted), `chrome/mod.rs`,
   `chrome/tab_strip.rs` (panel toggles removed), `actions.rs`, the toolbar and dock wiring in
-  `workspace.rs`, the contrast pairs in `theme.rs`, `crates/omnia-app/tests/{focus,scale}.rs`,
-  the dock clearance in `crates/omnia-bench/src/ui.rs`
+  `workspace.rs`, the contrast pairs in `theme.rs`, the panel-toggle render tests in `shell.rs`,
+  `crates/omnia-app/tests/{focus,scale}.rs`, the dock clearance in `crates/omnia-bench/src/ui.rs`
 - Do: build the two rows (UK16). Move the three panel toggles into row 1 and leave space for
   Agent's. Move Select, Wire, Probe, Rotate and Mirror to row 2 and add `place.ground`. Delete the
   floating dock, `DOCK_ITEMS`, and the "Place", "In use" and "Zoom" overflow code with its
@@ -828,7 +828,8 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 - Done when: UTC-bars-fit and UTC-ground pass headless; a UINV17 test lays both rows out at 948
   with room for the Agent toggle; UINV3's menu test and UINV4's keymap test pass; `tests/focus.rs`
   walks row 1 then row 2; a UINV20 test hovers each neighbour of an active button; toolbar hover and tool changes paint `SheetView` 0 times; the contrast
-  test covers the new pairs; no reference to the dock remains.
+  test covers the new pairs; the `shell.rs` toggle test expects the toolbar to redraw instead of the
+  tab strip, and still at most one `SheetView` paint per dock change (UB3); no reference to the dock remains.
 
 ### U8.2 Toolbox with the Inspector below · todo
 - Lane: shell · Depends: U8.1 · Read: UD24, UD22, UD12, UK11, UK17, UB3, UB5, UINV12, UINV15,
@@ -883,7 +884,8 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 - Done when: UTC-agent-dock and UTC-agent-setup pass headless; a UINV19 test appends 1,000 log
   entries with the panel open and counts 0 `SheetView` paints; client and document names render as
   inert text (AD14); no timer exists while an idle agent is attached (UINV9); the checkbox turns
-  auto-approve off as well as on.
+  auto-approve off as well as on; ATC-panel-06 and ATC-panel-09 pass by simulated input on the
+  Disconnect and Undo buttons.
 
 ### U8.6 Goldens, timing and sign-off · todo → UH7
 - Lane: bench · Depends: U8.5, mcp-roadmap.md A6.3 · Read: UD21, UB2, UB3, UB8, UQ32, U1.9,

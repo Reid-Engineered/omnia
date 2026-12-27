@@ -356,14 +356,16 @@ order. The layout tasks are ui-roadmap.md milestone U8.
 ### A6.1 Session view and activity log · todo
 - Lane: canvas · Depends: A6.0, A4.6 · Read: 11.6.7, AD8, AD14, AK9, AINV15; ui-plan.md UINV9
 - Owns: `crates/omnia-app/src/agent_activity.rs` (new), `agent_host.rs`, the outcome hooks in
-  `approval.rs`
+  `approval.rs`, and in `agent_ipc.rs` only passing the client kind on at attach
 - Do: build the read-only session view and the bounded log, fed where requests, jobs, approvals,
-  attaches and detaches finish. For each
-  commit that pushed a history entry, record the cursor it issued and the lineage. No drawing.
+  attaches and detaches finish. The handshake checks the client kind (`mcp`, `serve`, `call`) and
+  then drops it; carry it into `open_attached_session`. For each commit that pushed a history
+  entry, record the cursor it issued and the lineage. No drawing.
 - Done when: tests cover one entry per outcome, joined reads, the 200-entry limit and two sessions
-  at once; ATC-panel-09 passes; Undo is offered only for the edit the document's cursor rests on,
-  including after the person's own edit, undo and redo, and is checked again after a draft commit; responses are byte-identical with the log on or off (AINV5,
-  AINV15); labels with control characters or very long names stay inert and bounded.
+  at once; the session view reports each client kind; Undo is offered only for the edit the
+  document's cursor rests on, including after the person's own edit, undo and redo, and is checked
+  again after a draft commit (ATC-panel-09 on the log's data; U8.5 runs it on the button);
+  responses are byte-identical with the log on or off (AINV5, AINV15); labels with control characters or very long names stay inert and bounded.
 
 ### A6.2 Client name and Disconnect · todo
 - Lane: agent · Depends: A6.1 · Read: 11.6.5, 11.6.7, 10.5, AQ17, AD14
@@ -374,7 +376,8 @@ order. The layout tasks are ui-roadmap.md milestone U8.
   log it and stop. In the stateless era the name comes from the first request that carries it.
 - Done when: tests cover a new bridge with an old app and an old bridge with a new app (both work,
   no name), a missing, empty, oversized and control-character name, a second `client_info`
-  (ignored), and ATC-panel-06; the token checks of A4.4 are unchanged.
+  (ignored), and ATC-panel-06 by calling the host's disconnect (U8.5 runs it on the button); the
+  token checks of A4.4 are unchanged.
 
 ### A6.3 Edit approvals in the dock · todo
 - Lane: canvas · Depends: A6.2, A6.6, ui-roadmap.md U8.5 · Read: AD15, 11.6.4, 11.6.7, AINV9, AINV13,
@@ -383,8 +386,9 @@ order. The layout tasks are ui-roadmap.md milestone U8.
   `crates/omnia-app/tests/agent_approval_golden.rs` (cases only)
 - Do: let the coordinator show the head request as a card or a dialog. Share the request's text
   between both. Add parking, "Show design" and press binding.
-- Done when: ATC-panel-01 to ATC-panel-05, ATC-panel-07 and ATC-panel-08 pass as simulated-input tests; AINV14 is tested with a
-  double-click, a press held across a queue change (ATC-panel-07), and keyboard repeat; Tier 2 and 3 still open
+- Done when: ATC-panel-01 to ATC-panel-05, ATC-panel-07, ATC-panel-08, ATC-diff-05 and ATC-diff-06
+  pass as simulated-input tests; AINV14 is tested with a double-click, a press held across a queue
+  change (ATC-panel-07), and keyboard repeat; Tier 2 and 3 still open
   the dialog with the dock open; every existing approval test passes unchanged with the dock
   closed; showing, parking and clearing a card paints `SheetView` 0 times (INV11).
 
@@ -414,7 +418,8 @@ order. The layout tasks are ui-roadmap.md milestone U8.
 - Do: carry designator, value and changed text in the ghost types, draw them by 11.6.8, and list old
   → new in the dialog. Compare every parameter, so no changed part is skipped. Hide the selection
   outline while a preview is shown and name the selection in the status bar, by 11.6.8.
-- Done when: ATC-diff-01 to ATC-diff-06 pass (05 and 06 are run again in A6.3, with the real card);
+- Done when: ATC-diff-01 to ATC-diff-04 pass; the overlay and status bar rules behind ATC-diff-05
+  and 06 pass with a preview set directly and no dialog open (A6.3 runs both on the real card);
   a property test finds every changed item marked, and every changed text or parameter also in the
   request or its left-out count (AINV16), in any input order; ghosts allocate nothing once warm (B10); goldens cover each kind in both Themes.
 
@@ -1112,4 +1117,4 @@ tests (bench: 67 pass, 3 fail, 1 ignored). Updated-head Windows checks remain fo
 
 2026-12-26 A6.0 done (`HA6` signed 2026-12-26; AD15, 11.6.8, AQ16 to AQ19) — Owner approved edit approvals in the Agent dock (AD15, 11.6.7) and the clearer previews (11.6.8), and answered AQ19 yes: A4.6 goes in before the `0.1.0` tag, as an exception to the `UQ17` freeze for that task only. AQ16, AQ17 and AQ18 keep their defaults. 11.6.6 records what HA4 items 2 and 3 become. The rest of A6 waits for the tag (ui-plan.md UQ31). Documentation only: no code changed and no cargo check was run.
 
-2026-12-26 A6 plan review (AD15, 11.6.7, 11.6.8, A4.6, #402) — Independent review by GPT-6.3 Astra found four P1 and six P2 issues; all were checked against the source and fixed here and in ui-roadmap.md. A press binds to `pending_id`, not the per-session `approval_id`. The log offers Undo only for a commit that pushed a history entry, because a no-op leaves the person's cursor in place. U8.5 depends on A6.2, which removes a cycle in the table. The mockup accepts only known URL values. A4.6 owns `shell.rs`; AINV16 leaves out undo and redo; A6.1, A6.6 and A6.3 are serialised on `approval.rs`; parked requests stay live; UINV12's changes are staged. New: ATC-panel-07 to ATC-panel-09 and ATC-diff-06, and the status bar names the selection while its outline is hidden. Documentation and mockup only: no code changed and no cargo check was run.
+2026-12-26 A6 plan review (AD15, 11.6.7, 11.6.8, A4.6, #402) — Independent review by GPT-6.3 Astra found four P1 and six P2 issues; all were checked against the source and fixed here and in ui-roadmap.md. A press binds to `pending_id`, not the per-session `approval_id`. The log offers Undo only for a commit that pushed a history entry, because a no-op leaves the person's cursor in place. U8.5 depends on A6.2, which removes a cycle in the table. The mockup accepts only known URL values. A4.6 owns `shell.rs`; AINV16 leaves out undo and redo; A6.1, A6.6 and A6.3 are serialised on `approval.rs`; parked requests stay live; UINV12's changes are staged. New: ATC-panel-07 to ATC-panel-09 and ATC-diff-06, and the status bar names the selection while its outline is hidden. A re-check confirmed all ten and found three P2 task gaps, also fixed: U8.1 owns the panel-toggle render tests in `shell.rs`, A6.1 passes the client kind on from `agent_ipc.rs`, and scenarios that need the dock's own controls run in U8.5 and A6.3. Documentation and mockup only: no code changed and no cargo check was run.
