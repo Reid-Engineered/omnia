@@ -58,4 +58,17 @@ ignore = [
     # transitively through pinned risc-c via faer/gemm/pulp/peroxide; re-check on
     # the next risc-c upgrade).
     { id = "RUSTSEC-2024-0436", reason = "paste unmaintained; via pinned risc-c" },
+    # Owner decision 2026-12-27: a single exception to the rule above, for a vulnerability.
+    # zbus < 6.9.0 stops reading from D-Bus after a message with an unknown header field
+    # (local denial of service, Linux only). No patched 5.x exists, and the pinned GPUI needs
+    # 5.x through accesskit_unix, ashpd, atspi and oo7. The 6.x copy is patched, and [bans]
+    # keeps it so, because this id would hide an old 6.x too. Remove both when the pinned GPUI
+    # no longer needs zbus 5.x; re-check at the next GPUI upgrade.
+    { id = "RUSTSEC-2026-0724", reason = "zbus 5.x has no patched release; via pinned GPUI" },
+]
+
+[bans]
+# RUSTSEC-2026-0724 is ignored above only for zbus 5.x. 6.x must be the patched 6.9.0 or later.
+deny = [
+    { crate = "zbus:>=6.0.0, <6.9.0", reason = "RUSTSEC-2026-0724 is fixed in 6.9.0" },
 ]
