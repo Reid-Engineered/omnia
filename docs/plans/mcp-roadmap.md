@@ -45,6 +45,7 @@ As in AGENTS.md: `cargo fmt --all --check`, `cargo clippy --workspace --all-targ
 | A3 | Jobs, progress, cancellation, subscriptions | A3.4 | — |
 | A4 | App-hosted mode: shared document, in-app approval | A4.5 | AB3, AINV13, HA4, HA5 |
 | A5 | Network transport | — | GATED (HA3) |
+| A6 | Proposed: Agent dock with sessions, activity and edit approvals (AD15, ui-plan.md UD25) | A6.5 | HA6 before any build; AB3 with the dock open; AINV14, AINV15; HA7 |
 
 ## Where each task fits
 
@@ -58,6 +59,9 @@ As in AGENTS.md: `cargo fmt --all --check`, `cargo clippy --workspace --all-targ
 | A3.x | nothing | after A1.10 |
 | A4.1 | T4.3, T5.2 | after T5.2 |
 | A4.3 | T5.3 | after T5.3 |
+| A4.6 | nothing | after the `0.1.0` tag (AQ19) |
+| A6.1, A6.2, A6.6 | nothing in canvas or wiring | after HA6 and the `0.1.0` tag (ui-plan.md UQ31) |
+| A6.3 | ui-roadmap.md U8.5 | after U8.5 |
 
 ## Dependency overview
 
@@ -71,6 +75,9 @@ A2.1 + A2.2 + A2.3 + A2.4 -> A2.5
 A1.10 -> A3.1 -> A3.2 -> A3.3 -> A3.4
 T4.3 + T5.2 + A3.4 -> A4.1 [HA4] -> A4.2 -> A4.3 (+T5.3), A4.4 -> A4.5 [HA5]
 HA3 -> A5 (not planned in tasks until HA3 opens it)
+A4.5 -> A4.6
+A6.0 [HA6] + A4.6 -> A6.1 -> A6.2 ; A6.1 -> U8.5 (ui) ; U8.5 + A6.2 -> A6.3 -> A6.4, A6.5 [HA7]
+A6.0 [HA6] -> A6.6 -> A6.3
 ```
 
 The `doc` task A1.1 and the `assets` task A1.2 have no UI framework dependency and can run
@@ -86,6 +93,8 @@ own in turn.
 | HA3 | Before any A5 work | Decides whether a network transport is built, and its exposure. |
 | HA4 | A4.1 | Approves the in-app approval dialog and the agent-preview ghosts. **Approved 2026-12-07** (all five §11.6.6 defaults accepted). |
 | HA5 | A4.5 | Runs the AB3 campaign on the reference machine (canvas plan section 2.1). **Certified 2026-12-08** on Orion (`pass`, all 40 runs). |
+| HA6 | A6.0 | Approves, changes or declines AD15 with mcp-plan.md 11.6.7, which amend HA4, and separately 11.6.8, which adds to it; and answers AQ16 to AQ19 or leaves their defaults. Same sitting as UH6 (ui-roadmap.md). |
+| HA7 | A6.5 | Runs the AB3 campaign with the Agent dock open on the reference machine. |
 
 ---
 
@@ -313,6 +322,96 @@ own in turn.
 - Do: prepare the AB3 campaign as one command and set `needs-human` for HA5.
 - Done when: B3, B5 and B9 under agent load are recorded from the reference machine by the
   owner; a miss is recorded as a miss.
+
+### A4.6 Turn auto-approve off · todo
+- Lane: canvas · Depends: A4.5 · Read: mcp-plan.md 11.6.4, AQ7, AQ19; ui-plan.md UD3, UINV3, UINV5
+- Owns: `crates/omnia-app/src/approval.rs`, `actions.rs` (one Tools menu item), `CommandState`'s
+  new flag in `actions.rs` and its feed in `workspace.rs`
+- Do: AQ7 says auto-approve is revocable anytime, but the checkbox is only on the dialog it
+  suppresses, so detaching is the only way out. Add Tools > "Ask Before Agent Edits", enabled only
+  while a session has auto-approve on; it clears the flag for every session. It cannot turn
+  auto-approve on. Correct 11.6.4.
+- Done when: a simulated-input test turns auto-approve on in the dialog, sees the next edit apply
+  without one, chooses the menu item, and sees the edit after that ask again; an edit already in
+  its commit step finishes once; the item is disabled with no session (UINV5).
+
+## Milestone A6: Agent dock (proposed)
+
+Nothing here starts before HA6. The layout tasks are ui-roadmap.md milestone U8. If the owner
+approves the dock (UD25) but declines AD15, A6.3 is removed, A6.5 depends on U8.5 instead, and
+every approval keeps the dialog.
+
+### A6.0 Owner review of the Agent dock · needs-human → HA6
+- Lane: any · Depends: none · Read: AD15, mcp-plan.md 11.6.7 and 11.6.8, AQ16 to AQ19, ui-plan.md UD25, the
+  mockup `design/omnia-stacked-bars-agent.html`
+- Owns: mcp-plan.md sections 6, 11.6 and 16; this milestone
+- Do: the owner reviews at HA6. Record each answer with its date; an approved AD15 turns DECIDED
+  and 11.6.6 notes which items it amended.
+- Done when: AD15 and 11.6.8 each have a dated answer and AQ16 to AQ19 an answer or a kept default.
+
+### A6.1 Session view and activity log · todo
+- Lane: canvas · Depends: A6.0, A4.6 · Read: 11.6.7, AD8, AD14, AK9, AINV15; ui-plan.md UINV9
+- Owns: `crates/omnia-app/src/agent_activity.rs` (new), `agent_host.rs`, the outcome hooks in
+  `approval.rs`
+- Do: build the read-only session view and the bounded log, fed where requests, jobs, approvals,
+  attaches and detaches finish. Record the history cursor and lineage each edit leaves. No drawing.
+- Done when: tests cover one entry per outcome, joined reads, the 200-entry limit and two sessions
+  at once; Undo is offered only for the edit the document's cursor rests on, including after the
+  person's own edit, undo and redo; responses are byte-identical with the log on or off (AINV5,
+  AINV15); labels with control characters or very long names stay inert and bounded.
+
+### A6.2 Client name and Disconnect · todo
+- Lane: agent · Depends: A6.1 · Read: 11.6.5, 11.6.7, 10.5, AQ17, AD14
+- Owns: `crates/omnia-cli/src/{bridge,mcp}.rs`, `crates/omnia-app/src/agent_ipc.rs`,
+  `AgentHost`'s disconnect call in `agent_host.rs`
+- Do: add `features` to `welcome`, the `client_info` message, and `shutdown` with a reason. First
+  check that a released bridge accepts a `welcome` and a `shutdown` with an extra field; if not,
+  log it and stop. In the stateless era the name comes from the first request that carries it.
+- Done when: tests cover a new bridge with an old app and an old bridge with a new app (both work,
+  no name), a missing, empty, oversized and control-character name, a second `client_info`
+  (ignored), and ATC-panel-06; the token checks of A4.4 are unchanged.
+
+### A6.3 Edit approvals in the dock · todo
+- Lane: canvas · Depends: A6.2, A6.6, ui-roadmap.md U8.5 · Read: AD15, 11.6.4, 11.6.7, AINV9, AINV13,
+  AINV14, AQ16; ui-plan.md UD25, UINV13, UINV14
+- Owns: `crates/omnia-app/src/approval.rs`, the request card in `panels/agent.rs`,
+  `crates/omnia-app/tests/agent_approval_golden.rs` (cases only)
+- Do: let the coordinator show the head request as a card or a dialog. Share the request's text
+  between both. Add parking, "Show design" and press binding.
+- Done when: ATC-panel-01 to ATC-panel-05 pass as simulated-input tests; AINV14 is tested with a
+  double-click, a press held across a queue change, and keyboard repeat; Tier 2 and 3 still open
+  the dialog with the dock open; every existing approval test passes unchanged with the dock
+  closed; showing, parking and clearing a card paints `SheetView` 0 times (INV11).
+
+### A6.4 Setup and contract documents · todo
+- Lane: agent · Depends: A6.3 · Read: mcp-plan.md 13, 11.6.7, AQ18
+- Owns: `docs/agent/omnia-agent.md`, `docs/agent/evidence.md`, README.md (command-line section)
+- Do: document `--attach`, which neither file covers today: where `omnia` is in each package, what
+  an attached agent can and cannot do (no file open or save), how approvals look to the agent, and
+  that a person's edit makes a waiting request stale.
+- Done when: the commands are run from a packaged build on macOS and Windows and the results
+  logged; the contract's catalog test passes; the rule-1 scan is clean.
+
+### A6.5 Gate: AB3 with the dock open · todo → HA7
+- Lane: bench · Depends: A6.3 · Read: AB3, A4.5, canvas plan section 2.1; ui-plan.md UINV19
+- Owns: the `--agent-dock` option of `bench run`, `docs/measurements/A6.5.md`
+- Do: extend the A4.5 campaign with the dock open and its log filling, keep the dock-closed cases,
+  prepare one command and set `needs-human`.
+- Done when: B3, B5 and B9 are recorded from the reference machine by the owner; a miss is recorded
+  as a miss.
+
+### A6.6 Names, values and selection in the preview · todo
+- Lane: canvas · Depends: A6.0 · Read: 11.6.3, 11.6.4, 11.6.8, AD14, AINV16, INV6, INV11, B10
+- Owns: `crates/omnia-canvas/src/overlay/agent.rs`, the selection drawing and `set_agent_ghost` in
+  `overlay.rs`, `build_preview_ghost_for` and the request text in
+  `crates/omnia-app/src/approval.rs`, `agent_approval_golden.rs` (cases only)
+- Do: carry designator, value and changed text in the ghost types, draw them by 11.6.8, and list old
+  → new in the dialog. Compare every parameter, so no changed part is skipped. Hide the selection
+  outline while a preview is shown, by 11.6.8. If 11.6.8 is declined, this task is removed and A6.3
+  no longer depends on it.
+- Done when: ATC-diff-01 to ATC-diff-05 pass (05 is run again in A6.3, with the real card); a
+  property test finds no changed item without a mark or a line in the request (AINV16), in any input
+  order; ghosts allocate nothing once warm (B10); goldens cover each kind in both Themes.
 
 ---
 
@@ -1003,3 +1102,5 @@ tests (bench: 67 pass, 3 fail, 1 ignored). Updated-head Windows checks remain fo
 2026-12-08 A4.5 needs-human — Implemented the `--agent-load` option of `bench run` (`crates/omnia-bench/src/agent_load.rs`, wired in `lib.rs`, `harness.rs`, `main.rs`; moved in-workspace `omnia-agent` from `[dev-dependencies]` to `[dependencies]` in `crates/omnia-bench/Cargo.toml`) and prepared the frozen one-command Orion `AB3` campaign (`docs/measurements/A4.5/{gate.py, test_gate.py, owner-run.sh}` and `docs/measurements/A4.5.md`) for human checkpoint `HA5` (`B3`, `B5`, `B9` on `1k` under 1-batch/s app-mode agent load). `--agent-load` mounts the real app-mode stack (`Shell` + `Workspace` + `Document` + `SheetCanvas` + `OverlayView` + `AgentHost` with `approval::app_policy(Roots::empty())` and `AQ7` Tier-1 session auto-approve, public APIs only), drives continuous pan or zoom on every frame, and submits one deterministic multi-operation `apply` batch every `1,000 ms` through `Request::from_slice` -> `AgentHost::submit` (UI-thread `Doc::fork()` + `GestureGate`, background `preview::run`/`diff::diff`/ghost build, UI-thread `Doc::apply` commit + `Document::sync` + `OverlayView::on_doc_change`) -> `Response::to_json`, emitting standard `build_run_report` JSON with `diagnostic_trace` and `agent_load` exercise stats. Non-reference Windows release diagnostics (`ASUS TUF Gaming F16 FX608JMR`, `Intel Core i7-14650HX`, `Intel UHD Graphics` `32.0.101.7088`, Windows 11 `26300`, `1536×864` @ `1.25x` / `165 Hz`, AC `Silent`, pinned `rustc 1.98.1`; certifies nothing): `1k-pan --agent-load` `frame_ms` p99 `2.179 ms`, max `3.332 ms`, `memory_mb` `106.63 MB`, `4/4` warm-up + `4/4` measured batches (`Δrev=4`, latency p50 `1.146 ms`, p99 `3.238 ms`, `0` missed refreshes, `warnings=[]`); `1k-zoom --agent-load` `frame_ms` p99 `1.350 ms`, max `1.528 ms`, `memory_mb` `178.61 MB`, `4/4` + `4/4` batches (`Δrev=4`, latency p99 `1.164 ms`, `warnings=[]`); traced `180+180` run passed `T1.6/attribute.py` trace usability (`startup_draws=5`, `drawn=180`, `journal_lost=0`, `0` untraced). Set `A4.5` to `needs-human` awaiting `HA5` on Orion (`bash docs/measurements/A4.5/owner-run.sh` after merge).
 
 2026-12-08 A4.5 done — Certified `AB3` (`HA5`) on the Orion reference machine (`orion-laptop`, Intel Core i5-7300U CPU @ 2.60 GHz, Intel HD Graphics 620 KBL GT2 hardware Vulkan / `Mesa 26.2.3-arch1.1`, Linux `7.2.7-arch1-1`, KDE Wayland, native `eDP-1` `1920×1080 @ 60.008 Hz`, AC power, `performance` governor on all 4 CPUs restored automatically to `powersave` on exit) via `docs/measurements/A4.5/owner-run.sh --remote` on clean `origin/main` `02e71a4` (release `omnia-bench` binary SHA-256 `56d33a956d563010b22f3d346ab2d5943bd3dcaf89cf2e25e40db8cfc7e2b950`, unlocked Wayland session, fullscreen `OMNIA_BENCH_FULLSCREEN=1`, T3 Code and all coding agents closed, remote `tailscaled`/SSH and absence of a separate compositor focus query disclosed with no polling during the timed window). Frozen `gate.py` returned `pass` (exit `0`) across all 40 runs (10 rotating interleaved repetitions × 2 cases × 2 scales, `0` warnings, `0` failed batches, `0` over-limit `1.5R` intervals across all 40 runs): `100%` (`1920×1080`) `1k-pan-agent` `B3` p99 `2.605 [2.538, 2.730] ms` (`< 16.7`), `1.5R` `10/10`, `B5` max `3.635 ms` (`<= 33.3`), `B9` `102.951 [101.824, 103.492] MB` (`< 300.0`), `9`–`10` batches/run, batch lat p99 `5.029 [1.704, 5.134] ms`; `100%` `1k-zoom-agent` `B3` p99 `2.610 [2.503, 2.662] ms`, `1.5R` `10/10`, `B5` max `3.004 ms`, `B9` `110.928 [108.469, 112.195] MB`, `10` batches/run, batch lat p99 `3.656 [2.398, 5.188] ms`; `125%` (`1536×864`) `1k-pan-agent` `B3` p99 `2.109 [2.046, 2.191] ms`, `1.5R` `10/10`, `B5` max `2.345 ms`, `B9` `101.504 [100.695, 102.676] MB`, `9`–`10` batches/run, batch lat p99 `2.918 [1.529, 4.848] ms`; `125%` `1k-zoom-agent` `B3` p99 `2.119 [1.915, 2.189] ms`, `1.5R` `10/10`, `B5` max `2.621 ms`, `B9` `111.978 [109.227, 112.488] MB`, `10` batches/run, batch lat p99 `4.543 [2.507, 5.956] ms`. Archived full Orion evidence under `docs/measurements/A4.5/orion-2026-12-08/` (with `raw-reports.tar.xz` verified byte-for-byte via `gate.py summarize`), updated `docs/measurements/A4.5.md`, marked `A4.5` `done` (`HA5` certified; Milestones `A0`–`A4` complete, `A5` remains gated on `HA3`). Independent review by Codex (`gpt-6.2-sol`) found zero P0/P1 issues; addressed the P2/Nit disclosure and wording notes (`A4.5.md` and this log entry). Zero Rust or dependency changes. Local checks: `gate.py summarize` replay, `python3 -m unittest discover -s docs/measurements/A4.5` (9/9), `python3 -m unittest discover -s .github/wiki` (35/35), `cargo fmt --all --check`, `cargo deny check`, `git diff --check -- docs/measurements/A4.5.md mcp-roadmap.md` (verbatim `conditions.txt` retains `owner-run.sh`'s trailing space on line 3), and Rule-1 scan passed; full Rust clippy/test matrix left to CI.
+
+2026-12-26 A6 proposed — Wrote the agent side of the owner-requested Agent dock proposal: AD15 (PROPOSED, amends HA4 items 2 and 3), mcp-plan.md 11.6.7, AK9, AINV14, AINV15, ATC-panel-01 to ATC-panel-06, AQ16 to AQ19, tasks A6.0 to A6.5 and checkpoints HA6 and HA7. The layout is ui-plan.md UD25 and milestone U8. Reading the code for it found a gap against AQ7: once auto-approve is on, no control turns it off except detaching. A4.6 is a separate task for that and does not wait for HA6. It also found that app mode has no roots, so an attached agent can never open or save a file (AQ18). A second pass the same day added mcp-plan.md 11.6.8, AINV16, ATC-diff-01 to ATC-diff-05 and A6.6: the preview does not name added parts and does not say what a value changes to, and a selected part looks like a changed one, so the owner asked for the selection outline to be hidden while an edit waits. A6.0 is `needs-human`; 11.6.3, 11.6.4 and HA4 stand until HA6 is signed. Documentation only: no code changed and no cargo check was run.

@@ -103,6 +103,7 @@ budgets still apply; these are added. AB1 to AB3 are chosen figures, not derived
 | AK5 | Idempotency cache | 256 entries per session, in memory |
 | AK6 | Open documents per session | 8 |
 | AK7 | Schema version | `omnia.agent/1`. Adding an optional field or a new operation is a minor change; removing or changing one is a major change and a new version string. |
+| AK9 | Activity log (proposed, HA6) | 200 entries per app run, oldest dropped first, in memory; a client name is at most 64 characters |
 | AK8 | Units | Points are `[x, y]` integer nanometres (K1). Ids are 0-based. Capabilities report `grid_nm` (K2 grid) and `pin_lattice_nm` (K2 lattice). |
 
 ## 5. Architecture
@@ -283,6 +284,13 @@ Designators, values and label text are returned only inside typed fields, never 
 tool descriptions, prompts or messages. Tool and prompt descriptions are static strings in
 the binary.
 
+### AD15 Edit approvals can sit beside the sheet. PROPOSED (HA6)
+
+While the Agent dock (ui-plan.md UD25) is on screen, a Tier 1 request is approved in the dock and
+does not block the window. Everything else keeps the modal dialog. This amends items 2 and 3 of
+the `HA4` sign-off (11.6.6); AD7's tiers, one-shot grants and pre-commit checks do not change.
+Section 11.6.7 has the rules. Until HA6 is signed, 11.6.4 stands as written.
+
 ## 7. Invariants
 
 Each has a test; the roadmap task that adds it is in brackets.
@@ -303,6 +311,14 @@ Each has a test; the roadmap task that adds it is in brackets.
 | AINV12 | No file outside the configured roots is read or written. [A1.6] |
 | AINV13 | In app mode the revision does not change while a gesture is in progress (extends INV5). [A4.2] |
 
+Proposed with AD15, in force once HA6 is signed:
+
+| ID | Rule |
+| --- | --- |
+| AINV14 | One press approves at most the one request that was on screen when the press began. A request that appears during or after the press needs a new press. [A6.3] |
+| AINV15 | The activity log never leaves memory, holds at most AK9 entries, and changes no document, response or approval outcome. [A6.1] |
+| AINV16 | Every part, wire and label a Tier 1 edit changes is marked on the sheet, and every changed name, value or parameter is given as old → new in the request, or counted as left out. [A6.6] |
+
 ## 8. Scenarios
 
 Each is a test with the required result. Transcript scenarios are exact request and response
@@ -322,6 +338,22 @@ files under `crates/omnia-cli/tests/transcripts/`.
 | ATC-path-01 | Open `../x.ron`, an absolute path outside roots, and a symlink out of a root | `path_outside_root` each time; nothing read |
 | ATC-mcp-01 | Handshake, `tools/list`, then the ATC-edit-01 loop over MCP | Exact transcript |
 | ATC-mcp-02 | A malformed JSON-RPC message; a tool call that fails in the domain | JSON-RPC error; tool result with `isError` and the structured error |
+
+Proposed with AD15, in force once HA6 is signed:
+
+| ID | Setup and action | Expected result |
+| --- | --- | --- |
+| ATC-panel-01 | Agent dock open; an agent submits an edit; the person pans and zooms, then approves | No dialog; ghosts stay through the pan and zoom; one `Change`, one undo step, as with the dialog |
+| ATC-panel-02 | The person edits the target sheet while a request is waiting | The request ends with `stale_revision`; ghosts clear; the log says the sheet changed; the person's edit stays |
+| ATC-panel-03 | Two requests waiting; the person double-clicks Approve | The first is applied; the second is shown and still waiting (AINV14) |
+| ATC-panel-04 | Turn auto-approve on with a request waiting, then off after the next edit | The waiting request still needs an answer; the next edit applies without one; the one after asks again |
+| ATC-panel-05 | Close the dock with a request waiting; reopen it | Ghosts clear and the badge shows 1; nothing is approved or refused; reopening shows the request and its ghosts |
+| ATC-panel-06 | Press Disconnect with a request and a job running | Both end cancelled by the system; the bridge exits saying the person disconnected it; open tabs stay open |
+| ATC-diff-01 | An edit adds two named parts, moves one, changes two values and removes an instrument with its wires | Each is marked by its own kind; added parts show name and value; both values read old → new on the sheet and in the request |
+| ATC-diff-02 | Change one value with the values layer hidden, then zoomed out past the `K9` text limit | The part keeps its outline; no tag is drawn; the request still says old → new |
+| ATC-diff-03 | Reject the edit of ATC-diff-01 | The sheet is as it was; `SheetView` paints 0 times (INV11) |
+| ATC-diff-04 | C2 is selected when a request that changes R2 arrives; the person rejects it | Only R2 is outlined while it waits; C2 stays selected in the Toolbox and Inspector; its outline returns on reject; `SheetView` paints 0 times |
+| ATC-diff-05 | As ATC-diff-04 with the dock open, but the person clicks C2 while the request waits | C2's outline returns at once, the preview stays, and the request still waits |
 
 ## 9. Schemas
 
@@ -1372,6 +1404,125 @@ Owner approved all five items at `HA4` on 2026-12-07 (each item's designed defau
    subcommands, fail-closed owner-only token file with no `/tmp` or `%TEMP%` fallback, and
    `Roots::empty()` default for app-mode file paths unless explicit roots are configured.
 
+#### 11.6.7 Agent dock: sessions, activity and approvals (PROPOSED, HA6)
+
+The dock's layout, toggle and setup text are ui-plan.md UD25. This section is what `AgentHost`
+provides and how approvals behave there.
+
+**Facts it starts from** (read in the code, 2026-12-26):
+
+- The handshake says only `mcp`, `serve` or `call`. An MCP client gives its name later, in
+  `initialize`, and `omnia-cli` does not pass it on.
+- `agent_ipc.rs` accepts a `hello` with exactly four fields and closes the connection on a message
+  type it does not know, so new fields and messages need negotiation.
+- `AQ7` promises auto-approve is "revocable anytime", but its only control is on the Tier 1
+  dialog, which stops opening once it is on. A4.6 fixes this without waiting for the dock.
+- The app always starts with `Roots::empty()` and has no setting for roots. An attached agent's
+  `open` and `save` are therefore always refused with `path_outside_root`, and the save dialogs
+  of 11.6.4 are not reachable today (AQ18).
+
+**Sessions.** `AgentHost` exposes a read-only view of attached sessions in attach order: client
+kind, name if known, state, auto-approve flag and waiting count. The state is "Waiting for your
+approval", "Working" (a call or job is in flight) or "Connected, idle". A client name is
+self-reported: it is stripped of control characters, cut to AK9, drawn as inert text (AD14) and
+never used for a decision. Without one the panel says "MCP client", "Command-line session" or
+"Command".
+
+**Name message.** `welcome` gains `"features": ["client_info"]`. Only when it is present may the
+bridge send `{"type":"client_info","name":"…"}`, once, after `initialize`. An older app or bridge
+on either side keeps working without a name.
+
+**Disconnect.** Sends `{"type":"shutdown","reason":"disconnected_by_user"}`, then runs 11.6.5's
+disconnect cleanup. The bridge reports that reason instead of "app shut down". It ends the
+session; it does not stop the client from attaching again (AQ17).
+
+**Activity.** One entry per finished request, attach and detach, newest first. An entry holds the
+local time, a fixed label for the operation, counts, and the outcome (approved by you, approved
+automatically, rejected, sheet changed, cancelled, or the error code).
+
+- A one-operation edit names its part ("Set R4 to 22 kΩ"); a larger one uses
+  counts ("Added 6 parts and 4 wires"). Names and values come from the document and stay inert
+  (AD14).
+- Repeats of the same read are joined into one entry with a count, so polling does not push edits
+  out of the log.
+- Undo appears on an entry only while the document's lineage matches and its `history_cursor`
+  equals the cursor the entry's edit left, so it can only undo that edit. It shows the design's
+  tab, then runs the person's ordinary Undo through `SheetCanvas` (ui-plan.md UINV14); it needs no
+  approval. An undone entry says so.
+- Times are clock times, not "2 minutes ago", so an idle panel needs no timer (ui-plan.md UINV9).
+
+**Approvals in the dock.** The queue, prune rules, ghosts, pre-commit checks and grants are
+11.6.4's. Only where the head request is shown changes:
+
+| Request | Dock on screen | Dock closed or giving way |
+| --- | --- | --- |
+| Tier 1: edit, undo, redo | Card in the dock, no scrim, no focus change | Dialog, as in 11.6.4 |
+| Tier 2 and 3: write or overwrite a file, discard unsaved changes | Dialog, as in 11.6.4 (AQ16) | Dialog, as in 11.6.4 |
+
+- One request is shown at a time, first in first out across both places, with "1 of N".
+- The card shows what the dialog shows: the change in words and counts, the design's name, the
+  approval id and the digest. Reject comes before Approve. Neither is a default button.
+- The person can pan, zoom, select and edit while a card waits. An edit to the target design makes
+  the request stale, as the live revision check already does.
+- A request for a design that is not in front does not switch tabs. The card offers "Show design",
+  and Approve is disabled until that design is in front, so nobody approves an edit whose ghosts
+  they cannot see. The dialog keeps switching tabs. (Not in the mockup.)
+- A press is bound to the `approval_id` under it when it starts, and the second click of a
+  double-click never approves (AINV14).
+- Closing the dock with a card waiting parks the request: its ghosts clear, the toggle's badge
+  counts it, and no dialog opens for it. Reopening the dock shows it again. Requests behind a
+  parked one wait. If the dock gives way because the window narrowed, the request parks too.
+- The session checkbox applies from the next request: turning it on does not approve the one
+  waiting. It covers Tier 1 only and is cleared on detach (AQ7).
+- Reject and Approve stay on screen however long the card is: its text scrolls above them.
+
+#### 11.6.8 Names and values in the preview (PROPOSED, HA6)
+
+This adds to 11.6.3, which stays as signed at HA4: same kinds, tokens, outlines and cache rules.
+It does not depend on the dock.
+
+**Facts it starts from** (read in the code, 2026-12-26):
+
+- `AgentGhostPart` has no designator or value, so an added part is an unnamed symbol.
+- A changed value (`text_only`) outlines the part. Neither the sheet nor the dialog says what the
+  value was or would be.
+- `build_preview_ghost_for` skips a part whose geometry, designator and primary value are all
+  unchanged. No agent operation reaches that case today, because `EditOp` sets only the designator,
+  value and label text. One that set another parameter would show no mark at all.
+
+**Rules.**
+
+| Change | On the sheet | In the dialog or card |
+| --- | --- | --- |
+| Added part | Designator and value beside it, `stage/ink-secondary` | Its designator |
+| Moved part | Designator at the destination, `stage/select` | "Move C1" |
+| Changed designator or value | `stage/select` line through the old text; new text on a `stage/select-halo` tag beside or below it | "R1 10 kΩ → 4.7 kΩ" |
+| Changed parameter the sheet does not draw | The part's outline, as for a changed value | Part, parameter, old → new |
+| Removed part | As 11.6.3 | "Remove XSC1" |
+
+- The words come from the diff, never from the agent, and say what changes, not why. Names and
+  values are inert text (AD14).
+- Added names use ink, not `stage/snap`, which is too pale on the paper in Graphite.
+- A tag takes the first free place beside, below, then above the old text, so the result does not
+  depend on input order. It hides with the designator and value layers and below the `K9` text
+  limit; the dialog or card still says the change.
+- A long list is cut with a count of what was left out, as `diff.truncated` does now.
+
+**The person's selection while a preview is shown.** Selection and changed parts share
+`stage/select`, so a selected part can look like one the agent wants to change (owner request,
+2026-12-26).
+
+- When a request's preview appears, `OverlayView` stops drawing the selection frame and halo. The
+  selection itself does not change: the Toolbox row stays highlighted, the Inspector stays on the
+  part, and no `SelectionChanged` is sent.
+- The outline returns when the preview clears for any reason, or when the person selects something
+  while it waits, on the sheet or in the Toolbox, including the part already selected. The next
+  request's preview, or reopening the dock, hides it again.
+- With the dock open the person can still use the keyboard, so a command that acts on the selection
+  (Delete, Rotate, Cut) also acts while the outline is hidden. An edit makes the request stale,
+  which clears the preview and brings the outline back; the edit can be undone.
+- With the dialog, nothing behind it can be selected, so the outline stays hidden until it closes.
+
 ## 12. Security and trust
 
 ### 12.1 Local stdio (A1 to A3)
@@ -1662,6 +1813,10 @@ Each has a default. Build to the default; the owner's answer replaces it here.
 | AQ13 | Build a network transport? | No (HA3) | Default kept: no. HA3 still decides it before any A5 work. |
 | AQ14 | May A1.1 change `omnia-doc` while T2.8 (`blocked`) lists the crate as owned? | Yes: A1.1 touches `fork` and `Clone` derives only, disjoint from T2.8's open measurement | Default kept. Moot since T2.8 is `done`: no other task now lists all of `omnia-doc` as owned. |
 | AQ15 | Map jobs onto the experimental core Tasks of 2025-11-25, or the 2026-07-28 tasks extension? | No: job tools in every era (11.5) | **Answered (owner-delegated):** default adopted. One path in every era; Tasks are experimental in 2025-11-25 and only an optional extension in 2026-07-28. Revisit if a pinned revision makes tasks core and stable. |
+| AQ16 | Which approvals move into the Agent dock (AD15)? | Tier 1 only. Overwriting a file and discarding changes cannot be undone, so they keep the blocking dialog, and so does writing a new file. | Open (proposed for HA6, 2026-12-26). |
+| AQ17 | Does Disconnect also stop that client from attaching again? | No. It ends the session. A client the person does not want is removed in that client's settings. | Open (proposed for HA6, 2026-12-26). |
+| AQ18 | May an attached agent open and save files, which needs a way to choose folders? | No change: no roots in app mode, so the agent works on designs the person has open and the person saves. | Open (raised 2026-12-26). |
+| AQ19 | Does A4.6, the way to turn auto-approve off, go in before the `0.1.0` tag despite the `UQ17` freeze? | No, after the tag. It adds one menu item. | Open (raised 2026-12-26). |
 
 HA1 was held on 2026-11-20: the owner delegated it to the agent, asked only AQ2 (because
 the newest revision changed what the default meant), and kept every other default. AQ15 was
