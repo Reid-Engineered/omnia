@@ -389,7 +389,7 @@ class RealRepository(unittest.TestCase):
             4, "docs/plans/sim-roadmap.md", "S", "S",
             (REPO_ROOT / "docs/plans/sim-roadmap.md").read_text(encoding="utf-8"),
         )
-        self.assertEqual([c.id for c in sim.checkpoints], ["HS1", "HS2", "HS3", "HS4"])
+        self.assertEqual([c.id for c in sim.checkpoints], ["HS1", "HS2", "HS3", "HS4", "HS5"])
         mcp = wiki.parse_roadmap(
             2, "docs/plans/mcp-roadmap.md", "A", "A",
             (REPO_ROOT / "docs/plans/mcp-roadmap.md").read_text(encoding="utf-8"),
