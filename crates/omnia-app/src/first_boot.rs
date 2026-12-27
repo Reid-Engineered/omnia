@@ -312,7 +312,7 @@ impl FirstBootScreen {
         let card = selectable_card(
             CardSpec {
                 selector,
-                aria_label: title,
+                aria_label: title.into(),
                 selected,
                 framed: true,
                 focus_handle: &handle,
@@ -429,7 +429,7 @@ impl FirstBootScreen {
         selectable_card(
             CardSpec {
                 selector,
-                aria_label: title,
+                aria_label: title.into(),
                 selected,
                 framed: true,
                 focus_handle: &handle,
@@ -500,31 +500,7 @@ impl FirstBootScreen {
                 ("first-boot-sim-risc", "RIS-C", "preview", &self.risc_status)
             }
         };
-        // The row reads as designed while the self-test runs or passes; a problem replaces the
-        // text, so a broken engine is never shown as ready (`D8`).
-        let meta: SharedString = match (engine, status) {
-            (EngineChoice::Ngspice, SelfTestStatus::Running | SelfTestStatus::Passed { .. }) => {
-                "Bundled".into()
-            }
-            (EngineChoice::Ngspice, SelfTestStatus::Unavailable) => {
-                "Not available in this build".into()
-            }
-            (EngineChoice::Ngspice, SelfTestStatus::Failed(reason)) => {
-                format!("Bundled \u{b7} self-test failed: {reason}").into()
-            }
-            (
-                EngineChoice::RiscPreview,
-                SelfTestStatus::Running | SelfTestStatus::Passed { .. },
-            ) => "Omnia's own SPICE engine, written in Rust \u{b7} in development".into(),
-            (EngineChoice::RiscPreview, SelfTestStatus::Unavailable) => {
-                "Omnia's own SPICE engine, written in Rust \u{b7} not available in this build"
-                    .into()
-            }
-            (EngineChoice::RiscPreview, SelfTestStatus::Failed(reason)) => format!(
-                "Omnia's own SPICE engine, written in Rust \u{b7} self-test failed: {reason}"
-            )
-            .into(),
-        };
+        let meta = engine_meta(engine, status);
         // Mint marks the stable engine once its self-test has passed; the preview engine keeps
         // the hollow mark.
         let ready =
@@ -537,7 +513,7 @@ impl FirstBootScreen {
         selectable_card(
             CardSpec {
                 selector,
-                aria_label: title,
+                aria_label: format!("{title}, {tag}. {meta}").into(),
                 selected,
                 framed: false,
                 focus_handle: &handle,
@@ -1068,6 +1044,22 @@ fn secondary_on_backdrop(active: &Theme) -> Rgba {
     }
 }
 
+/// The line under an engine's name. It reads as designed while the self-test runs or passes; a
+/// problem comes first, so a broken engine is never shown as ready and truncation cannot hide it
+/// (`D8`).
+fn engine_meta(engine: EngineChoice, status: &SelfTestStatus) -> SharedString {
+    match (status, engine) {
+        (SelfTestStatus::Failed(reason), _) => format!("Self-test failed: {reason}").into(),
+        (SelfTestStatus::Unavailable, _) => "Not available in this build".into(),
+        (SelfTestStatus::Running | SelfTestStatus::Passed { .. }, EngineChoice::Ngspice) => {
+            "Bundled".into()
+        }
+        (SelfTestStatus::Running | SelfTestStatus::Passed { .. }, EngineChoice::RiscPreview) => {
+            "Omnia's own SPICE engine, written in Rust \u{b7} in development".into()
+        }
+    }
+}
+
 fn section_header(number: &'static str, title: &'static str, active: &'static Theme) -> Div {
     div()
         .flex()
@@ -1216,7 +1208,7 @@ type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct CardSpec<'a> {
     selector: &'static str,
-    aria_label: &'static str,
+    aria_label: SharedString,
     selected: bool,
     /// Draws the card's own frame; a row inside a card has none.
     framed: bool,
@@ -1519,6 +1511,8 @@ fn library_row(spec: LibraryRowSpec) -> Stateful<Div> {
     div()
         .id(selector)
         .debug_selector(move || selector.to_owned())
+        .role(Role::Group)
+        .aria_label(format!("{}, {}. {}", spec.name, spec.status, spec.meta))
         .flex()
         .flex_row()
         .items_center()
@@ -2225,6 +2219,40 @@ mod tests {
                 SelfTestStatus::Passed { .. } | SelfTestStatus::Unavailable
             ));
         });
+    }
+
+    /// `D8`: a failed or missing engine says so first in its row, a long reason stays inside the
+    /// row at the smallest window, and neither problem blocks setup.
+    #[gpui::test]
+    fn d8_engine_problems_are_stated_first_and_fit_the_row(cx: &mut TestAppContext) {
+        let reason = "vdiv out of tolerance ".repeat(20);
+        let failed = SelfTestStatus::Failed(reason.as_str().into());
+        for engine in SIM_ENGINE_OPTIONS {
+            assert!(engine_meta(engine, &failed).starts_with("Self-test failed: vdiv"));
+            assert_eq!(
+                engine_meta(engine, &SelfTestStatus::Unavailable),
+                "Not available in this build"
+            );
+        }
+
+        let dir = TestDir::new("engine_problems");
+        cx.update(|cx| {
+            cx.set_global(SelfTestOverride {
+                ngspice: failed.clone(),
+                risc: SelfTestStatus::Unavailable,
+            });
+        });
+        let (prefs_path, _, mut vcx) = open_isolated_app(cx, &dir, false, Vec::new());
+        vcx.simulate_resize(size(px(960.0), px(600.0)));
+        vcx.run_until_parked();
+        let card = vcx.debug_bounds("first-boot-simulator").expect("card");
+        for selector in ["first-boot-sim-ngspice", "first-boot-sim-risc"] {
+            let row = vcx.debug_bounds(selector).expect(selector);
+            assert!(row.left() >= card.left() && row.right() <= card.right());
+            assert_eq!(row.size.height, px(36.0));
+        }
+        keys(&mut vcx, "enter");
+        assert!(prefs_path.is_file());
     }
 
     /// `UQ1`: First boot's secondary copy reaches 4.5:1 on every surface it is drawn on.
