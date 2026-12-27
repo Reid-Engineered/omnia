@@ -1337,3 +1337,5 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U7.2 rebase onto main — Rebased PR #393 onto current `main` (`89ff809`) so it can merge before U7.3. The Project pane stays the U7.1 `PendingPane` until U7.3 lands; Visibility is the U7.2 pane. Kept main's UH6/UD23–UD25 plan text and A4.6 Tools-menu coverage. No product layout change.
 
 2026-12-27 U7.3 rebase onto U7.2 — Rebased PR #391 onto the rebased U7.2 head so it can merge after #393. The Project pane replaces the remaining `PendingPane`; Visibility stays the U7.2 pane. Kept both tabs' focus tests and main's A4.6 Tools-menu coverage. No product layout change.
+
+2026-12-27 U7.2 and U7.3 merge authorization (UQ28) — Owner explicitly approved overriding the post-`0.1.0` hold and merging PR #393, then PR #391, now. Recorded the answer in ui-plan.md UQ28; U8 and A6 keep their hold (UQ31). Docs only; no measurements.
