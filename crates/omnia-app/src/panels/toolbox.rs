@@ -14,9 +14,10 @@
 //! tab, so no hidden control keeps focus. That focus move is the window refresh UG15 and UQ14
 //! allow.
 //!
-//! The Project and Visibility panes show a quiet empty state until U7.3 and U7.2 build them.
+//! The Project pane shows a quiet empty state until U7.3 builds it. The Visibility pane is
+//! [`super::visibility::VisibilityPane`] (U7.2).
 
-use super::inspector::PartInspector;
+use super::{inspector::PartInspector, visibility::VisibilityPane};
 use crate::{
     chrome::tab_order,
     keymap,
@@ -99,7 +100,7 @@ pub enum ToolboxEvent {
 }
 
 /// A pane whose owning task has not built it yet: a quiet empty state with no focus stop
-/// (U7.2, U7.3). Its own view, so tests can count its renders (UINV15).
+/// (U7.3). Its own view, so tests can count its renders (UINV15).
 pub struct PendingPane {
     tab: ToolboxTab,
     renders: u64,
@@ -123,8 +124,7 @@ impl PendingPane {
     const fn hint(&self) -> &'static str {
         match self.tab {
             ToolboxTab::Project => "The open designs will be listed here.",
-            ToolboxTab::Visibility => "Layer visibility will be set here.",
-            ToolboxTab::Inspector => "",
+            ToolboxTab::Inspector | ToolboxTab::Visibility => "",
         }
     }
 }
@@ -165,7 +165,7 @@ pub struct ToolboxPanel {
     tab_focus: [FocusHandle; 3],
     inspector: Entity<PartInspector>,
     project: Entity<PendingPane>,
-    visibility: Entity<PendingPane>,
+    visibility: Entity<VisibilityPane>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -185,7 +185,7 @@ impl ToolboxPanel {
             tab_focus,
             inspector,
             project: cx.new(|_| PendingPane::new(ToolboxTab::Project)),
-            visibility: cx.new(|_| PendingPane::new(ToolboxTab::Visibility)),
+            visibility: cx.new(VisibilityPane::new),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -211,8 +211,8 @@ impl ToolboxPanel {
         &self.project
     }
 
-    /// The Visibility pane until U7.2 builds it.
-    pub fn visibility_pane(&self) -> &Entity<PendingPane> {
+    /// The Visibility pane (U7.2).
+    pub fn visibility_pane(&self) -> &Entity<VisibilityPane> {
         &self.visibility
     }
 
@@ -231,8 +231,9 @@ impl ToolboxPanel {
     fn pane_holds_focus(&self, window: &Window, cx: &App) -> bool {
         match self.tab {
             ToolboxTab::Inspector => self.inspector.read(cx).holds_focus(window, cx),
-            // The pending panes have no focus stop.
-            ToolboxTab::Project | ToolboxTab::Visibility => false,
+            // The pending Project pane has no focus stop.
+            ToolboxTab::Project => false,
+            ToolboxTab::Visibility => self.visibility.read(cx).holds_focus(window, cx),
         }
     }
 

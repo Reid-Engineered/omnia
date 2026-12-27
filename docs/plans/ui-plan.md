@@ -1039,6 +1039,16 @@ tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
   hands the new `LayerVisibility` to every open `SheetCanvas` (canvas-plan.md D5) and repaints
   the shown sheet once; other sheets paint when next shown. Checkbox hover paints the sheet 0
   times.
+  - Chosen (U7.2): Restore all is the first stop, then the five checkboxes in display order;
+    Restore all stays enabled and does nothing when every layer is on. A toggle is the pane's
+    request: the workspace stores it in the `Prefs` global, saves `prefs.ron` and
+    `apply_prefs` hands the `LayerVisibility` to every `SheetCanvas`; a change to the stored
+    layers from anywhere else reaches the pane the same way. Off labels and the count and
+    headings use `text/secondary`, which keeps 4.5:1 on `bg/panel` and on the hovered
+    `bg/raised` row (tested); group headings are drawn in capitals without the study's 0.5
+    letter-spacing, which GPUI text styles do not offer at the pinned revision. The checkbox is
+    drawn inside `panels/visibility.rs`: the one in `approval.rs` is private to that dialog and
+    drawn at 16 px, so no `widgets/checkbox.rs` is added.
 - **Not document data.** Tabs, the project tree and layer visibility never change a document,
   its undo history, modified or autosave state, ERC or simulation results (UINV16). The one
   document change a tab switch can carry is the Inspector draft commit under Hidden focus: an
@@ -2056,7 +2066,7 @@ kept every default and approved section 14 as written.
 | UQ25 | Does the active Toolbox tab survive relaunch? | No. It belongs to the window and defaults to Inspector. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ26 | Does selecting a part switch the Toolbox to Inspector? | Only `PartActivated` (double-click) switches to Inspector and focuses the field. A plain selection does not. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ27 | What is the Project tab's Instruments count? | Placed parts of the Instrument symbol class in the document, not open floating instrument frames. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
-| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. |
+| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. **2026-12-27, owner: override the hold for U7.2 (PR #393) and U7.3 (PR #391) too, merging #393 and then #391 before the `0.1.0` tag.** U8 and A6 keep theirs (UQ31). |
 | UQ29 | Does the floating dock go away completely (UD23)? | Yes. Its working buttons and Ground move to row 2; keeping both would repeat them. | 2026-12-26, owner: approved UD23 at UH6; default kept. |
 | UQ30 | Does the Project tab also list closed designs in the same folders (UD24)? The mockup draws them. | No: UQ22's default stands, open designs only. The proposal recommends yes, limited to `.omnia` files directly in the folders of open designs; U8.4 builds it only on a yes. | 2026-12-26, owner at UH6: **yes**, limited as recommended. Once U8.4 lands this replaces UQ22's "open designs only"; subfolders are still not scanned. |
 | UQ31 | When do U8 and A6 merge, given the `UQ17` freeze? | After the `0.1.0` tag, and after U7.2 and U7.3. | Default kept at UH6, 2026-12-26. A4.6 is a separate exception (mcp-plan.md AQ19). |
