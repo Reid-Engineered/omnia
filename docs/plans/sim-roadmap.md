@@ -318,24 +318,24 @@ All of it follows `0.1.0` (`SQ14`, owner, 2026-12-26). Diagnosis (`SD15`) stands
 hypothesis that S6.2 tests first.
 
 ```
-S6.1 (names nets) ----------------------------+
-S6.2 (SS3) -> [HS5] -> S6.3 (diagnosis) ------+-> S6.4 (recovery) -> S6.5 (UI), S6.6 (agent)
+S6.1 (names nets) -----+
+S6.2 (SS3) -> [HS5] ---+-> S6.3 (diagnosis) -> S6.4 (recovery) -> S6.5 (UI), S6.6 (agent)
 ```
 
-If `HS5` rejects recovery, S6.4 closes as not needed, and S6.5 and S6.6 shrink to showing and
-returning the diagnosis.
+If `HS5` rejects recovery, S6.4 is removed, S6.5 and S6.6 depend on S6.3 instead, and they shrink
+to showing and returning the diagnosis.
 
 ### S6.1 Name the net on time-step failures · todo
 - Lane: sim-core, sim-ngspice, sim-risc · Depends: S2.1 · Read: `sim-plan.md` SD13, SD15, SQ14, SINV7, STC-err-02; `crates/omnia-sim/src/error.rs`; `crates/omnia-sim-{ngspice,risc}/src/error.rs`
-- Owns: `crates/omnia-sim/src/error.rs`, `crates/omnia-sim-{ngspice,risc}/src/error.rs`, `crates/omnia-sim-risc/tests/risc_engine.rs`, `crates/omnia-app/src/sim/{controller.rs,results_panel.rs}`, `crates/omnia-agent/src/sim.rs`, `tests/sim/tests/{attribution.rs,parity.rs}`
-- Do: add `nodes` to `SimError::TimestepTooSmall`; fill it from the `ngspice` message through `SourceMap`; use it for the Diagnostics jump and the agent's `parts` and `nets`. Request the unsettled signal on `RIS-C`'s `Error::TimeStep` upstream. The `RIS-C` half, with its pin bump, may be a second pull request.
-- Done when: `STC-err-02` passes on `ngspice`; `RIS-C` returns empty `nodes` until the pin bump and then passes too; no message attributes a net the engine did not name.
+- Owns: `crates/omnia-sim/src/error.rs`, `crates/omnia-sim-{ngspice,risc}/src/error.rs`, `crates/omnia-sim-risc/tests/risc_engine.rs`, `crates/omnia-app/src/sim/{controller.rs,results_panel.rs}`, `crates/omnia-agent/src/sim.rs`, `tests/sim/tests/{attribution.rs,parity.rs}`, `docs/plans/sim-plan.md` (`SD13` variant list)
+- Do: add `nodes` to `SimError::TimestepTooSmall`; fill it from the node or device instance in the `ngspice` message through `SourceMap`; report a failed initial operating point as `NoConvergence`, not as a time-step failure (`SD15`); update the variant in `SD13`; use it for the Diagnostics jump and the agent's `parts` and `nets`. Request the unsettled signal on `RIS-C`'s `Error::TimeStep` upstream. The `RIS-C` half, with its pin bump, may be a second pull request.
+- Done when: `STC-err-02` passes on `ngspice`; `RIS-C` returns empty `nodes` until the pin bump and then passes too; tests cover a message naming a node, one naming a device, one naming neither, and a transient whose initial operating point fails after `optran` prints "timestep too small"; no message attributes a net the engine did not name.
 
 ### S6.2 Spike SS3: does recovery rescue real circuits? · todo → HS5
 - Lane: sim-tests · Depends: S2.1 · Read: `sim-plan.md` SD13, SD15, SD16, SK2, SK13, SK14, SS3; `AGENTS.md` Measurements; `accuracy-plan.md` EATC6; `accuracy-roadmap.md` EA4.1
 - Owns: `tests/sim/src/recovery.rs`, `tests/sim/tests/recovery_spike.rs`, `tests/sim/fixtures/recovery/`, `docs/measurements/S6.2.md`, `docs/measurements/S6.2/`
-- Do: collect circuits that pass ERC and fail under `SK2` on at least one engine: aim for at least 12 solvable ones, each with an independent reference solution, and at least 4 with no valid solution, including `STC-err-03`. Freeze the circuits, attempts and order before the first scored run. Run each `SK14` adjustment alone and in sequence on both engines, with the re-check. Record rescues, wrong answers, time per attempt, and which engine fallback had already run. Share circuits with `EA4.1` where they fit. Prototype code stays in `tests/sim`.
-- Done when: `docs/measurements/S6.2.md` reports every circuit, including failures and any shortfall against the target counts, and recommends final `SK13`/`SK14` values. Proposed bar for building S6.4: at least one third of the solvable circuits rescued on at least one engine, and no unsolvable circuit reported as solved. The owner decides at `HS5`.
+- Do: collect circuits that pass ERC and fail under `SK2` on at least one engine: aim for at least 12 solvable ones, each with an independent reference solution, and at least 4 with no valid solution, including `STC-err-03`. Freeze the circuits, attempts and order before the first scored run. Run each `SK14` adjustment alone and in sequence on both engines, with the re-check. Give each attempt a generous fixed stop limit, chosen before the first scored run and reported. Record rescues, wrong answers, time per attempt, attempts stopped by that limit, and which engine fallback had already run. Share circuits with `EA4.1` where they fit. Prototype code stays in `tests/sim`.
+- Done when: `docs/measurements/S6.2.md` reports every circuit, including failures and any shortfall against the target counts, and recommends final `SK13`/`SK14` values, with the per-attempt time limit taken from the recorded times and not below the slowest attempt that rescued a circuit. Proposed bar for building S6.4: at least one third of the solvable circuits rescued on at least one engine, and no unsolvable circuit reported as solved. The owner decides at `HS5`.
 
 ### S6.3 Failure diagnosis · todo
 - Lane: sim-core · Depends: S6.1, S6.2 (`HS5`) · Read: `sim-plan.md` SD8, SD13, SD15, SINV1, SINV2; `crates/omnia-sim/src/{erc.rs,ir.rs,error.rs}`
@@ -350,13 +350,13 @@ returning the diagnosis.
 - Done when: `STC-err-03` and `STC-rec-01` pass on both engines; attempts and order are repeatable (`SINV14`); Stop during any attempt meets `SK11` with no orphan process; `Doc::revision()` never changes; existing netlist snapshots are unchanged.
 
 ### S6.5 Results panel: diagnosis, Find a fix and Approximate badge · todo
-- Lane: sim-ui · Depends: S6.4 · Read: `sim-plan.md` SD11, SD17, SQ11, SQ12, SINV9, SINV13; `ui-plan.md` UB3, UINV11, UINV12
+- Lane: sim-ui · Depends: S6.4 (S6.3 if `HS5` rejects recovery) · Read: `sim-plan.md` SD11, SD17, SQ11, SQ12, SINV9, SINV13; `ui-plan.md` UB3, UINV11, UINV12
 - Owns: `crates/omnia-app/src/sim/{controller.rs,results_panel.rs}`, `crates/omnia-app/src/instruments/{scope.rs,multimeter.rs,bode.rs}`, `docs/plans/ui-plan.md`
 - Do: show causes in Diagnostics with jump-to-part; add **Find a fix** with progress and Stop; list the attempts; add the badge to Results and instruments and the CSV column suffix.
 - Done when: GPUI tests cover success, approximate success, failure, Stop, and a document edit during recovery (`SQ7`); an approximate result is marked on every surface (`SINV13`); keyboard access works; mode changes cause 0 sheet paints (`UB3`).
 
 ### S6.6 Agent support in `sim.run` · todo
-- Lane: agent · Depends: S6.4 · Read: `sim-plan.md` SD14, SD17, SQ13; `mcp-plan.md` AD7, AD8, AD12, AINV5
+- Lane: agent · Depends: S6.4 (S6.3 if `HS5` rejects recovery) · Read: `sim-plan.md` SD14, SD17, SQ13; `mcp-plan.md` AD7, AD8, AD12, AINV5
 - Owns: `crates/omnia-agent/src/{sim.rs,error.rs,catalog.rs,schema/}`, `crates/omnia-cli/tests/sim_mcp.rs`, `docs/plans/mcp-plan.md`
 - Do: add `recover`, return the diagnosis on every engine failure, and return provenance from `sim_results` and `sim_measure`. Add no tool and expose no raw tolerances.
 - Done when: a request without `recover` behaves as before, apart from the added diagnosis; schemas and golden payloads cover all three modes; approximate results are marked in both read tools; cancelling the job stops the current attempt; the document revision is unchanged.
@@ -1288,4 +1288,5 @@ workspace tests, and Windows checks are left to CI. No tolerance, lint, or budge
 2026-12-17 S5.3 review fix (SD4, UQ14, UINV12) — Independent review of PR #367 (Claude Sonnet 5.5, a different model from the author) found that the XMM1 arrow handler ran in the router's capture phase, so while XMM1 was the key target a Tab-focused control that handles arrows (the menu bar) lost them and the measurement mode changed instead. The router now offers the opted-in instrument arrows in the bubble phase, after any focused control; Escape stays in capture to cancel a dial gesture. Added `sd4_instrument_arrows_yield_to_a_focused_control`, which fails without the fix. S5.3 stays needs-human: the owner asked to merge with the Windows visual review still pending.
 2026-12-26 S6 planned (SD15–SD17, SK13, SK14, SS3, SQ11–SQ14, HS5) — Added Milestone S6, convergence diagnosis and recovery, at the owner's request. The engine fallback behaviour in `SD16` was read in the pinned `ngspice 47` source (tarball checksum matches `scripts/build-ngspice.sh`) and in `RIS-C` `1ef3f8dc`; no solver was run. Recovery is recorded as a hypothesis, tested by S6.2 before any recovery code is written. The `SK13`/`SK14` values and the S6.2 bar are proposals, not measurements. All S6 tasks are `todo` and `SQ11`–`SQ14` await the owner. Documentation only.
 2026-12-26 SQ14 answered (owner) — None of Milestone S6 ships in `0.1.0`, including the `ngspice` half of S6.1 that the default allowed. All S6 tasks stay `todo` and start after `0.1.0`. `SQ11`–`SQ13` remain open for `HS5`. Documentation only.
+2026-12-27 S6 review fixes (PR #403; SD13, SD15, SK13, SINV14, STC-err-03, S6.1, S6.2, S6.4–S6.6) — Replaced the proposed `30 s` total in `SK13` with a per-attempt limit that S6.2 measures: PR #398 records `ngspice` taking 7 to 24 s to fail once on the `STC-err-03` circuit, and more than 60 s on two CI machines, so a fixed total could end the search early and make the scenario depend on the machine. S6.1 now also covers device names in `ngspice` messages and separates a failed initial operating point from a time-step failure. S6.5 and S6.6 depend on S6.3 if `HS5` rejects recovery, and the task diagram matches the S6.3 dependencies. Documentation only; no solver was run.
 ```

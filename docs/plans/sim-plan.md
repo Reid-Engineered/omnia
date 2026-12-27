@@ -134,7 +134,7 @@ Measured on the Orion reference machine under canvas plan §2.1 (`1920x1080 @ 60
 | `SK10` | Reference ground node | SPICE node `"0"` (`NodeId(0)`). A net maps to `NodeId(0)` exactly when it carries declared ground evidence as context `CK4` defines it, which is `SQ3`'s default: a part whose symbol class is `Ground`, or a label whose text is exactly `0`. Lowering reads that evidence from `Circuit::bindings` (context `C1.9`, `XD4`). A `ground`-role pin (parts `PD5`) does not set the reference, and a name such as `GND` or `AGND` never does: it gets the `ERC001` hint, shared with context `ground.name_only`. Context `CD13` name/topology heuristics feed context findings only, never solver connectivity. |
 | `SK11` | Engine timeout & cancel grace | Cooperative cancel grace `50 ms`, hard process kill (for `ngspice` worker) or `ControlFlow::Break(())` abort (for `RIS-C`) within `100 ms` (`SB4`). |
 | `SK12` | Circuit limits | Max `65,535` nodes, `65,535` devices, `64` live probe channels per run (guarding both engines and IPC framing). |
-| `SK13` | Recovery limits (`SD16`; HYPOTHESIS until `SS3`) | At most `30 s` of wall time across all attempts and at most `6` attempts, counting re-checks. Stop cancels within `SK11`. |
+| `SK13` | Recovery limits (`SD16`; HYPOTHESIS until `SS3`) | At most `6` attempts, counting re-checks, each with its own wall-time limit; there is no separate total. The per-attempt limit is not set here: S6.2 measures how long failing attempts take on each engine and proposes it, and `HS5` approves it. An attempt that reaches the limit is stopped, recorded as `timed out` (not as failed to converge), and the next one starts. Stop cancels within `SK11`. |
 | `SK14` | Recovery adjustments (`SD16`; HYPOTHESIS until `SS3`) | Exact class: `ITL1 = 500`; transient maximum step divided by `10`. Approximate class: Gear order 2 integration; `RELTOL = 1e-2`; `1 GΩ` from each suspect net to ground. The shunt is never below `1 GΩ`. |
 
 ## 5. Architecture
@@ -530,7 +530,8 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
 
 - Raw SPICE stderr is never dumped raw as the only user message. `omnia-sim` parses failures from
   both `ngspice` and `risc_c::RunError` into typed `SimError` variants (`ErcFailed`,
-  `SingularMatrix { nodes }`, `NoConvergence { phase, step_t, nodes }`, `TimestepTooSmall { t }`,
+  `SingularMatrix { nodes }`, `NoConvergence { phase, step_t, nodes }`, `TimestepTooSmall { t }`
+  (S6.1 adds `nodes`, `SD15`),
   `WorkerCrashed`, `Cancelled`, `ResultCapReached`, `EngineUnavailable`, `MissingSignal`,
   `InvalidRequest`), mapped through
   `SourceMap` to net names and `PartId`s with actionable fix hints (e.g., "Check for floating
@@ -598,8 +599,15 @@ on every engine failure, whether or not recovery (`SD16`) is requested.
 - Causes are ordered by structural certainty, then lowest `NetId`, then lowest `PartId`.
 - The text says "likely". A net named by a solver shows where it could not settle, which is not
   a proven cause (`SD13`).
-- `SimError::TimestepTooSmall` gains `nodes`. `ngspice` can name the node in its message and
-  Omnia currently discards it. `RIS-C` keeps the underlying failure only as text in
+- `SimError::TimestepTooSmall` gains `nodes`. `ngspice` can name a node or a device instance in
+  its message (`src/spicelib/analysis/ckttroub.c`) and Omnia currently discards both. A device
+  gives its part and that part's nets, marked as coming from the device, not as nets the solver
+  named.
+- A transient run whose initial operating point fails is reported as `NoConvergence` with phase
+  `OperatingPoint`, not as `TimestepTooSmall`. `ngspice`'s last operating-point fallback is itself
+  a transient (`optran`), so it can print "timestep too small" before the requested transient
+  has started.
+- `RIS-C` keeps the underlying failure only as text in
   `Error::TimeStep::reason`, so it needs an upstream field before Omnia can name a net; until
   then `nodes` is empty.
 - Diagnosis may suggest running the other engine. It never switches engine by itself.
@@ -713,7 +721,7 @@ Each has a unit or property test; the roadmap task that adds it is in brackets.
 | `SINV11` | **Licence purity (amended by owner 2026-12-02 per `SD12`):** all Rust simulation crates (including `risc-c` transitive deps) and Omnia executables bundle/statically link zero GPL/LGPL code and `cargo deny check` stays green. Bundled `libngspice` contains zero GPL code, disables all optional GPL/LGPL/MPL modules, links zero third-party GPL/LGPL dynamic libraries (system C/compiler runtimes excepted), and is loaded strictly as a replaceable shared library via `libloading` inside `omnia-ngspice-worker` (satisfying LGPLv2.1 §6 for upstream `src/frontend/numparam`). [S0.3, S1.5, S1.6, S4.2] |
 | `SINV12` | **Source-map completeness:** every non-ground `NodeId` maps back to one or more live `NetId`s, every `DeviceIdx` to exactly one live `PartId`, and every net and modelled part in the source `Doc` snapshot to its node or devices (`SD7`, `XD4`). [S1.2] |
 | `SINV13` | **No silent approximation (`SD17`):** a result that depends on any approximate-class adjustment is marked `Approximate` everywhere it can be read: Results panel, instruments, CSV, `sim.results` and `sim.measure`. [S6.4, S6.5, S6.6] |
-| `SINV14` | **Bounded, repeatable recovery (`SD16`):** the same failed run gives the same attempts in the same order, within `SK13`. If the time limit ends the search early, the report says the search was incomplete. [S6.4] |
+| `SINV14` | **Bounded, repeatable recovery (`SD16`):** the same failed run gives the same attempts in the same order, within `SK13`. The time limit depends on the machine, so an attempt it stops is reported as timed out and the search as incomplete; only searches with no timed-out attempt must repeat exactly. [S6.4] |
 
 ## 8. Reference circuits and scenarios (`STC`)
 
@@ -741,7 +749,7 @@ accepts the instrument-port case in `STC-erc-02`.
 | `STC-wien-01` | **Headline mockup circuit (a separately modelled fixture built from the unchanged v2 golden `tests/golden/wien-oscillator.ron`, `XD1`):** Wien bridge oscillator (`R1`/`R2 = 10 kΩ`, `C1`/`C2 = 22 nF`, `R4 = 22 kΩ`, pot `R3` with `wiper = 0.5`, `D1`/`D2` bound to the signal-diode definition (`1N4148` class), `U1` bound to the dual-JFET op-amp macromodel definition (`TL072` class), `±12 V` rails; headless probe specifications on the output and `N+` nets in S2.2, the `XSC1` instrument in S3.6) | `TRAN` (`0..40 ms`) | Self-starts cleanly (via startup transient or small `.ic`), stabilises near `f_0 = 1/(2π · 10k · 22n) ≈ 723.4 Hz`; `RIS-C` and `ngspice` agree within `0.5%` frequency and `1%` Vpp. [S2.2, S3.6] |
 | `STC-err-01` | Deliberately singular / non-convergent circuit & mid-run Stop | `OP`, `TRAN` | Typed `SimError` naming the offending net/part; Stop returns to `Idle` within `100 ms` with zero orphan processes (`SB4`, `SINV5`). [S2.1, S2.3] |
 | `STC-err-02` | A transient that ends in "time step too small" at a known net | `TRAN` | `TimestepTooSmall` names that net and its parts on `ngspice`; on `RIS-C` once the upstream field exists. [S6.1] |
-| `STC-err-03` | The non-convergent `STC-err-01` fixture (1 A sink, diode-connected NPN, -1 mS at `x`), with recovery on. By hand analysis it has no valid operating point: the transistor current would have to equal `0.001·v - 1`, and it never does. S6.2 confirms this. | `OP` | Every attempt fails, no result is returned, and the diagnosis is reported. [S6.2, S6.4] |
+| `STC-err-03` | The non-convergent `STC-err-01` fixture (1 A sink, diode-connected NPN, -1 mS at `x`), with recovery on. By hand analysis it has no valid operating point: the transistor current would have to equal `0.001·v - 1`, and it never does. S6.2 confirms this. | `OP` | No attempt returns a result, and the diagnosis is reported. Each attempt fails to converge or is recorded as timed out (`SK13`); a timed-out attempt makes the search incomplete and does not fail this scenario. [S6.2, S6.4] |
 | `STC-rec-01` | Solvable circuits that fail under `SK2`, frozen by S6.2 with independent reference solutions | `OP`, `TRAN` | Each circuit `SS3` recorded as rescued is still rescued. Exact results match their references within `SK5`; approximate results are marked. [S6.2, S6.4] |
 
 ## 9. Spikes (`SS`)
@@ -944,7 +952,7 @@ model licence policy (`PK11`) and are listed in `THIRD_PARTY.md`.
 | Existing sheets are all unmodelled after v2 migration, so they cannot run | `ERC009` names each unmodelled component with a connected pin; the shared placement helper embeds catalog definitions so new placements are modelled; the modelled Wien fixture (`S2.2`) is built from library definitions | `S1.1`, `S1.3`, `S2.2` |
 | Recovery returns a plausible answer to a circuit that has none | `1 GΩ` shunt floor (`SK14`), the re-check with original settings (`SD16`), visible provenance (`SINV13`), unsolvable circuits in the test set | `SS3`, `STC-err-03`, `S6.4` |
 | Recovery rescues too few circuits to justify its cost | `SS3` runs before any recovery code; `HS5` can stop at diagnosis | `S6.2`, `HS5` |
-| Recovery makes a failed run feel slow | User starts it, progress and Stop are shown, `SK13` caps it | `S6.4`, `S6.5` |
+| Recovery makes a failed run feel slow | User starts it, progress and Stop are shown, `SK13` caps each attempt and their number | `S6.4`, `S6.5` |
 
 ## 13. Changes requested in other plans and crates
 
