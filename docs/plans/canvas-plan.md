@@ -1274,8 +1274,8 @@ zbus_names, zvariant, zvariant_derive; chrono added by the owner on 2026-11-17) 
 id in `deny.toml` and re-checked at each GPUI upgrade. One vulnerability is also ignored, by owner
 decision on 2026-12-27: RUSTSEC-2026-0724 (`zbus` before 6.9.0, a local denial of service on
 Linux), because the pinned GPUI needs `zbus` 5.x and no 5.x release is patched. `[bans]` in
-`deny.toml` keeps the 6.x copy at 6.9.0 or later. Every other vulnerability still fails. A dependency not in this table needs its licence recorded in the roadmap log
-before it is added.
+`deny.toml` keeps the 6.x copy at 6.9.0 or later. Every other vulnerability still fails. A dependency not in this
+table needs its licence recorded in the roadmap log before it is added.
 
 Crates the Linux `wayland` feature added to `Cargo.lock` (T0.8; licences from `cargo metadata`,
 all inside the `deny.toml` allow-list). MIT: calloop-wayland-source 0.4.1, filedescriptor

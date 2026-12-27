@@ -44,7 +44,7 @@ allow-git = [
 [advisories]
 # Owner decision 2026-11-14: ignore exactly these "unmaintained" notices, all
 # reached only through the pinned GPUI. Every other advisory, and every
-# vulnerability, still fails. Re-check each at the next GPUI upgrade (plan
+# vulnerability except the one dated 2026-12-27 below, still fails. Re-check each at the next GPUI upgrade (plan
 # section 10 upgrade routine).
 ignore = [
     { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained; via pinned GPUI" },
