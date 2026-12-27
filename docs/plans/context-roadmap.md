@@ -1665,3 +1665,10 @@ split tails dropped on Orion: `cb1_doc_chain_20k_delete` `2.314 -> 1.618 ms` (`-
 `c52_cycle_20k_nontree_delete` dropped `-96.1%` (`1.021 -> 0.040 ms`), and post-timing release
 checks passed (`connectivity` 20/20, `net_delta` 10/10, `alloc_circuit` 6/6). Status stays
 `needs-human` awaiting owner confirmation of the Orion run and `LOAD_SETTLE` note.
+
+2026-12-27 fix `CINV2` tier 2 property test (C3.2) — `cinv2_tier2_incremental_update_equals_rebuild`
+could undo its own fixture's placements, then divide by zero choosing a part to label or move. It
+failed at random in CI (seen on PR #403). `Label` and `Move` now do nothing on an empty sheet, as
+`DeleteLabel` already did with no labels. Ranges, case count and assertions are unchanged. Added
+`cinv2_edits_after_undo_empties_the_sheet`, which panics without the guard. Test only; nothing
+measured.
