@@ -757,8 +757,9 @@ def run_gui(args: argparse.Namespace) -> int:
     after = before
     for left_pin, right_pin in attempts:
         focus(hwnd)
-        # Click empty canvas so the sheet, not a menu, receives the wire shortcut.
-        click(left_pin[0] - 80, left_pin[1] + 40)
+        # Click empty canvas above the parts. The floating dock sits just below
+        # them, so a click under the pins hits the dock instead of the sheet.
+        click(220, 190)
         time.sleep(0.2)
         send_keys("{ESC}")
         time.sleep(0.15)
@@ -777,6 +778,20 @@ def run_gui(args: argparse.Namespace) -> int:
         if parts is not None and parts >= 2 and nets is not None and nets < parts * 2:
             wired = True
             break
+    if not wired and pins:
+        focus(hwnd)
+        send_keys("%p")
+        time.sleep(0.4)
+        shot_wire = report.shots / "09b-place-wire-menu.png"
+        screenshot(shot_wire, hwnd)
+        if not ocr_click(shot_wire, script, "Wire"):
+            send_keys("w")
+        time.sleep(0.25)
+        click(*pins[0])
+        time.sleep(0.25)
+        click(*pins[1])
+        time.sleep(0.4)
+        send_keys("{ESC}")
     shot = report.shots / "09-place-and-wire.png"
     screenshot(shot, hwnd)
     after = status_counts(shot, script)
@@ -800,7 +815,7 @@ def run_gui(args: argparse.Namespace) -> int:
         (
             f"parts={parts} nets={nets} warns={warns}; "
             f"before wire parts={before.get('parts')} nets={before_nets} warns={before_warns}; "
-            f"status suggests connected={bool(nets_dropped or warns_dropped or wired)}"
+            f"pins={pins}; status suggests connected={bool(nets_dropped or warns_dropped or wired)}"
         ),
         shot.name,
     )
