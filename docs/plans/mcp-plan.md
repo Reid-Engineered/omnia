@@ -1450,9 +1450,10 @@ never used for a decision. Without one the panel says "MCP client", "Command-lin
 bridge send `{"type":"client_info","name":"…"}`, once, after `initialize`. An older app or bridge
 on either side keeps working without a name. In the stateless era (10.5) the name is
 `_meta["io.modelcontextprotocol/clientInfo"].name` of the first accepted request that carries
-one, sent before that request. A request that is refused before an era is chosen gives no name. A blank name is not sent, and the bridge sends at most 256 characters; the
-app does the cleaning and the cut to AK9. The app counts only the first message, even one whose
-name cannot be shown. `serve` and `call` send none.
+one; a refused request gives none. When that request is a tool call, the name is sent before it.
+A blank name is not sent, and the bridge sends at most 256 characters; the app does the cleaning
+and the cut to AK9. The app counts only the first message, even one whose name cannot be shown.
+`serve` and `call` send none.
 
 **Disconnect.** Sends `{"type":"shutdown","reason":"disconnected_by_user"}`, then runs 11.6.5's
 disconnect cleanup. The bridge reports that reason instead of "app shut down". It ends the

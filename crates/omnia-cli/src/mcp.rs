@@ -241,7 +241,6 @@ struct OpenDoc {
 #[derive(Debug, Clone, Copy)]
 struct DispatchMode {
     stateless: bool,
-    commit_stateless: bool,
     log_level: Option<LogLevel>,
 }
 
@@ -955,7 +954,7 @@ impl<'a> Server<'a> {
 
         // Step 1: One-era-per-process selection on the first valid request (section 10.5),
         // plus Step 2: per-request metadata validation for the stateless era.
-        let (stateless, commit_stateless, request_log_level) = match self.era {
+        let (stateless, request_log_level) = match self.era {
             Era::Undecided => {
                 if method == "initialize" {
                     if has_stateless_meta_version {
@@ -1031,7 +1030,7 @@ impl<'a> Server<'a> {
                 }
                 // Defer committing `self.era = Era::Stateless` until method-level validation
                 // passes (AK1, section 10.5).
-                (true, true, level)
+                (true, level)
             }
             Era::Handshake { initialized, .. } => {
                 if method == "initialize" {
@@ -1064,7 +1063,7 @@ impl<'a> Server<'a> {
                     ));
                     return out;
                 }
-                (false, false, self.handshake_log_level)
+                (false, self.handshake_log_level)
             }
             Era::Stateless => {
                 if is_handshake_only_method(method) {
@@ -1077,7 +1076,7 @@ impl<'a> Server<'a> {
                     return out;
                 }
                 match validate_stateless_meta(params) {
-                    Ok(level) => (true, false, level),
+                    Ok(level) => (true, level),
                     Err(e) => {
                         out.push(format_error(Some(id), &e));
                         return out;
@@ -1086,32 +1085,27 @@ impl<'a> Server<'a> {
             }
         };
 
-        if stateless && !commit_stateless {
-            self.send_stateless_name(params);
-        }
-
         let mode = DispatchMode {
             stateless,
-            commit_stateless,
             log_level: request_log_level,
         };
 
-        // Step 3: Dispatch by method. When `commit_stateless` is true, `self.era` transitions to
-        // `Era::Stateless` only once method validation succeeds.
+        // Step 3: Dispatch by method. A stateless request that passes its method's checks is
+        // accepted: the first one moves `self.era` to `Era::Stateless`.
         match method {
             "ping" => {
                 out.push(format_result(id, "{}"));
             }
             "server/discover" => {
-                if commit_stateless {
-                    self.enter_stateless(params);
+                if stateless {
+                    self.accept_stateless(params);
                 }
                 out.push(format_result(id, &self.server_discover()));
             }
             "tools/list" => match self.tools_list(params, stateless) {
                 Ok(result) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1120,8 +1114,8 @@ impl<'a> Server<'a> {
             "tools/call" => self.handle_tools_call(id, params, raw_line, mode, context, &mut out),
             "resources/list" => match self.resources_list(params, stateless) {
                 Ok(result) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1129,8 +1123,8 @@ impl<'a> Server<'a> {
             },
             "resources/templates/list" => match self.resources_templates_list(params, stateless) {
                 Ok(result) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1138,8 +1132,8 @@ impl<'a> Server<'a> {
             },
             "resources/read" => match self.resources_read(params, stateless) {
                 Ok(result) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1155,8 +1149,8 @@ impl<'a> Server<'a> {
             },
             "subscriptions/listen" => match self.subscriptions_listen(id, params) {
                 Ok(ack) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(ack);
                 }
@@ -1164,8 +1158,8 @@ impl<'a> Server<'a> {
             },
             "prompts/list" => match self.prompts_list(params, stateless) {
                 Ok(result) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1173,8 +1167,8 @@ impl<'a> Server<'a> {
             },
             "prompts/get" => match self.prompts_get(params, stateless) {
                 Ok(result) => {
-                    if commit_stateless {
-                        self.enter_stateless(params);
+                    if stateless {
+                        self.accept_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1191,14 +1185,10 @@ impl<'a> Server<'a> {
         out
     }
 
-    /// Locks the stateless era on the first request that passes its method's checks.
-    fn enter_stateless(&mut self, params: &Map<String, Value>) {
+    /// Takes a stateless request that passed its method's checks. The first locks the era. There
+    /// is no handshake to name the client, so the first that carries a name gives it.
+    fn accept_stateless(&mut self, params: &Map<String, Value>) {
         self.era = Era::Stateless;
-        self.send_stateless_name(params);
-    }
-
-    /// There is no handshake in this era: the first accepted request that carries a name gives it.
-    fn send_stateless_name(&self, params: &Map<String, Value>) {
         let meta = params.get("_meta").and_then(Value::as_object);
         self.backend
             .send_client_name(meta.and_then(|m| m.get(META_CLIENT_INFO)));
@@ -1325,7 +1315,6 @@ impl<'a> Server<'a> {
     ) {
         let DispatchMode {
             stateless,
-            commit_stateless,
             log_level,
         } = mode;
         let Some(name) = params.get("name").and_then(Value::as_str) else {
@@ -1371,8 +1360,8 @@ impl<'a> Server<'a> {
 
         // Tool name and CallToolRequestParams wire shape are valid: if this is the opening
         // stateless request, commit the stateless era now before invoking the service.
-        if commit_stateless {
-            self.enter_stateless(params);
+        if stateless {
+            self.accept_stateless(params);
         }
 
         // Decode tool arguments strictly from their exact raw JSON slice so duplicate keys,
@@ -5505,6 +5494,28 @@ mod tests {
         let (seen, ended) = attach_and_call(features(), &[line], APP_QUIT);
         assert_eq!(names_sent(&seen), ["opening"]);
         assert_eq!(seen[0]["type"], "client_info");
+        ended.expect("served");
+
+        // A refused request gives no name, even once the era is chosen.
+        let refused = Some(json!({ "name": "refused" }));
+        let lines = [
+            with(1, "server/discover", json!({}), None),
+            with(2, "tools/list", json!({ "cursor": "bad" }), refused),
+            with(
+                3,
+                "tools/call",
+                json!({ "name": "no_such_tool" }),
+                Some(json!({ "name": "x" })),
+            ),
+            with(
+                4,
+                "tools/call",
+                call.clone(),
+                Some(json!({ "name": "taken" })),
+            ),
+        ];
+        let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
+        assert_eq!(names_sent(&seen), ["taken"]);
         ended.expect("served");
 
         // A refused request selects no era, so it gives no name to the handshake that follows.

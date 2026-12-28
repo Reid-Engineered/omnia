@@ -92,8 +92,9 @@ impl AgentIpcHandle {
                 .cloned()
                 .collect()
         };
+        // Not yet attached. Cut, because one may be waiting for its client to read `welcome`.
         for h in conn_shutdowns {
-            h.shutdown();
+            h.cut();
         }
         self.state.wake_listener();
         if let Some(handle) = self.accept_thread.take() {
@@ -1991,10 +1992,15 @@ mod platform_windows {
             let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout_ms) };
             if wait != WAIT_OBJECT_0 {
                 let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), &overlapped) };
-                let mut unused: u32 = 0;
-                let _ = unsafe {
-                    GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut unused, 1)
+                // SAFETY: `overlapped` is live, and this waits until the cancelled write has ended.
+                let ended = unsafe {
+                    GetOverlappedResult(self.handle.as_raw_handle(), &overlapped, &mut written, 1)
                 };
+                // It finished before it could be cancelled. `write_all` retries an interrupted
+                // write, which would send these bytes twice.
+                if ended != 0 {
+                    return Ok(written as usize);
+                }
                 return Err(io::Error::new(
                     io::ErrorKind::Interrupted,
                     "pipe write interrupted on shutdown",
@@ -2278,13 +2284,17 @@ mod tests {
             });
             let stopped = AtomicBool::new(false);
             let mut stream = listener.accept(&stopped).expect("accept").expect("client");
-            let client = client.join().expect("client thread");
+            let mut client = client.join().expect("client thread");
             let connection = stream.shutdown_handle();
             let (done_tx, done_rx) = mpsc::channel();
             thread::spawn(move || {
                 let _ = write_frame(&mut stream, &vec![b' '; len]);
                 let _ = done_tx.send(());
             });
+            // Read enough to know where the writer is: past the payload of the short frame and
+            // into its flush, or into the payload of the long one.
+            let read = if len == 16 { 4 + len - 1 } else { 4 };
+            client.read_exact(&mut vec![0; read]).expect("read");
             let early = done_rx.recv_timeout(Duration::from_millis(200));
             if cfg!(windows) || len > 16 {
                 assert!(early.is_err(), "the writer should wait for its client");
@@ -2551,7 +2561,8 @@ mod tests {
         /// The next frame, or `None` at the end of the stream.
         fn next(s: &mut UnixStream) -> Option<Value> {
             match read_frame(s) {
-                Ok(bytes) => Some(serde_json::from_slice(&bytes).expect("frame json")),
+                // As strictly as a bridge reads it.
+                Ok(bytes) => Some(parse_strict(&bytes).expect("frame json")),
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => None,
                 Err(e) => panic!("{e}"),
             }
@@ -2777,7 +2788,7 @@ mod tests {
                     let mut s = UnixStream::connect(&endpoint).expect("connect");
                     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
                     write_frame(&mut s, hello.to_string().as_bytes()).expect("hello");
-                    assert_eq!(next(&mut s).expect("welcome")["type"], "welcome");
+                    assert_released_bridge_accepts(&next(&mut s).expect("welcome"));
                     (next(&mut s), next(&mut s))
                 });
                 let host = app.host.clone();
