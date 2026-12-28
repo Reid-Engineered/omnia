@@ -81,7 +81,7 @@ codesign --verify --strict /Applications/Omnia.app
 | --- | --- |
 | `omnia-app` (`omnia-app.exe` / `Omnia.app`) | The desktop application |
 | `omnia` (`omnia.exe` / `Omnia.app/Contents/MacOS/omnia`) | The command-line tool: agent and scripting access to the same document commands (`omnia help`) |
-| `ngspice/` (`Omnia.app/Contents/Resources/ngspice/`) | The bundled ngspice engine: `omnia-ngspice-worker`, the replaceable `libngspice` shared library, its build audit, licences and unmodified source |
+| `ngspice/` (`Omnia.app/Contents/Resources/ngspice/`) | The bundled ngspice engine: `omnia-ngspice-worker`, the replaceable `libngspice` shared library, its build audit, licences, and source with the Omnia patch |
 | `examples/` (`Omnia.app/Contents/Resources/examples/`) | Example circuits (see `examples/README.md`) |
 | `LICENSE`, `NOTICE`, `BRAND.md`, `THIRD_PARTY.md`, `THIRD_PARTY-RUST.txt` | Omnia's licence, attribution, brand policy, third-party assets and Rust crate licence notices |
 | `SHA256SUMS.txt` | SHA-256 of every other file (archives and Windows `.msi` install) |

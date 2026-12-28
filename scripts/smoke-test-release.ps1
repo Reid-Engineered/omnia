@@ -10,7 +10,7 @@ variable removed, and checks:
   1. SHA256SUMS.txt verifies and lists exactly the files in the archive; the ngspice bundle's own
      MANIFEST.sha256 verifies;
   2. LICENSE, NOTICE, THIRD_PARTY.md, the LGPLv2.1 s.6 replacement notice, the ngspice licence
-     texts and the unmodified ngspice source tarball are present;
+     texts, the unmodified ngspice source tarball and the Omnia patch to it are present;
   3. `omnia version|help` and `omnia-app --version|--help` run and report the archive version;
   4. the archive's own copy of build-ngspice.ps1 -Audit passes on libngspice-0.dll and
      omnia-ngspice-worker.exe, and neither omnia.exe nor omnia-app.exe imports libngspice (SINV11);
@@ -144,7 +144,8 @@ try {
         foreach ($f in @("LICENSE", "NOTICE", "BRAND.md", "THIRD_PARTY.md", "README.md", "QUICKSTART.md", "BUILD-INFO.txt",
                 "ngspice\REPLACING-LIBNGSPICE.txt", "ngspice\AUDIT.txt", "ngspice\BUILD-INFO.txt",
                 "ngspice\licenses\ngspice-COPYING.txt", "ngspice\licenses\ngspice-numparam-readme.txt",
-                "ngspice\licenses\MinGW-RUNTIME-NOTICE.txt", "ngspice\source\build-ngspice.ps1")) {
+                "ngspice\licenses\MinGW-RUNTIME-NOTICE.txt", "ngspice\source\build-ngspice.ps1",
+                "ngspice\source\ngspice-patches\0001-optran-minimum-time-step.patch")) {
             $p = Join-Path $Pkg $f
             if (-not ((Test-Path -PathType Leaf $p) -and ((Get-Item $p).Length -gt 0))) { throw "missing or empty: $f" }
         }

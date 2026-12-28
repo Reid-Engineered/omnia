@@ -7,7 +7,7 @@
 #   1. SHA256SUMS.txt verifies and lists exactly the files in the archive; the ngspice bundle's
 #      own MANIFEST.sha256 verifies;
 #   2. LICENSE, NOTICE, THIRD_PARTY.md, the LGPLv2.1 s.6 replacement notice, the ngspice licence
-#      texts and the unmodified ngspice source tarball are present;
+#      texts, the unmodified ngspice source tarball and the Omnia patch to it are present;
 #   3. `omnia version|help` and `omnia-app --version|--help` run and report the archive version;
 #   4. the archive's own copy of scripts/build-ngspice.sh --audit passes on libngspice and
 #      omnia-ngspice-worker, and neither omnia nor omnia-app links libngspice (SINV11);
@@ -125,7 +125,7 @@ for f in LICENSE NOTICE BRAND.md THIRD_PARTY.md README.md QUICKSTART.md BUILD-IN
 done
 for f in REPLACING-LIBNGSPICE.txt AUDIT.txt BUILD-INFO.txt \
   licenses/ngspice-COPYING.txt licenses/ngspice-numparam-readme.txt \
-  source/build-ngspice.sh; do
+  source/build-ngspice.sh source/ngspice-patches/0001-optran-minimum-time-step.patch; do
   [ -s "$ngspice_root/$f" ] || die "missing or empty: ngspice/$f"
 done
 ls "$ngspice_root"/source/ngspice-*.tar.gz >/dev/null 2>&1 || die "missing the unmodified ngspice source tarball in ngspice/source/"

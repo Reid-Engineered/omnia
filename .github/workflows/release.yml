@@ -88,6 +88,7 @@ jobs:
             bison
             flex
             diffutils
+            patch
 
       - name: Check the tag matches the workspace version
         if: startsWith(github.ref, 'refs/tags/v')

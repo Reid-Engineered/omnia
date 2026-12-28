@@ -105,7 +105,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}\omnia-ngspice-artifact
-          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1', 'scripts/ngspice-patches/*') }}
 
       - name: Set up MSYS2 UCRT64 for libngspice build (cache miss only)
         id: msys2
@@ -122,6 +122,7 @@ jobs:
             bison
             flex
             diffutils
+            patch
 
       - name: Build and audit SD12 libngspice-0.dll (cache miss only)
         if: steps.ngspice-cache.outputs.cache-hit != 'true'
