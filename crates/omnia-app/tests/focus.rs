@@ -419,11 +419,14 @@ fn uinv12_tab_and_shift_tab_cycle_workspace_in_order(cx: &mut TestAppContext) {
     assert!(h.focused(&run_focus, cx));
 }
 
-/// `UINV12`, `UD22`, `UINV15` (U7.1): with the Toolbox open, Tab goes from the toolbar to the
-/// Inspector, Project and Visibility tabs, then to the active pane's stops, then to the sheet;
-/// Shift+Tab walks back. A hidden pane contributes no stop.
+/// `UINV12`, `UD24`, `UINV15` (U8.2): with the Toolbox open, Tab goes from the toolbar to the
+/// close button, the search field, the tree, the bottom tabs, the Inspector's collapse button and
+/// its fields, then to the sheet; Shift+Tab walks back. A collapsed Inspector leaves only its
+/// button.
 #[gpui::test]
-fn uinv12_toolbox_tabs_then_active_pane_between_toolbar_and_sheet(cx: &mut TestAppContext) {
+fn uinv12_toolbox_header_pane_tabs_then_inspector_between_toolbar_and_sheet(
+    cx: &mut TestAppContext,
+) {
     let (h, cx) = open_shell(cx);
     cx.update(|_, cx| {
         h.workspace
@@ -442,44 +445,49 @@ fn uinv12_toolbox_tabs_then_active_pane_between_toolbar_and_sheet(cx: &mut TestA
                 .clone(),
         )
     });
-    let tab = |tab: ToolboxTab, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| toolbox.read(cx).tab_focus(tab).clone())
-    };
-    let tabs = [
-        tab(ToolboxTab::Inspector, cx),
-        tab(ToolboxTab::Project, cx),
-        tab(ToolboxTab::Visibility, cx),
-    ];
-    let in_pane = |cx: &mut VisualTestContext| {
+    let stops = cx.update(|_, cx| {
+        let toolbox = toolbox.read(cx);
+        let hierarchy = toolbox.hierarchy_pane().read(cx);
+        vec![
+            toolbox.close_focus().clone(),
+            hierarchy.search_field().read(cx).focus_handle(cx),
+            hierarchy.tree_focus().clone(),
+            toolbox.tab_focus(ToolboxTab::Hierarchy).clone(),
+            toolbox.tab_focus(ToolboxTab::Visibility).clone(),
+            toolbox.tab_focus(ToolboxTab::Project).clone(),
+            toolbox.collapse_focus().clone(),
+        ]
+    });
+    let in_inspector = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| inspector.read(cx).holds_focus(window, cx))
     };
 
-    // 1. An empty Inspector has no stops: toolbar, the three tabs, then the sheet.
+    // 1. An empty Inspector has only its button: toolbar, the seven stops, then the sheet.
     cx.update(|window, cx| window.focus(&analysis, cx));
     cx.run_until_parked();
     let mut reached = false;
     for _ in 0..20 {
         press(cx, "tab");
         assert!(!h.sheet_focused(cx), "the Toolbox comes before the sheet");
-        if h.focused(&tabs[0], cx) {
+        if h.focused(&stops[0], cx) {
             reached = true;
             break;
         }
     }
-    assert!(reached, "Tab from the toolbar reaches the Inspector tab");
-    for handle in &tabs[1..] {
+    assert!(reached, "Tab from the toolbar reaches the close button");
+    for (n, stop) in stops.iter().enumerate().skip(1) {
         press(cx, "tab");
-        assert!(h.focused(handle, cx));
+        assert!(h.focused(stop, cx), "stop {n}");
     }
     press(cx, "tab");
-    assert!(
-        h.sheet_focused(cx),
-        "after the last tab and an empty pane, the sheet"
-    );
-    press(cx, "shift-tab");
-    assert!(h.focused(&tabs[2], cx));
+    assert!(h.sheet_focused(cx), "then the sheet");
+    for (n, stop) in stops.iter().enumerate().rev() {
+        press(cx, "shift-tab");
+        assert!(h.focused(stop, cx), "stop {n} backwards");
+    }
 
-    // 2. With a part shown, Tab after the last tab enters the Inspector pane.
+    // 2. With a part shown, Tab after the collapse button enters the Inspector's fields, which
+    // come before the sheet.
     let (doc, overlay) = cx.update(|_, cx| {
         let ws = h.workspace.read(cx);
         let document = ws.active_document().unwrap().read(cx);
@@ -506,53 +514,22 @@ fn uinv12_toolbox_tabs_then_active_pane_between_toolbar_and_sheet(cx: &mut TestA
         overlay.update(cx, |overlay, cx| overlay.set_selection(vec![part], cx));
     });
     cx.run_until_parked();
+    let collapse = &stops[6];
+    cx.update(|window, cx| window.focus(collapse, cx));
+    cx.run_until_parked();
     press(cx, "tab");
-    assert!(in_pane(cx), "the active pane's first stop follows the tabs");
+    assert!(in_inspector(cx), "the first field follows the button");
     press(cx, "shift-tab");
-    assert!(h.focused(&tabs[2], cx));
+    assert!(h.focused(collapse, cx));
 
-    // 3. On Project (a pointer switch), the hidden Inspector exposes no stop: Tab enters the
-    // Project pane (its search field, then its folder and design rows: `Unsaved` and the one
-    // untitled design), and only then reaches the sheet.
-    click_on(cx, "toolbox-tab-project");
-    assert!(
-        h.focused(&tabs[2], cx),
-        "a pointer tab switch moves no focus"
-    );
-    let project = cx.update(|_, cx| toolbox.read(cx).project_pane().clone());
-    let search = cx.update(|_, cx| project.read(cx).search_field().read(cx).focus_handle(cx));
+    // 3. Collapsed, the fields are no stops (UINV15).
+    press(cx, "enter");
+    assert!(h.focused(collapse, cx), "the button keeps focus");
     press(cx, "tab");
-    assert!(
-        h.focused(&search, cx),
-        "Tab after the last tab enters the Project pane"
-    );
-    assert!(!in_pane(cx), "UINV15: the hidden Inspector has no stop");
-    for n in 0..2 {
-        press(cx, "tab");
-        let row = cx
-            .update(|_, cx| project.read(cx).row_focus(n))
-            .expect("folder and design rows are stops");
-        assert!(h.focused(&row, cx), "row {n} is a stop");
-    }
-    press(cx, "tab");
-    assert!(h.sheet_focused(cx), "the sheet follows the Project rows");
-    assert!(!in_pane(cx));
-    for _ in 0..4 {
-        press(cx, "shift-tab");
-        assert!(
-            !in_pane(cx),
-            "UINV15: Shift+Tab never lands in the hidden pane"
-        );
-    }
-    assert!(h.focused(&tabs[2], cx));
-    for _ in 0..2 {
-        press(cx, "shift-tab");
-        assert!(
-            !in_pane(cx),
-            "UINV15: Shift+Tab never lands in the hidden pane"
-        );
-    }
-    assert!(h.focused(&tabs[0], cx));
+    assert!(h.sheet_focused(cx), "UINV15: no field is a stop");
+    press(cx, "shift-tab");
+    assert!(h.focused(collapse, cx));
+    assert!(!in_inspector(cx));
 }
 
 #[gpui::test]
@@ -1955,12 +1932,11 @@ fn u4_5_switching_to_home_under_open_modal_restores_home_focus(cx: &mut TestAppC
     assert!(h.sheet_focused(cx));
 }
 
-/// UINV12, UD22 (U7.3): on Project, the search field and each folder and design row are stops
-/// in display order between the Toolbox tabs and the sheet; the active design's Sheet 1 and
-/// Instruments rows are not; a collapsed folder's designs contribute no stops; and with the
-/// Toolbox on Inspector the Project rows are not mounted.
+/// UINV12, UD24 (U8.2): on Project, the search field and the tree are one stop each between the
+/// close button and the bottom tabs, however many rows there are; arrows move inside the tree;
+/// and on another tab the pane is not mounted and exposes no stop.
 #[gpui::test]
-fn uinv12_project_rows_are_stops_collapsed_rows_are_not(cx: &mut TestAppContext) {
+fn uinv12_project_tree_is_one_stop(cx: &mut TestAppContext) {
     let (h, cx) = open_shell(cx);
     // Two saved designs in one folder beside the untitled one: Unsaved, then `p` (a, b).
     cx.update(|window, cx| {
@@ -2000,73 +1976,53 @@ fn uinv12_project_rows_are_stops_collapsed_rows_are_not(cx: &mut TestAppContext)
                 .collect()
         })
     };
-    // `b` is active: Unsaved / Untitled 1, then p / a / b / Sheet 1 / Instruments.
-    assert_eq!(
-        labels(cx),
-        [
-            "Unsaved",
-            "Untitled 1",
-            "p",
-            "a",
-            "b",
-            "Sheet 1",
-            "Instruments"
-        ]
-    );
-    let search = cx.update(|_, cx| project.read(cx).search_field().read(cx).focus_handle(cx));
-    let row = |n: usize, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| project.read(cx).row_focus(n))
-            .unwrap_or_else(|| panic!("row {n} has no focus handle"))
-    };
-    let last_tab = cx.update(|_, cx| toolbox.read(cx).tab_focus(ToolboxTab::Visibility).clone());
-    cx.update(|window, cx| window.focus(&last_tab, cx));
+    assert_eq!(labels(cx), ["Unsaved", "Untitled 1", "p", "a", "b"]);
+    let (close, search, tree, first_tab) = cx.update(|_, cx| {
+        let (toolbox, project) = (toolbox.read(cx), project.read(cx));
+        (
+            toolbox.close_focus().clone(),
+            project.search_field().read(cx).focus_handle(cx),
+            project.tree_focus().clone(),
+            toolbox.tab_focus(ToolboxTab::Hierarchy).clone(),
+        )
+    });
+    cx.update(|window, cx| window.focus(&close, cx));
     cx.run_until_parked();
-
-    // Stops: search, Unsaved, Untitled 1, p, a, b (display rows 0 to 4); then the sheet. Rows 5
-    // and 6 (Sheet 1, Instruments) have no handle.
-    press(cx, "tab");
-    assert!(h.focused(&search, cx));
-    for n in 0..5 {
+    for stop in [&search, &tree, &first_tab] {
         press(cx, "tab");
-        let handle = row(n, cx);
-        assert!(h.focused(&handle, cx), "display row {n} is a stop");
+        assert!(h.focused(stop, cx));
     }
-    assert!(cx.update(|_, cx| project.read(cx).row_focus(5)).is_none());
-    assert!(cx.update(|_, cx| project.read(cx).row_focus(6)).is_none());
-    press(cx, "tab");
-    assert!(h.sheet_focused(cx), "the sheet follows the last row");
+    press(cx, "shift-tab");
+    assert!(h.focused(&tree, cx));
 
-    // Collapse `p` with Left: `a` and `b` leave the stops, and Tab goes from `p` to the sheet.
-    let p = row(2, cx);
-    cx.update(|window, cx| window.focus(&p, cx));
-    cx.run_until_parked();
+    // The cursor starts on the active design `b`; Up twice reaches `p`, which Left collapses.
+    press(cx, "up");
+    press(cx, "up");
     press(cx, "left");
     assert_eq!(labels(cx), ["Unsaved", "Untitled 1", "p"]);
-    assert!(h.focused(&p, cx), "focus stays on the collapsed folder");
-    press(cx, "tab");
-    assert!(h.sheet_focused(cx), "collapsed rows contribute no stops");
-    press(cx, "shift-tab");
-    assert!(h.focused(&p, cx));
+    assert!(h.focused(&tree, cx), "focus stays on the tree");
     press(cx, "right");
-    assert_eq!(labels(cx).len(), 7);
+    assert_eq!(labels(cx).len(), 5);
 
-    // Hidden: on Inspector the Project rows are not mounted and no stop remains.
-    click_on(cx, "toolbox-tab-inspector");
+    // Hidden: on Visibility the Project tree is not mounted and no stop remains.
+    click_on(cx, "toolbox-tab-visibility");
     assert!(cx.debug_bounds("project-tree").is_none());
     let renders = cx.update(|_, cx| project.read(cx).render_count());
-    cx.update(|window, cx| window.focus(&last_tab, cx));
+    cx.update(|window, cx| window.focus(&close, cx));
     cx.run_until_parked();
-    press(cx, "tab");
-    assert!(
-        h.sheet_focused(cx),
-        "UINV15: Project exposes no stop while hidden"
-    );
+    for _ in 0..12 {
+        press(cx, "tab");
+        assert!(
+            !h.focused(&search, cx) && !h.focused(&tree, cx),
+            "UINV15: Project exposes no stop while hidden"
+        );
+    }
     assert_eq!(cx.update(|_, cx| project.read(cx).render_count()), renders);
 }
 
 /// UINV12, UD22, UINV15 (U7.2): on Visibility, Restore all and the five layer checkboxes are
-/// stops in display order between the Toolbox tabs and the sheet, Space toggles the focused
-/// checkbox, and with the Toolbox on Inspector the pane is not mounted and exposes no stop.
+/// stops in display order between the close button and the bottom tabs, Space toggles the focused
+/// checkbox, and on another tab the pane is not mounted and exposes no stop.
 #[gpui::test]
 fn uinv12_visibility_checkboxes_are_stops(cx: &mut TestAppContext) {
     use omnia_app::panels::visibility::Layer;
@@ -2083,8 +2039,14 @@ fn uinv12_visibility_checkboxes_are_stops(cx: &mut TestAppContext) {
         let pane = toolbox.read(cx).visibility_pane().clone();
         (toolbox, pane)
     });
-    let last_tab = cx.update(|_, cx| toolbox.read(cx).tab_focus(ToolboxTab::Visibility).clone());
-    cx.update(|window, cx| window.focus(&last_tab, cx));
+    let (close, first_tab) = cx.update(|_, cx| {
+        let toolbox = toolbox.read(cx);
+        (
+            toolbox.close_focus().clone(),
+            toolbox.tab_focus(ToolboxTab::Hierarchy).clone(),
+        )
+    });
+    cx.update(|window, cx| window.focus(&close, cx));
     cx.run_until_parked();
 
     let mut stops = vec![cx.update(|_, cx| pane.read(cx).restore_focus().clone())];
@@ -2093,10 +2055,16 @@ fn uinv12_visibility_checkboxes_are_stops(cx: &mut TestAppContext) {
     }
     for (n, stop) in stops.iter().enumerate() {
         press(cx, "tab");
-        assert!(h.focused(stop, cx), "stop {n} follows the tabs in order");
+        assert!(
+            h.focused(stop, cx),
+            "stop {n} follows the close button in order"
+        );
     }
     press(cx, "tab");
-    assert!(h.sheet_focused(cx), "the sheet follows the last checkbox");
+    assert!(
+        h.focused(&first_tab, cx),
+        "the tabs follow the last checkbox"
+    );
     press(cx, "shift-tab");
     assert!(h.focused(&stops[5], cx));
 
@@ -2107,16 +2075,18 @@ fn uinv12_visibility_checkboxes_are_stops(cx: &mut TestAppContext) {
     press(cx, "space");
     assert!(cx.update(|_, cx| pane.read(cx).layers().grid));
 
-    // Hidden: on Inspector the pane is not mounted and no stop remains.
-    click_on(cx, "toolbox-tab-inspector");
+    // Hidden: on Hierarchy the pane is not mounted and no stop remains.
+    click_on(cx, "toolbox-tab-hierarchy");
     assert!(cx.debug_bounds("visibility-count").is_none());
     let renders = cx.update(|_, cx| pane.read(cx).render_count());
-    cx.update(|window, cx| window.focus(&last_tab, cx));
+    cx.update(|window, cx| window.focus(&close, cx));
     cx.run_until_parked();
-    press(cx, "tab");
-    assert!(
-        h.sheet_focused(cx),
-        "UINV15: Visibility exposes no stop while hidden"
-    );
+    for _ in 0..12 {
+        press(cx, "tab");
+        assert!(
+            stops.iter().all(|stop| !h.focused(stop, cx)),
+            "UINV15: Visibility exposes no stop while hidden"
+        );
+    }
     assert_eq!(cx.update(|_, cx| pane.read(cx).render_count()), renders);
 }

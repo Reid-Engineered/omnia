@@ -135,7 +135,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
 | UK13 | Lists (chosen) | Recent files kept: 20. Home shows 6 cards; the list view shows all 20. Window menu lists every open tab. |
 | UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `projects.ron` (UD26), `window.ron`; recovery under `recovery/`. Locations in UD10. |
-| UK15 | Toolbox header and tabs (UD22) | From `design/build-toolbox-variations.mjs`, direction A, laid out at the 260 default width (UK11); horizontal insets 16 at every width. Header: "Toolbox" Chakra Petch SemiBold 15 `text/primary` at (16, 13); the `view.toolbox` shortcut chip from the live keymap (UQ11), 20 high, radius 5, `bg/inset`, Source Code Pro Medium 11 `text/secondary`, right edge 16 from the panel's; a 1 px `rule` divider at y = 44. Tab bar at y = 56, 28 high, `bg/inset`, radius 8, three equal segments; the active segment is a raised pill inset 3 (22 high, radius 6, `bg/raised`); labels Inter 12, SemiBold `text/primary` when active, Medium `text/secondary` otherwise. Panes start at y = 96. Project: search field 32 high, radius 7, `bg/inset`, 1 px `rule`, 16 px `search` icon; tree rows 30 high, 14 indent per level, the selected row `bg/raised` radius 6; 14 px `chevron-down`/`chevron-right`, 16 px `folder-open`, `file`, `components`, `gauge` icons; names Inter 12.5; counts Source Code Pro 10.5 right-aligned; the active design's 6 px `accent/mint` dot; then a `rule` divider, a "Sheet" heading (Chakra Petch SemiBold 14) and a summary card (`bg/inset`, 1 px `rule`, radius 10) with name, kind, Parts, Nets, Instruments and File. Visibility: "N of M layers visible" Source Code Pro Medium 10.5 at y = 96 with a 14 px `rotate-clockwise` Restore all button at the right; group headings Source Code Pro SemiBold 10, letter-spacing 0.5; rows 28 high, 10 between groups; checkbox 14x14, radius 4 (on: `text/primary` fill with a 10 px `check` in `button/on-primary`, stroke 1.8; off: `bg/inset` with a `rule` stroke); labels Inter Medium 12.5, `text/primary` on, `text/secondary` off. The study's `text/muted` counts, placeholders and headings take UQ1's substitution (`text/secondary`), and its 9 px card labels use UK7's 9.5 px floor. The Sheet card is `bg/inset`, where Gray `text/secondary` is 4.43:1, so its labels and the "schematic" kind take `text/primary` too (U7.3). The study's `text/secondary` on `bg/inset` (the shortcut chip and the unselected tab labels) takes `text/primary` (Gray 4.43:1, UQ1); weight and the raised pill mark the selected tab (U7.1). Panes keep the 16 inset at the bottom as well (chosen, U7.1). All icons are already vendored. |
+| UK15 | Toolbox panes (UD22) | **UK17 replaces the header, the tab bar, the search field's size and the tree rows (U8.2); what follows about those is history. The Visibility pane, the summary card and the colour substitutions stand, the card without its "Sheet" heading and divider and inset 10.** From `design/build-toolbox-variations.mjs`, direction A, laid out at the 260 default width (UK11); horizontal insets 16 at every width. Header: "Toolbox" Chakra Petch SemiBold 15 `text/primary` at (16, 13); the `view.toolbox` shortcut chip from the live keymap (UQ11), 20 high, radius 5, `bg/inset`, Source Code Pro Medium 11 `text/secondary`, right edge 16 from the panel's; a 1 px `rule` divider at y = 44. Tab bar at y = 56, 28 high, `bg/inset`, radius 8, three equal segments; the active segment is a raised pill inset 3 (22 high, radius 6, `bg/raised`); labels Inter 12, SemiBold `text/primary` when active, Medium `text/secondary` otherwise. Panes start at y = 96. Project: search field 32 high, radius 7, `bg/inset`, 1 px `rule`, 16 px `search` icon; tree rows 30 high, 14 indent per level, the selected row `bg/raised` radius 6; 14 px `chevron-down`/`chevron-right`, 16 px `folder-open`, `file`, `components`, `gauge` icons; names Inter 12.5; counts Source Code Pro 10.5 right-aligned; the active design's 6 px `accent/mint` dot; then a `rule` divider, a "Sheet" heading (Chakra Petch SemiBold 14) and a summary card (`bg/inset`, 1 px `rule`, radius 10) with name, kind, Parts, Nets, Instruments and File. Visibility: "N of M layers visible" Source Code Pro Medium 10.5 at y = 96 with a 14 px `rotate-clockwise` Restore all button at the right; group headings Source Code Pro SemiBold 10, letter-spacing 0.5; rows 28 high, 10 between groups; checkbox 14x14, radius 4 (on: `text/primary` fill with a 10 px `check` in `button/on-primary`, stroke 1.8; off: `bg/inset` with a `rule` stroke); labels Inter Medium 12.5, `text/primary` on, `text/secondary` off. The study's `text/muted` counts, placeholders and headings take UQ1's substitution (`text/secondary`), and its 9 px card labels use UK7's 9.5 px floor. The Sheet card is `bg/inset`, where Gray `text/secondary` is 4.43:1, so its labels and the "schematic" kind take `text/primary` too (U7.3). The study's `text/secondary` on `bg/inset` (the shortcut chip and the unselected tab labels) takes `text/primary` (Gray 4.43:1, UQ1); weight and the raised pill mark the selected tab (U7.1). Panes keep the 16 inset at the bottom as well (chosen, U7.1). All icons are already vendored. |
 
 ### Constants for UD23 to UD25 (approved at UH6, 2026-12-26)
 
@@ -145,7 +145,7 @@ the task that builds them, which also edits the constants they replace (roadmap 
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK16 | Stacked toolbars (UD23) | Built by U8.1. Row 1 is 36 high; row 2 is 37 with its 1 px `rule` on top: 73 in total, on `bg/panel`. The sheet starts at y = 115. Rows inset 10 from both edges. Buttons take clicks over 30x30 (32x30 for the placement icons) with no dead space between them, but their hover and active fill is drawn 26x28 (28x28), so neighbouring fills are 4 apart (UINV20); hover `bg/inset`; active `bg/raised` with a 1 px `rule` border. Icons 18 px at 1.35 px; the twelve placement icons keep 22 px at 1.45 px. No group fills: groups are separated by a 1x20 hairline (`text/muted` at 45% opacity) with 7 on each side. Row 1 is 937 wide with its insets, row 2 is 779. The analysis picker, Run, Pause, Stop, time pill and "In use" picker keep UK3's widths; the pickers are 28 high. |
-| UK17 | Design Toolbox stack (UD24) | Replaces UK15's header and tab bar. Two `bg/panel` panels, radius 10, 6 apart, in the UK11 Toolbox dock. Headers are 34 high: Chakra Petch SemiBold 14, a 1 px `rule` below, 24x24 icon buttons. Top panel: "Design Toolbox" header with a close button; a search field 28 high, inset 10; tree rows 24 high with a 22 high fill, so a hovered row stays 2 clear of the selected one, 16 indent per level with guide lines, Inter 12.5, counts and values Source Code Pro 10.5; a bottom tab bar 30 high on `bg/inset`, tabs 26 high, 4 apart, with 7 px side padding, Inter 12, SemiBold when active. The active tab is `bg/panel` and joins the panel above; a hovered tab is a separate 20 high `bg/card` pill, never the active tab's shape or colour. Bottom panel: Inspector, 208 high by default with its header, 120 to 60% of the dock (chosen), 34 when collapsed. It starts collapsed when the dock is under 480 high. |
+| UK17 | Design Toolbox stack (UD24) | Built by U8.2. Replaces UK15's header and tab bar. Two `bg/panel` panels, radius 10, 6 apart, in the UK11 Toolbox dock. Headers are 34 high: Chakra Petch SemiBold 14, a 1 px `rule` below, 24x24 icon buttons. Top panel: "Design Toolbox" header with a close button; a search field 28 high, inset 10; tree rows 24 high with a 22 high fill, so a hovered row stays 2 clear of the selected one, 16 indent per level with guide lines, Inter 12.5, counts and values Source Code Pro 10.5; a bottom tab bar 30 high on `bg/inset`, tabs 26 high, 4 apart, with 7 px side padding, Inter 12, SemiBold when active. The active tab is `bg/panel` and joins the panel above; a hovered tab is a separate 20 high `bg/card` pill, never the active tab's shape or colour. Bottom panel: Inspector, 208 high by default with its header, 120 to 60% of the dock (chosen), 34 when collapsed. It starts collapsed when the dock is under 480 high as it opens, until the user expands or collapses it in that window. Chosen in U8.2 from the mockup: header icons 14 in radius 6 buttons, tab and row fills radius 7, rows inset 6, chevrons 12, row icons 14, guide lines 1 px `text/muted` at 40%. `text/secondary` on `bg/inset` is 4.43:1 in Gray, so every tab label takes `text/primary` (UQ1). |
 | UK18 | Agent dock (UD25) | Right of the sheet and left of the instruments strip, 300 wide, not resizable, 6 from both. The sheet keeps at least 480 beside it (chosen; UK11's 320 still holds without it). Header 34 high, as UK17. Text buttons 28 high, or 22 for Disconnect and Undo; radius 7. Request card inset 10, `bg/card`, 1 px `rule`, radius 9. Activity rows: time in Source Code Pro 11 in a 36 px column, text Inter 12.5, detail Inter 11.5. Toolbar badge 14 high, `button/primary` fill, Inter SemiBold 9.5. |
 
 ### Constants for UD26 (approved by the owner, 2026-12-27)
@@ -203,7 +203,7 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
  ├── Toolbar ·cached·         icon groups, pickers, sim     ← CommandState flips only
  ├── body row
  │   ├── Dock(Toolbox) ·cached·, optional
- │   │    └── ToolboxPanel: header, tab bar, one pane (UD22)
+ │   │    └── ToolboxPanel: header, one pane, bottom tabs; Inspector panel (UD24)
  │   ├── SheetArea
  │   │    ├── SheetCanvas (active tab) ·cached·  ── OverlayView ── SheetView ·cached·  (canvas plan D7)
  │   │    ├── InstrumentLayer ·cached·  floating frames, z-order (UD5)
@@ -422,7 +422,7 @@ while the canvas §10 reference/golden upgrade gate is pending.
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
 | `ToastLayer` | queue of at most 3 toasts | push, dismiss, expiry |
-| `ToolboxPanel` (UD22) | active `ToolboxTab`, the cached project view, search text, expanded rows; `PartInspector` as the Inspector pane | its own input; the project view on tab-list and `DocumentEvent` changes; the Inspector feed while open on Inspector |
+| `ToolboxPanel` (UD24) | active `ToolboxTab`, the Inspector's height and whether it is expanded; in each tree the cached project view, search text, expanded rows and cursor; `PartInspector` as the lower panel | its own input; the project view on tab-list and `DocumentEvent` changes; the Inspector feed while open and expanded |
 | `HomeScreen`, `FirstBootScreen`, dialogs | their own state | their own input |
 
 - App globals: `Prefs` (UD14), `ActiveTheme` (UD13), `RecentFiles` (UD10), `ProjectList` (UD26).
@@ -605,9 +605,9 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
 
 ### UD12 Layout: docks, splitters, and a defined order of giving way. DECIDED
 
-**Approved change (UH6, 2026-12-26):** UD24 changes when the
-Inspector is fed, and UD25 adds a right dock. This section describes the app until U8.2
-and U8.5 build them and update it. UD23's part (the toolbar no longer gives way) is built (U8.1).
+**Approved change (UH6, 2026-12-26):** UD25 adds a right dock. This section describes the app
+until U8.5 builds it and updates it. UD23's part (the toolbar no longer gives way, U8.1) and
+UD24's (the Inspector as a panel of its own, U8.2) are built.
 
 - The Toolbox dock is left of the sheet. Spreadsheet and Results share the bottom dock and sit
   side by side when both are open. Sizes, limits and the sheet's minimum are UK11. Ctrl+1, 2 and
@@ -615,9 +615,8 @@ and U8.5 build them and update it. UD23's part (the toolbar no longer gives way)
 - **Toolbox part inspector** (added 2026-12-09; drafts in `design/omnia.figcraft`, section
   `07 · Part inspector (draft)`, Gray and Graphite; Study A refinement in section `08` of
   `Screens · 0.1`, PR #317, is deferred to post-`0.1.0` per the 2026-12-11 `UQ17` freeze; the 2026-12-12 reopening admits only the Test Run 1 fixes). The
-  Toolbox dock's
-  content is `panels::inspector::PartInspector`, mounted with `StubPanel::set_content` (the
-  `dock-toolbox` selector, `KeyContext::Panel` and `PANEL_RADIUS` frame are unchanged). It shows
+  Toolbox dock's lower panel is `panels::inspector::PartInspector` (UD24; the `dock-toolbox`
+  selector and `KeyContext::Panel` are unchanged). It shows
   an empty state, a selection summary (several items, or one wire or label), or the one selected
   part: header (definition name, else symbol name, and the binding: primitive kind, `.model`,
   `.subckt` or unmodelled), Designator (`SetText`, empty refused inline), Value only when the
@@ -657,11 +656,15 @@ and U8.5 build them and update it. UD23's part (the toolbar no longer gives way)
   and the inspector rebuilds fields only when the part, its definition or the document lineage
   changes (a new revision of the same part updates texts and keeps focus and drafts). Focusing a
   field refreshes the window once (UG15, UQ14); selection moves, drafts, errors and Esc paint
-  `SheetView` 0 times (UB3), and a closed inspector renders nothing (UB5). With the Design
-  Toolbox (UD22, U7.1), `PartInspector` becomes the Inspector pane of `ToolboxPanel`: its own
-  "Inspector" title and 12 px outer padding move out, and "while the Toolbox is open" above
-  means open with the Inspector tab active. `PartActivated` also switches the Toolbox to
-  Inspector before focusing the field.
+  `SheetView` 0 times (UB3), and a closed inspector renders nothing (UB5). With the
+  Inspector as the Toolbox's lower panel (UD24, U8.2), `PartInspector` draws that panel's
+  header (title, designator, collapse button) above its body, and "while the Toolbox is open"
+  above means open with the panel expanded. `PartActivated` also expands the panel before
+  focusing the field, on whatever tab the Toolbox shows. The panel is 208 high by default, so a
+  control that takes focus, by Tab or by `PartActivated`, scrolls its row into view, and again
+  when the row or the panel changes size, but not when the user scrolls away
+  (`panels::reveal`; chosen, U8.2). When another design is activated while a field has focus,
+  focus moves to the incoming sheet, because the field leaves with its design (UINV12).
 - Toggling is instant (UK12): no animated size changes, because an animated dock would resize
   the sheet every frame. A splitter drag changes the sheet's viewport and so repaints the sheet,
   at most once per frame (UB3).
@@ -953,8 +956,8 @@ and U8.5 build them and update it. UD23's part (the toolbar no longer gives way)
 
 ### UD22 Design Toolbox: three tabs. DECIDED (direction A locked by the owner, 2026-12-17)
 
-**Approved change (UH6, 2026-12-26):** UD24 replaces the header, the tab set, One pane and the Inspector
-tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
+**Changed by UD24 (UH6, 2026-12-26; built by U8.2).** UD24 replaces the header, the tab set and its
+place, the Inspector tab and the row-by-row focus stops. Below, only what still holds is kept.
 
 - The owner chose direction **A · Three tabs** of the Design Toolbox study on 2026-12-17
   (`design/omnia-toolbox-variations.figcraft`, boards `design/boards/omnia-toolbox-a-tabs.png`
@@ -962,42 +965,33 @@ tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
   only. Implementation guidance is [design-toolbox-plan.md](../design-toolbox-plan.md). Sizes
   are UK15; colours are existing Theme tokens (UINV1). The study's project names, sibling
   designs and counts are illustrative: the Toolbox shows only what the documents hold.
-- **Shell.** `panels::toolbox::ToolboxPanel` is the Toolbox `StubPanel`'s content. It owns the
-  header ("Toolbox" with the `view.toolbox` shortcut chip from the live keymap), the
-  Inspector / Project / Visibility tab bar and one pane. The dock keeps `dock-toolbox`,
-  `KeyContext::Panel`, `PANEL_RADIUS` and UK11's sizing and collapse rules; 260 x 718 is only
-  the mockup frame.
-- **State.** `ToolboxTab { Inspector, Project, Visibility }` belongs to the window's
-  `ToolboxPanel`, default Inspector (UQ25). It is not written to `.omnia`, `prefs.ron` or
-  `window.ron`. Ctrl+1 opens and closes the dock as before and reopening keeps the tab. No new
-  action or shortcut.
+- **Shell.** `panels::toolbox::ToolboxPanel` is the Toolbox `StubPanel`'s content and draws the
+  two panels of UD24. The dock keeps `dock-toolbox`, `KeyContext::Panel` and UK11's sizing and
+  collapse rules; 260 x 718 is only the mockup frame.
+- **State.** `ToolboxTab` belongs to the window's `ToolboxPanel` (UQ25). It is not written to
+  `.omnia`, `prefs.ron` or `window.ron`. Ctrl+1 opens and closes the dock and reopening keeps
+  the tab. No new action or shortcut.
 - **Tabs.** A `Role::TabList` of three `Role::Tab`s with selected state, as Home's filter tabs
   and the Results tabs. Each tab is a UINV12 stop; Enter or Space activates the focused tab and
-  focus stays on it; Tab after the last tab moves into the active pane. The Toolbox's stops
-  follow the toolbar's and come before the sheet's, its place on screen (chosen; a
-  `tab_order::TOOLBOX_BASE` = 2_700 between `TOOLBAR_SIM` and `SHEET`, a tab group holding the
-  three tabs and then a nested group for the pane, U7.1). Pointer activation happens on
-  release from the tab's own mouse-down and mouse-up handlers and moves no GPUI focus (UG15,
-  UG16, UQ14), except the hidden-focus move below when the pane being hidden holds focus.
+  focus stays on it. The Toolbox's stops follow the toolbar's and come before the sheet's, its
+  place on screen (chosen; a `tab_order::TOOLBOX_BASE` = 2_700 between `TOOLBAR_SIM` and
+  `SHEET`). Pointer activation happens on release from the tab's own mouse-down and mouse-up
+  handlers and moves no GPUI focus (UG15, UG16, UQ14), except the hidden-focus move below when
+  the pane being hidden holds focus.
 - **One pane.** Only the active pane is mounted. A hidden pane renders 0 times and contributes
   no focus stop (UINV15). Switching tabs by pointer while GPUI focus is outside the Toolbox
   pane, and hovering the header or tabs, paint `SheetView` 0 times (UINV2); a switch that must
   move focus out of the hidden pane is the counted UG15 refresh below, not a zero-paint case; opening or closing the dock resizes the sheet and is held to
   UB3's at most one sheet paint per frame.
-- **Inspector.** The pane is `PartInspector`'s body, fields, scroll, footer and `inspector`
-  selectors (UD12) without its own title and outer padding. `sync_inspector` and
-  `Document::set_track_selection_target` run only while the dock is open with Inspector
-  active; switching to Inspector syncs the active document. `PartActivated` opens the dock if
-  closed, switches to Inspector, then focuses the primary field (UD12). A plain selection
-  change while Project or Visibility is active does not switch tabs (UQ26).
-- **Hidden focus.** Switching away from a pane that holds GPUI focus takes the close-Toolbox
-  path (`flush_and_discard_invalid_drafts`), moves focus to the newly selected tab (chosen) and never leaves
-  a hidden text field focused. Closing the Toolbox (Ctrl+1) while GPUI focus is on one of its
-  tabs or pane controls returns focus to the sheet, so the keyboard stays alive (chosen, U7.1,
-  UINV12). The flush is the Inspector's existing edit commit (UD12): a
-  valid draft becomes one ordinary `SheetCanvas` edit and one undo step, exactly as closing the
-  Toolbox commits it today; an invalid draft is dropped with the document unchanged. A tab change with focus elsewhere leaves focus alone. That necessary
-  focus move is counted as the window refresh UG15 and UQ14 allow, not hidden in a paint count.
+- **Hidden focus.** Switching away from a pane that holds GPUI focus moves focus to the newly
+  selected tab (chosen). Collapsing an Inspector that holds it takes the close-Toolbox path
+  (`flush_and_discard_invalid_drafts`) and moves focus to the collapse button (UD24), so no
+  hidden text field stays focused. Closing the Toolbox (Ctrl+1 or its close button) while GPUI
+  focus is on one of its controls returns focus to the sheet, so the keyboard stays alive
+  (chosen, U7.1, UINV12). The flush is the Inspector's existing edit commit (UD12): a valid
+  draft becomes one ordinary `SheetCanvas` edit and one undo step; an invalid draft is dropped
+  with the document unchanged. With focus elsewhere, focus is left alone. The necessary focus
+  move is counted as the window refresh UG15 and UQ14 allow, not hidden in a paint count.
 - **Project.** Derived UI, not a project file (UQ3, UQ22). Inputs are the open `Document`s in
   tab order with their cached names, paths and part and net counts, the active index, and the
   active document's count of placed parts whose symbol class is
@@ -1009,30 +1003,27 @@ tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
     tab list; untitled designs share one synthetic group named `Unsaved` (chosen). Only open
     designs are shown; the tree never shows or opens a closed file.
   - Rows: a folder row with its count of open designs; design rows, the active one marked with
-    the `accent/mint` dot; under the active design, which expands by itself, one "Sheet 1" row
-    (UQ3), selected, with its part count, and an "Instruments" row with the Instrument-class
-    count. The Sheet summary card shows "Sheet 1", "schematic", the part, net and instrument
+    the `accent/mint` dot and selected. Its sheet and parts are Hierarchy's (UD24). The Sheet
+    summary card shows "Sheet 1", "schematic", the part, net and instrument
     counts and the file name. "Sheet 1" and "schematic" are UI labels until sheets have names.
     A count that is unavailable is hidden, never shown as a placeholder.
   - Interaction: a design row activates that design through `Workspace::activate`, the tab
     strip's path. Chevrons only expand or collapse. No rename, close, create or drag. The search
-    field filters folder, design and sheet names and never changes the active design; no match
+    field filters folder and design names and never changes the active design; no match
     shows a quiet empty state. The study's `Revert` footer label is not built.
   - Keyboard and accessibility: `Role::Tree` and `Role::TreeItem` (AccessKit, re-exported by
-    the pinned GPUI), `Role::Button` chevrons. The search field and the folder and design rows
-    are UINV12 stops; Enter or Space activates, Left and Right collapse and expand, collapsed
-    rows contribute no stops, and row pointer activation moves no focus (UQ14). The search
+    the pinned GPUI), `Role::Button` chevrons. The search field and the tree are one UINV12
+    stop each (UD24), and row pointer activation moves no focus (UQ14). The search
     field is a UD16 text field and takes focus when clicked.
   - Chosen (U7.3): a folder row's activation (press and release on its label, Enter, Space)
-    toggles it like its chevron; Left and Right collapse and expand the focused folder or the
-    active design. A design that becomes active expands itself and its folder. While the
+    toggles it like its chevron. A design that becomes active expands its folder. While the
     search text is non-empty, matching rows and their ancestors are drawn expanded whatever
     the chevrons say, and a folder whose own name matches keeps all its designs; the chevrons'
     state returns when the search is cleared, and Esc in the field clears it. The Sheet card
     stays for the active design while a search filters the tree. A design still loading or
-    failed supplies no part, net or Instruments count, so its row, the sheet rows and the card
+    failed supplies no part, net or Instruments count, so its rows and the card
     omit them; the card's File line shows only for a saved design. The project view is built
-    only while the Toolbox is open on Project (a hidden or closed pane adds no work) and the
+    only while the Toolbox is open on Project or Hierarchy (a hidden or closed pane adds no work) and the
     pane repaints only when the view changed.
 - **Visibility.** The five layers the sheet can back, in the study's groups: Schematic
   (Designators, Values, Net names, Pin numbers) and Canvas (Grid). ERC marks, Probes and Notes
@@ -1054,16 +1045,20 @@ tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
     drawn inside `panels/visibility.rs`: the one in `approval.rs` is private to that dialog and
     drawn at 16 px, so no `widgets/checkbox.rs` is added.
 - **Not document data.** Tabs, the project tree and layer visibility never change a document,
-  its undo history, modified or autosave state, ERC or simulation results (UINV16). The one
-  document change a tab switch can carry is the Inspector draft commit under Hidden focus: an
-  edit the user already typed, committed through the Inspector's existing path, not a change
-  caused by Toolbox view state.
+  its undo history, modified or autosave state, ERC or simulation results (UINV16). Collapsing
+  the Inspector or closing the Toolbox can carry the draft commit under Hidden focus: an edit
+  the user already typed, committed through the Inspector's existing path. A tab switch never
+  does (UD24).
 - **Selectors.** Tests and goldens address the Toolbox by these `debug_selector` names, beside
-  the kept `dock-toolbox` and `inspector` (UD12): `toolbox-header`, `toolbox-tabs` (the tab
-  list), `toolbox-tab-inspector`, `toolbox-tab-project`, `toolbox-tab-visibility`,
-  `toolbox-pane` (the mounted pane); Project: `project-search`, `project-empty`,
+  the kept `dock-toolbox` and `inspector` (UD12): `toolbox-panel`, `toolbox-header`,
+  `toolbox-close`, `toolbox-tabs` (the tab list), `toolbox-tab-hierarchy`,
+  `toolbox-tab-visibility`, `toolbox-tab-project` (each with a `-fill`), `toolbox-pane` (the
+  mounted pane), `splitter-inspector`, `toolbox-inspector`, `inspector-header`,
+  `inspector-header-designator`, `inspector-collapse`; Hierarchy: `hierarchy-search`,
+  `hierarchy-empty`, `hierarchy-scroll`, `hierarchy-tree`, `hierarchy-design-<n>`,
+  `hierarchy-chevron-<n>`, `hierarchy-sheet`, `hierarchy-active-dot`; Project: `project-search`, `project-empty`,
   `project-tree`, `project-group-<n>`, `project-design-<n>`, `project-chevron-<n>` (`<n>` the
-  0-based row index in display order), `project-sheet`, `project-instruments`,
+  0-based row index in display order; rows also have a `-fill`), `project-scroll`,
   `project-summary`, `project-active-dot`; Visibility: `visibility-count`, `visibility-restore-all`,
   `visibility-layer-designators`, `visibility-layer-values`, `visibility-layer-net-names`,
   `visibility-layer-pin-numbers`, `visibility-layer-grid`. A layer UQ24 adds later takes
@@ -1140,6 +1135,17 @@ agent's edit in it are illustrative.
   moves its focus or commits a draft.
 - **Focus.** Header, search, tree or pane, bottom tabs, then the Inspector: the order on screen.
 - **Questions this settles:** UQ26 no longer applies, because no tab switch is needed.
+- **Built by U8.2** (Hierarchy's categories and parts wait for U8.3). Chosen:
+  - Both trees are `panels::project::ProjectPane`s that differ by `TreeKind`. A tree's cursor
+    row carries the focus ring. It starts on the selected row, follows the active design, moves
+    on a click, stops at both ends, and moves to the folder when a collapse hides its row.
+  - Short docks (UINV12): the Inspector gives way first, down to its 120 minimum, to keep the
+    upper panel 160 high. Each pane scrolls and keeps its focused row in view; Project's summary
+    card scrolls with the rows, and under a 96 high pane the search field does too.
+  - A collapsed Inspector is not fed, so its header shows no designator.
+  - The Inspector's height and state belong to the window and are not saved, as UQ25's tab.
+  - GPUI redraws a cached view's nested views with it, so a Toolbox repaint (a tab switch, a row
+    hover) also redraws an expanded Inspector. That never reaches `SheetView`.
 
 ### UD25 Agent dock. DECIDED (UH6 and HA6, 2026-12-26)
 
@@ -1226,19 +1232,15 @@ Each has a test; the task that adds it is in brackets.
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
 | UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron`, `projects.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6, U9.1] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
-| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (its tabs, then the active pane's stops; UD22, U7.1), sheet, instrument frames, strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
+| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (close button, search field, tree or pane, bottom tabs, then the Inspector's collapse button and fields; a tree is one stop, and the focused row is scrolled into view; UD24, U8.2), sheet, instrument frames, strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
-| UINV15 | Only the active Toolbox pane is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). [U7.1] |
-| UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). The single exception is the Inspector's existing draft commit when a tab switch hides a focused Inspector pane (UD22 Hidden focus, UD12): a valid typed draft is committed as one ordinary edit and undo step, the same change closing the Toolbox makes; with no pending valid draft a tab switch changes nothing. [U7.1, U7.2, U7.3] |
+| UINV15 | Only the active one of the Toolbox's Hierarchy, Visibility and Project panes is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). A collapsed Inspector renders only its header, whose button is its one stop (UD24). [U7.1, U8.2] |
+| UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). A tab switch never commits an Inspector draft (UD24); collapsing the Inspector or closing the Toolbox does, as one ordinary edit and undo step (UD22 Hidden focus, UD12). [U7.1, U7.2, U7.3, U8.2] |
 
-Approved with UD23 to UD25 at UH6; each is in force once the task named in it lands. UD24 also amends UINV15: "only the
-active Toolbox pane" then means the Hierarchy, Visibility and Project panes, and a collapsed
-Inspector renders only its header and exposes no field stops. UINV12's focus order changes in
-three steps, and the task that makes each one edits it: U8.1 has toolbar row 1, then row 2, and
-drops the toggles after the tabs; U8.2 has the Toolbox's search, tree or pane, bottom tabs, then
-the Inspector; U8.5 adds the Agent dock between the instrument frames and the strip. U8.2 also
-drops UINV16's draft-commit exception, because a tab switch no longer hides the Inspector.
+Approved with UD23 to UD25 at UH6; each is in force once the task named in it lands. UD24's
+changes to UINV12, UINV15 and UINV16 are made (U8.2), as are UINV12's for the toolbar rows (U8.1).
+U8.5 adds the Agent dock to UINV12 between the instrument frames and the strip.
 
 | ID | Rule |
 | --- | --- |
@@ -1284,13 +1286,12 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-first-boot | No `prefs.ron`, launch, press Enter | First boot shows; Enter writes `prefs.ron` with defaults and opens Home. Headless. |
 | UTC-wiring-prefs | Set follow threshold to 3 in Preferences, restart | The value is in `prefs.ron`; each canvas reports 3; a threshold of 0 in the file is rejected with a toast and the default used. Headless. |
 | UTC-idle | Shell, two documents (one modified), fixed readout | 0 frames and 0 renders over 10 s. Bench (UB4). |
-| UTC-toolbox-tabs | Ctrl+1; click Project, then Visibility, hovering across the tabs; Tab from the toolbar through the tabs into the pane and press Enter on Project; Ctrl+1 twice | The dock opens on Inspector. Each click shows only that pane in the next frame, moves no GPUI focus and paints `SheetView` 0 times; hidden panes render 0 times (UINV15). Tab visits Inspector, Project, Visibility, then the active pane's first stop; Enter activates Project and focus stays on its tab. Ctrl+1 twice closes and reopens on Project. Each dock toggle paints the sheet at most once per frame (UB3); the keyboard focus moves are the UG15/UQ14 refresh, counted. Headless. |
-| UTC-toolbox-activate | With the Toolbox on Project, click a resistor; double-click it; type a valid resistance and click the Visibility tab; repeat with an invalid value | The click selects without switching tabs and the inspector is not fed. The double-click switches to Inspector and focuses the primary field (UD12). Switching away commits the valid draft as one undo step, drops the invalid one with the document unchanged, and moves focus to the Visibility tab; no hidden field keeps focus (UINV15). Headless. |
+| UTC-toolbox-tabs | Ctrl+1; click Visibility, then Project, hovering across the header and tabs; Ctrl+1 twice; click the close button | The dock opens on Hierarchy with the Inspector expanded below. Each click shows only that pane in the next frame, moves no GPUI focus and paints `SheetView` 0 times; hidden panes render 0 times (UINV15). Ctrl+1 twice closes and reopens both panels on Project; the close button closes them too. Each dock toggle paints the sheet at most once per frame (UB3). Headless. |
+| UTC-toolbox-activate | With the Inspector collapsed and the Toolbox on Project, click a resistor; double-click it; type a valid resistance and collapse the Inspector; repeat with an invalid value | The click selects without expanding the Inspector, which is not fed. The double-click expands it and focuses the primary field (UD12); the tab stays. Collapsing commits the valid draft as one undo step, drops the invalid one with the document unchanged, and moves focus to the collapse button; no hidden field keeps focus (UINV15). Headless. |
 | UTC-layer-visibility | Two documents open; turn each layer off in turn on the active one, then Restore all; switch tabs; restart | Each toggle paints the active sheet once and the other sheet 0 times; hidden text is neither drawn nor hit and the part stays selectable; revision, modified state, undo depth and simulation results unchanged (UINV16). The other document shows the same layers when activated. `prefs.ron` holds the flags, round-trips byte for byte, and a file without the block loads with every layer on (UINV10). Headless. |
 | UTC-project-tree | Open `a/x.omnia`, `b/y.omnia`, `a/z.omnia` and an untitled document; on Project activate `y` by its row; search "z"; clear it; close `x` | Groups `a` (x, z), `b` (y), `Unsaved` (Untitled 1), in that order. Activating `y` gives the same active tab, title and status as a tab-strip click. The search shows only `a` and `z` with the active design unchanged; an unmatched search shows the empty state. Closing `x` removes its row. Row hover, expand and search paint `SheetView` 0 times. Headless. |
 
-Approved with UD23 to UD25 at UH6. The task that builds each also updates
-UTC-small, UTC-toolbox-tabs, UTC-toolbox-activate and UTC-project-tree to match.
+Approved with UD23 to UD25 at UH6. U8.1 updated UTC-small, and U8.2 the Toolbox scenarios.
 
 | ID | Steps | Expected |
 | --- | --- | --- |
@@ -1348,7 +1349,9 @@ crates/omnia-app/src/
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
   panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
                        inspector.rs: PartInspector (UD12); toolbox.rs: ToolboxPanel,
-                       ToolboxTab (U7.1); visibility.rs (U7.2); project.rs (U7.3)
+                       ToolboxTab (U7.1, U8.2); visibility.rs (U7.2); project.rs:
+                       ProjectPane, TreeKind (U7.3, U8.2); reveal.rs: focused row
+                       in view (U8.2)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, plugins.rs, preview.rs          (U3.4, U4.6)
                        projects.rs (scan, saved projects)                            (U9.2)
@@ -2117,7 +2120,7 @@ kept every default and approved section 14 as written.
 | UQ22 | What does the Toolbox's Project tree contain (UD22)? | Open designs only, grouped by parent folder. Closed files and directory scanning are a later project-browser feature. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ23 | Where does layer visibility live? | User-level `prefs.ron` values, all on by default. No per-document state and no `.omnia` schema change. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ24 | What about the study's ERC marks, Probes and Notes rows? | Omitted until their drawing exists on the sheet; then they join the Visibility tab. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
-| UQ25 | Does the active Toolbox tab survive relaunch? | No. It belongs to the window and defaults to Inspector. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
+| UQ25 | Does the active Toolbox tab survive relaunch? | No. It belongs to the window and defaults to Hierarchy (UD24; Inspector until U8.2). | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ26 | Does selecting a part switch the Toolbox to Inspector? | Only `PartActivated` (double-click) switches to Inspector and focuses the field. A plain selection does not. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ27 | What is the Project tab's Instruments count? | Placed parts of the Instrument symbol class in the document, not open floating instrument frames. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. **2026-12-27, owner: override the hold for U7.2 (PR #393) and U7.3 (PR #391) too, merging #393 and then #391 before the `0.1.0` tag.** U8 and A6 kept theirs until the owner's later answer the same day (UQ31). |
