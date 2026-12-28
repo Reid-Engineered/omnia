@@ -38,7 +38,7 @@ use crate::{
         BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel,
         inspector::PartInspector,
         project::{DesignEntry, ProjectEvent, ProjectView},
-        toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
+        toolbox::{ToolboxEvent, ToolboxPanel},
         visibility::VisibilityEvent,
     },
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, VisibilityPrefsFile, WindowState},
@@ -214,16 +214,16 @@ pub struct Workspace {
 }
 
 impl Sheet {
-    /// Whether the Toolbox is open with its Inspector tab active, the only state in which the
-    /// inspector is fed and rendered (UB5, UD22).
+    /// Whether the Toolbox is open with its Inspector expanded, the only state in which the
+    /// inspector is fed and rendered (UB5, UD24).
     fn inspector_live(&self, cx: &App) -> bool {
-        self.docks.toolbox && self.toolbox.read(cx).tab() == ToolboxTab::Inspector
+        self.docks.toolbox && self.toolbox.read(cx).inspector_expanded()
     }
 
-    /// Whether the Toolbox is open on Project, the only state in which the project view is
-    /// built and the pane rendered (UD22).
+    /// Whether the Toolbox is open on Hierarchy or Project, the only states in which the project
+    /// view is built and a tree rendered (UD22, UD24).
     fn project_live(&self, cx: &App) -> bool {
-        self.docks.toolbox && self.toolbox.read(cx).tab() == ToolboxTab::Project
+        self.docks.toolbox && self.toolbox.read(cx).shows_designs()
     }
 
     /// The cached project view of the open documents (UD22): names, folders and counts as the
@@ -302,10 +302,10 @@ struct Sheet {
     last_pref_engine: EngineChoice,
     erc_bar: Entity<ErcBar>,
     results_panel: Entity<ResultsPanel>,
-    /// The Toolbox dock's part inspector, the Toolbox's Inspector pane; fed only while the
-    /// Toolbox is open on Inspector (UB5, UD22).
+    /// The Toolbox dock's part inspector, its lower panel; fed only while the Toolbox is open and
+    /// the panel expanded (UB5, UD24).
     inspector: Entity<PartInspector>,
-    /// The Toolbox dock's content: header, tabs and one pane (UD22).
+    /// The Toolbox dock's content: its two panels (UD24).
     toolbox: Entity<ToolboxPanel>,
     /// Last `SimController::erc_version()` pushed into `erc_bar` (avoids cloning
     /// diagnostics on 100 ms sim-time ticks).
@@ -356,7 +356,7 @@ struct Sheet {
     toolbox_focus: Option<FocusHandle>,
     tab_strip_subscription: Option<Subscription>,
     /// The Project pane's design activations (UD22), bound with the window.
-    project_subscription: Option<Subscription>,
+    project_subscriptions: [Option<Subscription>; 2],
     visibility_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
@@ -482,8 +482,8 @@ impl Workspace {
         panels[Panel::Results as usize].update(cx, |panel, cx| {
             panel.set_content(results_panel.clone(), cx);
         });
-        // The Toolbox panel replaces the Toolbox placeholder; the part inspector is its
-        // Inspector pane (UD22).
+        // The Toolbox panel replaces the Toolbox placeholder; the part inspector is its lower
+        // panel (UD24).
         let inspector = cx.new(|_| PartInspector::new());
         let toolbox = cx.new(|cx| ToolboxPanel::new(inspector.clone(), cx));
         panels[Panel::Toolbox as usize].update(cx, |panel, cx| {
@@ -491,8 +491,18 @@ impl Workspace {
         });
         let toolbox_subscription =
             cx.subscribe(&toolbox, |this, _toolbox, event: &ToolboxEvent, cx| {
-                let ToolboxEvent::TabChanged(_) = event;
-                this.apply_inspector_feed(cx);
+                match *event {
+                    // The Inspector stays as it is on every tab (UD24).
+                    ToolboxEvent::TabChanged(_) => this.sync_project(cx),
+                    ToolboxEvent::InspectorToggled(_) => {
+                        // A splitter that leaves never reports its drag end (11.6.2).
+                        this.set_splitter_dragging(false);
+                        this.apply_inspector_feed(cx);
+                    }
+                    ToolboxEvent::SplitterDragging(dragging) => {
+                        this.set_splitter_dragging(dragging)
+                    }
+                }
             });
         status_bar.update(cx, |bar, cx| bar.set_erc_bar(erc_bar.clone(), cx));
         let sim_subscription = cx.subscribe(
@@ -644,7 +654,7 @@ impl Workspace {
             #[cfg(test)]
             toolbox_focus: None,
             tab_strip_subscription: None,
-            project_subscription: None,
+            project_subscriptions: [None, None],
             visibility_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
@@ -840,14 +850,22 @@ impl Workspace {
                 TabStripEvent::Close(index) => this.close_tab(index, window, cx),
             },
         ));
-        let project = sheet.toolbox.read(cx).project_pane().clone();
-        sheet.project_subscription = Some(cx.subscribe_in(
-            &project,
-            window,
-            |this, _, event: &ProjectEvent, window, cx| match *event {
-                ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
-            },
-        ));
+        let trees = {
+            let toolbox = sheet.toolbox.read(cx);
+            [
+                toolbox.hierarchy_pane().clone(),
+                toolbox.project_pane().clone(),
+            ]
+        };
+        sheet.project_subscriptions = trees.map(|tree| {
+            Some(cx.subscribe_in(
+                &tree,
+                window,
+                |this, _, event: &ProjectEvent, window, cx| match *event {
+                    ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
+                },
+            ))
+        });
         let visibility = sheet.toolbox.read(cx).visibility_pane().clone();
         sheet.visibility_subscription = Some(cx.subscribe(
             &visibility,
@@ -2645,8 +2663,8 @@ impl Workspace {
     }
 
     /// Hands the active document to the Toolbox inspector. Does nothing unless the Toolbox is
-    /// open on Inspector, so a closed or hidden inspector never renders (UB5, UD22); opening
-    /// it or switching to Inspector syncs. If a closed tab was still held by the inspector,
+    /// open and the Inspector expanded, so a hidden inspector never renders (UB5, UD24); opening
+    /// or expanding it syncs. If a closed tab was still held by the inspector,
     /// its handle is released without notifying.
     fn sync_inspector(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
@@ -2668,10 +2686,10 @@ impl Workspace {
             .update(cx, |inspector, cx| inspector.set_document(document, cx));
     }
 
-    /// Hands the Project pane a fresh cached project view. Does nothing unless the Toolbox is
-    /// open on Project, so a closed or hidden pane adds no work to a tab or document change
-    /// (UD22); opening it or switching to Project syncs, and the pane repaints only if the view
-    /// changed.
+    /// Hands the tree on the Toolbox's active tab a fresh cached project view. Does nothing
+    /// unless the Toolbox is open on Hierarchy or Project, so a hidden tree adds no work to a tab
+    /// or document change (UD22, UD24); opening it or switching to a tree syncs, and the tree
+    /// repaints only if the view changed.
     fn sync_project(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
@@ -2686,8 +2704,8 @@ impl Workspace {
     }
 
     /// Turns the Inspector feed on or off to match the Toolbox: selection-target events flow
-    /// and the inspector is synced only while the Toolbox is open on Inspector (UB5, UD22). The
-    /// Project view follows the same rule for Project.
+    /// and the inspector is synced only while the Toolbox is open and the panel expanded (UB5,
+    /// UD24). The shown tree is synced with it.
     fn apply_inspector_feed(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
@@ -2702,8 +2720,8 @@ impl Workspace {
         self.sync_project(cx);
     }
 
-    /// Opens the Toolbox (when closed), switches it to Inspector (UD22), shows `part` in the
-    /// inspector and focuses its primary parameter, or its designator when it has none.
+    /// Opens the Toolbox (when closed), expands its Inspector (UD24), shows `part` in it and
+    /// focuses its primary parameter, or its designator when it has none.
     fn inspect_part(
         &mut self,
         part: omnia_doc::PartId,
@@ -2714,7 +2732,7 @@ impl Workspace {
             return;
         };
         toolbox.update(cx, |toolbox, cx| {
-            toolbox.set_tab(ToolboxTab::Inspector, Some(window), cx);
+            toolbox.set_inspector_expanded(true, Some(window), cx);
         });
         let open = self.sheet.as_ref().is_some_and(|sheet| sheet.docks.toolbox);
         if !open {
@@ -3664,6 +3682,17 @@ impl Workspace {
             return;
         };
         sheet.docks.toggle(panel);
+        if panel == Panel::Toolbox && sheet.docks.toolbox {
+            // UK17: a short dock opens with the Inspector collapsed. Decided before the feed
+            // below, so the opening frame is already right.
+            let height = sheet.docks.resolve(sheet.area).sheet_size(sheet.area).1;
+            // (The area is unknown, 0, until the first frame.)
+            if height > 0.0 {
+                sheet
+                    .toolbox
+                    .update(cx, |toolbox, cx| toolbox.dock_opened(height, cx));
+            }
+        }
         // A splitter that leaves with its dock never reports its drag end (11.6.2).
         sheet.splitter_dragging = false;
         let docks = sheet.docks;
@@ -3680,7 +3709,7 @@ impl Workspace {
                 });
             }
             // Selection-target events flow only while the inspector can show them: the
-            // Toolbox open on Inspector (UB5, UD22).
+            // Toolbox open and the Inspector expanded (UB5, UD24).
             self.apply_inspector_feed(cx);
         }
         cx.notify();

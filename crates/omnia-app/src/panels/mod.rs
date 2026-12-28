@@ -10,8 +10,8 @@
 //! [`DockLayout::drag_bottom`], clamped the same way.
 //!
 //! The panels are stubs until their owning tasks fill them: each is its own cached view (UD4).
-//! The Toolbox holds [`toolbox::ToolboxPanel`] (UD22), whose Inspector pane is
-//! [`inspector::PartInspector`]; Results holds the simulation results panel.
+//! The Toolbox holds [`toolbox::ToolboxPanel`] (UD24), which draws its own two panels, the lower
+//! one [`inspector::PartInspector`]; Results holds the simulation results panel.
 
 pub mod inspector;
 pub mod project;
@@ -45,6 +45,16 @@ pub const SHEET_MIN_WIDTH: f32 = 320.0;
 pub const SHEET_MIN_HEIGHT: f32 = 240.0;
 /// Gap between Spreadsheet and Results when both are open (chosen: the 6 px of UK4's gaps).
 pub const BOTTOM_PANEL_GAP: f32 = 6.0;
+/// Gap between the Toolbox's two panels, the Inspector splitter's hit area (UK17).
+pub const TOOLBOX_PANEL_GAP: f32 = SPLITTER_HIT_SIZE;
+/// The Inspector's default height with its header (UK17).
+pub const INSPECTOR_DEFAULT_HEIGHT: f32 = 208.0;
+/// The Inspector's minimum height while expanded (UK17).
+pub const INSPECTOR_MIN_HEIGHT: f32 = 120.0;
+/// The Inspector's maximum height as a fraction of the Toolbox dock (UK17).
+pub const INSPECTOR_MAX_FRACTION: f32 = 0.6;
+/// A Toolbox dock lower than this opens with the Inspector collapsed (UK17).
+pub const INSPECTOR_COLLAPSE_BELOW: f32 = 480.0;
 /// Panel corner radius (chosen: the sheet's radius, UK4).
 pub const PANEL_RADIUS: f32 = 10.0;
 
@@ -267,7 +277,14 @@ impl Render for StubPanel {
             .aria_label(title.clone())
             .size_full()
             .flex()
-            .flex_col()
+            .flex_col();
+        // The Toolbox draws two panels of its own, with the backdrop between them (UK17).
+        if self.panel == Panel::Toolbox
+            && let Some(content) = &self.content
+        {
+            return base.child(content.clone());
+        }
+        let base = base
             .rounded(px(PANEL_RADIUS))
             .bg(theme::color(active.bg_panel));
         if let Some(content) = &self.content {
