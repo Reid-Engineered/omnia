@@ -1,14 +1,11 @@
-//! The Toolbox's two trees of open designs, Hierarchy and Project (UD24, UK17, UD22).
+//! The Toolbox's Project tree (UD22, UD24, UK17): the open designs grouped by folder, in order of
+//! first appearance in the tab list, with untitled designs sharing one `Unsaved` group (chosen),
+//! above the Sheet summary card. The Hierarchy tree (`panels::hierarchy`) draws its rows with
+//! this module's sizes and helpers.
 //!
-//! Both are [`ProjectPane`]s and differ by [`TreeKind`]. **Hierarchy** lists the open designs in
-//! tab order with "Sheet 1" (UQ3, a UI label until sheets have names) under the active one; its
-//! part categories and parts come with U8.3. **Project** groups the designs by folder, in order
-//! of first appearance in the tab list, with untitled designs sharing one `Unsaved` group
-//! (chosen), and keeps the Sheet summary card below.
-//!
-//! The trees are derived UI, not a project file (UQ3, UQ22). [`ProjectView`] is the cached input,
+//! The tree is derived UI, not a project file (UQ3, UQ22). [`ProjectView`] is the cached input,
 //! built by the workspace from the open documents on tab-list changes and the relevant
-//! `DocumentEvent`s (a pane never reads a `Doc` itself, and nothing scans a directory).
+//! `DocumentEvent`s (the pane never reads a `Doc` itself, and nothing scans a directory).
 //! [`ProjectView::rows`] turns it, the search text and the collapsed rows into the rows drawn. A
 //! count the document does not supply is hidden, never shown as a placeholder.
 //!
@@ -59,10 +56,10 @@ pub const SEARCH_HEIGHT: f32 = 28.0;
 /// Inset of the search field and the summary card from the panel's edges (UK17).
 pub const PANE_INSET: f32 = 10.0;
 /// Inset of the rows from the panel's edges (chosen: the mockup's).
-const TREE_INSET: f32 = 6.0;
+pub(super) const TREE_INSET: f32 = 6.0;
 /// Below this pane height the search field scrolls with the rows, so that a row still fits
 /// (chosen: the search field and two rows).
-const SHORT_PANE: f32 = 96.0;
+pub(super) const SHORT_PANE: f32 = 96.0;
 /// Search field corner radius (UK15).
 pub const SEARCH_RADIUS: f32 = 7.0;
 /// Summary card corner radius (UK15).
@@ -70,9 +67,9 @@ pub const CARD_RADIUS: f32 = 10.0;
 /// The active design's dot diameter (UK15).
 pub const ACTIVE_DOT: f32 = 6.0;
 /// Chevron icon size (chosen: the mockup's).
-const CHEVRON_SIZE: f32 = 12.0;
+pub(super) const CHEVRON_SIZE: f32 = 12.0;
 /// Row and search icon size (chosen: the mockup's search icon).
-const ROW_ICON_SIZE: f32 = 14.0;
+pub(super) const ROW_ICON_SIZE: f32 = 14.0;
 
 /// The UI label of the one sheet every design has until sheets have names (UQ3, UD22).
 pub const SHEET_LABEL: &str = "Sheet 1";
@@ -81,31 +78,7 @@ pub const SHEET_KIND: &str = "schematic";
 /// The synthetic group holding every untitled design (UD22, chosen).
 pub const UNSAVED_GROUP: &str = "Unsaved";
 
-/// Which tree a [`ProjectPane`] draws (UD24).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TreeKind {
-    Hierarchy,
-    Project,
-}
-
-impl TreeKind {
-    /// Prefix of the pane's `debug_selector`s and element ids.
-    const fn prefix(self) -> &'static str {
-        match self {
-            Self::Hierarchy => "hierarchy",
-            Self::Project => "project",
-        }
-    }
-
-    const fn placeholder(self) -> &'static str {
-        match self {
-            // Finds parts too once U8.3 lists them.
-            Self::Hierarchy | Self::Project => "Find a design",
-        }
-    }
-}
-
-/// One open design as the trees see it.
+/// One open design as the tree sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesignEntry {
     /// The document's stable id (its entity id), so a tab reorder or close never mis-targets.
@@ -154,8 +127,6 @@ pub enum RowKey {
     Group(GroupKey),
     /// A design, by its document id.
     Design(u64),
-    /// The one sheet of the design with this document id.
-    Sheet(u64),
 }
 
 /// One drawn row, in display order.
@@ -164,13 +135,13 @@ pub struct Row {
     pub key: RowKey,
     pub label: SharedString,
     pub depth: usize,
-    /// A folder row's open-design count or a sheet row's part count; `None` hides it.
+    /// A folder row's open-design count; `None` hides it.
     pub count: Option<usize>,
     /// `Some(expanded)` when the row has a chevron.
     pub expanded: Option<bool>,
     /// The active design's row (marked with the mint dot).
     pub active: bool,
-    /// The selected row: the active design in Project, its Sheet 1 in Hierarchy.
+    /// The selected row: the active design.
     pub selected: bool,
 }
 
@@ -196,54 +167,9 @@ impl ProjectView {
         groups
     }
 
-    /// The rows `kind` draws for `query` (already trimmed and lower-cased) with `collapsed` rows
-    /// closed. A search never changes the active design.
-    pub fn rows(&self, kind: TreeKind, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
-        match kind {
-            TreeKind::Hierarchy => self.hierarchy_rows(query, collapsed),
-            TreeKind::Project => self.project_rows(query, collapsed),
-        }
-    }
-
-    /// The open designs in tab order, the active one expanding to its sheet (UD24). The search
-    /// filters design and sheet names.
-    fn hierarchy_rows(&self, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
-        let searching = !query.is_empty();
-        let mut rows = Vec::new();
-        for (index, design) in self.designs.iter().enumerate() {
-            let active = self.active == Some(index);
-            if !matches(query, &design.name) && !(active && matches(query, SHEET_LABEL)) {
-                continue;
-            }
-            let key = RowKey::Design(design.id);
-            let expanded = active && (searching || !collapsed.contains(&key));
-            rows.push(Row {
-                key,
-                label: design.name.clone(),
-                depth: 0,
-                count: None,
-                expanded: active.then_some(expanded),
-                active,
-                selected: false,
-            });
-            if expanded {
-                rows.push(Row {
-                    key: RowKey::Sheet(design.id),
-                    label: SHEET_LABEL.into(),
-                    depth: 1,
-                    count: design.parts,
-                    expanded: None,
-                    active: false,
-                    selected: true,
-                });
-            }
-        }
-        rows
-    }
-
     /// The folder groups and their designs. The search filters folder and design names; a folder
     /// whose own name matches keeps all its designs.
-    fn project_rows(&self, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
+    pub fn rows(&self, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
         let searching = !query.is_empty();
         let mut rows = Vec::new();
         for group in self.groups() {
@@ -307,11 +233,21 @@ fn group_name(key: &GroupKey) -> SharedString {
     }
 }
 
-fn matches(query: &str, text: &str) -> bool {
-    query.is_empty() || text.to_lowercase().contains(query)
+/// Whether `text` contains `query`, which is lower-cased, in any case. ASCII text is searched in
+/// place: the Hierarchy asks for every part of a sheet on each key press.
+pub(super) fn matches(query: &str, text: &str) -> bool {
+    if text.is_ascii() {
+        query.is_empty()
+            || text
+                .as_bytes()
+                .windows(query.len())
+                .any(|window| window.eq_ignore_ascii_case(query.as_bytes()))
+    } else {
+        text.to_lowercase().contains(query)
+    }
 }
 
-/// What a tree tells the workspace.
+/// What the tree tells the workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectEvent {
     /// The design with this document id was activated by its row (UD22): the workspace calls
@@ -319,9 +255,8 @@ pub enum ProjectEvent {
     Activate(u64),
 }
 
-/// The Hierarchy or Project pane view (UD24).
+/// The Project pane view (UD22, UD24).
 pub struct ProjectPane {
-    kind: TreeKind,
     view: ProjectView,
     search: Entity<TextField>,
     /// The search text, trimmed and lower-cased.
@@ -343,9 +278,8 @@ pub struct ProjectPane {
 impl EventEmitter<ProjectEvent> for ProjectPane {}
 
 impl ProjectPane {
-    pub fn new(kind: TreeKind, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| TextField::new(kind.placeholder(), kind.placeholder(), cx).chromeless());
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextField::new("Find a design", "Find a design", cx).chromeless());
         let subscription =
             cx.subscribe(
                 &search,
@@ -370,7 +304,6 @@ impl ProjectPane {
                 },
             );
         Self {
-            kind,
             view: ProjectView::default(),
             search,
             query: String::new(),
@@ -415,7 +348,7 @@ impl ProjectPane {
 
     /// The rows drawn now, in display order.
     pub fn visible_rows(&self) -> Vec<Row> {
-        self.view.rows(self.kind, &self.query, &self.collapsed)
+        self.view.rows(&self.query, &self.collapsed)
     }
 
     /// The tree's one focus handle (a UINV12 stop while it has rows, UD24).
@@ -473,31 +406,21 @@ impl ProjectPane {
                 self.cursor = None;
             }
             if let Some(index) = self.view.active
-                && let Some(design) = self.view.designs.get(index)
-            {
-                self.collapsed.remove(&RowKey::Design(design.id));
-                if let Some(group) = self
+                && let Some(group) = self
                     .view
                     .groups()
                     .into_iter()
                     .find(|group| group.designs.contains(&index))
-                {
-                    self.collapsed.remove(&RowKey::Group(group.key));
-                }
+            {
+                self.collapsed.remove(&RowKey::Group(group.key));
             }
         }
-        // Rows of closed designs and vanished folders leave with them.
+        // Vanished folders leave with their designs.
         let live: BTreeSet<RowKey> = self
             .view
             .groups()
             .into_iter()
             .map(|group| RowKey::Group(group.key))
-            .chain(
-                self.view
-                    .designs
-                    .iter()
-                    .map(|design| RowKey::Design(design.id)),
-            )
             .collect();
         self.collapsed.retain(|key| live.contains(key));
         cx.notify();
@@ -529,11 +452,11 @@ impl ProjectPane {
         }
     }
 
-    /// Activates a row (Enter, Space or a pointer press and release on its label): a design, or
-    /// its sheet, asks the workspace to activate the design; a folder expands or collapses.
+    /// Activates a row (Enter, Space or a pointer press and release on its label): a design asks
+    /// the workspace to activate it; a folder expands or collapses.
     pub fn activate_row(&mut self, key: &RowKey, cx: &mut Context<Self>) {
         match key {
-            RowKey::Design(id) | RowKey::Sheet(id) => cx.emit(ProjectEvent::Activate(*id)),
+            RowKey::Design(id) => cx.emit(ProjectEvent::Activate(*id)),
             RowKey::Group(_) => self.toggle(key, cx),
         }
     }
@@ -570,32 +493,6 @@ impl ProjectPane {
         true
     }
 
-    fn render_search(&self, active: &'static Theme) -> impl IntoElement {
-        let prefix = self.kind.prefix();
-        div()
-            .debug_selector(move || format!("{prefix}-search"))
-            .flex_none()
-            .mt(px(8.0))
-            .mx(px(PANE_INSET))
-            .h(px(SEARCH_HEIGHT))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(4.0))
-            .pl(px(8.0))
-            .pr(px(2.0))
-            .rounded(px(SEARCH_RADIUS))
-            .bg(theme::color(active.bg_inset))
-            .border_1()
-            .border_color(theme::color(active.rule))
-            .font_family(fonts::UI)
-            .text_size(px(12.0))
-            // The field with its own padding and ring then just fills the box.
-            .line_height(px(14.0))
-            .child(Icon::new("search").size(px(ROW_ICON_SIZE)))
-            .child(div().flex_1().min_w_0().child(self.search.clone()))
-    }
-
     fn render_row(
         &self,
         n: usize,
@@ -606,11 +503,10 @@ impl ProjectPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pane = cx.entity().downgrade();
-        let prefix = self.kind.prefix();
+        let prefix = "project";
         let (selector, icon) = match row.key {
             RowKey::Group(_) => (format!("{prefix}-group-{n}"), "folder-open"),
             RowKey::Design(_) => (format!("{prefix}-design-{n}"), "file"),
-            RowKey::Sheet(_) => (format!("{prefix}-sheet"), "components"),
         };
         let group = SharedString::from(format!("{prefix}-row-{n}"));
 
@@ -658,17 +554,6 @@ impl ProjectPane {
                 .h_full()
                 .into_any_element()
         };
-        let guides = (0..row.depth).map(|_| {
-            let mut line = theme::color(active.text_muted);
-            line.a *= GUIDE_OPACITY;
-            div()
-                .flex_none()
-                .w(px(ROW_INDENT))
-                .h_full()
-                .pl(px(ROW_INDENT / 2.0))
-                .child(div().w(px(1.0)).h_full().bg(line))
-        });
-
         let label_id: ElementId = format!("{prefix}-label-{n}").into();
         let label_handler: ClickHandler = {
             let (pane, key) = (pane, row.key.clone());
@@ -730,27 +615,9 @@ impl ProjectPane {
             });
         let label = activation(label, &label_id, Some(label_handler), window, cx);
 
-        // The row is clickable over its whole height; its fill is 1 px shorter at each end, so
-        // a hovered row never touches the selected one (UINV20).
         let fill_selector = format!("{selector}-fill");
-        let fill = div()
-            .debug_selector(move || fill_selector.clone())
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px((ROW_HEIGHT - ROW_FILL_HEIGHT) / 2.0))
-            .h(px(ROW_FILL_HEIGHT))
-            .rounded(px(ROW_RADIUS))
-            .map(|fill| {
-                if row.selected {
-                    fill.bg(theme::color(active.bg_raised))
-                } else {
-                    fill.group_hover(group.clone(), |style| {
-                        style.bg(theme::color(active.bg_card))
-                    })
-                }
-            })
-            .when(ring, |fill| fill.child(focus_ring(ROW_RADIUS, active)));
+        let fill = row_fill(row.selected, ring, group.clone(), active)
+            .debug_selector(move || fill_selector.clone());
 
         let mut element = div()
             .id(ElementId::Name(group.clone()))
@@ -774,32 +641,10 @@ impl ProjectPane {
         }
         no_pointer_focus(element)
             .child(fill)
-            .children(guides)
+            .children(guides(row.depth, active))
             .child(chevron.unwrap_or_else(spacer))
             .child(label)
             .into_any_element()
-    }
-
-    fn render_empty(&self, active: &'static Theme) -> impl IntoElement {
-        let hint = if self.view.designs.is_empty() {
-            "No designs are open."
-        } else {
-            "No designs match."
-        };
-        let prefix = self.kind.prefix();
-        div()
-            .id(ElementId::Name(format!("{prefix}-empty").into()))
-            .debug_selector(move || format!("{prefix}-empty"))
-            .flex_none()
-            .py(px(24.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .font_family(fonts::UI)
-            .text_size(px(11.0))
-            // UQ1/UD20: `text/secondary` on `bg/panel` keeps 4.5:1 in both themes.
-            .text_color(theme::color(active.text_secondary))
-            .child(hint)
     }
 
     fn render_card(&self, active: &'static Theme) -> Option<AnyElement> {
@@ -895,6 +740,97 @@ impl ProjectPane {
     }
 }
 
+/// The search field at the top of a tree; `prefix` starts its `debug_selector`.
+pub(super) fn render_search(
+    prefix: &'static str,
+    field: &Entity<TextField>,
+    active: &'static Theme,
+) -> gpui::Div {
+    div()
+        .debug_selector(move || format!("{prefix}-search"))
+        .flex_none()
+        .mt(px(8.0))
+        .mx(px(PANE_INSET))
+        .h(px(SEARCH_HEIGHT))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(4.0))
+        .pl(px(8.0))
+        .pr(px(2.0))
+        .rounded(px(SEARCH_RADIUS))
+        .bg(theme::color(active.bg_inset))
+        .border_1()
+        .border_color(theme::color(active.rule))
+        .font_family(fonts::UI)
+        .text_size(px(12.0))
+        // The field with its own padding and ring then just fills the box.
+        .line_height(px(14.0))
+        .child(Icon::new("search").size(px(ROW_ICON_SIZE)))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
+/// The line shown in place of a tree's rows.
+pub(super) fn render_empty(
+    prefix: &'static str,
+    hint: &'static str,
+    active: &'static Theme,
+) -> impl IntoElement {
+    div()
+        .id(ElementId::Name(format!("{prefix}-empty").into()))
+        .debug_selector(move || format!("{prefix}-empty"))
+        .flex_none()
+        .py(px(24.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(fonts::UI)
+        .text_size(px(11.0))
+        // UQ1/UD20: `text/secondary` on `bg/panel` keeps 4.5:1 in both themes.
+        .text_color(theme::color(active.text_secondary))
+        .child(hint)
+}
+
+/// The guide lines of a row at `depth`, one per level (UK17).
+pub(super) fn guides(depth: usize, active: &'static Theme) -> impl Iterator<Item = gpui::Div> {
+    let mut line = theme::color(active.text_muted);
+    line.a *= GUIDE_OPACITY;
+    (0..depth).map(move |_| {
+        div()
+            .flex_none()
+            .w(px(ROW_INDENT))
+            .h_full()
+            .pl(px(ROW_INDENT / 2.0))
+            .child(div().w(px(1.0)).h_full().bg(line))
+    })
+}
+
+/// A row's hover, selection and focus fill. The row, which names itself `group`, is clickable
+/// over its whole height; the fill is 1 px shorter at each end, so a hovered row never touches
+/// the selected one (UINV20).
+pub(super) fn row_fill(
+    selected: bool,
+    ring: bool,
+    group: SharedString,
+    active: &'static Theme,
+) -> gpui::Div {
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .top(px((ROW_HEIGHT - ROW_FILL_HEIGHT) / 2.0))
+        .h(px(ROW_FILL_HEIGHT))
+        .rounded(px(ROW_RADIUS))
+        .map(|fill| {
+            if selected {
+                fill.bg(theme::color(active.bg_raised))
+            } else {
+                fill.group_hover(group, |style| style.bg(theme::color(active.bg_card)))
+            }
+        })
+        .when(ring, |fill| fill.child(focus_ring(ROW_RADIUS, active)))
+}
+
 /// A summary-card label: Source Code Pro at UK7's 9.5 px floor. The card is `bg/inset`, where
 /// Gray `text/secondary` is 4.43:1, so it takes `text/primary` (UQ1, UD20) and the small
 /// SemiBold mono caps mark it as a label.
@@ -907,7 +843,7 @@ fn card_label(label: &'static str, active: &'static Theme) -> impl IntoElement {
         .child(label)
 }
 
-fn normalize(text: &str) -> String {
+pub(super) fn normalize(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
@@ -941,11 +877,8 @@ impl Render for ProjectPane {
                     .into_any_element()
             })
             .collect();
-        let card = match self.kind {
-            TreeKind::Hierarchy => None,
-            TreeKind::Project => self.render_card(active),
-        };
-        let prefix = self.kind.prefix();
+        let card = self.render_card(active);
+        let prefix = "project";
         let tree = div()
             .id(ElementId::Name(format!("{prefix}-tree").into()))
             .debug_selector(move || format!("{prefix}-tree"))
@@ -966,8 +899,18 @@ impl Render for ProjectPane {
             .flex()
             .flex_col()
             .children(rows)
-            .when(empty, |tree| tree.child(self.render_empty(active)));
-        let search = self.render_search(active);
+            .when(empty, |tree| {
+                tree.child(render_empty(
+                    prefix,
+                    if self.view.designs.is_empty() {
+                        "No designs are open."
+                    } else {
+                        "No designs match."
+                    },
+                    active,
+                ))
+            });
+        let search = render_search(prefix, &self.search, active);
         let (fixed, scrolled) = if short {
             let focus = self.search.read(cx).focus_handle(cx);
             let search = self.reveal.row(search, view, move |window| {
@@ -1052,11 +995,7 @@ mod tests {
     }
 
     fn project(v: &ProjectView, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
-        v.rows(TreeKind::Project, query, collapsed)
-    }
-
-    fn hierarchy(v: &ProjectView, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
-        v.rows(TreeKind::Hierarchy, query, collapsed)
+        v.rows(query, collapsed)
     }
 
     /// UTC-project-tree, UD22: groups follow first appearance across folders, untitled designs
@@ -1107,40 +1046,6 @@ mod tests {
         );
     }
 
-    /// UD24: Hierarchy lists the open designs in tab order, only the active one expanding to
-    /// "Sheet 1"; its search matches design and sheet names.
-    #[test]
-    fn ud24_hierarchy_lists_designs_in_tab_order_with_the_active_sheet() {
-        let v = view(
-            vec![
-                design(1, "x", Some("/w/a/x.omnia")),
-                design(2, "y", Some("/w/b/y.omnia")),
-                design(3, "z", Some("/w/a/z.omnia")),
-            ],
-            Some(1),
-        );
-        let none = BTreeSet::new();
-        let rows = hierarchy(&v, "", &none);
-        assert_eq!(labels(&rows), ["x", "y", "Sheet 1", "z"]);
-        assert_eq!(
-            rows.iter().map(|row| row.depth).collect::<Vec<_>>(),
-            [0, 0, 1, 0]
-        );
-        assert!(rows[1].active && rows[1].expanded == Some(true));
-        assert_eq!(rows[0].expanded, None, "inactive designs have no chevron");
-        assert!(rows[2].selected);
-        assert_eq!(rows[2].count, Some(3));
-        let collapsed = BTreeSet::from([RowKey::Design(2)]);
-        assert_eq!(labels(&hierarchy(&v, "", &collapsed)), ["x", "y", "z"]);
-        assert_eq!(labels(&hierarchy(&v, "z", &none)), ["z"]);
-        assert_eq!(
-            labels(&hierarchy(&v, "sheet", &collapsed)),
-            ["y", "Sheet 1"],
-            "a search shows matches whatever the chevrons say"
-        );
-        assert!(hierarchy(&v, "nothing", &none).is_empty());
-    }
-
     /// UD22: a count the document does not supply is hidden, never a placeholder.
     #[test]
     fn ud22_unavailable_counts_are_hidden() {
@@ -1152,9 +1057,6 @@ mod tests {
             active: Some(0),
             instruments: None,
         };
-        let rows = hierarchy(&v, "", &BTreeSet::new());
-        assert_eq!(rows[1].label, SHEET_LABEL);
-        assert_eq!(rows[1].count, None);
         assert_eq!(
             project(&v, "", &BTreeSet::new())[0].count,
             Some(1),
@@ -1268,7 +1170,6 @@ mod workspace_tests {
     struct Fx {
         workspace: Entity<Workspace>,
         pane: Entity<ProjectPane>,
-        hierarchy: Entity<ProjectPane>,
     }
 
     fn fixture(h: &H, cx: &mut VisualTestContext) -> Fx {
@@ -1277,7 +1178,6 @@ mod workspace_tests {
             Fx {
                 workspace: h.workspace.clone(),
                 pane: toolbox.project_pane().clone(),
-                hierarchy: toolbox.hierarchy_pane().clone(),
             }
         })
     }
@@ -1357,7 +1257,6 @@ mod workspace_tests {
         match rows(fx, cx)[n].key {
             RowKey::Group(_) => format!("project-group-{n}"),
             RowKey::Design(_) => format!("project-design-{n}"),
-            RowKey::Sheet(_) => panic!("Project lists no sheets (UD24)"),
         }
     }
 
@@ -1840,38 +1739,6 @@ mod workspace_tests {
             renders,
             "a hidden Project pane renders 0 times"
         );
-    }
-
-    /// UD24: Hierarchy shows the open designs in tab order with "Sheet 1" under the active one,
-    /// follows activation and new designs, and activates a design by its row.
-    #[gpui::test]
-    fn ud24_hierarchy_shows_designs_and_the_active_sheet(cx: &mut TestAppContext) {
-        let (h, cx) = open(cx);
-        let fx = fixture(&h, cx);
-        utc_docs(&fx, cx);
-        to_keyboard(&h, cx);
-        keys(cx, "ctrl-1");
-        to_mouse(&h, cx);
-        let labels = |cx: &mut VisualTestContext| -> Vec<String> {
-            cx.update(|_, cx| {
-                let rows = fx.hierarchy.read(cx).visible_rows();
-                rows.iter().map(|row| row.label.to_string()).collect()
-            })
-        };
-        assert_eq!(labels(cx), ["x", "y", "z", "Untitled 2", "Sheet 1"]);
-        assert!(cx.debug_bounds("project-tree").is_none());
-        click_on(cx, "hierarchy-design-1");
-        assert_eq!(active_name(&fx, cx), "y");
-        assert_eq!(labels(cx), ["x", "y", "Sheet 1", "z", "Untitled 2"]);
-        place(&fx, "omnia:resistor", "R1", cx);
-        assert_eq!(
-            cx.update(|_, cx| fx.hierarchy.read(cx).visible_rows()[2].count),
-            Some(1)
-        );
-        click_on(cx, "hierarchy-chevron-1");
-        assert_eq!(labels(cx), ["x", "y", "z", "Untitled 2"]);
-        click_on(cx, "tab-0");
-        assert_eq!(labels(cx), ["x", "Sheet 1", "y", "z", "Untitled 2"]);
     }
 
     /// UINV20, UK17: a hovered row's fill stays 2 px from the selected row's, and the rows' click

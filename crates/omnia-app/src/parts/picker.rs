@@ -289,6 +289,19 @@ pub fn symbol_category(def: &SymbolDef) -> (&'static str, &'static str) {
     (part.category, part.label)
 }
 
+/// Where `def` is placed from: its category's index in [`PLACE_CATEGORIES`], or `None` when no
+/// category offers it (an instrument, placed from its own strip). Agrees with
+/// [`category_entries`].
+pub fn place_category(def: &SymbolDef) -> Option<usize> {
+    if def.class == SymbolClass::Instrument {
+        return None;
+    }
+    let (id, _) = symbol_category(def);
+    PLACE_CATEGORIES
+        .iter()
+        .position(|category| category.id == id)
+}
+
 /// One symbol row in a category popover or the Place > Part menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PickerEntry {

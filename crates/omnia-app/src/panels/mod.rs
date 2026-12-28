@@ -13,6 +13,7 @@
 //! The Toolbox holds [`toolbox::ToolboxPanel`] (UD24), which draws its own two panels, the lower
 //! one [`inspector::PartInspector`]; Results holds the simulation results panel.
 
+pub mod hierarchy;
 pub mod inspector;
 pub mod project;
 mod reveal;

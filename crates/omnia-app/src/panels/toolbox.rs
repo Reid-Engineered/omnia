@@ -19,8 +19,9 @@
 use super::{
     INSPECTOR_COLLAPSE_BELOW, INSPECTOR_DEFAULT_HEIGHT, INSPECTOR_MAX_FRACTION,
     INSPECTOR_MIN_HEIGHT, PANEL_RADIUS, TOOLBOX_PANEL_GAP, TOOLBOX_TOP_MIN_HEIGHT,
+    hierarchy::HierarchyPane,
     inspector::{INSPECTOR_HEADER_HEIGHT, InspectorToggle, PartInspector, render_header},
-    project::{ProjectPane, ProjectView, TreeKind},
+    project::{ProjectPane, ProjectView},
     visibility::VisibilityPane,
 };
 use crate::{
@@ -128,7 +129,7 @@ pub struct ToolboxPanel {
     inspector_height: f32,
     /// The dock's laid-out height, for the splitter's limits.
     dock_height: Rc<Cell<f32>>,
-    hierarchy: Entity<ProjectPane>,
+    hierarchy: Entity<HierarchyPane>,
     project: Entity<ProjectPane>,
     visibility: Entity<VisibilityPane>,
     renders: u64,
@@ -169,8 +170,8 @@ impl ToolboxPanel {
             starts_collapsed: false,
             inspector_height: INSPECTOR_DEFAULT_HEIGHT,
             dock_height: Rc::new(Cell::new(0.0)),
-            hierarchy: cx.new(|cx| ProjectPane::new(TreeKind::Hierarchy, cx)),
-            project: cx.new(|cx| ProjectPane::new(TreeKind::Project, cx)),
+            hierarchy: cx.new(HierarchyPane::new),
+            project: cx.new(ProjectPane::new),
             visibility: cx.new(VisibilityPane::new),
             renders: 0,
             theme_observer: ThemeObserver::default(),
@@ -202,8 +203,8 @@ impl ToolboxPanel {
         &self.inspector
     }
 
-    /// The Hierarchy pane: the open designs and "Sheet 1" until U8.3 fills it.
-    pub fn hierarchy_pane(&self) -> &Entity<ProjectPane> {
+    /// The Hierarchy pane (U8.3).
+    pub fn hierarchy_pane(&self) -> &Entity<HierarchyPane> {
         &self.hierarchy
     }
 
@@ -212,27 +213,10 @@ impl ToolboxPanel {
         &self.project
     }
 
-    /// The tree on the active tab, if it has one.
-    fn active_tree(&self) -> Option<&Entity<ProjectPane>> {
-        match self.tab {
-            ToolboxTab::Hierarchy => Some(&self.hierarchy),
-            ToolboxTab::Project => Some(&self.project),
-            ToolboxTab::Visibility => None,
-        }
-    }
-
-    /// Whether the active tab shows the open designs, the only state in which the project view
-    /// is built (UD22).
-    pub fn shows_designs(&self) -> bool {
-        self.active_tree().is_some()
-    }
-
-    /// Hands the tree on the active tab the cached project view (UD22); it repaints only if the
-    /// view changed.
+    /// Hands the Project tree the cached project view (UD22); it repaints only if the view
+    /// changed.
     pub fn set_project_view(&mut self, view: ProjectView, cx: &mut Context<Self>) {
-        if let Some(tree) = self.active_tree().cloned() {
-            tree.update(cx, |tree, cx| tree.set_view(view, cx));
-        }
+        self.project.update(cx, |tree, cx| tree.set_view(view, cx));
     }
 
     /// The Visibility pane (U7.2).
@@ -256,9 +240,10 @@ impl ToolboxPanel {
 
     /// Whether GPUI focus is inside the active pane.
     fn pane_holds_focus(&self, window: &Window, cx: &App) -> bool {
-        match self.active_tree() {
-            Some(tree) => tree.read(cx).holds_focus(window, cx),
-            None => self.visibility.read(cx).holds_focus(window, cx),
+        match self.tab {
+            ToolboxTab::Hierarchy => self.hierarchy.read(cx).holds_focus(window, cx),
+            ToolboxTab::Visibility => self.visibility.read(cx).holds_focus(window, cx),
+            ToolboxTab::Project => self.project.read(cx).holds_focus(window, cx),
         }
     }
 
@@ -472,9 +457,10 @@ impl ToolboxPanel {
     }
 
     fn render_pane(&self) -> impl IntoElement {
-        let pane: AnyView = match self.active_tree() {
-            Some(tree) => tree.clone().into(),
-            None => self.visibility.clone().into(),
+        let pane: AnyView = match self.tab {
+            ToolboxTab::Hierarchy => self.hierarchy.clone().into(),
+            ToolboxTab::Visibility => self.visibility.clone().into(),
+            ToolboxTab::Project => self.project.clone().into(),
         };
         let label: SharedString = self.tab.label().into();
         div()
@@ -1269,7 +1255,7 @@ mod workspace_tests {
         click_on(cx, "tab-0");
         toggle_toolbox(&h, cx);
         for (tab, row) in [
-            ("toolbox-tab-hierarchy", "hierarchy-design-2"),
+            ("toolbox-tab-hierarchy", "hierarchy-design-3"),
             ("toolbox-tab-project", "project-design-2"),
             ("toolbox-tab-project", "tab-1"),
         ] {
@@ -1315,7 +1301,7 @@ mod workspace_tests {
             );
             keys(cx, "ctrl-a");
             cx.simulate_input(draft);
-            click_on(cx, "hierarchy-design-2");
+            click_on(cx, "hierarchy-design-3");
             assert_eq!(revision(&fx, cx), before.0 + commits, "{draft}");
             assert_eq!(resistance(&fx, r1, cx), value);
             assert_eq!(cx.update(|_, cx| other.read(cx).revision()), before.1);
@@ -1458,13 +1444,24 @@ mod workspace_tests {
                         .update(cx, |toolbox, cx| toolbox.set_tab(tab, None, cx))
                 });
                 cx.run_until_parked();
-                let pane = cx.update(|_, cx| fx.toolbox.read(cx).active_tree().unwrap().clone());
+                let hierarchy = tab == ToolboxTab::Hierarchy;
                 let (search, tree) = cx.update(|_, cx| {
-                    let pane = pane.read(cx);
-                    (
-                        pane.search_field().read(cx).focus_handle(cx),
-                        pane.tree_focus().clone(),
-                    )
+                    let toolbox = fx.toolbox.read(cx);
+                    let (hierarchy_pane, project_pane) = (
+                        toolbox.hierarchy_pane().read(cx),
+                        toolbox.project_pane().read(cx),
+                    );
+                    if hierarchy {
+                        (
+                            hierarchy_pane.search_field().read(cx).focus_handle(cx),
+                            hierarchy_pane.tree_focus().clone(),
+                        )
+                    } else {
+                        (
+                            project_pane.search_field().read(cx).focus_handle(cx),
+                            project_pane.tree_focus().clone(),
+                        )
+                    }
                 });
                 focus(&search, cx);
                 assert!(
@@ -1479,16 +1476,27 @@ mod workspace_tests {
                         keys(cx, key);
                     }
                     let row = cx.update(|_, cx| {
-                        let pane = pane.read(cx);
-                        let at = pane.cursor_index().unwrap();
-                        match pane.visible_rows()[at].key {
-                            crate::panels::project::RowKey::Group(_) => {
-                                format!("{prefix}-group-{at}")
+                        let toolbox = fx.toolbox.read(cx);
+                        if hierarchy {
+                            let pane = toolbox.hierarchy_pane().read(cx);
+                            let at = pane.cursor_index().unwrap();
+                            match pane.row(at).unwrap().key {
+                                crate::panels::hierarchy::RowKey::Design(_) => {
+                                    format!("hierarchy-design-{at}")
+                                }
+                                _ => "hierarchy-sheet".to_owned(),
                             }
-                            crate::panels::project::RowKey::Design(_) => {
-                                format!("{prefix}-design-{at}")
+                        } else {
+                            let pane = toolbox.project_pane().read(cx);
+                            let at = pane.cursor_index().unwrap();
+                            match pane.visible_rows()[at].key {
+                                crate::panels::project::RowKey::Group(_) => {
+                                    format!("project-group-{at}")
+                                }
+                                crate::panels::project::RowKey::Design(_) => {
+                                    format!("project-design-{at}")
+                                }
                             }
-                            crate::panels::project::RowKey::Sheet(_) => format!("{prefix}-sheet"),
                         }
                     });
                     let area = format!("{prefix}-scroll");

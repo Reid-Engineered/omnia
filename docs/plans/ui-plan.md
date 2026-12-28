@@ -421,7 +421,7 @@ while the canvas §10 reference/golden upgrade gate is pending.
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
 | `ToastLayer` | queue of at most 3 toasts | push, dismiss, expiry |
-| `ToolboxPanel` (UD24) | active `ToolboxTab`, the Inspector's height and whether it is expanded; in each tree the cached project view, search text, expanded rows and cursor; `PartInspector` as the lower panel | its own input; the project view on tab-list and `DocumentEvent` changes; the Inspector feed while open and expanded |
+| `ToolboxPanel` (UD24) | active `ToolboxTab`, the Inspector's height and whether it is expanded; in each tree its cached view, search text, expanded rows and cursor, and in Hierarchy the sorted part list; `PartInspector` as the lower panel | its own input; the project view on tab-list and `DocumentEvent` changes; the Inspector feed while open and expanded |
 | `HomeScreen`, `FirstBootScreen`, dialogs | their own state | their own input |
 
 - App globals: `Prefs` (UD14), `ActiveTheme` (UD13), `RecentFiles` (UD10), `ProjectList` (UD26).
@@ -1112,7 +1112,9 @@ agent's edit in it are illustrative.
   - Categories are the toolbar's (`PLACE_CATEGORIES`, in that order), so a part is listed where
     it is placed from. A symbol outside them goes under "Other", last. Empty categories are not
     shown. The mockup's "Passives" and "Op-Amps" are illustrative.
-  - Parts sort by designator in natural order (R2 before R10), then by lowest id.
+  - Parts sort by designator in natural order (R2 before R10), then by value, then by lowest
+    id. (The value was added in U8.3: parts that share a designator, such as grounds and
+    supply rails, would otherwise read in the order they were placed; UINV18.)
   - Activating a part selects it through `Workspace::jump_to_part`. The sheet view does not move.
     A selection made on the sheet highlights its row and does not scroll or expand the tree.
   - Search matches design names, designators and values.
@@ -1134,8 +1136,8 @@ agent's edit in it are illustrative.
   moves its focus or commits a draft.
 - **Focus.** Header, search, tree or pane, bottom tabs, then the Inspector: the order on screen.
 - **Questions this settles:** UQ26 no longer applies, because no tab switch is needed.
-- **Built by U8.2** (Hierarchy's categories and parts wait for U8.3). Chosen:
-  - Both trees are `panels::project::ProjectPane`s that differ by `TreeKind`. A tree's cursor
+- **Built by U8.2.** Chosen:
+  - A tree's cursor
     row carries the focus ring. It starts on the selected row, follows the active design, moves
     on a click, stops at both ends, and moves to the folder when a collapse hides its row.
   - Short docks (UINV12): the Inspector gives way first, down to its 120 minimum, to keep the
@@ -1145,6 +1147,19 @@ agent's edit in it are illustrative.
   - The Inspector's height and state belong to the window and are not saved, as UQ25's tab.
   - GPUI redraws a cached view's nested views with it, so a Toolbox repaint (a tab switch, a row
     hover) also redraws an expanded Inspector. That never reaches `SheetView`.
+- **Hierarchy's categories and parts, built by U8.3** (`panels::hierarchy::HierarchyPane`). Chosen:
+  - Categories start collapsed; designs and "Sheet 1" start expanded. An empty sheet has no
+    chevron. Chevrons are kept per open design and are not saved.
+  - A part shows its designator, with its value at the right as the sheet draws it. A part
+    without a designator shows its value, or its symbol's name, instead. Instruments are placed
+    from their own strip, so they are listed under "Other".
+  - The highlight follows the selection when exactly one part is selected, as the Inspector
+    does. Otherwise "Sheet 1" is highlighted.
+  - A search that matches parts lists only those and opens the rows above them. A search that
+    matches only a design's name leaves its rows as the chevrons have them. Counts stay totals.
+  - The part list is rebuilt when a part, designator, value, symbol or definition changes, not
+    on a move, a wire or a save. It is built on the UI thread: on `10k` it takes a fraction of a
+    refresh interval (`docs/measurements/U8.3.md`).
 
 ### UD25 Agent dock. DECIDED (UH6 and HA6, 2026-12-26)
 
