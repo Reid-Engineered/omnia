@@ -1,0 +1,27 @@
+Set a minimum time step for the operating-point pseudo-transient (optran).
+
+ngspice 47 runs OPtran() as the last fallback of a failed operating point. OPtran() gives up
+with "Timestep too small" once CKTdelta <= CKTdelmin, but only TRANinit() and PSSinit() set
+CKTdelmin. For .op, .dc and .ac it is 0, so on a circuit with no operating point the solver can
+accept steps far below the rounding of the current time and never advance. On x86-64 Linux and
+macOS it stayed at t = 5.16e-9 s with steps near 1e-30 s until it was stopped after 100 s.
+
+The value matches TRANinit(): 1e-11 of the maximum step (1e-18 s for the default optran step).
+
+Applied by scripts/build-ngspice.sh and scripts/build-ngspice.ps1 to the pinned ngspice-47
+source. The changed file is under ngspice's Modified BSD licence, and so is this patch.
+
+--- a/src/spicelib/analysis/optran.c
++++ b/src/spicelib/analysis/optran.c
+@@ -361,6 +361,11 @@
+         prevmaxstepsize = ckt->CKTmaxStep;
+         prevstepsize = ckt->CKTstep;
+         ckt->CKTmaxStep = ckt->CKTstep = opstepsize;
++        /* Omnia: outside .tran nothing sets CKTdelmin, so it is 0 and the
++           "Timestep too small" exit below may never be reached. Use the same
++           ratio as TRANinit(). */
++        if (ckt->CKTdelmin <= 0.)
++            ckt->CKTdelmin = 1e-11 * ckt->CKTmaxStep;
+ #endif
+         delta=MIN(opfinaltime/100,ckt->CKTstep)/10;
+ 

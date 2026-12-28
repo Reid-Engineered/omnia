@@ -89,8 +89,9 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
 
 ## ngspice (bundled `libngspice`)
 
-Omnia's reference SPICE engine is [ngspice](https://ngspice.sourceforge.io/) 47, shipped unmodified
-as a replaceable shared library (`libngspice.so` on Linux, `libngspice-0.dll` on Windows) next to
+Omnia's reference SPICE engine is [ngspice](https://ngspice.sourceforge.io/) 47, shipped
+with one small Omnia patch as a replaceable shared library (`libngspice.so` on Linux,
+`libngspice-0.dll` on Windows) next to
 `omnia-ngspice-worker`, which loads it at run time (`SD12`, `SINV11`). Omnia's own executables and
 Rust crates link no ngspice code.
 
@@ -98,6 +99,10 @@ Rust crates link no ngspice code.
   `https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/47/ngspice-47.tar.gz`,
   SHA-256 `894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f`. Both build scripts
   refuse any other tarball.
+- **Omnia patch:** `scripts/ngspice-patches/0001-optran-minimum-time-step.patch`, applied by both
+  build scripts. It adds one statement to `src/spicelib/analysis/optran.c` (Modified BSD) so a
+  failed operating point ends instead of possibly running forever (owner decision, 2026-12-27).
+  No LGPL file is changed.
 - **Recipe:** `scripts/build-ngspice.sh` (Linux) and `scripts/build-ngspice.ps1` (Windows, MSYS2
   UCRT64) hold the pinned URL, checksum and configure flags (`docs/measurements/S0.3.md`):
 
@@ -113,7 +118,7 @@ Rust crates link no ngspice code.
   are built; `src/xspice/icm` is skipped. `SOURCE_DATE_EPOCH` is fixed in the scripts so the build
   date inside the library does not vary.
 - **Release bundle** (`--bundle` / `-BundleDir`): `libngspice`, `omnia-ngspice-worker`, the
-  unmodified source tarball, the recipe script, `licenses/`, `BUILD-INFO.txt`,
+  unmodified source tarball, the Omnia patch, the recipe script, `licenses/`, `BUILD-INFO.txt`,
   `REPLACING-LIBNGSPICE.txt`, `AUDIT.txt` (linked-library audit of both binaries) and
   `MANIFEST.sha256` (SHA-256 of every other file in the bundle). The scripts fail without writing
   a bundle if either binary links a disallowed library.
@@ -135,14 +140,16 @@ Rust crates link no ngspice code.
 | `fftw3`, `readline`, `editline`, OpenMP, `libsndfile`, `libsamplerate`, X11 | GPL / LGPL system libraries ngspice may auto-detect | Disabled by the flags above; the audit fails if any appears among the library's dependencies |
 
 The owner's decision of 2026-12-02 (`SD12`, `docs/measurements/S0.3.md`) accepts the LGPL `numparam`
-code inside an unmodified, user-replaceable shared library. How the bundle meets LGPL v2.1 section 6
+code inside a user-replaceable shared library; `numparam` itself is unmodified.
+How the bundle meets LGPL v2.1 section 6
 for it:
 
 - `libngspice` is a separate shared library loaded at run time by `omnia-ngspice-worker`
   (`libloading`); no Omnia program links it, so a user can replace it with a modified build
   without relinking anything.
-- The bundle contains the complete, unmodified ngspice source (`source/ngspice-47.tar.gz`), the
-  build recipe, the ngspice `COPYING` (LGPL v2.1 text included) and `numparam` readme under
+- The bundle contains the complete upstream ngspice source (`source/ngspice-47.tar.gz`), the
+  Omnia patch applied to it (`source/ngspice-patches/`), the build recipe, the ngspice
+  `COPYING` (LGPL v2.1 text included) and `numparam` readme under
   `licenses/`, and `REPLACING-LIBNGSPICE.txt` with the replacement steps.
 - Windows bundles also carry the MinGW runtime DLLs the library imports, directly or through
   each other (`libstdc++-6.dll`, `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`): system compiler runtimes, exempt under `SD12`.
@@ -223,7 +230,7 @@ A release archive (`scripts/package-release.{sh,ps1}`, [docs/release-plan.md](do
 carries this file, `LICENSE`, `NOTICE` and `BRAND.md` at its top level. The ngspice material
 described above sits unchanged in its `ngspice/` directory: `licenses/` (ngspice `COPYING`, the
 `numparam` readme and, on Windows, the MinGW runtime notice and licence texts), `source/` (the
-unmodified `ngspice-47.tar.gz` and the build recipe) and `REPLACING-LIBNGSPICE.txt` (LGPLv2.1
+unmodified `ngspice-47.tar.gz`, the Omnia patch to it and the build recipe) and `REPLACING-LIBNGSPICE.txt` (LGPLv2.1
 section 6). The licence notices of the Rust crates compiled into `omnia-app`, `omnia` and
 `omnia-ngspice-worker` are an open release item (`RQ2` in the release plan); an archive that
 includes them carries them as `THIRD_PARTY-RUST.txt`.
