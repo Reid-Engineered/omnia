@@ -10,14 +10,17 @@ use crate::{document::Document, files, home::projects::is_hidden};
 use gpui::SharedString;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+    ffi::OsStr,
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
 /// Folders read at the same time (chosen, as UK20 has it for Home): a folder on a dead network
 /// drive can hold a background thread for as long as the system waits.
 const MAX_RUNNING: usize = 2;
+/// Links followed from one file to the next inside a folder (chosen).
+const MAX_LINKS: usize = 8;
 
 /// A design file that is not open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,11 +51,46 @@ pub struct FolderContents {
 
 /// Reads the `.omnia` files directly inside `folder`, and finds out where those of the `open`
 /// designs that lie in it really are. Hidden files are left out, and so is a link that leads out
-/// of the folder. Touches no other folder, so a dead drive holds up only its own.
-pub fn read_folder(folder: &Path, open: &[PathBuf]) -> io::Result<FolderContents> {
-    let real_folder = fs::canonicalize(folder)?;
+/// of the folder. A folder that cannot be listed gives no designs.
+///
+/// Looks at nothing outside the folder: a link is read, not followed, so a dead drive holds up
+/// only the folders on it.
+pub fn read_folder(folder: &Path, open: &[PathBuf]) -> FolderContents {
+    read_with(folder, open, |path| fs::canonicalize(path))
+}
+
+fn read_with(
+    folder: &Path,
+    open: &[PathBuf],
+    mut canonicalize: impl FnMut(&Path) -> io::Result<PathBuf>,
+) -> FolderContents {
+    let Ok(real_folder) = canonicalize(folder) else {
+        return FolderContents::default();
+    };
+    // Where the file called `name` in the folder is. For a link out of the folder that is what
+    // the link says, which nobody looked up.
+    let mut resolve = |name: &OsStr| {
+        let mut path = real_folder.join(name);
+        for _ in 0..MAX_LINKS {
+            if !fs::symlink_metadata(&path).ok()?.is_symlink() {
+                // Gives a name typed in another case as the drive has it.
+                return canonicalize(&path).ok();
+            }
+            let target = without_dots(&real_folder.join(fs::read_link(&path).ok()?));
+            if target.parent() != Some(&*real_folder) {
+                return Some(target);
+            }
+            path = target;
+        }
+        None
+    };
+    let open = open
+        .iter()
+        .filter(|path| path.parent() == Some(folder))
+        .filter_map(|path| Some((path.clone(), resolve(path.file_name()?)?)))
+        .collect();
     let mut designs = Vec::new();
-    for entry in fs::read_dir(folder)?.flatten() {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let path = folder.join(&name);
         if !files::has_omnia_extension(&path) || is_hidden(&entry, &name) {
@@ -62,8 +100,8 @@ pub fn read_folder(folder: &Path, open: &[PathBuf]) -> io::Result<FolderContents
             continue;
         };
         let real = if kind.is_symlink() {
-            match fs::canonicalize(&path) {
-                Ok(real) if real.is_file() && real.parent() == Some(&*real_folder) => real,
+            match resolve(&name) {
+                Some(real) if real.parent() == Some(&*real_folder) && real.is_file() => real,
                 _ => continue,
             }
         } else if kind.is_file() {
@@ -81,12 +119,22 @@ pub fn read_folder(folder: &Path, open: &[PathBuf]) -> io::Result<FolderContents
         let (a, b) = (&a.design, &b.design);
         natural_cmp(&a.name, &b.name).then_with(|| a.path.cmp(&b.path))
     });
-    let open = open
-        .iter()
-        .filter(|path| path.parent() == Some(folder))
-        .filter_map(|path| Some((path.clone(), fs::canonicalize(path).ok()?)))
-        .collect();
-    Ok(FolderContents { designs, open })
+    FolderContents { designs, open }
+}
+
+/// `path` with its `.` and `..` taken out, without looking at the disk.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                plain.pop();
+            }
+            part => plain.push(part),
+        }
+    }
+    plain
 }
 
 /// What is known about the open designs' folders, and which of them are being read or wait for
@@ -171,28 +219,32 @@ impl ProjectFiles {
         Some(folder)
     }
 
-    /// `folder` was read. One that could not be read lists nothing.
-    pub fn finish(&mut self, folder: PathBuf, contents: io::Result<FolderContents>) {
+    /// `folder` was read.
+    pub fn finish(&mut self, folder: PathBuf, contents: FolderContents) {
         self.running.remove(&folder);
         let wanted = |path: &PathBuf| path.parent() == Some(&*folder);
         if !self.open.iter().any(wanted) {
             return;
         }
-        self.found.insert(folder, contents.unwrap_or_default());
+        self.found.insert(folder, contents);
         self.refresh();
     }
 
     fn refresh(&mut self) {
         let open: HashSet<&Path> = self.open.iter().map(PathBuf::as_path).collect();
-        let real: HashSet<&Path> = self
-            .found
-            .values()
-            .flat_map(|contents| &contents.open)
-            .filter(|(path, _)| open.contains(path.as_path()))
-            .map(|(_, real)| real.as_path())
+        // A design just opened from the list is known by its listing until its folder is read.
+        let opened = self.found.values().flat_map(|contents| {
+            let looked_up = contents.open.iter().map(|(path, real)| (&**path, &**real));
+            let listed = contents.designs.iter();
+            looked_up.chain(listed.map(|found| (&*found.design.path, &*found.real)))
+        });
+        let real: HashSet<&Path> = opened
+            .filter(|(path, _)| open.contains(path))
+            .map(|(_, real)| real)
             .collect();
         let is_open = |found: &&FoundDesign| {
-            open.contains(&*found.design.path) || real.contains(found.real.as_path())
+            let path = &*found.design.path;
+            open.contains(path) || real.contains(&*found.real) || real.contains(path)
         };
         let closed: ClosedDesigns = self
             .found
@@ -312,15 +364,70 @@ pub(super) mod tests {
         }
     }
 
-    /// UB10: a read never touches another open design's folder, which may be on a dead drive.
+    /// UB10: a read looks up nothing outside its folder, neither another open design nor what a
+    /// link points to: those may be on a dead drive.
+    #[cfg(unix)]
     #[test]
     fn ub10_a_read_stays_in_its_folder() {
+        use std::os::unix::fs::symlink;
         let dir = TestDir::new("own");
         let own = dir.design("a/main.omnia");
         let other = dir.design("b/main.omnia");
-        let contents = read_folder(&dir.0.join("a"), &[own.clone(), other]).unwrap();
-        assert_eq!(contents.open.len(), 1);
-        assert_eq!(contents.open[0].0, own);
+        let (a, link) = (dir.0.join("a"), dir.0.join("a/link.omnia"));
+        symlink(&other, &link).unwrap();
+        symlink("link.omnia", a.join("chain.omnia")).unwrap();
+        let mut looked_up = Vec::new();
+        let contents = read_with(&a, &[own.clone(), other.clone(), link.clone()], |path| {
+            looked_up.push(path.to_path_buf());
+            fs::canonicalize(path)
+        });
+        let real = fs::canonicalize(&a).unwrap();
+        assert!(
+            looked_up
+                .iter()
+                .all(|path| *path == a || path.starts_with(&real))
+        );
+        assert_eq!(
+            contents.open,
+            [(own, real.join("main.omnia")), (link, other)]
+        );
+        assert_eq!(contents.designs.len(), 1, "only main.omnia");
+    }
+
+    /// An open link counts as the file it leads to, also when its own folder cannot be listed.
+    #[cfg(unix)]
+    #[test]
+    fn uq30_an_open_link_hides_what_it_leads_to() {
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+        let dir = TestDir::new("led");
+        dir.design("a/z.omnia");
+        dir.design("b/x.omnia");
+        let y = dir.design("b/y.omnia");
+        let (a, link) = (dir.0.join("a"), dir.0.join("a/link.omnia"));
+        symlink("../b/x.omnia", &link).unwrap();
+        for mode in [0o700, 0o300] {
+            fs::set_permissions(&a, fs::Permissions::from_mode(mode)).unwrap();
+            let listed = names(&dir.0.join("b"), &[link.clone(), y.clone()]);
+            fs::set_permissions(&a, fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(listed.is_empty(), "{mode:o}: {listed:?}");
+        }
+    }
+
+    /// Opening a listed design takes its other names off the list at once, before any read.
+    #[cfg(unix)]
+    #[test]
+    fn uq30_opening_a_design_hides_its_other_names_at_once() {
+        let dir = TestDir::new("names");
+        let (x, y) = (dir.design("x.omnia"), dir.design("y.omnia"));
+        std::os::unix::fs::symlink("x.omnia", dir.0.join("link.omnia")).unwrap();
+        let mut state = ProjectFiles::default();
+        state.show(vec![y.clone()]);
+        let folder = state.start_next().unwrap();
+        let contents = read_folder(&folder, state.open());
+        state.finish(folder, contents);
+        assert_eq!(state.closed()[&*dir.0].len(), 2);
+        state.show(vec![x, y]);
+        assert!(state.closed()[&*dir.0].is_empty());
     }
 
     /// Nothing is read twice at once, nothing at all while hidden, and a listing for a folder
@@ -336,10 +443,10 @@ pub(super) mod tests {
                 design: design(path),
                 real: PathBuf::from(path),
             };
-            Ok(FolderContents {
+            FolderContents {
                 designs: paths.iter().map(found).collect(),
                 open: Vec::new(),
-            })
+            }
         };
         let mut state = ProjectFiles::default();
         let (a, b, c) = ("/a/1.omnia", "/b/1.omnia", "/c/1.omnia");
@@ -368,7 +475,7 @@ pub(super) mod tests {
         state.hide();
         assert_eq!(state.start_next(), None, "hidden");
         // A folder that can no longer be read lists nothing.
-        state.finish("/a".into(), Err(io::ErrorKind::PermissionDenied.into()));
+        state.finish("/a".into(), FolderContents::default());
         assert!(state.closed()[Path::new("/a")].is_empty());
     }
 }

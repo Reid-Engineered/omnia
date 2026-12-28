@@ -1169,14 +1169,14 @@ agent's edit in it are illustrative.
   - Under a folder's open designs, in tab order, come its closed ones in natural name order, in
     `text/secondary`. The folder's count and the search cover both.
   - Listed: `.omnia` files directly inside the folder. Not listed: hidden files (as on Home),
-    links that lead out of the folder, and an open design reached by another name of the folder.
+    links that lead out of the folder, and an open design under any other of its names.
   - A folder is read when the tab is shown (also when Home, a hidden window or a too small one
     gives it back) and, while it is, when a design is opened, saved or closed; at most two
     folders at a time. A file added by another program appears at the next
     of these. A folder that cannot be read lists only its open designs, without a message.
   - Activating a closed design opens it as `Open…` does, so a file deleted meanwhile gives that
-    dialog (UTC-open-bad), and its row goes. The second click of a double click does nothing,
-    because the first may have moved another file under the pointer.
+    dialog (UTC-open-bad), and its row goes. The second click of a double click is
+    ignored when the first one moved another row under the pointer.
   - Only the rows near those in view are built, so a folder of thousands of designs scrolls like
     a small one. There is no limit on how many are listed.
 

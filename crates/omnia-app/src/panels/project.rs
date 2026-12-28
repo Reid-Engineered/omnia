@@ -35,9 +35,9 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _,
-    FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString, Subscription, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable as _, FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString,
+    Subscription, Window, canvas, div, prelude::*, px,
 };
 use omnia_theme::Theme;
 use std::{
@@ -341,7 +341,9 @@ pub struct ProjectPane {
     collapsed: BTreeSet<RowKey>,
     /// The rows drawn now, in display order; rebuilt when the view, the search or a chevron
     /// changes.
-    rows: Vec<Row>,
+    rows: Rc<Vec<Row>>,
+    /// The rows as they were when the last single click or first click of a double click ended.
+    clicked_rows: Rc<Vec<Row>>,
     row_rebuilds: u64,
     rows_built: usize,
     tree_focus: FocusHandle,
@@ -392,7 +394,8 @@ impl ProjectPane {
             search,
             query: String::new(),
             collapsed: BTreeSet::new(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            clicked_rows: Rc::default(),
             row_rebuilds: 0,
             rows_built: 0,
             // The search field has index 0, so the tree follows it.
@@ -450,7 +453,7 @@ impl ProjectPane {
 
     fn rebuild_rows(&mut self) {
         self.row_rebuilds += 1;
-        self.rows = self.view.rows(&self.query, &self.collapsed);
+        self.rows = Rc::new(self.view.rows(&self.query, &self.collapsed));
     }
 
     /// The tree's one focus handle (a UINV12 stop while it has rows, UD24).
@@ -572,6 +575,16 @@ impl ProjectPane {
         }
     }
 
+    /// Whether a click on `key`'s row, drawn at `n`, was meant for it. The first click of a double
+    /// click may have moved another row under the pointer, which the second must leave alone.
+    fn accepts_click(&mut self, event: &ClickEvent, n: usize, key: &RowKey) -> bool {
+        if event.click_count() <= 1 {
+            self.clicked_rows = self.rows.clone();
+            return true;
+        }
+        self.clicked_rows.get(n).is_some_and(|row| row.key == *key)
+    }
+
     fn toggle(&mut self, key: &RowKey, cx: &mut Context<Self>) {
         let expanded = !self.collapsed.contains(key);
         self.set_expanded(key, !expanded, cx);
@@ -634,8 +647,12 @@ impl ProjectPane {
         let chevron = row.expanded.map(|expanded| {
             let handler: ClickHandler = {
                 let (pane, key) = (pane.clone(), row.key.clone());
-                Rc::new(move |_, _, cx| {
-                    let _ = pane.update(cx, |pane, cx| pane.toggle(&key, cx));
+                Rc::new(move |event, _, cx| {
+                    let _ = pane.update(cx, |pane, cx| {
+                        if pane.accepts_click(event, n, &key) {
+                            pane.toggle(&key, cx);
+                        }
+                    });
                 })
             };
             let chevron_id: ElementId = format!("{row_id}-chevron").into();
@@ -677,11 +694,10 @@ impl ProjectPane {
         let label_handler: ClickHandler = {
             let (pane, key) = (pane, row.key.clone());
             Rc::new(move |event, _, cx| {
-                // The first click of a double click may have moved another file under the pointer.
-                if event.click_count() > 1 && !matches!(key, RowKey::Group(_)) {
-                    return;
-                }
                 let _ = pane.update(cx, |pane, cx| {
+                    if !pane.accepts_click(event, n, &key) {
+                        return;
+                    }
                     pane.set_cursor(key.clone(), cx);
                     pane.activate_row(&key, cx);
                 });
@@ -2328,6 +2344,16 @@ mod workspace_tests {
         assert_eq!(labels(&fx, cx)[1..], ["x", "c", "b"]);
         assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("c", 2));
 
+        // Two quick clicks either side of the line between two rows are one double click to some
+        // platforms; the second row did not move, so it takes its click.
+        let line = bounds(cx, "project-design-2").top();
+        for (y, click, name) in [(line - px(2.0), 1, "x"), (line + px(2.0), 2, "c")] {
+            let at = gpui::point(at.x, y);
+            press(at, click, cx);
+            release(at, click, cx);
+            assert_eq!(active_name(&fx, cx), name);
+        }
+
         // `a` appears at the pressed place, and `b` moves down.
         let at = bounds(cx, "project-closed-3").center();
         press(at, 1, cx);
@@ -2342,6 +2368,98 @@ mod workspace_tests {
         press(at, 1, cx);
         release(at, 1, cx);
         assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("a", 3));
+    }
+
+    /// The same for a folder row that an opening design moves under the pointer.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn uq30_a_double_click_does_not_collapse_the_next_folder(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+        let dir = TestDir::new("double");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for path in ["a/x.omnia", "b/y.omnia"] {
+            open_path(&fx, dir.design(path), cx);
+        }
+        close_tab(&fx, 0, cx);
+        dir.design("a/z.omnia");
+        std::os::unix::fs::symlink("z.omnia", dir.0.join("a/link.omnia")).unwrap();
+        open_project(&h, cx);
+        assert_eq!(labels(&fx, cx), ["a", "x", "link", "z", "b", "y"]);
+        let position = bounds(cx, "project-closed-3").center();
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(labels(&fx, cx), ["a", "x", "z", "b", "y"], "b stays open");
+        assert_eq!(active_name(&fx, cx), "z");
+    }
+
+    /// UD24, UB4: a workspace whose window was hidden before its first frame does no tree work
+    /// until the window is shown, unless it is only ever rendered to an image.
+    #[gpui::test]
+    fn ud24_a_window_hidden_from_the_start_waits(cx: &mut TestAppContext) {
+        use crate::{keymap, shell::Shell, theme::ActiveTheme};
+        use gpui::WindowVisibility;
+        cx.update(|cx| {
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        for unseen in [false, true] {
+            let dir = TestDir::new("unseen");
+            let path = dir.design("x.omnia");
+            let mut created = None;
+            let (shell, cx) = cx.add_window_view(|window, cx| {
+                let workspace = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+                if unseen {
+                    workspace.update(cx, |workspace, _| workspace.draw_unseen());
+                }
+                created = Some(workspace.clone());
+                Shell::new_on_home(workspace, None, window, cx)
+            });
+            let window = cx.update(|window, _| window.window_handle());
+            cx.simulate_resize(gpui::size(px(1440.0), px(900.0)));
+            cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
+            let workspace = created.expect("a workspace");
+            cx.update(|window, cx| {
+                shell.update(cx, |shell, cx| shell.show_workspace(window, cx));
+                workspace.update(cx, |ws, cx| {
+                    ws.open_paths(vec![path], window, cx);
+                    ws.toggle_panel(crate::panels::Panel::Toolbox, cx);
+                    let toolbox = ws.toolbox().unwrap().clone();
+                    toolbox.update(cx, |toolbox, cx| {
+                        toolbox.set_tab(ToolboxTab::Project, None, cx)
+                    });
+                });
+            });
+            cx.run_until_parked();
+            let state = |cx: &mut VisualTestContext| {
+                cx.update(|_, cx| {
+                    let ws = workspace.read(cx);
+                    let pane = ws.toolbox().unwrap().read(cx).project_pane().read(cx);
+                    (ws.project_folder_reads(), pane.visible_rows().len())
+                })
+            };
+            assert_eq!(state(cx), if unseen { (1, 2) } else { (0, 0) });
+            dir.design("new.omnia");
+            cx.simulate_window_visibility_change(window, WindowVisibility::Visible);
+            cx.run_until_parked();
+            if !unseen {
+                assert_eq!(state(cx), (1, 3), "read when shown");
+            }
+        }
     }
 
     /// UQ30: the tab is shown again when Home, a hidden window or a small one gives it back, and

@@ -213,6 +213,7 @@ pub struct Workspace {
     sheet: Option<Sheet>,
     theme_observer: ThemeObserver,
     renders: u64,
+    draws_unseen: bool,
 }
 
 impl Sheet {
@@ -428,8 +429,8 @@ struct Sheet {
     visibility_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
-    /// False once the window is covered or minimized. A window that was never shown counts as
-    /// visible: one that is only rendered to an image, as the goldens are, must be complete.
+    /// Whether frames drawn for the window are shown (GPUI's `Window::is_visible`), or are to be
+    /// complete all the same; see [`Workspace::draw_unseen`].
     window_visible: bool,
     _window_visibility: Option<Subscription>,
 }
@@ -442,6 +443,7 @@ impl Workspace {
             sheet: None,
             theme_observer: ThemeObserver::default(),
             renders: 0,
+            draws_unseen: false,
         }
     }
 
@@ -906,6 +908,12 @@ impl Workspace {
         }
     }
 
+    /// Draws the Toolbox's trees although the window is never shown, for one that is only
+    /// rendered to an image, as the golden suites do. Call it before the first frame.
+    pub fn draw_unseen(&mut self) {
+        self.draws_unseen = true;
+    }
+
     fn bind_window_subscriptions(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
@@ -913,6 +921,8 @@ impl Workspace {
         if sheet.window_subscriptions_bound {
             return;
         }
+        let unseen = self.draws_unseen;
+        sheet.window_visible = unseen || window.is_visible();
         let workspace = cx.entity().downgrade();
         sheet._window_visibility =
             Some(window.observe_window_visibility(move |visibility, _, cx| {
@@ -920,7 +930,7 @@ impl Workspace {
                     let Some(sheet) = &mut this.sheet else {
                         return;
                     };
-                    sheet.window_visible = visibility.is_visible();
+                    sheet.window_visible = unseen || visibility.is_visible();
                     if !sheet.window_visible {
                         sheet.tree_left_screen();
                     } else if sheet.tree_stale {
