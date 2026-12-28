@@ -920,9 +920,10 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Done when: tests cover the byte-for-byte round trip (UINV10), missing, corrupt and repeated
   entries, refused paths, and removal leaving files alone.
 
-### U9.2 Scan and project view · todo
+### U9.2 Scan and project view · done
 - Lane: shell · Depends: U9.1 · Read: UD15, UD26, UK19, UB1, UB4, UINV1, UINV12, UINV21
-- Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`
+- Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`,
+  the Projects count in `home/sidebar.rs`, the missing-file check on Home in `workspace.rs`
 - Do: the bounded background scan, the saved and recent groups, counts, the "Folder not found"
   state, the project view with subfolder labels, and lazy previews.
 - Done when: the scan half of UTC-projects passes headless; a property test shuffles directory
@@ -936,7 +937,7 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Do: `Add folder…`, "Add to projects" and "Remove from projects"; save the list in the
   background; keep an unreadable `projects.ron` as `projects.ron.bad`.
 - Done when: UTC-projects passes headless; tests cover a cancelled picker, no picker (UG4), a
-  folder already saved under another name (a symlink; on Windows also another case and the
+  folder already saved under another name, which "Recent folders" must leave out too (a symlink; on Windows also another case and the
   `\\?\` prefix), a failed save, and `projects.ron.bad`.
 
 ### U9.4 New project · todo
@@ -952,7 +953,8 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Lane: bench · Depends: U9.4 · Read: UD21, UB1, UB8, UK19
 - Owns: the Home cases in `crates/omnia-app/tests/home_firstboot_golden.rs`, their goldens,
   `docs/measurements/U9.5.md`, the Home options in `crates/omnia-bench`
-- Do: render the UH8 cases on the Windows machine in both themes at 1.0, 1.25 and 1.5. Add saved
+- Do: make the golden harness wait for the scans and previews, which its back-to-back shots now
+  outrun; then render the UH8 cases on the Windows machine in both themes at 1.0, 1.25 and 1.5. Add saved
   projects to `bench start --home` and to UB1's command in ui-plan.md section 2. Prepare the
   one-command Orion run of UB1 with saved projects at the UK19 limits and ask the owner for it.
 - Done when: set `needs-human`; after UH8 approves and the Orion run is recorded, commit the
@@ -1415,6 +1417,10 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U8.2 review (#416) — Independent review by GPT-6.3 Astra found two P1, four P2 and two P3 issues, all fixed. P1: activating another design while an Inspector field had focus left the window with no focus, so every shortcut stopped; focus now moves to the incoming sheet. P1: in short docks the tree and the Visibility checkboxes could be out of reach; the Inspector now gives way first and each pane scrolls. P2: the focused Inspector row is brought back into view after a collapse, a resize or an inline error, and the focused tree cursor whenever it moves (new `panels/reveal.rs`, shared by the Inspector and the panes). P2: a toggle that leaves the dragged splitter in place no longer ends the agent mutation guard (mcp-plan.md 11.6.2); the guard now knows which splitter is dragged. P2: each tree row no longer rebuilds the whole row list. P3: stale UD12 and UD22 text, and tests that proved less than they said. The new focus and scrolling tests were checked to fail with their fixes removed.
 
 2026-12-27 U8.2 review follow-up (#416) — The independent re-check of the review fixes did not run (the reviewer's usage limit), so the author tested further variants and fixed three gaps. Closing the active tab, or undoing the placement of the inspected part, while an Inspector field had focus left the window without focus; it now moves to the sheet (UINV12). A window resize that removes a dock mid-drag now ends its splitter's agent mutation guard (mcp-plan.md 11.6.2). Each has a test that failed before its fix.
+
+2026-12-27 U9.2 done (UD26, UK19, UK20, UB1, UB4, UINV21, UTC-projects scan half) — Owner approved UK19's limits. New `home/projects.rs`: `scan_project` (level by level, each folder sorted before any limit applies), a queue with one scan per folder and two at a time, and the saved-project view with paging and previews read one by one in the background. `cards.rs` draws saved projects, then "Recent folders"; with no saved project the page is unchanged, and nothing can be saved until U9.3. Deviations, now in UD26: recent folders are not scanned (one could be a whole home folder); hidden files are skipped as well as hidden folders (macOS writes `._name.omnia` companions); an unreadable subfolder also gives "N+ sheets"; stale results are prevented by running one scan per folder instead of being dropped. Tests: each limit, listing order (property test, UINV21), link loops, hidden and unreadable folders, one project inside another, refresh and removal during a scan, opening during a scan, paging and search, and the scan half of UTC-projects. Views checked by eye on macOS in both themes from the golden harness; no goldens changed. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` fails only the ten golden suites listed under U9.1; all 66 Home, First boot and dialog images are byte-identical to `main` ed5ac7c4. For U9.5: the harness captures before background work lands. For U9.3: `HomeScreen::refresh` picks up a changed `ProjectList`.
+
+2026-12-27 U9.2 review (#417) — Independent review by Claude Sonnet 5.5 of 2dc5b165 found no blocker. Fixed: opening a design deleted since the scan stays on Home and reports it there (`workspace.rs`: the check already used for recent files now covers every open from Home); a file read stuck on one project no longer holds up the next project's previews; the stale-result test now fails without the one-scan-per-folder rule; a search in a project shows how many designs match; Windows tests cover hidden folders and junctions. Kept: two projects on a dead drive hold both scan slots until the system gives up, and other projects say "Scanning…" meanwhile (UK20, for the owner). For U9.3: compare paths with `paths_match` when leaving saved folders out of "Recent folders". For U9.5: `Show more` drops keyboard focus when its last page appears.
 
 2026-12-28 U8.2 merged (#416) — The owner merged without the independent re-check of the review fixes, which had not run (the reviewer's usage limit).
 

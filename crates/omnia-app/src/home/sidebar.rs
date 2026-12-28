@@ -230,7 +230,7 @@ fn primary_nav(
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
-    let projects = home.projects.len();
+    let projects = home.saved_projects().len() + home.projects.len();
     let library = home.library_count;
     let on_home = section_handler(HomeSection::Home, cx);
     let on_projects = section_handler(HomeSection::Projects, cx);

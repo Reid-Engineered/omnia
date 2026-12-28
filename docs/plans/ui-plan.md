@@ -149,11 +149,12 @@ the task that builds them, which also edits the constants they replace (roadmap 
 | UK17 | Design Toolbox stack (UD24) | Built by U8.2. Replaces UK15's header and tab bar. Two `bg/panel` panels, radius 10, 6 apart, in the UK11 Toolbox dock. Headers are 34 high: Chakra Petch SemiBold 14, a 1 px `rule` below, 24x24 icon buttons. Top panel: "Design Toolbox" header with a close button; a search field 28 high, inset 10; tree rows 24 high with a 22 high fill, so a hovered row stays 2 clear of the selected one, 16 indent per level with guide lines, Inter 12.5, counts and values Source Code Pro 10.5; a bottom tab bar 30 high on `bg/inset`, tabs 26 high, 4 apart, with 7 px side padding, Inter 12, SemiBold when active. The active tab is `bg/panel` and joins the panel above; a hovered tab is a separate 20 high `bg/card` pill, never the active tab's shape or colour. Bottom panel: Inspector, 208 high by default with its header, 120 to 60% of the dock (chosen), 34 when collapsed. It starts collapsed when the dock is under 480 high as it opens, until the user expands or collapses it in that window. Chosen in U8.2 from the mockup: header icons 14 in radius 6 buttons, tab and row fills radius 7, rows inset 6, chevrons 12, row icons 14, guide lines 1 px `text/muted` at 40%. `text/secondary` on `bg/inset` is 4.43:1 in Gray, so every tab label takes `text/primary` (UQ1). |
 | UK18 | Agent dock (UD25) | Right of the sheet and left of the instruments strip, 300 wide, not resizable, 6 from both. The sheet keeps at least 480 beside it (chosen; UK11's 320 still holds without it). Header 34 high, as UK17. Text buttons 28 high, or 22 for Disconnect and Undo; radius 7. Request card inset 10, `bg/card`, 1 px `rule`, radius 9. Activity rows: time in Source Code Pro 11 in a 36 px column, text Inter 12.5, detail Inter 11.5. Toolbar badge 14 high, `button/primary` fill, Inter SemiBold 9.5. |
 
-### Constants for UD26 (chosen 2026-12-27, not yet reviewed by the owner)
+### Constants for UD26 (approved by the owner, 2026-12-27)
 
 | ID | Constant | Value |
 | --- | --- | --- |
-| UK19 | Project scan (UD26, chosen) | Per project: 8 folder levels below it, 2,000 designs, 20,000 directory entries examined. |
+| UK19 | Project scan (UD26) | Per project: 8 folder levels below it, 2,000 designs, 20,000 directory entries examined. |
+| UK20 | Project view (UD26, chosen in U9.2, not yet reviewed by the owner) | At most 2 projects are scanned at a time. An opened project draws 60 designs, and `Show more` adds 60. |
 
 ## 4. GPUI facts
 
@@ -796,8 +797,8 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
     yet, so their cards have no status pill.
   - `Projects` (`UQ3`, folders of standalone `.omnia` sheets): Chakra Petch `Projects` header,
     `+ New project ⇧⌘N`, `Add folder…`, multi-sheet mosaic folder cards, and a dashed `+ New
-    project` card. How projects are saved, scanned and created is UD26 (U9); until U9.2 lands
-    the cards come from recent files only.
+    project` card. How projects are saved, scanned and created is UD26 (U9); until U9.3 adds
+    the actions no project can be saved, so the cards still come from recent files.
 - First boot (`Setup · verified 0.1`, locked 2026-12-03): Appearance, Schematic symbols, Part
   libraries, and Simulator (`ngspice` stable / `RIS-C` preview), Enter accepts defaults and writes
   `prefs.ron`.
@@ -1199,24 +1200,33 @@ agent's edit in it are illustrative.
   `projects.ron` (UD10) holds absolute folder paths in the order they were added. Loading it reads
   no listed folder, so an absent drive cannot delay launch (UB1).
 - **Contents come from a scan** of the folder and its subfolders (UQ33), within UK19's limits.
-  Hidden folders are skipped and symlinked folders are not followed. Designs sort by path relative
-  to the project, and a design in a subfolder shows that subfolder. Reaching a limit is shown as
-  "N+ sheets", never as an exact count.
+  Hidden files and folders are skipped (a leading dot, or the Windows attribute) and symlinked
+  folders are not followed. The scan goes level by level, each folder in name order, so a limit
+  (counted after a folder's names are listed whole) leaves out the deepest designs and never depends on the system's order. Designs sort by path relative
+  to the project, and a design in a subfolder shows that subfolder. Reaching a limit, or a
+  subfolder that cannot be read, is shown as "N+ sheets", never as an exact count.
 - **Scans run on the background executor**, when Home is shown or refreshed and when a project is
-  added. There is no watcher or timer (UB4). Cards appear at once and counts follow; a result from
-  an older scan is dropped.
+  added. There is no watcher or timer (UB4). Cards appear at once and counts follow. Each
+  folder has at most one scan running; a refresh meanwhile scans it again afterwards, so an older
+  result never lands last. UK20 limits how many run together, because a dead network drive can hold
+  each one until the system gives up.
 - **Two groups.** Saved projects first. Then "Recent folders": parent folders of recent files that
   are neither saved nor inside a saved project, each with "Add to projects". Opening or saving a
-  design never saves its folder (UQ34).
+  design never saves its folder (UQ34). A recent folder is not scanned: its count and its view are
+  its recent designs, as before. With no saved project the page looks as it did before U9.
+- **Project view.** A saved project opens under Projects with its sheet count, search, Grid and
+  List, and "All projects". `Recent | Examples` is not shown there. Recovery copies of its designs
+  come first. Only the drawn designs are read (UK20).
 - **Previews.** Recent files use their stored summary. Other designs are read in the background
-  only once their project is opened, and cached in memory by path and modified time. An unreadable
+  only once their project is opened, one at a time, and kept in memory by path and modified time
+  until it is left. An unreadable
   design keeps its card, without artwork.
 - **Add folder…** uses the native picker (UG4). Whether the choice is an already saved folder under
   another name (`files::paths_match`) is decided off the UI thread. **New project** (Ctrl+Shift+N)
   asks for a name and a location and creates the folder; an existing name is an error, never
   reused. A new design started from a project offers that folder in Save As.
 - **Remove from projects** forgets the path and touches no file. A folder that cannot be found
-  keeps its card, marked "Folder not found".
+  keeps its card, marked "Folder not found"; one without permission says "Folder can't be read".
 - **An unreadable `projects.ron`**, including one with any invalid entry, starts an empty list and a toast (UD11). Because the list cannot
   be rebuilt, the first save after that keeps the old file as `projects.ron.bad`.
 - The Toolbox's Project tab is separate: it follows open designs and, by UQ30, does not scan
@@ -1361,6 +1371,7 @@ crates/omnia-app/src/
                        in view (U8.2)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, plugins.rs, preview.rs          (U3.4, U4.6)
+                       projects.rs (scan, saved projects)                            (U9.2)
   first_boot.rs        FirstBootScreen                                               (U3.5)
   widgets/             brand.rs, button.rs, icon.rs, popover.rs, splitter.rs, tooltip.rs,
                        text_field.rs                                                 (U1.3, U3.1)
@@ -1793,6 +1804,14 @@ pub enum HomeSection { Home, Recent, Projects, Library }
 pub enum HomeFilter { Recent, Examples }                                  // UK8
 pub enum HomeViewMode { Grid, List }
 pub struct ProjectFolder { pub path: PathBuf, pub name: SharedString, pub count: usize }
+// home/projects.rs (UD26, U9.2)
+pub struct ScanLimits { pub depth: usize, pub designs: usize, pub entries: usize }
+pub const PROJECT_SCAN_LIMITS: ScanLimits;                                // UK19
+pub struct ScannedDesign { pub path: PathBuf, pub modified: Option<SystemTime> }
+pub enum ProjectContents { Scanning, Found { designs: Arc<[ScannedDesign]>, complete: bool },
+                           Missing, Unreadable }
+pub struct SavedProject { pub path: PathBuf, pub name: SharedString, pub contents: ProjectContents }
+pub fn scan_project(root: &Path, limits: &ScanLimits) -> ProjectContents;
 pub struct TemplateItem { pub id: SharedString, pub title: SharedString, pub subtitle: SharedString,
                           pub icon: &'static str, pub bytes: &'static [u8],
                           pub badge: Option<SharedString> }

@@ -7,6 +7,7 @@ use super::{
     HOME_PANEL_RADIUS, HomeEvent, HomeFilter, HomeScreen, HomeSection, HomeViewMode,
     RecentCardData, RecoveryCardData, interactive_surface,
     preview::{self, HomePreviewElement},
+    projects::{PROJECT_PAGE, ProjectContents, SavedProject},
     stop_card_click_propagation, toast_overlay,
 };
 use crate::{
@@ -14,8 +15,8 @@ use crate::{
     widgets::{ButtonVariant, Icon, TextButton, Wordmark},
 };
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, IntoElement, ParentElement as _, Path, PathBuilder,
-    Pixels, Role, SharedString, Toggled, Window, canvas, div, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, FontWeight, IntoElement, ParentElement as _, Path,
+    PathBuilder, Pixels, Role, SharedString, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 use omnia_theme::Theme;
 use std::{cell::RefCell, rc::Rc};
@@ -326,7 +327,10 @@ fn render_filter_row(
                 .flex_row()
                 .items_center()
                 .gap(px(10.0))
-                .child(filter)
+                // `Recent | Examples` does not apply inside a saved project (UD26).
+                .when(home.open_saved_project().is_none(), |this| {
+                    this.child(filter)
+                })
                 .child(div().flex_1())
                 .child(search)
                 .child(view_switch(home.view_mode, active, window, cx)),
@@ -433,7 +437,12 @@ fn render_designs(
     }
     column = column.child(render_filter_row(home, active, window, cx));
 
-    if has_filter {
+    let saved = home.open_saved_project();
+    if let Some(project) = saved {
+        let searching = !home.search_query.trim().is_empty();
+        let matching = searching.then(|| recovery.len() + recent.len());
+        column = column.child(project_summary_row(project, matching, active, cx));
+    } else if has_filter {
         let (total, noun) = if examples {
             (home.matching_templates().count(), "example")
         } else {
@@ -481,12 +490,26 @@ fn render_designs(
         return column.child(render_templates_section(home, cols, active, window, cx));
     }
 
+    if recovery.is_empty()
+        && recent.is_empty()
+        && let Some(project) = saved
+    {
+        return column.child(project_state(project, active));
+    }
     if recovery.is_empty() && recent.is_empty() {
         if !has_filter && home.is_first_run() && !home.templates.is_empty() {
             column = column.child(render_templates_section(home, cols, active, window, cx));
         }
         return column.child(empty_state(has_filter, active));
     }
+
+    // A project can hold thousands of designs; Recent never exceeds one page.
+    let hidden = if saved.is_some() {
+        recent.len().saturating_sub(home.shown_designs())
+    } else {
+        0
+    };
+    let recent = &recent[..recent.len() - hidden];
 
     let body: AnyElement = match home.view_mode {
         HomeViewMode::Grid => {
@@ -519,7 +542,77 @@ fn render_designs(
             rows.into_any_element()
         }
     };
-    column.child(body)
+    column.child(body).when(hidden > 0, |this| {
+        this.child(
+            div().flex().flex_row().justify_center().child(
+                TextButton::new(
+                    "home-show-more",
+                    format!("Show {} more", hidden.min(PROJECT_PAGE)),
+                )
+                .variant(ButtonVariant::Plain)
+                .height(px(36.0))
+                .padding_x(px(14.0))
+                .radius(px(9.0))
+                .on_click(cx.listener(|this, _, _, cx| this.show_more_designs(cx))),
+            ),
+        )
+    })
+}
+
+/// An opened saved project's sheet count, how many match a search, and the way back to every project (`UD26`).
+fn project_summary_row(
+    project: &SavedProject,
+    matching: Option<usize>,
+    active: &Theme,
+    cx: &mut Context<HomeScreen>,
+) -> impl IntoElement {
+    let label = project.contents.label();
+    let summary = match matching {
+        Some(count) => format!("{count} matching \u{b7} {label}").into(),
+        None => label,
+    };
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .font_family(fonts::UI)
+                .text_size(px(13.0))
+                .text_color(theme::color(active.text_secondary))
+                .child(summary),
+        )
+        .child(
+            TextButton::new("home-all-projects", "All projects")
+                .variant(ButtonVariant::Plain)
+                .height(px(24.0))
+                .padding_x(px(8.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.set_section(HomeSection::Projects, cx);
+                })),
+        )
+}
+
+/// Why an opened saved project shows no designs (`UD26`).
+fn project_state(project: &SavedProject, active: &Theme) -> impl IntoElement {
+    let (title, body) = match &project.contents {
+        ProjectContents::Scanning => ("Scanning\u{2026}", "Looking for .omnia designs."),
+        ProjectContents::Missing => (
+            "Folder not found",
+            "It may have been moved, renamed or be on a drive that is not connected.",
+        ),
+        ProjectContents::Unreadable => (
+            "Folder can't be read",
+            "Omnia does not have permission to read this folder.",
+        ),
+        ProjectContents::Found { designs, .. } if designs.is_empty() => (
+            "No designs yet",
+            "Save a design in this folder or one of its subfolders and it shows up here.",
+        ),
+        ProjectContents::Found { .. } => ("No matching designs", "Try a different search."),
+    };
+    dashed_band("home-project-state", title, body, active)
 }
 
 /// A Chakra Petch view header (`UK7`) with an optional secondary line.
@@ -551,7 +644,8 @@ fn section_header(
         })
 }
 
-/// `Projects` (`UQ3`): one card per folder of recent designs; a card filters Home to it.
+/// `Projects` (`UD26`, `UQ3`): the saved projects, then the folders of recent designs. A saved
+/// project opens its own view; a recent folder filters Home to it.
 fn render_projects(
     home: &HomeScreen,
     panel_width: f32,
@@ -559,105 +653,177 @@ fn render_projects(
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
-    let header = section_header(
+    let cols = grid_columns(panel_width);
+    let any_saved = !home.saved_projects().is_empty();
+    let subtitle = if any_saved {
+        "Folders you saved, with every .omnia sheet in them."
+    } else {
+        "Folders of .omnia sheets you have opened."
+    };
+    let column = div().flex().flex_col().gap(px(22.0)).child(section_header(
         "Projects".into(),
-        Some("Folders of .omnia sheets you have opened.".into()),
+        Some(subtitle.into()),
         active,
-    );
-    if home.projects.is_empty() {
-        return div()
-            .flex()
-            .flex_col()
-            .gap(px(22.0))
-            .child(header)
-            .child(dashed_band(
-                "home-projects-empty",
-                "No project folders yet",
-                "Save a design into a folder and it shows up here.",
-                active,
-            ));
+    ));
+    if !any_saved && home.projects.is_empty() {
+        return column.child(dashed_band(
+            "home-projects-empty",
+            "No project folders yet",
+            "Save a design into a folder and it shows up here.",
+            active,
+        ));
     }
-    let tiles: Vec<AnyElement> = home
+    let saved: Vec<AnyElement> = home
+        .saved_projects()
+        .iter()
+        .enumerate()
+        .map(|(idx, project)| {
+            let view = cx.entity();
+            let path = project.path.clone();
+            let card = FolderCard {
+                id: "home-saved-project",
+                idx,
+                name: project.name.clone(),
+                detail: project.contents.label(),
+            };
+            folder_card(
+                card,
+                move |cx| {
+                    let path = path.clone();
+                    view.update(cx, |h, cx| h.show_saved_project(path, cx));
+                },
+                active,
+                window,
+                cx,
+            )
+        })
+        .collect();
+    let recent: Vec<AnyElement> = home
         .projects
         .iter()
         .enumerate()
         .map(|(idx, project)| {
-            let folder_path = project.path.clone();
             let view = cx.entity();
-            let count = if project.count == 1 {
-                "1 sheet".to_owned()
-            } else {
-                format!("{} sheets", project.count)
+            let path = project.path.clone();
+            let card = FolderCard {
+                id: "home-project",
+                idx,
+                name: project.name.clone(),
+                detail: if project.count == 1 {
+                    "1 sheet".into()
+                } else {
+                    format!("{} sheets", project.count).into()
+                },
             };
-            interactive_surface(
-                ("home-project", idx),
-                format!("home-project-{idx}"),
-                move |_, cx| {
-                    let path = folder_path.clone();
+            folder_card(
+                card,
+                move |cx| {
+                    let path = path.clone();
                     view.update(cx, |h, cx| {
                         h.section = HomeSection::Home;
                         h.filter = HomeFilter::Recent;
                         h.toggle_project_filter(path, cx);
                     });
                 },
+                active,
                 window,
                 cx,
             )
-            .role(Role::Button)
-            .aria_label(project.name.clone())
-            .w_full()
-            .h(px(132.0))
-            .p(px(16.0))
-            .rounded(px(HOME_CARD_RADIUS))
-            .bg(theme::color(active.bg_sheet))
-            .border_1()
-            .border_color(theme::color(active.rule))
-            .hover(|style| style.bg(theme::color(active.bg_raised)))
+        })
+        .collect();
+    let recent_heading = any_saved && !recent.is_empty();
+    column
+        .when(any_saved, |this| {
+            this.child(chunk_into_rows(saved, cols, HOME_CARD_GAP))
+        })
+        .when(recent_heading, |this| {
+            this.child(
+                div()
+                    .debug_selector(|| "home-projects-recent".to_owned())
+                    .font_family(fonts::HEADER)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(16.0))
+                    .text_color(theme::color(active.text_primary))
+                    .child("Recent folders"),
+            )
+        })
+        .when(!recent.is_empty(), |this| {
+            this.child(chunk_into_rows(recent, cols, HOME_CARD_GAP))
+        })
+}
+
+/// What one folder card on `Projects` shows.
+struct FolderCard {
+    id: &'static str,
+    idx: usize,
+    name: SharedString,
+    /// Its sheet count, or why there is none.
+    detail: SharedString,
+}
+
+fn folder_card(
+    card: FolderCard,
+    on_open: impl Fn(&mut App) + Clone + 'static,
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> AnyElement {
+    let FolderCard {
+        id,
+        idx,
+        name,
+        detail,
+    } = card;
+    interactive_surface(
+        (id, idx),
+        format!("{id}-{idx}"),
+        move |_, cx| on_open(cx),
+        window,
+        cx,
+    )
+    .role(Role::Button)
+    .aria_label(SharedString::from(format!("{name}, {detail}")))
+    .w_full()
+    .h(px(132.0))
+    .p(px(16.0))
+    .rounded(px(HOME_CARD_RADIUS))
+    .bg(theme::color(active.bg_sheet))
+    .border_1()
+    .border_color(theme::color(active.rule))
+    .hover(|style| style.bg(theme::color(active.bg_raised)))
+    .flex()
+    .flex_col()
+    .justify_between()
+    .child(
+        Icon::new("folder")
+            .size(px(22.0))
+            .color(active.text_primary),
+    )
+    .child(
+        div()
             .flex()
             .flex_col()
-            .justify_between()
+            .gap(px(4.0))
             .child(
-                Icon::new("folder")
-                    .size(px(22.0))
-                    .color(active.text_primary),
+                div()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .font_family(fonts::UI)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(15.0))
+                    .text_color(theme::color(active.text_primary))
+                    .child(name),
             )
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_family(fonts::UI)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15.0))
-                            .text_color(theme::color(active.text_primary))
-                            .child(project.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .font_family(fonts::MONO)
-                            .text_size(px(11.5))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(SharedString::from(count)),
-                    ),
-            )
-            .into_any_element()
-        })
-        .collect();
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(22.0))
-        .child(header)
-        .child(chunk_into_rows(
-            tiles,
-            grid_columns(panel_width),
-            HOME_CARD_GAP,
-        ))
+                    .font_family(fonts::MONO)
+                    .text_size(px(11.5))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(detail),
+            ),
+    )
+    .into_any_element()
 }
 
 /// `Omnia basics` (the library row in the sidebar): what ships with the app.
@@ -1082,11 +1248,11 @@ fn recent_grid_card(
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> AnyElement {
-    let open_path = card.path.clone();
+    let open_event = card.open_event();
     let remove_path = card.path.clone();
     let selector = format!("home-recent-card-{idx}");
     let remove_id: SharedString = format!("home-recent-remove-{idx}").into();
-    let parts_text = format_part_count(card.parts);
+    let parts_text = card.parts.map(format_part_count).unwrap_or_default();
 
     let thumb = if !card.missing
         && let Some(preview) = card.preview.as_ref().filter(|p| !p.is_empty())
@@ -1215,8 +1381,8 @@ fn recent_grid_card(
         card_id,
         selector,
         move |_, cx| {
-            let path = open_path.clone();
-            home_entity.update(cx, |_, cx| cx.emit(HomeEvent::OpenRecent(path)));
+            let event = open_event.clone();
+            home_entity.update(cx, |_, cx| cx.emit(event));
         },
         window,
         cx,
@@ -1406,11 +1572,11 @@ fn recent_list_row(
     window: &mut Window,
     cx: &mut Context<HomeScreen>,
 ) -> AnyElement {
-    let open_path = card.path.clone();
+    let open_event = card.open_event();
     let remove_path = card.path.clone();
     let selector = format!("home-recent-row-{idx}");
     let remove_id: SharedString = format!("home-recent-remove-{idx}").into();
-    let parts_text = format_part_count(card.parts);
+    let parts_text = card.parts.map(format_part_count).unwrap_or_default();
 
     let title_color = if card.missing {
         active.text_secondary
@@ -1470,8 +1636,8 @@ fn recent_list_row(
         row_id,
         selector,
         move |_, cx| {
-            let path = open_path.clone();
-            home_entity.update(cx, |_, cx| cx.emit(HomeEvent::OpenRecent(path)));
+            let event = open_event.clone();
+            home_entity.update(cx, |_, cx| cx.emit(event));
         },
         window,
         cx,

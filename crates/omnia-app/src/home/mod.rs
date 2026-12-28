@@ -9,6 +9,7 @@
 pub mod cards;
 pub mod plugins;
 pub mod preview;
+pub mod projects;
 pub mod sidebar;
 
 use crate::{
@@ -140,9 +141,25 @@ pub struct RecentCardData {
     pub folder_name: SharedString,
     pub folder_path: Option<PathBuf>,
     pub relative_time: SharedString,
-    pub parts: u32,
+    /// `None` until a design found by a project scan has been read (`UD26`).
+    pub parts: Option<u32>,
     pub missing: bool,
     pub preview: Option<preview::PreviewSummary>,
+    /// Whether the design is a recent file, rather than only found in a project folder.
+    pub in_recent: bool,
+    /// The file's modified time, for designs found by a project scan.
+    pub modified: Option<SystemTime>,
+}
+
+impl RecentCardData {
+    /// Opens the design; only a recent file can offer to leave Recent when that fails.
+    fn open_event(&self) -> HomeEvent {
+        if self.in_recent {
+            HomeEvent::OpenRecent(self.path.clone())
+        } else {
+            HomeEvent::OpenPaths(vec![self.path.clone()])
+        }
+    }
 }
 
 /// One recovery card/row model derived from [`recovery::scan_recovery_dir`].
@@ -194,6 +211,9 @@ pub struct HomeScreen {
     recent_preview_generation: u64,
     recent_preview_task: Option<gpui::Task<()>>,
     projects: Vec<ProjectFolder>,
+    saved_projects: Vec<projects::SavedProject>,
+    scans: projects::ScanQueue,
+    open_project: projects::OpenProject,
     recovery_entries: Vec<RecoveryCardData>,
     templates: Vec<TemplateItem>,
     toast_layer: Option<Entity<ToastLayer>>,
@@ -238,6 +258,7 @@ impl HomeScreen {
                     let next = field.read(cx).text().to_owned();
                     if this.search_query != next {
                         this.search_query = next;
+                        this.project_search_changed(cx);
                         cx.notify();
                     }
                 }
@@ -245,6 +266,7 @@ impl HomeScreen {
                 TextFieldEvent::Cancel => {
                     if !this.search_query.is_empty() {
                         this.search_query.clear();
+                        this.project_search_changed(cx);
                         cx.notify();
                     }
                 }
@@ -269,6 +291,9 @@ impl HomeScreen {
             recent_preview_generation: 0,
             recent_preview_task: None,
             projects: Vec::new(),
+            saved_projects: Vec::new(),
+            scans: projects::ScanQueue::default(),
+            open_project: projects::OpenProject::default(),
             recovery_entries: Vec::new(),
             templates: Vec::new(),
             toast_layer,
@@ -425,6 +450,7 @@ impl HomeScreen {
         &self.recovery_entries
     }
 
+    /// Folders of recent files that are not in a saved project (`UD26`).
     pub fn projects(&self) -> &[ProjectFolder] {
         &self.projects
     }
@@ -478,12 +504,14 @@ impl HomeScreen {
         if self.section != section || self.selected_project.is_some() {
             self.section = section;
             self.selected_project = None;
+            self.reset_open_project();
             cx.notify();
         }
     }
 
     /// Toggles filtering by project folder `path`.
     pub fn toggle_project_filter(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.reset_open_project();
         if self.selected_project.as_ref() == Some(&path) {
             self.selected_project = None;
         } else {
@@ -496,6 +524,7 @@ impl HomeScreen {
     pub(crate) fn clear_filters(&mut self, window: &Window, cx: &mut Context<Self>) {
         let mut changed = false;
         if self.selected_project.take().is_some() {
+            self.reset_open_project();
             changed = true;
         }
         if !self.search_query.is_empty() {
@@ -516,17 +545,23 @@ impl HomeScreen {
             .map(RecentFiles::entries)
             .unwrap_or(&[]);
         self.projects = build_project_folders(raw_recent);
-        if let Some(selected) = &self.selected_project
-            && !self.projects.iter().any(|p| p.path == *selected)
-        {
-            self.selected_project = None;
-        }
         let home_dir = home_dir_path();
         self.recent_entries = raw_recent
             .iter()
             .take(RECENT_FILES_MAX)
             .map(|entry| build_recent_card(entry, now, home_dir.as_deref()))
             .collect();
+        self.refresh_saved_projects(cx);
+        let saved = &self.saved_projects;
+        self.projects
+            .retain(|folder| !saved.iter().any(|p| folder.path.starts_with(&p.path)));
+        if let Some(selected) = &self.selected_project
+            && !self.projects.iter().any(|p| p.path == *selected)
+            && !saved.iter().any(|p| p.path == *selected)
+        {
+            self.selected_project = None;
+            self.reset_open_project();
+        }
 
         let scanned = cx
             .try_global::<RecoveryDir>()
@@ -536,6 +571,7 @@ impl HomeScreen {
             .into_iter()
             .map(|entry| build_recovery_card(entry, now))
             .collect();
+        self.rebuild_project_cards(cx);
         self.refresh_legacy_recent_previews(cx);
     }
 
@@ -588,6 +624,7 @@ impl HomeScreen {
                     }
                 }
                 if changed {
+                    this.rebuild_project_cards(cx);
                     cx.notify();
                 }
             });
@@ -595,32 +632,40 @@ impl HomeScreen {
     }
 
     /// Returns filtered `(recovery_cards, recent_cards)` according to section, view mode, search
-    /// query, and project folder filter.
+    /// query, and project folder filter. A saved project gives every design its scan found.
     pub(crate) fn filtered_cards(&self) -> (Vec<&RecoveryCardData>, Vec<&RecentCardData>) {
         let query = self.search_query.trim().to_ascii_lowercase();
         let selected_project = self.selected_project.as_deref();
+        let saved = self.open_saved_project().is_some();
 
-        let mut recovery: Vec<&RecoveryCardData> = self
-            .recovery_entries
+        let mut recovery: Vec<&RecoveryCardData> =
+            self.recovery_entries
+                .iter()
+                .filter(|card| {
+                    if let Some(proj) = selected_project
+                        && !card.folder_path.as_deref().is_some_and(|folder| {
+                            folder == proj || (saved && folder.starts_with(proj))
+                        })
+                    {
+                        return false;
+                    }
+                    if !query.is_empty() {
+                        return card.name.to_ascii_lowercase().contains(&query);
+                    }
+                    true
+                })
+                .collect();
+
+        let designs = if saved {
+            self.project_cards()
+        } else {
+            &self.recent_entries
+        };
+        let mut recent: Vec<&RecentCardData> = designs
             .iter()
             .filter(|card| {
                 if let Some(proj) = selected_project
-                    && card.folder_path.as_deref() != Some(proj)
-                {
-                    return false;
-                }
-                if !query.is_empty() {
-                    return card.name.to_ascii_lowercase().contains(&query);
-                }
-                true
-            })
-            .collect();
-
-        let mut recent: Vec<&RecentCardData> = self
-            .recent_entries
-            .iter()
-            .filter(|card| {
-                if let Some(proj) = selected_project
+                    && !saved
                     && card.folder_path.as_deref() != Some(proj)
                 {
                     return false;
@@ -650,7 +695,7 @@ impl HomeScreen {
         if let Some(rec) = recovery.first() {
             cx.emit(HomeEvent::RestoreRecovery(rec.entry.clone()));
         } else if let Some(card) = recent.first() {
-            cx.emit(HomeEvent::OpenRecent(card.path.clone()));
+            cx.emit(card.open_event());
         }
     }
 }
@@ -894,9 +939,11 @@ fn build_recent_card(entry: &RecentEntry, now: SystemTime, home: Option<&Path>) 
         folder_name,
         folder_path: parent,
         relative_time: format_relative_time(now, entry.opened).into(),
-        parts: entry.parts,
+        parts: Some(entry.parts),
         missing,
         preview: entry.preview.clone(),
+        in_recent: true,
+        modified: None,
     }
 }
 
@@ -1004,7 +1051,7 @@ pub(crate) fn toast_overlay(toast_layer: Option<&Entity<ToastLayer>>) -> Option<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         RecentFilesPath,
@@ -1024,12 +1071,12 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
 
-    struct HomeTempDir {
-        path: PathBuf,
+    pub(crate) struct HomeTempDir {
+        pub(crate) path: PathBuf,
     }
 
     impl HomeTempDir {
-        fn new(tag: &str) -> Self {
+        pub(crate) fn new(tag: &str) -> Self {
             static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = std::env::temp_dir().join(format!(
@@ -1062,7 +1109,7 @@ mod tests {
         )
     }
 
-    fn write_sample_omnia(path: &Path, parts: usize) {
+    pub(crate) fn write_sample_omnia(path: &Path, parts: usize) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }
@@ -1075,7 +1122,7 @@ mod tests {
         files::save_bytes(path, &bytes).unwrap();
     }
 
-    fn open_on_home(
+    pub(crate) fn open_on_home(
         cx: &mut TestAppContext,
         recent: RecentFiles,
         recovery_dir: Option<PathBuf>,
