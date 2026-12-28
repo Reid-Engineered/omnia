@@ -923,7 +923,7 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 ### U9.2 Scan and project view · done
 - Lane: shell · Depends: U9.1 · Read: UD15, UD26, UK19, UB1, UB4, UINV1, UINV12, UINV21
 - Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`,
-  the Projects count in `home/sidebar.rs`
+  the Projects count in `home/sidebar.rs`, the missing-file check on Home in `workspace.rs`
 - Do: the bounded background scan, the saved and recent groups, counts, the "Folder not found"
   state, the project view with subfolder labels, and lazy previews.
 - Done when: the scan half of UTC-projects passes headless; a property test shuffles directory
@@ -937,7 +937,7 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Do: `Add folder…`, "Add to projects" and "Remove from projects"; save the list in the
   background; keep an unreadable `projects.ron` as `projects.ron.bad`.
 - Done when: UTC-projects passes headless; tests cover a cancelled picker, no picker (UG4), a
-  folder already saved under another name (a symlink; on Windows also another case and the
+  folder already saved under another name, which "Recent folders" must leave out too (a symlink; on Windows also another case and the
   `\\?\` prefix), a failed save, and `projects.ron.bad`.
 
 ### U9.4 New project · todo
@@ -1413,3 +1413,5 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U9.1 review (#414) — Independent review by Claude Sonnet 5.5 of 5ed098ea found no code blocker. Fixed: updated from main; UQ17 and `RC3` now say U9 changes Home before the tag; UK19 has its own heading and is marked as not owner-approved; a Windows test covers refusing a non-Unicode path; UD26 states that one invalid entry makes the file unreadable; U9.3 names the Windows path forms to deduplicate; U9.5 owns the bench command for saved projects.
 
 2026-12-27 U9.2 done (UD26, UK19, UK20, UB1, UB4, UINV21, UTC-projects scan half) — Owner approved UK19's limits. New `home/projects.rs`: `scan_project` (level by level, each folder sorted before any limit applies), a queue with one scan per folder and two at a time, and the saved-project view with paging and previews read one by one in the background. `cards.rs` draws saved projects, then "Recent folders"; with no saved project the page is unchanged, and nothing can be saved until U9.3. Deviations, now in UD26: recent folders are not scanned (one could be a whole home folder); hidden files are skipped as well as hidden folders (macOS writes `._name.omnia` companions); an unreadable subfolder also gives "N+ sheets"; stale results are prevented by running one scan per folder instead of being dropped. Tests: each limit, listing order (property test, UINV21), link loops, hidden and unreadable folders, one project inside another, refresh and removal during a scan, opening during a scan, paging and search, and the scan half of UTC-projects. Views checked by eye on macOS in both themes from the golden harness; no goldens changed. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` fails only the ten golden suites listed under U9.1; all 66 Home, First boot and dialog images are byte-identical to `main` ed5ac7c4. For U9.5: the harness captures before background work lands. For U9.3: `HomeScreen::refresh` picks up a changed `ProjectList`.
+
+2026-12-27 U9.2 review (#417) — Independent review by Claude Sonnet 5.5 of 2dc5b165 found no blocker. Fixed: opening a design deleted since the scan stays on Home and reports it there (`workspace.rs`: the check already used for recent files now covers every open from Home); a file read stuck on one project no longer holds up the next project's previews; the stale-result test now fails without the one-scan-per-folder rule; a search in a project shows how many designs match; Windows tests cover hidden folders and junctions. Kept: two projects on a dead drive hold both scan slots until the system gives up, and other projects say "Scanning…" meanwhile (UK20, for the owner). For U9.3: compare paths with `paths_match` when leaving saved folders out of "Recent folders". For U9.5: `Show more` drops keyboard focus when its last page appears.

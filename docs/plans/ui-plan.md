@@ -1179,7 +1179,7 @@ agent's edit in it are illustrative.
 - **Contents come from a scan** of the folder and its subfolders (UQ33), within UK19's limits.
   Hidden files and folders are skipped (a leading dot, or the Windows attribute) and symlinked
   folders are not followed. The scan goes level by level, each folder in name order, so a limit
-  leaves out the deepest designs and never depends on the system's order. Designs sort by path relative
+  (counted after a folder's names are listed whole) leaves out the deepest designs and never depends on the system's order. Designs sort by path relative
   to the project, and a design in a subfolder shows that subfolder. Reaching a limit, or a
   subfolder that cannot be read, is shown as "N+ sheets", never as an exact count.
 - **Scans run on the background executor**, when Home is shown or refreshed and when a project is

@@ -511,6 +511,7 @@ impl HomeScreen {
 
     /// Toggles filtering by project folder `path`.
     pub fn toggle_project_filter(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.reset_open_project();
         if self.selected_project.as_ref() == Some(&path) {
             self.selected_project = None;
         } else {

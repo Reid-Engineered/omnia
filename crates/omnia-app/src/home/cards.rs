@@ -439,7 +439,9 @@ fn render_designs(
 
     let saved = home.open_saved_project();
     if let Some(project) = saved {
-        column = column.child(project_summary_row(project, active, cx));
+        let searching = !home.search_query.trim().is_empty();
+        let matching = searching.then(|| recovery.len() + recent.len());
+        column = column.child(project_summary_row(project, matching, active, cx));
     } else if has_filter {
         let (total, noun) = if examples {
             (home.matching_templates().count(), "example")
@@ -557,12 +559,18 @@ fn render_designs(
     })
 }
 
-/// An opened saved project's sheet count and the way back to every project (`UD26`).
+/// An opened saved project's sheet count, how many match a search, and the way back to every project (`UD26`).
 fn project_summary_row(
     project: &SavedProject,
+    matching: Option<usize>,
     active: &Theme,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
+    let label = project.contents.label();
+    let summary = match matching {
+        Some(count) => format!("{count} matching \u{b7} {label}").into(),
+        None => label,
+    };
     div()
         .flex()
         .flex_row()
@@ -573,7 +581,7 @@ fn project_summary_row(
                 .font_family(fonts::UI)
                 .text_size(px(13.0))
                 .text_color(theme::color(active.text_secondary))
-                .child(project.contents.label()),
+                .child(summary),
         )
         .child(
             TextButton::new("home-all-projects", "All projects")

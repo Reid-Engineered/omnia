@@ -254,6 +254,8 @@ pub(super) struct OpenProject {
     loaded: HashMap<PathBuf, LoadedDesign>,
     shown: usize,
     loading: bool,
+    /// Counts opened projects, so a read stuck on one project's drive cannot hold up the next.
+    visit: u64,
 }
 
 impl HomeScreen {
@@ -292,12 +294,14 @@ impl HomeScreen {
         cx.notify();
     }
 
-    /// Forgets the opened project's cards and previews. A read still running clears `loading`
-    /// itself, so that flag stays.
+    /// Forgets the opened project's cards and previews; a reader still running for it stops at its
+    /// next step.
     pub(super) fn reset_open_project(&mut self) {
         self.open_project.cards.clear();
         self.open_project.loaded.clear();
         self.open_project.shown = PROJECT_PAGE;
+        self.open_project.loading = false;
+        self.open_project.visit += 1;
     }
 
     /// A new search starts from the first page again.
@@ -422,9 +426,13 @@ impl HomeScreen {
             return;
         }
         self.open_project.loading = true;
+        let visit = self.open_project.visit;
         cx.spawn(async move |this, cx| {
             loop {
                 let next = this.update(cx, |this, _| {
+                    if this.open_project.visit != visit {
+                        return None;
+                    }
                     let next = this.next_unread_design();
                     this.open_project.loading = next.is_some();
                     next
@@ -437,10 +445,12 @@ impl HomeScreen {
                     .background_executor()
                     .spawn(async move { read_design(&file, modified) })
                     .await;
-                if this
-                    .update(cx, |this, cx| this.finish_reading(path, read, cx))
-                    .is_err()
-                {
+                let landed = this.update(cx, |this, cx| {
+                    if this.open_project.visit == visit {
+                        this.finish_reading(path, read, cx);
+                    }
+                });
+                if landed.is_err() {
                     return;
                 }
             }
@@ -467,7 +477,7 @@ impl HomeScreen {
 
     fn finish_reading(&mut self, path: PathBuf, read: LoadedDesign, cx: &mut Context<Self>) {
         let cards = &mut self.open_project.cards;
-        // Another project may have been opened while this file was read.
+        // A scan may have dropped the file while it was read.
         let Some(card) = cards.iter_mut().find(|card| card.path == path) else {
             return;
         };
@@ -673,6 +683,30 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn ud26_windows_hidden_folders_and_junctions_are_not_entered() {
+        use std::process::Command;
+        let dir = HomeTempDir::new("scan-windows");
+        let root = dir.path.join("root");
+        touch(&root.join("a.omnia"));
+        touch(&root.join("hidden").join("h.omnia"));
+        touch(&dir.path.join("outside").join("b.omnia"));
+        let run = |command: &mut Command| {
+            let output = command.output().expect("run command");
+            assert!(output.status.success(), "{output:?}");
+        };
+        run(Command::new("attrib").arg("+h").arg(root.join("hidden")));
+        run(Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("junction"))
+            .arg(dir.path.join("outside")));
+        assert_eq!(
+            found_below(&root, &scan_project(&root, &WIDE)),
+            (vec!["a.omnia".into()], true)
+        );
+    }
+
     proptest! {
         /// UINV21: the order the system lists entries in never changes the result, limits included.
         #[test]
@@ -827,6 +861,18 @@ mod tests {
                 assert_eq!(home.saved_projects()[0].contents, ProjectContents::Scanning);
                 fs::write(amp.join("b.omnia"), b"x").expect("add a design");
                 home.refresh(cx);
+                // The second scan waits for the first, so a first result that missed b.omnia is
+                // shown only until the second one lands (UINV21).
+                assert_eq!(home.scans.running.len(), 1);
+                assert!(home.scans.waiting.iter().eq([&amp]));
+                let stale = ProjectContents::Found {
+                    designs: Arc::from([]),
+                    complete: true,
+                };
+                home.finish_scan(&amp, stale, cx);
+                assert_eq!(home.saved_projects()[0].contents.label(), "0 sheets");
+                assert_eq!(home.scans.running.len(), 1);
+                assert!(home.scans.waiting.is_empty());
             });
         });
         cx.run_until_parked();
@@ -867,6 +913,63 @@ mod tests {
         assert!(cx.debug_bounds("home-project-state").is_none());
         assert!(cx.debug_bounds("home-recent-preview-0").is_some());
         cx.update(|_, cx| assert_eq!(home.read(cx).project_cards()[0].parts, Some(3)));
+    }
+
+    /// A design deleted since the scan is reported on Home, and leaves the list afterwards.
+    #[gpui::test]
+    fn ud26_opening_a_deleted_design_stays_on_home(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("projects-deleted");
+        let amp = dir.path.join("amp");
+        for name in ["a.omnia", "b.omnia"] {
+            write_sample_omnia(&amp.join(name), 1);
+        }
+        save_projects(cx, &[&amp]);
+        let (shell, home, cx) = open_on_home(cx, RecentFiles::new(), None);
+        click_on(cx, "home-nav-projects");
+        click_on(cx, "home-saved-project-0");
+        cx.run_until_parked();
+        fs::remove_file(amp.join("a.omnia")).expect("delete design");
+        click_on(cx, "home-recent-card-0");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let shell = shell.read(cx);
+            assert!(shell.workspace().is_none(), "Home is still shown");
+            assert!(shell.modal_layer().read(cx).is_open());
+        });
+        keys(cx, "escape");
+        cx.run_until_parked();
+        assert_eq!(labels(&home, cx), ["1 sheet"]);
+
+        // The remaining design opens normally.
+        click_on(cx, "home-recent-card-0");
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(shell.read(cx).workspace().is_some()));
+    }
+
+    /// A read that never returns for one project does not stop the next project's previews.
+    #[gpui::test]
+    fn ud26_a_stuck_read_does_not_hold_up_the_next_project(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("projects-stuck");
+        let (one, two) = (dir.path.join("one"), dir.path.join("two"));
+        write_sample_omnia(&one.join("a.omnia"), 1);
+        write_sample_omnia(&two.join("b.omnia"), 1);
+        save_projects(cx, &[&one, &two]);
+        let (_shell, home, cx) = open_on_home(cx, RecentFiles::new(), None);
+        cx.update(|_, cx| {
+            home.update(cx, |home, cx| {
+                // As a read stuck on project one leaves it: a reader that never reports back.
+                home.show_saved_project(one.clone(), cx);
+                home.open_project.loading = true;
+                home.show_saved_project(two.clone(), cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let home = home.read(cx);
+            assert!(home.project_cards()[0].preview.is_some());
+            assert_eq!(home.open_project.loaded.len(), 1);
+            assert!(!home.open_project.loading);
+        });
     }
 
     #[gpui::test]
