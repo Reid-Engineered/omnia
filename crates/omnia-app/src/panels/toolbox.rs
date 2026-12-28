@@ -119,6 +119,8 @@ pub enum ToolboxEvent {
 pub struct ToolboxPanel {
     tab: ToolboxTab,
     tab_focus: [FocusHandle; 3],
+    /// What a click on each tab does, made once: the Toolbox redraws with every pane it holds.
+    tab_handlers: [ClickHandler; 3],
     close_focus: FocusHandle,
     inspector: Entity<PartInspector>,
     inspector_toggle: InspectorToggle,
@@ -147,6 +149,12 @@ impl ToolboxPanel {
                 .tab_stop(true)
         });
         let toolbox = cx.entity().downgrade();
+        let tab_handlers = ToolboxTab::ALL.map(|tab| -> ClickHandler {
+            let toolbox = toolbox.clone();
+            Rc::new(move |_, window, cx| {
+                let _ = toolbox.update(cx, |toolbox, cx| toolbox.set_tab(tab, Some(window), cx));
+            })
+        });
         let on_toggle: ClickHandler = Rc::new(move |_, window, cx| {
             let _ = toolbox.update(cx, |toolbox, cx| {
                 let expanded = toolbox.inspector_expanded();
@@ -163,6 +171,7 @@ impl ToolboxPanel {
         Self {
             tab: ToolboxTab::default(),
             tab_focus,
+            tab_handlers,
             close_focus: cx.focus_handle().tab_index(CLOSE_TAB_INDEX).tab_stop(true),
             inspector,
             inspector_toggle,
@@ -359,10 +368,7 @@ impl ToolboxPanel {
         let id = tab.selector();
         let focus = &self.tab_focus[tab.index()];
         let ring = focus.is_focused(window) && window.last_input_was_keyboard();
-        let toolbox = cx.entity().downgrade();
-        let handler: ClickHandler = Rc::new(move |_, window, cx| {
-            let _ = toolbox.update(cx, |toolbox, cx| toolbox.set_tab(tab, Some(window), cx));
-        });
+        let handler = self.tab_handlers[tab.index()].clone();
         let label = div()
             .truncate()
             .font_family(crate::fonts::UI)

@@ -34,6 +34,7 @@ done > "$out/order.txt"
 
 conditions > "$out/before.txt"
 while read -r pass name; do
-    "$bin" "$name" "$out/$name-$pass.csv" < /dev/null
-done < "$out/order.txt" | tee "$out/runs.txt"
+    "$bin" "$name" "$out/$name-$pass.csv" < /dev/null >> "$out/runs.txt"
+done < "$out/order.txt"
+cat "$out/runs.txt"
 conditions > "$out/after.txt"

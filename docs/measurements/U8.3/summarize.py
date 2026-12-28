@@ -7,7 +7,11 @@ import sys
 
 out = pathlib.Path(sys.argv[1])
 order = [line.split() for line in (out / "order.txt").read_text().splitlines()]
-assert len(order) == 20, "ten passes over two cases"
+expected = []
+for number in range(1, 11):
+    cases = ("rename", "label") if number % 2 else ("label", "rename")
+    expected += [[str(number), case] for case in cases]
+assert order == expected, "ten passes over two cases, rotating"
 for case in ("rename", "label"):
     medians, p99s, worst = [], [], 0.0
     for run_pass, name in order:
@@ -21,7 +25,7 @@ for case in ("rename", "label"):
         worst = max(worst, times[-1])
     assert len(p99s) == 10
     print(
-        f"{case}: median of run medians {statistics.median(medians):.3f} ms; "
-        f"median of run p99s {statistics.median(p99s):.3f} ms "
-        f"(range {min(p99s):.3f} to {max(p99s):.3f}); max {worst:.3f} ms"
+        f"{case}: median of run medians {statistics.median(medians):.4f} ms; "
+        f"median of run p99s {statistics.median(p99s):.4f} ms "
+        f"(range {min(p99s):.4f} to {max(p99s):.4f}); max {worst:.4f} ms"
     )

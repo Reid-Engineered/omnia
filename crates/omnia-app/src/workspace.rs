@@ -226,11 +226,12 @@ impl Sheet {
         self.docks.toolbox.then(|| self.toolbox.read(cx).tab())
     }
 
-    /// Whether the open Toolbox is on screen: Home covers it, and a small window hides the dock.
-    /// Its room is unknown, 0, until the first frame.
+    /// Whether the open Toolbox is on screen: Home covers it, a small window hides the dock, and
+    /// the window itself may be covered or minimized. Before the first frame it is not.
     fn toolbox_on_screen(&self, cx: &App) -> bool {
-        self.state.read(cx).screen == ScreenKind::Workspace
-            && (self.area.1 <= 0.0 || self.docks.resolve(self.area).toolbox.is_some())
+        self.window_visible
+            && self.state.read(cx).screen == ScreenKind::Workspace
+            && self.docks.resolve(self.area).toolbox.is_some()
     }
 
     /// Whether anything on screen follows the selected part: the expanded Inspector, or the
@@ -416,6 +417,9 @@ struct Sheet {
     visibility_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
+    /// Whether frames drawn for the window are shown (GPUI's `Window::is_visible`).
+    window_visible: bool,
+    _window_visibility: Option<Subscription>,
 }
 
 impl Workspace {
@@ -723,6 +727,8 @@ impl Workspace {
             visibility_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
+            window_visible: true,
+            _window_visibility: None,
             splitter_drag: None,
         });
         // S3.1: the controller makes sim available (Idle) and starts debounced ERC
@@ -894,6 +900,21 @@ impl Workspace {
         if sheet.window_subscriptions_bound {
             return;
         }
+        sheet.window_visible = window.is_visible();
+        let workspace = cx.entity().downgrade();
+        sheet._window_visibility =
+            Some(window.observe_window_visibility(move |visibility, _, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    let Some(sheet) = &mut this.sheet else {
+                        return;
+                    };
+                    sheet.window_visible = visibility.is_visible();
+                    // The next frame feeds the tree what it missed.
+                    if sheet.window_visible && sheet.tree_stale {
+                        cx.notify();
+                    }
+                });
+            }));
         let docs = sheet.documents.clone();
         sheet.doc_subscriptions = docs
             .iter()
@@ -5233,7 +5254,7 @@ impl Render for Workspace {
         ));
         let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
         // The dock is back on screen: its tree catches up before it is drawn.
-        if sheet.tree_stale && toolbox.is_some() {
+        if sheet.tree_stale && sheet.window_visible && toolbox.is_some() {
             self.feed_tree(cx);
         }
         let sheet = self.sheet.as_mut().expect("checked above");

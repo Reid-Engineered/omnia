@@ -18,7 +18,7 @@ use gpui::{
     ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, Toggled, Window, div,
     prelude::*, px,
 };
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 /// Toolbar button group height (UK3).
 pub const BUTTON_GROUP_HEIGHT: f32 = 34.0;
@@ -71,11 +71,9 @@ pub(crate) fn activation(
     let Some(handler) = handler else {
         return base;
     };
-    let pressed = window.use_keyed_state(
-        ElementId::NamedChild(Arc::new(id.clone()), "press".into()),
-        cx,
-        |_, _| None::<MouseDownEvent>,
-    );
+    let pressed = window.with_id(id.clone(), |window| {
+        window.use_keyed_state("press", cx, |_, _| None::<MouseDownEvent>)
+    });
     let down = pressed.clone();
     let up = pressed.clone();
     let out = pressed;

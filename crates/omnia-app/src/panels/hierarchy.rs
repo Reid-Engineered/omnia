@@ -1053,6 +1053,11 @@ impl Render for HierarchyPane {
         self.renders += 1;
         self.rows_built = 0;
         let active = self.theme_observer.theme(cx);
+        // Element state, so a press does not outlive the pane being on screen.
+        self.pressed = window
+            .use_keyed_state("press", cx, |_, _| Press::default())
+            .read(cx)
+            .clone();
         let empty = self.rows.is_empty();
         let tree_focused = self.tree_focus.is_focused(window);
         let ring = tree_focused && window.last_input_was_keyboard();
@@ -2117,8 +2122,8 @@ mod tests {
         assert_eq!(cursor(&fx, cx), index(&fx, "Sheet 1", cx));
     }
 
-    /// UD24, UB5: an open Toolbox that is off screen, behind Home or in too small a window, does
-    /// no work on an edit, and catches up when it returns.
+    /// UD24, UB5: an open Toolbox that is off screen (behind Home, in too small a window, or in a
+    /// window that is itself not visible) does no work on an edit, and catches up when it returns.
     #[gpui::test]
     fn ud24_an_off_screen_hierarchy_waits(cx: &mut TestAppContext) {
         use crate::actions::ScreenKind;
@@ -2136,15 +2141,26 @@ mod tests {
             });
             cx.run_until_parked();
         };
+        let window = cx.update(|window, _| window.window_handle());
+        let visibility = |visibility, cx: &mut VisualTestContext| {
+            cx.simulate_window_visibility_change(window, visibility);
+            cx.run_until_parked();
+        };
+        let resize = |width: f32, height: f32, cx: &mut VisualTestContext| {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            cx.run_until_parked();
+        };
         let mut placed = 0;
-        for home in [true, false] {
-            if home {
-                screen(ScreenKind::Home, cx);
-            } else {
-                cx.simulate_resize(gpui::size(px(500.0), px(600.0)));
-                cx.run_until_parked();
+        for case in ["home", "narrow", "no height", "hidden window"] {
+            match case {
+                "home" => screen(ScreenKind::Home, cx),
+                "narrow" => resize(500.0, 600.0, cx),
+                "no height" => resize(500.0, 180.0, cx),
+                _ => visibility(gpui::WindowVisibility::Hidden, cx),
             }
-            assert!(cx.debug_bounds("dock-toolbox").is_none(), "home {home}");
+            if case != "hidden window" {
+                assert!(cx.debug_bounds("dock-toolbox").is_none(), "{case}");
+            }
             let before = rebuilds(cx);
             for _ in 0..2 {
                 placed += 1;
@@ -2154,19 +2170,18 @@ mod tests {
                     cx,
                 );
             }
-            assert_eq!(rebuilds(cx), before, "home {home}: off screen");
-            if home {
-                screen(ScreenKind::Workspace, cx);
-            } else {
-                cx.simulate_resize(gpui::size(px(1440.0), px(900.0)));
-                cx.run_until_parked();
+            assert_eq!(rebuilds(cx), before, "{case}: off screen");
+            match case {
+                "home" => screen(ScreenKind::Workspace, cx),
+                "hidden window" => visibility(gpui::WindowVisibility::Visible, cx),
+                _ => resize(1440.0, 900.0, cx),
             }
-            assert!(cx.debug_bounds("dock-toolbox").is_some(), "home {home}");
-            assert_eq!(rebuilds(cx), before + 1, "home {home}: caught up once");
+            assert!(cx.debug_bounds("dock-toolbox").is_some(), "{case}");
+            assert_eq!(rebuilds(cx), before + 1, "{case}: caught up once");
             assert_eq!(
                 detail(&fx, "Sheet 1", cx),
                 Some(placed.to_string()),
-                "home {home}"
+                "{case}"
             );
         }
     }
@@ -2225,7 +2240,18 @@ mod tests {
         up(r2, cx);
         assert!(selection(&h, cx).is_empty(), "released on another row");
 
-        // The release happens while the Toolbox is closed.
+        // The release happens while the Toolbox is closed, and so does a second press.
+        down(r1, cx);
+        toggle_toolbox(&h, cx);
+        cx.simulate_mouse_up(r1, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_down(r1, MouseButton::Left, Modifiers::none());
+        toggle_toolbox(&h, cx);
+        up(r1, cx);
+        assert!(
+            selection(&h, cx).is_empty(),
+            "a press from before it closed"
+        );
+
         down(r1, cx);
         toggle_toolbox(&h, cx);
         cx.simulate_mouse_up(r1, MouseButton::Left, Modifiers::none());
