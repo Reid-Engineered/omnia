@@ -46,6 +46,7 @@ gpui::actions!(
         PauseSimulation,
         StopSimulation,
         CreateComponent,
+        AskBeforeAgentEdits,
         ReportsUnavailable,
         NextTab,
         PreviousTab,
@@ -352,6 +353,8 @@ pub struct CommandState {
     /// Live simulation time for the toolbar pill, in milliseconds (S3.1).
     pub sim_time_ms: Option<u64>,
     pub theme: ThemeChoice,
+    /// Whether any agent session has "Approve undoable edits for this session" on (`AQ7`, A4.6).
+    pub agent_auto_approve: bool,
 }
 
 impl CommandState {
@@ -1151,6 +1154,23 @@ pub static ACTIONS: &[ActionSpec] = &[
         bindings: &[],
         action: CreateComponent,
         enabled: ready_doc,
+        checked: never,
+    },
+    // The way back from the approval dialog's session checkbox, which that checkbox itself hides
+    // (AQ7, A4.6). It only ever clears; nothing in a menu can turn auto-approve on.
+    action_spec! {
+        id: "tools.ask_before_agent_edits",
+        label: "Ask Before Agent Edits",
+        icon: None,
+        menu: MenuPlace::At {
+            menu: TopMenu::Tools,
+            group: 1,
+            order: 0,
+        },
+        toolbar: ToolbarPlace::None,
+        bindings: &[],
+        action: AskBeforeAgentEdits,
+        enabled: |s| not_first_boot(s) && s.agent_auto_approve,
         checked: never,
     },
     action_spec! {
@@ -2212,6 +2232,7 @@ mod tests {
                 "window.instrument.probe",
                 [false, false, false, false, true, true, true, true, true],
             ),
+            ("tools.ask_before_agent_edits", [false; 9]),
             (
                 "help.shortcuts",
                 [false, true, true, true, true, true, true, true, true],

@@ -2868,3 +2868,17 @@ ui-roadmap.md U7.2 (ui-plan.md UD22, section 14). Nothing built or measured.
                        K14's 4 px radius (regression tests in `overlay.rs` and `tool.rs`). Known gap
                        outside T8.2's files: agent-preview ghost labels (`overlay/agent.rs`) ignore
                        `net_names`.
+
+2026-12-27 fix RUSTSEC-2026-0724 (canvas-plan section 10) — `cargo deny` began failing every pull
+                       request on this advisory: `zbus` before 6.9.0 stops reading from D-Bus after
+                       a message with an unknown header field (local denial of service, Linux only).
+                       Updated the 6.x copy (through `notify-rust`) from 6.3.0 to 6.9.0. The 5.19.0
+                       copy (through `accesskit_unix`, `ashpd`, `atspi`, `oo7`) has no patched 5.x
+                       release, so the owner approved ignoring this one id in `deny.toml` on
+                       2026-12-27. A `[bans]` entry refuses `zbus` 6.x before 6.9.0, which the
+                       ignored id would otherwise hide; it was checked against the old lockfile.
+                       Re-check at the next GPUI upgrade. Licences of the crates and versions added
+                       to `Cargo.lock`, from `cargo metadata`, all in the allow-list. MIT: zbus and
+                       zbus_macros 6.9.0, zbus_utils 6.2.0, zcheapstr 1.4.0, zocket 0.2.2, zruntime
+                       0.2.5. MIT OR Apache-2.0: windows-sys and windows-link 0.101.0. `socket2`
+                       left the graph. No GPUI pin change; nothing measured.

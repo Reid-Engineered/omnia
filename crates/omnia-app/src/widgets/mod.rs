@@ -8,7 +8,7 @@ pub mod splitter;
 pub mod text_field;
 pub mod tooltip;
 
-pub use brand::{BrandMark, Wordmark};
+pub use brand::{BrandMark, GlobeBackdrop, Wordmark};
 pub use button::{ButtonGroup, ButtonVariant, IconButton, TextButton};
 pub use icon::Icon;
 pub use popover::{Popover, PopoverCloseEvent, PopoverCloseReason};

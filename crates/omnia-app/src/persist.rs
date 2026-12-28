@@ -20,7 +20,7 @@ use crate::chrome::title_bar::{DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE};
 use crate::home::preview::PreviewSummary;
 use crate::theme::ThemeChoice;
 use gpui::{App, Bounds, DisplayId, Global, Pixels, Size, Window, WindowBounds, point, px, size};
-use omnia_canvas::Camera;
+use omnia_canvas::{Camera, LayerVisibility};
 use omnia_doc::Pt;
 use omnia_doc::prefs::{InvalidFollowThreshold, SelectMode, WiringPrefs};
 use omnia_sim::{EmitError, SolverOptions};
@@ -509,6 +509,9 @@ pub struct Prefs {
     /// WK11: draw visual wire hops at crossings (off by default, also for legacy files).
     #[serde(default)]
     pub wire_hops: bool,
+    /// Layer visibility (UD14, UD22, UQ23): user-level, every layer on when the block is absent.
+    #[serde(default)]
+    pub visibility: VisibilityPrefsFile,
 }
 
 impl Global for Prefs {}
@@ -523,7 +526,71 @@ impl Default for Prefs {
             simulator: SimulatorPrefsFile::default(),
             always_draw_sprites: false,
             wire_hops: false,
+            visibility: VisibilityPrefsFile::default(),
         }
+    }
+}
+
+/// The `visibility` block of `prefs.ron` (UD14, UD22, UQ23): which sheet layers are drawn.
+/// Every field defaults to on when absent, so older files load with every layer on and
+/// round-trip deterministically (UINV10). Converts to the canvas's [`LayerVisibility`] (T8.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VisibilityPrefsFile {
+    #[serde(default = "layer_on")]
+    pub designators: bool,
+    #[serde(default = "layer_on")]
+    pub values: bool,
+    #[serde(default = "layer_on")]
+    pub net_names: bool,
+    #[serde(default = "layer_on")]
+    pub pin_numbers: bool,
+    #[serde(default = "layer_on")]
+    pub grid: bool,
+}
+
+const fn layer_on() -> bool {
+    true
+}
+
+impl VisibilityPrefsFile {
+    /// Every layer shown (the default).
+    pub const ALL: Self = Self {
+        designators: true,
+        values: true,
+        net_names: true,
+        pin_numbers: true,
+        grid: true,
+    };
+
+    /// How many layers are shown.
+    pub fn visible_count(&self) -> usize {
+        [
+            self.designators,
+            self.values,
+            self.net_names,
+            self.pin_numbers,
+            self.grid,
+        ]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+    }
+
+    /// The canvas flags for these preferences.
+    pub fn layers(&self) -> LayerVisibility {
+        LayerVisibility {
+            designators: self.designators,
+            values: self.values,
+            net_names: self.net_names,
+            pin_numbers: self.pin_numbers,
+            grid: self.grid,
+        }
+    }
+}
+
+impl Default for VisibilityPrefsFile {
+    fn default() -> Self {
+        Self::ALL
     }
 }
 
@@ -1153,6 +1220,13 @@ mod tests {
                 },
                 always_draw_sprites: true,
                 wire_hops: true,
+                visibility: VisibilityPrefsFile {
+                    designators: false,
+                    values: true,
+                    net_names: false,
+                    pin_numbers: true,
+                    grid: false,
+                },
             },
             Prefs {
                 theme: ThemeChoice::System,
@@ -1168,6 +1242,7 @@ mod tests {
                 simulator: SimulatorPrefsFile::default(),
                 always_draw_sprites: false,
                 wire_hops: false,
+                visibility: VisibilityPrefsFile::default(),
             },
         ];
 
@@ -1876,6 +1951,83 @@ mod tests {
                 Prefs::from_ron_str(&raw),
                 Err(PersistError::InvalidSimulator(_))
             ));
+        }
+    }
+
+    /// U7.2 (UD14, UD22, UQ23, UINV10): layer visibility defaults to every layer on, a
+    /// `prefs.ron` written before the block loads with every layer on, a partial block fills
+    /// the missing layers with on, and the block round-trips byte for byte.
+    #[test]
+    fn u7_2_visibility_prefs_defaults_legacy_partial_and_round_trip() {
+        assert_eq!(Prefs::default().visibility, VisibilityPrefsFile::ALL);
+        assert_eq!(VisibilityPrefsFile::default().visible_count(), 5);
+        assert_eq!(VisibilityPrefsFile::ALL.layers(), LayerVisibility::ALL);
+
+        let legacy = r#"Prefs(
+    theme: Gray,
+    symbols: Iec,
+    autosave: false,
+    wiring: WiringPrefsFile(
+        follow_on_move: true,
+        follow_pin_threshold: 8,
+        select_mode: Intersecting,
+        delete_wires_with_part: false,
+    ),
+)
+"#;
+        let loaded = Prefs::from_ron_str(legacy).expect("legacy prefs.ron loads");
+        assert_eq!(loaded.visibility, VisibilityPrefsFile::ALL, "UINV10");
+        assert_eq!(loaded.visibility.layers(), LayerVisibility::ALL);
+        let rewritten = loaded.to_ron_string().expect("serialize");
+        assert_eq!(
+            Prefs::from_ron_str(&rewritten)
+                .unwrap()
+                .to_ron_string()
+                .unwrap(),
+            rewritten,
+            "the rewritten file round-trips byte for byte"
+        );
+
+        let partial = legacy.replace(
+            "\n)\n",
+            "\n    visibility: VisibilityPrefsFile(\n        grid: false,\n        values: false,\n    ),\n)\n",
+        );
+        assert_ne!(partial, legacy);
+        let loaded = Prefs::from_ron_str(&partial).expect("partial block loads");
+        assert_eq!(
+            loaded.visibility,
+            VisibilityPrefsFile {
+                values: false,
+                grid: false,
+                ..VisibilityPrefsFile::ALL
+            }
+        );
+        assert_eq!(loaded.visibility.visible_count(), 3);
+        assert!(!loaded.visibility.layers().grid);
+
+        // Every layer, one at a time, survives a save and a load and re-saves the same bytes.
+        let dir = TempDir::new("u7_2_visibility_round_trip");
+        let path = dir.path().join("prefs.ron");
+        for off in 0..5 {
+            let mut flags = [true; 5];
+            flags[off] = false;
+            let prefs = Prefs {
+                visibility: VisibilityPrefsFile {
+                    designators: flags[0],
+                    values: flags[1],
+                    net_names: flags[2],
+                    pin_numbers: flags[3],
+                    grid: flags[4],
+                },
+                ..Prefs::default()
+            };
+            prefs.save(&path).expect("save");
+            let first = fs::read(&path).expect("read");
+            let back = Prefs::load(&path).expect("load");
+            assert_eq!(back, prefs);
+            back.save(&path).expect("re-save");
+            assert_eq!(fs::read(&path).expect("re-read"), first);
+            assert_eq!(back.visibility.visible_count(), 4);
         }
     }
 

@@ -14,7 +14,9 @@
 //! [`inspector::PartInspector`]; Results holds the simulation results panel.
 
 pub mod inspector;
+pub mod project;
 pub mod toolbox;
+pub mod visibility;
 
 use crate::{
     actions::KeyContext,
