@@ -14,9 +14,14 @@
 //! tab, so no hidden control keeps focus. That focus move is the window refresh UG15 and UQ14
 //! allow.
 //!
-//! The Project and Visibility panes show a quiet empty state until U7.3 and U7.2 build them.
+//! The Project pane is [`super::project::ProjectPane`] (U7.3); the Visibility pane is
+//! [`super::visibility::VisibilityPane`] (U7.2).
 
-use super::inspector::PartInspector;
+use super::{
+    inspector::PartInspector,
+    project::{ProjectPane, ProjectView},
+    visibility::VisibilityPane,
+};
 use crate::{
     chrome::tab_order,
     keymap,
@@ -98,74 +103,13 @@ pub enum ToolboxEvent {
     TabChanged(ToolboxTab),
 }
 
-/// A pane whose owning task has not built it yet: a quiet empty state with no focus stop
-/// (U7.2, U7.3). Its own view, so tests can count its renders (UINV15).
-pub struct PendingPane {
-    tab: ToolboxTab,
-    renders: u64,
-    theme_observer: ThemeObserver,
-}
-
-impl PendingPane {
-    fn new(tab: ToolboxTab) -> Self {
-        Self {
-            tab,
-            renders: 0,
-            theme_observer: ThemeObserver::default(),
-        }
-    }
-
-    /// How many times this view has rendered.
-    pub fn render_count(&self) -> u64 {
-        self.renders
-    }
-
-    const fn hint(&self) -> &'static str {
-        match self.tab {
-            ToolboxTab::Project => "The open designs will be listed here.",
-            ToolboxTab::Visibility => "Layer visibility will be set here.",
-            ToolboxTab::Inspector => "",
-        }
-    }
-}
-
-impl Render for PendingPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renders += 1;
-        let active = self.theme_observer.theme(cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .font_family(crate::fonts::UI)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(12.0))
-                    .text_color(theme::color(active.text_primary))
-                    .child("Nothing here yet"),
-            )
-            .child(
-                div()
-                    .font_family(crate::fonts::UI)
-                    .text_size(px(11.0))
-                    // UQ1/UD20: `text/secondary` on `bg/panel` keeps 4.5:1 in both themes.
-                    .text_color(theme::color(active.text_secondary))
-                    .child(self.hint()),
-            )
-    }
-}
-
 /// The Toolbox dock's content (UD22).
 pub struct ToolboxPanel {
     tab: ToolboxTab,
     tab_focus: [FocusHandle; 3],
     inspector: Entity<PartInspector>,
-    project: Entity<PendingPane>,
-    visibility: Entity<PendingPane>,
+    project: Entity<ProjectPane>,
+    visibility: Entity<VisibilityPane>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -184,8 +128,8 @@ impl ToolboxPanel {
             tab: ToolboxTab::default(),
             tab_focus,
             inspector,
-            project: cx.new(|_| PendingPane::new(ToolboxTab::Project)),
-            visibility: cx.new(|_| PendingPane::new(ToolboxTab::Visibility)),
+            project: cx.new(ProjectPane::new),
+            visibility: cx.new(VisibilityPane::new),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -206,13 +150,19 @@ impl ToolboxPanel {
         &self.inspector
     }
 
-    /// The Project pane until U7.3 builds it.
-    pub fn project_pane(&self) -> &Entity<PendingPane> {
+    /// The Project pane (U7.3).
+    pub fn project_pane(&self) -> &Entity<ProjectPane> {
         &self.project
     }
 
-    /// The Visibility pane until U7.2 builds it.
-    pub fn visibility_pane(&self) -> &Entity<PendingPane> {
+    /// Hands the Project pane the cached project view (UD22); it repaints only if it changed.
+    pub fn set_project_view(&mut self, view: ProjectView, cx: &mut Context<Self>) {
+        self.project
+            .update(cx, |project, cx| project.set_view(view, cx));
+    }
+
+    /// The Visibility pane (U7.2).
+    pub fn visibility_pane(&self) -> &Entity<VisibilityPane> {
         &self.visibility
     }
 
@@ -231,8 +181,8 @@ impl ToolboxPanel {
     fn pane_holds_focus(&self, window: &Window, cx: &App) -> bool {
         match self.tab {
             ToolboxTab::Inspector => self.inspector.read(cx).holds_focus(window, cx),
-            // The pending panes have no focus stop.
-            ToolboxTab::Project | ToolboxTab::Visibility => false,
+            ToolboxTab::Project => self.project.read(cx).holds_focus(window, cx),
+            ToolboxTab::Visibility => self.visibility.read(cx).holds_focus(window, cx),
         }
     }
 
@@ -1140,7 +1090,8 @@ mod workspace_tests {
         );
         assert!(cx.debug_bounds("inspector").is_none());
 
-        // Tab from the Project tab: Visibility, then out of the Toolbox to the sheet; no
+        // Tab from the Project tab: Visibility, then the Project pane's stops (its search field
+        // and its two rows: `Unsaved` and the one untitled design; U7.3), then the sheet; no
         // inspector control is ever focused.
         to_keyboard(&h, cx);
         let project = cx.update(|_, cx| fx.toolbox.read(cx).tab_focus(ToolboxTab::Project).clone());
@@ -1148,9 +1099,20 @@ mod workspace_tests {
         cx.run_until_parked();
         keys(cx, "tab");
         assert!(tab_focused(&fx, ToolboxTab::Visibility, cx));
+        let search = cx.update(|_, cx| {
+            let pane = fx.toolbox.read(cx).project_pane().read(cx);
+            pane.search_field().read(cx).focus_handle(cx)
+        });
         keys(cx, "tab");
-        assert!(h.sheet_focused(cx), "the hidden pane has no stop");
-        keys(cx, "shift-tab");
+        assert!(
+            cx.update(|window, _| search.is_focused(window)),
+            "the Project pane's search field follows the last tab"
+        );
+        keys(cx, "tab tab");
+        assert!(!h.sheet_focused(cx), "the Project rows are stops");
+        keys(cx, "tab");
+        assert!(h.sheet_focused(cx), "the hidden Inspector has no stop");
+        keys(cx, "shift-tab shift-tab shift-tab shift-tab");
         assert!(tab_focused(&fx, ToolboxTab::Visibility, cx));
         assert!(!inspector_holds_focus(&fx, cx));
         assert!(focused_handle(cx).is_some());

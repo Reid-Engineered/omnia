@@ -69,7 +69,7 @@ function build(theme, frameX, screen, frameY) {
   const icon = (parent, name, path, x, y, color = "text/secondary", sw = 1.5, sz = 18) =>
     vec(parent, name, path.startsWith("ti:") ? tablerD(path.slice(3), x, y, sz) : path, path.startsWith("ti:") ? 0 : x, path.startsWith("ti:") ? 0 : y, { stroke: color.startsWith("#") ? color : V(color), strokeWeight: sw, strokeCap: "round", strokeJoin: "round" });
 
-  const root = push("frame.create", { x: frameX, y: frameY, width: 1440, height: 900, name: `${{ work: "Workspace", home: "Home", first: "First boot" }[screen]} · ${theme}`, select: false, props: { fill: V("bg/backdrop"), clip: true } }, id());
+  const root = push("frame.create", { x: frameX, y: frameY, width: 1440, height: 900, name: `${{ work: "Workspace", home: "Home" }[screen]} · ${theme}`, select: false, props: { fill: V("bg/backdrop"), clip: true } }, id());
   push("variable.setMode", { ids: [ref(root)], collection: "Theme", mode: theme });
   // place a Pikul symbol (MIT) as vectors; color is a hex string or a variable name
   const placeSym = (parent, name, box, color, sw, label) => {
@@ -419,128 +419,6 @@ function build(theme, frameX, screen, frameY) {
     text(M, "Tip: press A or Shift+A while a sheet is running to turn an interactive potentiometer.", 28, 798, { size: 12.5, color: "text/muted" });
   }
   // =====================================================================
-  if (screen === "first") {
-    // frameless window: just the controls
-    const tb = frame(root, "Title bar", 0, 0, 1440, 36, { fill: "none" });
-    icon(tb, "min", "ti:minus", 1348, 10, "text/secondary", 1.3, 16);
-    icon(tb, "max", "ti:square", 1378, 10, "text/secondary", 1.3, 16);
-    icon(tb, "close", "ti:x", 1408, 10, "text/secondary", 1.3, 16);
-
-    // ---------- hero ----------
-    const H = frame(root, "Hero", 12, 12, 588, 876, { fill: V("bg/panel"), cornerRadius: 18 });
-    // a very large, faint globe bleeding off the panel
-    vec(H, "globe backdrop", transformD(OMNIA_MARK, { x: 40, y: 150, size: 760 }), 0, 0, { stroke: V("rule"), strokeWeight: 6, strokeJoin: "round" });
-    vec(H, "globe backdrop 2", transformD(OMNIA_MARK, { x: 40, y: 150, size: 760 }), 0, 0, { stroke: V("highlight"), strokeWeight: 1.2, strokeJoin: "round" });
-    const wm = wordmarkPaths(48, 132, 64);
-    vec(H, "Omnia wordmark · globe", wm.globe, 0, 0, { stroke: V("text/primary"), strokeWeight: wm.sw, strokeCap: "round", strokeJoin: "round" });
-    vec(H, "Omnia wordmark · mnia", wm.letters, 0, 0, { fill: V("text/primary") });
-    text(H, "Capture, simulate and measure circuits.", 50, 160, { size: 18, color: "text/secondary" });
-    // three promises
-    const promise = (y, ti, title, body) => {
-      const b = frame(H, "icon " + title, 50, y, 40, 40, { fill: V("bg/raised"), cornerRadius: 10 });
-      icon(b, "icon", ti, 10, 10, "text/primary", 1.5, 20);
-      text(H, title, 106, y + 1, { size: 15, style: "SemiBold" });
-      text(H, body, 106, y + 22, { size: 13, color: "text/secondary", w: 420 });
-    };
-    promise(560, "ti:route", "Draw with real symbols", "IEEE or IEC parts, wires that snap to pins, live ERC.");
-    promise(626, "ti:device-desktop-analytics", "Simulate as you draw", "Transient, AC and DC runs with virtual instruments on the sheet.");
-    promise(692, "ti:gauge", "Measure against the model", "Compare bench readings to the simulation, part by part.");
-    text(H, "v0.1.0 · first run", 50, 836, { mono: true, size: 11.5, color: "text/muted" });
-    rtext(H, "Local · nothing leaves this machine", 556, 836, { size: 11.5, color: "text/muted" });
-
-    // ---------- setup ----------
-    const SX = 640, SW = 760;
-    text(root, "Set up Omnia", SX, 52, { size: 26, style: "SemiBold" });
-    text(root, "Four choices, all changeable later in Settings.", SX, 88, { size: 14, color: "text/secondary" });
-    const section = (n, y, title, hint) => {
-      const b = frame(root, "step " + n, SX, y, 24, 24, { fill: V("bg/raised"), cornerRadius: 12 });
-      text(b, String(n), 0, 4, { mono: true, size: 11.5, style: "Medium", w: 24, align: "center" });
-      text(root, title, SX + 36, y + 2, { size: 15, style: "SemiBold" });
-      if (hint) rtext(root, hint, SX + SW, y + 4, { size: 12, color: "text/muted" });
-    };
-    const choice = (name, x, y, w, h, on) => frame(root, name, x, y, w, h, { fill: V("bg/card"), cornerRadius: 12, stroke: on ? V("text/primary") : V("rule"), strokeWeight: on ? 1.5 : 1 });
-    const radio = (p, x, y, on) => { ell(p, "radio", x, y, 16, 16, { fill: "none", stroke: on ? V("text/primary") : V("text/muted"), strokeWeight: 1.4 }); if (on) ell(p, "dot", x + 4, y + 4, 8, 8, { fill: V("text/primary") }); };
-
-    // 1 · Appearance
-    section(1, 136, "Appearance", "follows the system until you pick");
-    const preview = (p, x, y, pal) => { // tiny workspace thumbnail in fixed colours
-      const f = frame(p, "preview", x, y, 118, 84, { fill: pal.bg, cornerRadius: 6 });
-      frame(f, "toolbar", 0, 0, 118, 12, { fill: pal.panel });
-      frame(f, "canvas", 6, 18, 90, 60, { fill: "#EFEDE6", cornerRadius: 3 });
-      vec(f, "wires", "M12 40h22 M44 40h40 M84 40v22h-72v-22 M34 34v12 M40 34v12", 0, 0, { stroke: "#1D1D1F", strokeWeight: 1 });
-      frame(f, "scope", 50, 24, 40, 26, { fill: "#0E0F11", cornerRadius: 2 });
-      vec(f, "trace", "M53 37c3-8 5-8 7 0s5 8 7 0s5-8 7 0s4 8 7 0", 0, 0, { stroke: "#5B8DF6", strokeWeight: 0.8 });
-      frame(f, "strip", 102, 18, 10, 60, { fill: pal.panel, cornerRadius: 3 });
-    };
-    [["Graphite", { bg: "#0B0B0C", panel: "#161617" }, "Dark, high contrast"], ["Gray", { bg: "#C4C4C4", panel: "#D3D3D3" }, "Soft light gray"]].forEach(([name, pal, sub], i) => {
-      const on = name === theme;
-      const c = choice("theme " + name, SX + i * 254, 172, 242, 112, on);
-      preview(c, 12, 14, pal);
-      radio(c, 144, 16, on);
-      text(c, name, 144, 44, { size: 14, style: "SemiBold" });
-      text(c, sub, 144, 64, { size: 11.5, color: "text/secondary", w: 90 });
-    });
-    {
-      const c = choice("theme System", SX + 2 * 254, 172, 252, 112, false);
-      radio(c, 16, 16, false);
-      text(c, "Match system", 42, 15, { size: 14, style: "SemiBold" });
-      text(c, "Graphite at night, Gray by day, following Windows.", 16, 44, { size: 12, color: "text/secondary", w: 220 });
-    }
-
-    // 2 · Symbols
-    section(2, 306, "Schematic symbols", "applies to new sheets");
-    [["IEEE · ANSI", "US style, zigzag resistors", "Resistor-IEEE-Standard", "Capacitor-IEEE-NonPolarized", true], ["IEC 60617", "European style, box resistors", "Resistor-IEC-Standard", "Capacitor-IEC-NonPolarized", false]].forEach(([name, sub, r, cap, on], i) => {
-      const c = choice("symbols " + name, SX + i * 384, 342, 376, 96, on);
-      const pv = frame(c, "symbols", 12, 12, 150, 72, { fill: "#EFEDE6", cornerRadius: 6 });
-      placeSym(pv, r, { x: 6, y: 6, size: 60 }, "#1D1D1F", 1.6, "resistor");
-      placeSym(pv, cap, { x: 80, y: 6, size: 60 }, "#1D1D1F", 1.6, "capacitor");
-      radio(c, 180, 18, on);
-      text(c, name, 206, 17, { size: 14, style: "SemiBold" });
-      text(c, sub, 180, 46, { size: 12, color: "text/secondary", w: 180 });
-    });
-
-    // 3 · Libraries
-    section(3, 462, "Part libraries", "3.2 GB free on C:");
-    const toggle = (p, x, y, on, locked) => {
-      const t = frame(p, "toggle", x, y, 36, 20, { fill: on ? V("text/primary") : V("bg/raised"), cornerRadius: 10, opacity: locked ? 0.5 : 1 });
-      ell(t, "knob", on ? 18 : 2, 2, 16, 16, { fill: on ? V("bg/panel") : V("text/muted") });
-    };
-    const LB = frame(root, "libraries", SX, 498, SW, 148, { fill: V("bg/card"), cornerRadius: 12, stroke: V("rule"), strokeWeight: 1 });
-    const lib = (i, ti, name, meta, right, on, locked) => {
-      const y = 12 + i * 46;
-      if (i) rect(LB, "rule", 16, y - 6, SW - 32, 1, { fill: V("rule") });
-      icon(LB, "icon", ti, 16, y + 6, "text/secondary", 1.4, 20);
-      text(LB, name, 48, y + 2, { size: 13.5, style: "SemiBold" });
-      text(LB, meta, 48, y + 21, { size: 12, color: "text/secondary" });
-      rtext(LB, right, SW - 70, y + 10, { mono: true, size: 11.5, color: on ? "text/secondary" : "text/muted" });
-      toggle(LB, SW - 52, y + 8, on, locked);
-    };
-    lib(0, "ti:components", "Omnia basics", "116 IEEE and IEC symbols · MIT · ships with the app", "installed", true, true);
-    lib(1, "ti:books", "KiCad symbol library", "About 20,000 parts with pin maps · CC-BY-SA 4.0", "download · 180 MB", false, false);
-    lib(2, "ti:folder-open", "Your own parts", "Point Omnia at a folder of .kicad_sym or .omnia-lib files", "choose folder…", false, false);
-
-    // 4 · Simulator
-    section(4, 670, "Simulator", "Use another SPICE engine…");
-    const SM = frame(root, "simulator", SX, 706, SW, 108, { fill: V("bg/card"), cornerRadius: 12, stroke: V("rule"), strokeWeight: 1 });
-    const engine = (i, name, meta, tag, on, kind) => {
-      const y = 12 + i * 48;
-      if (i) rect(SM, "rule", 16, y - 6, SW - 32, 1, { fill: V("rule") });
-      radio(SM, 18, y + 10, on);
-      text(SM, name, 46, y + 2, { size: 13.5, style: "SemiBold" });
-      text(SM, meta, 46, y + 21, { size: 12, color: "text/secondary" });
-      const tw = tag.length * 7 + 18;
-      const t = frame(SM, "tag " + tag, SW - 16 - tw - (kind ? 22 : 0), y + 8, tw, 22, { fill: "none", cornerRadius: 11, stroke: V("rule"), strokeWeight: 1 });
-      text(t, tag, 0, 4, { mono: true, size: 11, color: "text/secondary", w: tw, align: "center" });
-      if (kind) mark(SM, kind, SW - 28, y + 13);
-    };
-    engine(0, "ngspice", "Bundled · tested on this machine in 0.4 s", "stable", true, "ok");
-    engine(1, "RIS-C", "Omnia's own SPICE engine, written in Rust · in development", "preview", false, "later");
-
-    // footer
-    text(root, "Press Enter to accept these defaults.", SX, 852, { size: 12.5, color: "text/muted" });
-    btn(root, "Open a sample", SX + SW - 316, 840, 140, false, null, 40);
-    btn(root, "Start designing", SX + SW - 166, 840, 166, true, "↵", 40);
-  }
 
   return cmds;
 }
@@ -551,9 +429,7 @@ const script = [
   { command: "command.batch", params: { label: "Workspace · Gray", commands: build("Gray", 1540, "work", 0) } },
   { command: "command.batch", params: { label: "Home · Graphite", commands: build("Graphite", 0, "home", 1000) } },
   { command: "command.batch", params: { label: "Home · Gray", commands: build("Gray", 1540, "home", 1000) } },
-  { command: "command.batch", params: { label: "First boot · Graphite", commands: build("Graphite", 0, "first", 2000) } },
-  { command: "command.batch", params: { label: "First boot · Gray", commands: build("Gray", 1540, "first", 2000) } },
   { command: "page.add", params: { name: "Components" } },
 ];
 writeFileSync(new URL("./capture4.json", import.meta.url), JSON.stringify(script));
-console.log("ok", script.slice(1, 7).reduce((a, s) => a + s.params.commands.length, 0), "commands");
+console.log("ok", script.slice(1, 5).reduce((a, s) => a + s.params.commands.length, 0), "commands");

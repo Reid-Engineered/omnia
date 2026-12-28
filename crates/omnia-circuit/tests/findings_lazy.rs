@@ -1125,6 +1125,70 @@ fn op_strategy() -> impl Strategy<Value = Vec<Op>> {
     proptest::collection::vec(op, 6..24)
 }
 
+/// Applies `ops` to a sheet built from `specs`, comparing incremental findings with a rebuild
+/// after every edit (`CINV2`).
+fn check_incremental_equals_rebuild(specs: &[Spec], ops: Vec<Op>) -> Result<(), TestCaseError> {
+    let (mut doc, symbols) = build_sheet(specs, &natural(specs));
+    let mut circuit = Circuit::build(&doc, &symbols);
+    let _ = tier2(&mut circuit, &doc, &symbols);
+    let pool = label_pool();
+    for op in ops {
+        let parts: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
+        let change = match op {
+            // Undo reaches back through the sheet's own placements, so it can empty the sheet.
+            Op::Label { .. } | Op::Move { .. } if parts.is_empty() => None,
+            Op::Label { part, pin, text } => {
+                let id = parts[part % parts.len()];
+                let pins = doc.pins(id).unwrap().to_vec();
+                let text = pool[text % pool.len()];
+                if text.is_empty() {
+                    None
+                } else {
+                    doc.apply(Command::AddLabel(Label {
+                        at: pins[pin % pins.len()],
+                        text: Arc::from(text),
+                    }))
+                    .ok()
+                }
+            }
+            Op::DeleteLabel { pick } => {
+                let labels: Vec<ItemId> = doc.labels().map(|(id, _)| ItemId::Label(id)).collect();
+                if labels.is_empty() {
+                    None
+                } else {
+                    doc.apply(Command::Delete {
+                        items: vec![labels[pick % labels.len()]],
+                        with_wires: false,
+                    })
+                    .ok()
+                }
+            }
+            Op::Move { part, dx } => {
+                let id = parts[part % parts.len()];
+                if dx == 0 {
+                    None
+                } else {
+                    doc.apply(Command::Move {
+                        follow: omnia_doc::prefs::FollowPolicy::new(false, 10, false).unwrap(),
+                        items: vec![ItemId::Part(id)],
+                        delta: pt(dx, 0),
+                    })
+                    .ok()
+                }
+            }
+            Op::Undo => doc.undo(),
+            Op::Redo => doc.redo(),
+        };
+        let Some(change) = change else { continue };
+        circuit.update(&doc, &symbols, &change);
+        let incremental = tier2(&mut circuit, &doc, &symbols);
+        let mut fresh = Circuit::build(&doc, &symbols);
+        let rebuilt = tier2(&mut fresh, &doc, &symbols);
+        prop_assert_eq!(incremental, rebuilt);
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
@@ -1135,58 +1199,23 @@ proptest! {
         specs in spec_strategy(),
         ops in op_strategy(),
     ) {
-        let (mut doc, symbols) = build_sheet(&specs, &natural(&specs));
-        let mut circuit = Circuit::build(&doc, &symbols);
-        let _ = tier2(&mut circuit, &doc, &symbols);
-        let pool = label_pool();
-        for op in ops {
-            let parts: Vec<PartId> = doc.parts().map(|(id, _)| id).collect();
-            let change = match op {
-                Op::Label { part, pin, text } => {
-                    let id = parts[part % parts.len()];
-                    let pins = doc.pins(id).unwrap().to_vec();
-                    let text = pool[text % pool.len()];
-                    if text.is_empty() {
-                        None
-                    } else {
-                        doc.apply(Command::AddLabel(Label {
-                            at: pins[pin % pins.len()],
-                            text: Arc::from(text),
-                        })).ok()
-                    }
-                }
-                Op::DeleteLabel { pick } => {
-                    let labels: Vec<ItemId> = doc.labels().map(|(id, _)| ItemId::Label(id)).collect();
-                    if labels.is_empty() {
-                        None
-                    } else {
-                        doc.apply(Command::Delete {
-                            items: vec![labels[pick % labels.len()]],
-                            with_wires: false,
-                        }).ok()
-                    }
-                }
-                Op::Move { part, dx } => {
-                    let id = parts[part % parts.len()];
-                    if dx == 0 {
-                        None
-                    } else {
-                        doc.apply(Command::Move {
-                            follow: omnia_doc::prefs::FollowPolicy::new(false, 10, false).unwrap(),
-                            items: vec![ItemId::Part(id)],
-                            delta: pt(dx, 0),
-                        }).ok()
-                    }
-                }
-                Op::Undo => doc.undo(),
-                Op::Redo => doc.redo(),
-            };
-            let Some(change) = change else { continue };
-            circuit.update(&doc, &symbols, &change);
-            let incremental = tier2(&mut circuit, &doc, &symbols);
-            let mut fresh = Circuit::build(&doc, &symbols);
-            let rebuilt = tier2(&mut fresh, &doc, &symbols);
-            prop_assert_eq!(incremental, rebuilt);
-        }
+        check_incremental_equals_rebuild(&specs, ops)?;
     }
+}
+
+/// `CINV2` regression: undoing every placement leaves no part to label or move. The property
+/// test used to divide by zero here.
+#[test]
+fn cinv2_edits_after_undo_empties_the_sheet() {
+    let specs = [spec(Kind::R, &["0", "0"]), spec(Kind::R, &["", ""])];
+    let mut ops = vec![Op::Undo; 4];
+    ops.push(Op::Label {
+        part: 0,
+        pin: 0,
+        text: 0,
+    });
+    ops.push(Op::Move { part: 0, dx: 1 });
+    ops.extend(vec![Op::Redo; 4]);
+    ops.push(Op::Move { part: 0, dx: 1 });
+    check_incremental_equals_rebuild(&specs, ops).unwrap();
 }

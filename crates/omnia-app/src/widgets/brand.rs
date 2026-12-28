@@ -1,8 +1,8 @@
 //! The official Omnia brand marks drawn from `brand/` through the asset source (UK2, UK7, UK8,
-//! UK9, UG14). Both are monochrome and tinted by a theme token (UINV1), never a literal.
+//! UK9, UG14). All are monochrome and tinted by a theme token (UINV1), never a literal.
 
 use crate::{assets, theme};
-use gpui::{App, IntoElement, Pixels, RenderOnce, Window, prelude::*, px, svg};
+use gpui::{App, IntoElement, Pixels, RenderOnce, Window, div, prelude::*, px, svg};
 use omnia_theme::Rgba;
 
 /// Bare globe mark size in the title bar (UK2: 20 x 19.4, no tile).
@@ -44,6 +44,44 @@ impl RenderOnce for BrandMark {
             .h(self.height)
             .flex_none()
             .text_color(theme::color(self.color))
+    }
+}
+
+/// The thin-line globe behind the First boot hero (UK9 `Setup · verified 0.1`): the mark's curve
+/// in `line` with a hairline along it. Decorative, so it has no accessibility role.
+#[derive(Clone, Debug, IntoElement)]
+pub struct GlobeBackdrop {
+    size: Pixels,
+    line: Rgba,
+    hairline: Rgba,
+}
+
+impl GlobeBackdrop {
+    /// A square `size` on each side.
+    pub fn new(size: Pixels, line: Rgba, hairline: Rgba) -> Self {
+        Self {
+            size,
+            line,
+            hairline,
+        }
+    }
+}
+
+impl RenderOnce for GlobeBackdrop {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let layer = |path: &'static str, color: Rgba| {
+            svg()
+                .path(path)
+                .absolute()
+                .size_full()
+                .text_color(theme::color(color))
+        };
+        div()
+            .relative()
+            .flex_none()
+            .size(self.size)
+            .child(layer(assets::BRAND_GLOBE_LINE, self.line))
+            .child(layer(assets::BRAND_GLOBE_HAIRLINE, self.hairline))
     }
 }
 
