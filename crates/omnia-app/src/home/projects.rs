@@ -396,11 +396,17 @@ impl HomeScreen {
 
     /// Finds out where the recent folders really are, one at a time; needless without a project.
     pub(super) fn resolve_recent_folders(&mut self, cx: &mut Context<Self>) {
-        self.real_paths.waiting = if self.saved_projects.is_empty() {
-            VecDeque::new()
-        } else {
-            self.projects.iter().map(|f| f.path.clone()).collect()
-        };
+        let recent = cx.try_global::<RecentFiles>();
+        let mut folders = build_project_folders(recent.map_or(&[], RecentFiles::entries));
+        if self.saved_projects.is_empty() {
+            folders.clear();
+        }
+        let saved = &self.saved_projects;
+        self.real_paths.known.retain(|path, _| {
+            folders.iter().any(|f| f.path == *path) || saved.iter().any(|p| p.path == *path)
+        });
+        // The hidden ones too: a link may lead elsewhere by now.
+        self.real_paths.waiting = folders.into_iter().map(|f| f.path).collect();
         if self.real_paths.resolving || self.real_paths.waiting.is_empty() {
             return;
         }

@@ -72,6 +72,10 @@ pub(crate) fn save_projects(toasts: WeakEntity<Workspace>, cx: &mut App) {
         .spawn(async move { write_revision(&file, rev, &path, &list) });
     cx.spawn(async move |cx| {
         if let Err(err) = write.await {
+            // A later change writes the whole list, and reports its own failure.
+            if cx.update(|cx| cx.global::<ProjectsSaver>().latest_rev) != rev {
+                return;
+            }
             let _ = toasts.update(cx, |ws, cx| {
                 ws.push_toast(
                     ToastKind::Warning,
@@ -303,6 +307,17 @@ mod tests {
             assert!(!shell.read(cx).has_open_modal(cx));
             assert!(home.read(cx).focus_handle(cx).is_focused(window));
         });
+
+        // Under another dialog the failure is still reported.
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_preferences_dialog(window, cx);
+                let missing = Err(std::io::Error::other("no portal").into());
+                shell.on_project_folder_picked(missing, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(toasts(&shell, cx), ["File Picker Unavailable"]);
         assert!(labels(&home, cx).is_empty());
         assert!(!file.exists());
     }
@@ -397,6 +412,17 @@ mod tests {
         emit(&home, cx, HomeEvent::AddProject(amp.clone()));
         cx.run_until_parked();
         assert_eq!(toasts(&shell, cx), ["Could not save the project list."]);
+        // Two more failures at once are one more toast: the later write covers the earlier.
+        for name in ["b", "c"] {
+            let folder = dir.path.join(name);
+            cx.update(|_, cx| {
+                cx.global_mut::<ProjectList>().add(folder).expect("add");
+                let ws = shell.read(cx).workspace_entity().downgrade();
+                save_projects(ws, cx);
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(toasts(&shell, cx).len(), 2);
         assert_eq!(labels(&home, cx), ["1 sheet"], "still a project for now");
 
         fs::remove_file(&state).expect("unblock state folder");
@@ -406,6 +432,19 @@ mod tests {
         fs::remove_file(&file).expect("remove list");
         cx.update(|_, cx| flush_projects(cx));
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn ud26_a_failed_save_leaves_the_unreadable_list_in_place() {
+        let dir = HomeTempDir::new("projects-bad-failed");
+        let path = dir.path.join("projects.ron");
+        fs::write(&path, b"not a list").expect("write bad list");
+        persist::set_aside_projects(&path).expect("set aside");
+        for kept in [&path, &dir.path.join("projects.ron.bad")] {
+            assert_eq!(fs::read(kept).expect("kept"), b"not a list");
+        }
+        fs::remove_file(&path).expect("remove list");
+        persist::set_aside_projects(&path).expect("nothing to keep");
     }
 
     #[test]

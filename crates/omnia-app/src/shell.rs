@@ -812,10 +812,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let ws = self.workspace.clone();
         if self.modal.read(cx).is_open() {
+            ws.update(cx, |ws, cx| {
+                ws.push_toast(ToastKind::Warning, report.title, report.detail, cx);
+            });
             return;
         }
-        let ws = self.workspace.clone();
         self.prepare_for_modal(&ws, window, cx);
         let dialog = cx.new(|cx| ErrorDialog::new(report, cx));
         let focus = dialog.read(cx).default_focus().clone();

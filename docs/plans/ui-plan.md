@@ -1209,7 +1209,7 @@ agent's edit in it are illustrative.
   another name (`files::paths_match`) is decided off the UI thread; if so, a toast names the saved
   one. Leaving saved folders out of "Recent folders" compares real paths too, also resolved in the
   background, so another name for a saved folder can show there briefly after launch. With no
-  picker the error dialog opens (UD11). **New project** (Ctrl+Shift+N)
+  picker the error dialog opens, or a toast if another dialog is open (UD11). **New project** (Ctrl+Shift+N)
   asks for a name and a location and creates the folder; an existing name is an error, never
   reused. A new design started from a project offers that folder in Save As.
 - **Remove from projects**, in the project's view, forgets the path and touches no file.
