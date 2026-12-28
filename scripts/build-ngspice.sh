@@ -18,8 +18,9 @@
 # --bundle <dir> additionally assembles the SD12 release bundle (S4.2) in
 # <dir>/omnia-ngspice-<ver>-<os>-<arch>/ plus a .tar.gz of it: the replaceable libngspice, the
 # omnia-ngspice-worker (default <repo>/target/release/omnia-ngspice-worker; build it with
-# `cargo build --release --locked -p omnia-ngspice-worker`), the unmodified source tarball, this
-# recipe, licence texts, the LGPLv2.1 s.6 replacement notice, AUDIT.txt and MANIFEST.sha256.
+# `cargo build --release --locked -p omnia-ngspice-worker`), the unmodified source tarball, the
+# Omnia patch applied to it (scripts/ngspice-patches/), this recipe, licence texts, the LGPLv2.1
+# s.6 replacement notice, AUDIT.txt and MANIFEST.sha256.
 # The linked-library audit runs on every binary in the bundle and the script exits non-zero on any
 # disallowed dependency.
 #
@@ -30,6 +31,9 @@ unset CDPATH
 NGSPICE_VER="47"
 NGSPICE_URL="https://downloads.sourceforge.net/project/ngspice/ng-spice-rework/${NGSPICE_VER}/ngspice-${NGSPICE_VER}.tar.gz"
 NGSPICE_SHA256="894e649651f1838a14095e5a5439e7d3aa63e87ede14d283173fda4fcdef675f"
+# Omnia's one change to the pinned source (SD12, owner 2026-12-27); the file says what and why. It
+# sits beside this script both in the repository and in a release bundle's source/ directory.
+NGSPICE_PATCH="ngspice-patches/0001-optran-minimum-time-step.patch"
 
 # Fixed so ngspice's embedded build date (configure honours SOURCE_DATE_EPOCH) and the bundle
 # archive timestamps do not depend on when the build ran. 1735689600 = 2025-01-01T00:00:00Z.
@@ -395,9 +399,14 @@ if [ "$target_tag" = "macos" ]; then
   export MACOSX_DEPLOYMENT_TARGET="$macos_deploy_target"
 fi
 
+patch_file="$SCRIPT_DIR/$NGSPICE_PATCH"
+[ -f "$patch_file" ] || die "ngspice patch not found: $patch_file"
+command -v patch >/dev/null 2>&1 || die "patch is required to build libngspice"
+NGSPICE_PATCH_SHA256="$(sha256_file "$patch_file")"
+
 BUILD_STAMP="$(
-  printf 'os=%s\narch=%s\nver=%s\nsha256=%s\ncflags=%s\nflags=%s\nsubdirs=%s\nepoch=%s\nid=%s\ndeploy=%s\n' \
-    "$target_tag" "$arch" "$NGSPICE_VER" "$NGSPICE_SHA256" "$BUILD_CFLAGS" \
+  printf 'os=%s\narch=%s\nver=%s\nsha256=%s\npatch=%s\ncflags=%s\nflags=%s\nsubdirs=%s\nepoch=%s\nid=%s\ndeploy=%s\n' \
+    "$target_tag" "$arch" "$NGSPICE_VER" "$NGSPICE_SHA256" "$NGSPICE_PATCH_SHA256" "$BUILD_CFLAGS" \
     "${CONFIGURE_FLAGS[*]}" "${BUILD_SUBDIRS[*]}" "$BUILD_EPOCH" "$macos_install_id" "$macos_deploy_target" \
   | sha256_stdin
 )"
@@ -421,6 +430,21 @@ fetch_and_verify_tarball() {
   fi
 }
 
+# Extracts the verified tarball and applies the Omnia patch. The stamp names both, and is written
+# last, so a tree from another patch or an interrupted run is replaced.
+src_dir="$work_dir/ngspice-${NGSPICE_VER}"
+extract_patched_source() {
+  local src_stamp="$src_dir/.omnia-src.stamp" want="$NGSPICE_SHA256 $NGSPICE_PATCH_SHA256"
+  if [ -f "$src_stamp" ] && [ "$(cat "$src_stamp")" = "$want" ]; then
+    return 0
+  fi
+  echo "==> Extracting verified ngspice-${NGSPICE_VER} and applying $(basename "$patch_file")..."
+  rm -rf "$src_dir"
+  tar -xzf "$tarball" -C "$work_dir"
+  patch -p1 -F 0 -d "$src_dir" < "$patch_file" || die "$(basename "$patch_file") does not apply to ngspice-${NGSPICE_VER}"
+  printf '%s\n' "$want" > "$src_stamp"
+}
+
 # The stamp only describes the recipe: also require the library to match its recorded SHA-256, so a
 # modified or truncated cached library is rebuilt instead of reused or bundled.
 cached_ok=0
@@ -442,14 +466,7 @@ if [ "$cached_ok" -eq 1 ]; then
 else
   fetch_and_verify_tarball
 
-  src_dir="$work_dir/ngspice-${NGSPICE_VER}"
-  src_stamp="$src_dir/.omnia-src.stamp"
-  if [ ! -f "$src_stamp" ] || [ "$(cat "$src_stamp")" != "$NGSPICE_SHA256" ]; then
-    echo "==> Extracting verified ngspice-${NGSPICE_VER}..."
-    rm -rf "$src_dir"
-    tar -xzf "$tarball" -C "$work_dir"
-    printf '%s\n' "$NGSPICE_SHA256" > "$src_stamp"
-  fi
+  extract_patched_source
 
   build_dir="$work_dir/build-${target_tag}"
   install_dir="$work_dir/install-${target_tag}"
@@ -537,12 +554,8 @@ audit_rc=0
 cat "$audit_report"
 [ "$audit_rc" -eq 0 ] || die "bundle linked-library audit failed (SD12/SINV11); no bundle written"
 
-src_extract="$work_dir/ngspice-${NGSPICE_VER}"
-if [ ! -f "$src_extract/COPYING" ]; then
-  rm -rf "$src_extract"
-  tar -xzf "$tarball" -C "$work_dir"
-  printf '%s\n' "$NGSPICE_SHA256" > "$src_extract/.omnia-src.stamp"
-fi
+extract_patched_source
+src_extract="$src_dir"
 [ -f "$src_extract/COPYING" ] || die "extracted ngspice source has no COPYING"
 [ -f "$src_extract/src/frontend/numparam/readme.txt" ] || die "extracted ngspice source has no numparam readme"
 
@@ -552,9 +565,12 @@ install -m 755 "$worker_bin" "$bundle_dir/omnia-ngspice-worker"
 install -m 755 "$out_lib" "$bundle_dir/$(basename "$out_lib")"
 cp "$audit_report" "$bundle_dir/AUDIT.txt"
 
-# Unmodified upstream source (the LGPLv2.1 s.6 source offer is satisfied by shipping it) + recipe.
+# Unmodified upstream source, the Omnia patch and the recipe: together the complete source of the
+# shipped library (the LGPLv2.1 s.6 source offer is satisfied by shipping them).
 install -m 644 "$tarball" "$bundle_dir/source/ngspice-${NGSPICE_VER}.tar.gz"
 install -m 644 "$SCRIPT_DIR/build-ngspice.sh" "$bundle_dir/source/build-ngspice.sh"
+mkdir -p "$bundle_dir/source/$(dirname "$NGSPICE_PATCH")"
+install -m 644 "$patch_file" "$bundle_dir/source/$NGSPICE_PATCH"
 
 # Licence texts. ngspice COPYING holds the Modified BSD text, the Georgia Tech (XSPICE) public
 # domain notice and the LGPL v2.1 text that applies to src/frontend/numparam.
@@ -571,9 +587,11 @@ cat > "$bundle_dir/BUILD-INFO.txt" <<EOF
 Omnia ngspice bundle (sim-plan.md SD12, SINV11; sim-roadmap.md S4.2)
 
 platform         : ${target_tag} ${arch}
-ngspice version  : ${NGSPICE_VER} (unmodified upstream release)
+ngspice version  : ${NGSPICE_VER} (upstream release with one Omnia patch)
 source tarball   : ${NGSPICE_URL}
-source sha256    : ${NGSPICE_SHA256}
+source sha256    : ${NGSPICE_SHA256} (unmodified upstream tarball)
+patch            : source/${NGSPICE_PATCH}
+patch sha256     : ${NGSPICE_PATCH_SHA256}
 build stamp      : ${BUILD_STAMP}
 SOURCE_DATE_EPOCH: ${BUILD_EPOCH}
 CFLAGS           : ${BUILD_CFLAGS}
@@ -584,13 +602,14 @@ compiler         : ${toolchain_cc}
 build host       : $(uname -sr)
 
 Rebuild: bash source/build-ngspice.sh --out <dir> --work-dir <dir>
-(build prerequisites: a C/C++ toolchain, GNU make, bison, flex)
+(build prerequisites: a C/C++ toolchain, GNU make, bison, flex, patch)
 EOF
 
 cat > "$bundle_dir/REPLACING-LIBNGSPICE.txt" <<EOF
 Replacing libngspice (LGPLv2.1 section 6)
 
-This bundle ships ngspice ${NGSPICE_VER}. ngspice is released under the Modified BSD licence, but
+This bundle ships ngspice ${NGSPICE_VER} with one Omnia patch, source/${NGSPICE_PATCH}
+(the file says what it changes and why). ngspice is released under the Modified BSD licence, but
 its src/frontend/numparam component is licensed LGPL v2 or later (see licenses/ngspice-COPYING.txt
 and licenses/ngspice-numparam-readme.txt) and is compiled into $(basename "$out_lib").
 
@@ -603,7 +622,8 @@ with --lib. $(basename "$out_lib") is an ordinary shared library that you may re
 
 To use your own build:
   1. Obtain the source: source/ngspice-${NGSPICE_VER}.tar.gz in this bundle is the exact
-     unmodified upstream tarball ($NGSPICE_SHA256). Apply your changes, or use another release.
+     unmodified upstream tarball ($NGSPICE_SHA256), and source/build-ngspice.sh applies the
+     Omnia patch to it. Apply your changes, or use another release.
   2. Build a shared library with the recipe in BUILD-INFO.txt and source/build-ngspice.sh.
   3. Replace $(basename "$out_lib") in this directory with your build (same file name), or
      point OMNIA_NGSPICE_LIB at it. No relinking of any Omnia program is needed.

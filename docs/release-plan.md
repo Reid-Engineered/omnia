@@ -57,10 +57,10 @@ a platform's presence in this matrix says nothing about budgets.
 omnia-<version>-<os>-<arch>/
   omnia-app[.exe]            desktop application
   omnia[.exe]                command-line tool (`omnia help`, `omnia version`)
-  ngspice/                   the unmodified SD12 bundle from build-ngspice.{sh,ps1} --bundle:
+  ngspice/                   the audited SD12 bundle, copied as built, from build-ngspice.{sh,ps1} --bundle:
     omnia-ngspice-worker[.exe], libngspice.so | libngspice.dylib | libngspice-0.dll (+ exempt MinGW runtime DLLs),
     AUDIT.txt, BUILD-INFO.txt, MANIFEST.sha256, REPLACING-LIBNGSPICE.txt,
-    licenses/, source/ngspice-47.tar.gz, source/build-ngspice.{sh,ps1}
+    licenses/, source/ngspice-47.tar.gz, source/ngspice-patches/, source/build-ngspice.{sh,ps1}
   examples/                  examples/circuits/*.omnia and its README
   README.md, QUICKSTART.md, LICENSE, NOTICE, BRAND.md, THIRD_PARTY.md,
   THIRD_PARTY-RUST.txt, BUILD-INFO.txt
@@ -140,8 +140,8 @@ check, failing on the first problem:
    `Omnia.app/Contents/Resources/ngspice/MANIFEST.sha256`; for all packages:
    `ngspice/MANIFEST.sha256` verifies.
 2. `LICENSE` (Apache-2.0), `NOTICE`, `BRAND.md`, `THIRD_PARTY.md` (with its ngspice entry),
-   `THIRD_PARTY-RUST.txt`, the LGPLv2.1 §6 notice, the ngspice licence texts and the unmodified
-   source tarball are present.
+   `THIRD_PARTY-RUST.txt`, the LGPLv2.1 §6 notice, the ngspice licence texts, the unmodified
+   source tarball and the Omnia patch to it are present.
    On Windows, `scripts/check-mingw-licences.ps1` requires every MinGW runtime DLL beside the
    library to have its own line in `MinGW-RUNTIME-NOTICE.txt` (owning MSYS2 package and version,
    found with `pacman -Qo` when the bundle is built, and the number of licence files) and exactly
@@ -286,7 +286,8 @@ Omnia's executables contain no LGPL code; `omnia-ngspice-worker` loads the libra
 (`SINV11`). Each archive carries what a user needs to exercise that right:
 
 - the exact, unmodified upstream source (`ngspice/source/ngspice-47.tar.gz`, SHA-256 in
-  `ngspice/BUILD-INFO.txt`) and the build recipe (`ngspice/source/build-ngspice.{sh,ps1}`);
+  `ngspice/BUILD-INFO.txt`), the one Omnia patch applied to it
+  (`ngspice/source/ngspice-patches/`, `SD12`) and the build recipe (`ngspice/source/build-ngspice.{sh,ps1}`);
 - `ngspice/REPLACING-LIBNGSPICE.txt` with the steps: replace the library file in `ngspice/` with
   a build of the same name (on Windows keeping the runtime DLLs it imports beside it), or set
   `OMNIA_NGSPICE_LIB` to the replacement. No Omnia program is relinked. Inside a macOS

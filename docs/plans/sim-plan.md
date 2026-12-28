@@ -525,6 +525,12 @@ declared in the part definition, using the parts plan's shared names (`PK12`).
   beside Windows and Linux. The macOS bundle uses this recipe and the macOS branch of the
   `build-ngspice.sh` linked-library audit (system libraries only); remaining platform questions
   are `RQ1` in `docs/release-plan.md`.
+- **One patch to `ngspice` (owner, 2026-12-27):** the bundled library is `ngspice 47` plus
+  `scripts/ngspice-patches/0001-optran-minimum-time-step.patch`; it is no longer the unmodified
+  release. For an operating point, upstream leaves the pseudo-transient's minimum time step at
+  `0`, so a circuit with no solution can run forever (seen on x86-64 Linux and macOS). The patch
+  sets it to `1e-11` of the maximum step (`1e-18 s`), as upstream does for `.tran`. Bundles ship
+  the original tarball, the patch and the recipe. Any further patch needs the owner's approval.
 
 ### SD13 Structured errors and convergence diagnostics. DECIDED (HS1, 2026-11-23; amended per XD4)
 
@@ -620,7 +626,8 @@ built only if `SS3` shows that it rescues enough circuits.
 
 - `ngspice 47` tries a direct solve, dynamic gmin stepping, true gmin stepping and source
   stepping (`src/spicelib/analysis/cktop.c`), then a pseudo-transient (`optran`) that
-  `src/frontend/init.c` enables by default. It raises any iteration limit below `100` to `100`
+  `src/frontend/init.c` enables by default. The bundled build gives that pseudo-transient a
+  minimum time step (`SD12`). It raises any iteration limit below `100` to `100`
   (`src/maths/ni/niiter.c`).
 - `RIS-C` `1ef3f8dc` tries a direct solve, gmin stepping and source stepping, and always
   finishes on the original equations. Its netlist parser accepts `reltol`, `vntol`, `abstol`,
