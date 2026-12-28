@@ -78,6 +78,7 @@ mockup first (U1), then File and Edit actions on real documents (U2).
 | U5 | Integration as canvas tasks land; final report on `1k` and `10k` sheets | U5.6 | All UB with real sheets; UH4 |
 | U7 | Design Toolbox (UD22): tab shell and Inspector, layer visibility, Project tree; Toolbox goldens (moved to U8.6, UQ32) | U7.3 | UB3 and UINV2 with the Toolbox; UINV12, UINV15, UINV16; UH7 in place of UH5 |
 | U8 | Stacked toolbars (UD23), Toolbox with the Inspector below (UD24), Agent dock (UD25) | U8.6 | UH6 (signed 2026-12-26); UB2, UB3 and UB5 with the new layout; UINV12, UINV15, UINV17 to UINV20; UH7 |
+| U9 | Saved project folders on Home (UD26) | U9.5 | UB1 with saved projects; UINV10, UINV21; UTC-projects; UH8 |
 
 ## Dependency overview
 
@@ -97,6 +98,7 @@ U1.7 + U4.5 -> U7.1 -> U7.3 -----------+
 U7.1 + U3.3 + T8.2 -> U7.2 ------------+-> U7.4 [UH5; replaced by U8.6]          T8.1 -> T8.2 (canvas)
 U8.0 [UH6] + U7.2 + U7.3 -> U8.1 -> U8.2 -> U8.3 -> U8.4
 U8.4 + A6.2 -> U8.5 ; U8.5 + A6.3 -> U8.6 [UH7]
+U3.4 + U4.6 -> U9.1 -> U9.2 -> U9.3 -> U9.4 -> U9.5 [UH8]
 ```
 
 ## Where each task fits
@@ -131,6 +133,7 @@ without being drawn.
 | U8.1 to U8.4 | nothing in canvas or wiring | after U7.2 and U7.3; the `0.1.0` hold was lifted 2026-12-27 (UQ31) |
 | U8.5 | mcp-roadmap.md A6.2 | after U8.4 and A6.2; not while A6.6 is editing `workspace.rs` |
 | U8.6 | mcp-roadmap.md A6.3 | after U8.5 and A6.3 |
+| U9.1 to U9.5 | nothing in canvas or wiring | **now**, in order; merging before the `0.1.0` tag (UQ35). U9.3 and U9.4 not while a U8 task is editing `workspace.rs` |
 
 ## Human checkpoints
 
@@ -144,6 +147,7 @@ without being drawn.
 | UH5 | During U7.4 | Approves the Windows Toolbox goldens (closed, and open on Inspector, Project and Visibility, both themes, 1.0, 1.25, 1.5) against the direction A boards, with the list of every visible difference. **Replaced by UH7** (UQ32, 2026-12-26). |
 | UH6 | U8.0 | Opens `design/omnia-stacked-bars-agent.html`. Approves, changes or declines UD23, UD24 and UD25 separately, and answers UQ29 to UQ32 or leaves their defaults. HA6 (mcp-roadmap.md) is the same sitting. **Approved 2026-12-26**: all three; UQ30 yes, other defaults kept. |
 | UH7 | During U8.6 | Approves the Windows goldens of the new layout against the boards, with the list of every visible difference. |
+| UH8 | During U9.5 | Approves the Windows Home goldens with saved projects (empty, saved and recent groups, project view, folder not found, New project dialog). |
 | — | Each gate | Runs the prepared reference script at the Orion laptop with other apps closed. |
 
 ---
@@ -902,6 +906,60 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 
 ---
 
+## Milestone U9: saved project folders
+
+The owner approved UD26 on 2026-12-27. Every task builds to UQ33 to UQ35 and merges before
+the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
+
+### U9.1 Plan and storage · done
+- Lane: shell · Depends: U3.4, U4.6 · Read: UD10, UD15, UD26, UINV10, UQ3, UQ33 to UQ35
+- Owns: ui-plan.md UD26 and its rows; this milestone; `ProjectList` in
+  `crates/omnia-app/src/persist.rs`; `install_projects` in `lib.rs`
+- Do: record the decisions. Add `projects.ron` with its load, save, add and remove, and load it at
+  startup.
+- Done when: tests cover the byte-for-byte round trip (UINV10), missing, corrupt and repeated
+  entries, refused paths, and removal leaving files alone.
+
+### U9.2 Scan and project view · todo
+- Lane: shell · Depends: U9.1 · Read: UD15, UD26, UK19, UB1, UB4, UINV1, UINV12, UINV21
+- Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`
+- Do: the bounded background scan, the saved and recent groups, counts, the "Folder not found"
+  state, the project view with subfolder labels, and lazy previews.
+- Done when: the scan half of UTC-projects passes headless; a property test shuffles directory
+  order (UINV21); tests cover each UK19 limit, a symlink loop, hidden folders, an unreadable
+  subfolder, a stale result and a saved project inside another; no scan runs on the UI thread.
+
+### U9.3 Add and remove projects · todo
+- Lane: shell · Depends: U9.2 · Read: UD7, UD11, UD26, UG4, UINV12, UINV21
+- Owns: `home/*`, the Home events in `shell.rs`, the folder picker in `workspace.rs`, the
+  unreadable-list toast in `lib.rs`, saving in `persist.rs`
+- Do: `Add folder…`, "Add to projects" and "Remove from projects"; save the list in the
+  background; keep an unreadable `projects.ron` as `projects.ron.bad`.
+- Done when: UTC-projects passes headless; tests cover a cancelled picker, no picker (UG4), a
+  folder already saved under another name (a symlink; on Windows also another case and the
+  `\\?\` prefix), a failed save, and `projects.ron.bad`.
+
+### U9.4 New project · todo
+- Lane: shell · Depends: U9.3 · Read: UD3, UD5, UD16, UD26, UINV12, UINV13
+- Owns: `crates/omnia-app/src/dialogs/new_project.rs` (new), `actions.rs`, `shell.rs`, the Save As
+  folder in `document.rs` and `workspace.rs`, `crates/omnia-app/tests/focus.rs`
+- Do: the dialog, Ctrl+Shift+N, and the project folder offered by Save As for a design started in
+  a project.
+- Done when: tests cover an existing name, names the system refuses, a read-only location, Esc
+  returning focus, and the Save As folder.
+
+### U9.5 Goldens, timing and sign-off · todo → UH8
+- Lane: bench · Depends: U9.4 · Read: UD21, UB1, UB8, UK19
+- Owns: the Home cases in `crates/omnia-app/tests/home_firstboot_golden.rs`, their goldens,
+  `docs/measurements/U9.5.md`, the Home options in `crates/omnia-bench`
+- Do: render the UH8 cases on the Windows machine in both themes at 1.0, 1.25 and 1.5. Add saved
+  projects to `bench start --home` and to UB1's command in ui-plan.md section 2. Prepare the
+  one-command Orion run of UB1 with saved projects at the UK19 limits and ask the owner for it.
+- Done when: set `needs-human`; after UH8 approves and the Orion run is recorded, commit the
+  goldens and set `done`.
+
+---
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1347,6 +1405,10 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U8.1 done (`UD23`, `UD3`, `UD12`, `UK3`, `UK4`, `UK5`, `UK16`, `UINV12`, `UINV17`, `UINV20`, UTC-bars-fit, UTC-ground) — The toolbar is two rows, 73 high, and the sheet starts at y = 115. Row 1: file, edit, zoom, the three panel toggles, then analysis, run controls and time; row 2: placement icons, "In use", Create component, Select, Wire, Ground, Probe, Rotate, Mirror. `place.ground` is a registry action in the Place menu that arms the catalog ground. `chrome/dock.rs`, `DOCK_ITEMS`, the tab row's toggles and the "Place", "In use" and "Zoom" overflow are deleted. Room for the Agent toggle (U8.5) is held by a test at 948. Tests: both rows at 1440x900 to 960x600 at 1.0 and 1.5; Ground as one undo step; tool clicks, keys and toolbar hover paint the static sheet 0 times; neighbouring fills at least 2 px apart. Outside Owns: `parts/picker.rs`, because the place strip and "In use" picker are drawn inside row 2 and needed its button geometry. Test-only: the shared `SHEET_POINT` moved from y = 500 to 512, because the sheet's centre moved 11.5 and the old point hovered a part at the origin; the bench chrome-hover sweep now crosses each toolbar row. Glyph files only the dock used stay vendored. Goldens are not recaptured here (U8.6, Windows). No measurements and no budget claimed.
 
 2026-12-27 U8.1 review (#415) — Independent review by GPT-6.3 Astra found one P2 and two P3 issues, all confirmed and fixed. P2: pressing V, W or Esc with the pointer still left the old tool highlighted until the next redraw, because `Workspace::render` told the cached toolbar about the tool after GPUI had chosen which views to redraw; the deleted dock synced the same way. `Workspace` now observes the active canvas's gesture owner and syncs before the frame. The tool test checks the drawn highlight in the frame each key causes, and failed before the fix; it also covers switching tabs. P3: toolbar renders no longer rebuild the panel action list for each button. P3: UD4, UTC-small, the action list and two code comments still described the overflow or the dock.
+
+2026-12-27 U9.1 done (UD26, UK14, UK19, UD10, UINV10, UINV21, UTC-projects, UQ33 to UQ35, UH8) — Owner approved saved project folders on Home: subfolders included (UQ33), no automatic saving (UQ34), merging before the `0.1.0` tag (UQ35). Milestone U9 added. `persist.rs` gains `ProjectList`, `ProjectEntry` and `ProjectsPath` (`projects.ron` in the state directory); `lib.rs` loads it at startup without touching the listed folders. No visible change. Chosen: UK19's scan limits; relative and non-Unicode paths are refused, because RON cannot store the latter and one would make every later save fail. For U9.3: `load_or_default` leaves an unreadable file alone but nothing reports it yet; add the toast and keep `projects.ron.bad` before the first save. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` passes except ten golden suites, which fail identically on unmodified `main` caa60c11: nine compare against goldens rendered on Windows (some not captured yet), and `home_preview_golden` reports that the preview thumbnail matches the fallback (0/68224 pixels differ), cause not investigated.
+
+2026-12-27 U9.1 review (#414) — Independent review by Claude Sonnet 5.5 of 5ed098ea found no code blocker. Fixed: updated from main; UQ17 and `RC3` now say U9 changes Home before the tag; UK19 has its own heading and is marked as not owner-approved; a Windows test covers refusing a non-Unicode path; UD26 states that one invalid entry makes the file unreadable; U9.3 names the Windows path forms to deduplicate; U9.5 owns the bench command for saved projects.
 
 2026-12-27 U8.2 done (`UD24`, `UD22`, `UD12`, `UK15`, `UK17`, `UINV12`, `UINV15`, `UINV16`, `UINV20`, UTC-inspector-panel, UTC-toolbox-tabs, UTC-toolbox-activate, UTC-project-tree) — The Toolbox dock is two panels. Above: "Design Toolbox" with a close button, one pane, and the Hierarchy, Visibility and Project tabs on the bottom edge. Below: the Inspector, with the designator and a collapse button in its header and a splitter that keeps it between 120 and 60% of the dock. Hierarchy lists the open designs with "Sheet 1" under the active one until U8.3; Project lost its "Sheet 1" and Instruments rows. Both trees are one tab stop with arrow keys. The Inspector is fed only while the dock is open and the panel expanded; a tab switch leaves its drafts and focus alone, and a double-clicked part expands it. Tests: tab switches, tree arrows, row hover and splitter drags paint `SheetView` 0 times; a drag redraws the Toolbox once per move; neighbouring tab and row fills stay at least 2 px apart, also at the 200 px minimum width. Outside Owns: in `panels/inspector.rs`, beyond the header, a control that takes focus scrolls into view, because at 208 high a double-clicked capacitor's main field was focused out of sight. For U8.3: any Toolbox repaint, a row hover included, redraws the nested views, so the row list must be cheap to redraw. Goldens are not recaptured here (U8.6, Windows). No measurements and no budget claimed.
 
