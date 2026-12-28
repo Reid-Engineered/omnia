@@ -133,7 +133,7 @@ without being drawn.
 | U8.1 to U8.4 | nothing in canvas or wiring | after U7.2, U7.3 and the `0.1.0` tag (UQ31) |
 | U8.5 | mcp-roadmap.md A6.2 | after U8.4 and A6.2; not while A6.6 is editing `workspace.rs` |
 | U8.6 | mcp-roadmap.md A6.3 | after U8.5 and A6.3 |
-| U9.1 to U9.5 | nothing in canvas or wiring | **now**, in order; merge after the `0.1.0` tag (UQ35). U9.3 and U9.4 not while a U8 task is editing `workspace.rs` |
+| U9.1 to U9.5 | nothing in canvas or wiring | **now**, in order; merging before the `0.1.0` tag (UQ35). U9.3 and U9.4 not while a U8 task is editing `workspace.rs` |
 
 ## Human checkpoints
 
@@ -908,8 +908,8 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 
 ## Milestone U9: saved project folders
 
-The owner approved UD26 on 2026-12-27. Every task builds to UQ33 to UQ35 and merges after the
-`0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
+The owner approved UD26 on 2026-12-27. Every task builds to UQ33 to UQ35 and merges before
+the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 
 ### U9.1 Plan and storage · done
 - Lane: shell · Depends: U3.4, U4.6 · Read: UD10, UD15, UD26, UINV10, UQ3, UQ33 to UQ35
@@ -1398,4 +1398,4 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 
 2026-12-27 First boot rebuilt to `Setup · verified 0.1` (`UK9`, `UD15`, `UQ1`, `UQ9`, `UQ17`, `D8`; PR #405) — Owner decision: the frame `Setup · verified 0.1` in `design/omnia.figcraft` (page `Screens · 0.1`) is the only First boot design. `design/mockups/first-boot-{graphite,gray}.png` are deleted and `build-omnia.mjs` no longer draws them, so they cannot be used by mistake; `docs/measurements/U3.7/make-side-by-side.py` therefore needs an older checkout to rerun, and its recorded images stay. An export of the frame is `design/boards/first-boot-setup-verified-0.1.png`. The screen is rebuilt from the frame's measurements: thin-line globe running off the hero's right edge (`brand/omnia-globe-line.svg`, `brand/omnia-globe-hairline.svg`), 308 px rule, 20 px tagline, card and row sizes, pills and status marks. `Open a sample`, the section hints and the self-test timings are gone because the frame has none; a failed or unavailable engine still says so in its row. Differences from the frame: the KiCad and own-parts rows wait until after `0.1.0` (`UQ9`); the library row gives this build's own symbol count and leaves out `IEEE and IEC` and `MIT`, which are not true of every built-in symbol; and where the frame's text or ring colour is too faint for `UQ1`, the next stronger token is used. Rendered on macOS in both themes; the Windows goldens (`home_firstboot_golden`) are still to be captured. Nothing measured.
 
-2026-12-27 U9.1 done (UD26, UK14, UK19, UD10, UINV10, UINV21, UTC-projects, UQ33 to UQ35, UH8) — Owner approved saved project folders on Home: subfolders included (UQ33), no automatic saving (UQ34), merge after the `0.1.0` tag (UQ35). Milestone U9 added. `persist.rs` gains `ProjectList`, `ProjectEntry` and `ProjectsPath` (`projects.ron` in the state directory); `lib.rs` loads it at startup without touching the listed folders. No visible change. Chosen: UK19's scan limits; relative and non-Unicode paths are refused, because RON cannot store the latter and one would make every later save fail. For U9.3: `load_or_default` leaves an unreadable file alone but nothing reports it yet; add the toast and keep `projects.ron.bad` before the first save. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` passes except ten golden suites, which fail identically on unmodified `main` caa60c11: nine compare against goldens rendered on Windows (some not captured yet), and `home_preview_golden` reports that the preview thumbnail matches the fallback (0/68224 pixels differ), cause not investigated. Independent review pending.
+2026-12-27 U9.1 done (UD26, UK14, UK19, UD10, UINV10, UINV21, UTC-projects, UQ33 to UQ35, UH8) — Owner approved saved project folders on Home: subfolders included (UQ33), no automatic saving (UQ34), merging before the `0.1.0` tag (UQ35). Milestone U9 added. `persist.rs` gains `ProjectList`, `ProjectEntry` and `ProjectsPath` (`projects.ron` in the state directory); `lib.rs` loads it at startup without touching the listed folders. No visible change. Chosen: UK19's scan limits; relative and non-Unicode paths are refused, because RON cannot store the latter and one would make every later save fail. For U9.3: `load_or_default` leaves an unreadable file alone but nothing reports it yet; add the toast and keep `projects.ron.bad` before the first save. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` passes except ten golden suites, which fail identically on unmodified `main` caa60c11: nine compare against goldens rendered on Windows (some not captured yet), and `home_preview_golden` reports that the preview thumbnail matches the fallback (0/68224 pixels differ), cause not investigated. Independent review pending.

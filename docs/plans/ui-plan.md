@@ -2129,7 +2129,7 @@ kept every default and approved section 14 as written.
 | UQ32 | If UD24 is approved, are Windows goldens still captured for the three-top-tab Toolbox (U7.4)? | No. U8.6 captures the new layout and replaces U7.4 and UH5. If UD24 is declined, U7.4 runs as written. | 2026-12-26, owner: approved UD24 at UH6; default kept, so U7.4 and UH5 are replaced by U8.6 and UH7. |
 | UQ33 | Does a saved project include designs in subfolders (UD26)? | No, top level only. | 2026-12-27, owner: **yes**, include subfolders. Bounded by UK19. UQ30 is unchanged for the Toolbox's Project tab. |
 | UQ34 | Does opening or saving a design save its folder as a project (UD26)? | No. It shows under "Recent folders" with "Add to projects". | Default kept (owner, 2026-12-27). |
-| UQ35 | When does U9 merge, given the `UQ17` freeze? | After the `0.1.0` tag. | Default kept (owner, 2026-12-27). |
+| UQ35 | When does U9 merge, given the `UQ17` freeze? | After the `0.1.0` tag. | 2026-12-27, owner: **before the tag**. Each U9 task merges once reviewed and CI is green. U9.2 to U9.4 change Home, so its Windows goldens are captured again (U9.5, `docs/release-plan.md` RC3). |
 
 ## 14. Changes to the canvas and wiring plans
 
