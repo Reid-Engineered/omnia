@@ -1003,8 +1003,8 @@ place, the Inspector tab and the row-by-row focus stops. Below, only what still 
   - Groups: one per parent folder, named after the folder, in order of first appearance in the
     tab list; untitled designs share one synthetic group named `Unsaved` (chosen). A folder's
     closed designs follow its open ones (UD24, since U8.4).
-  - Rows: a folder row with its count of designs, open and closed; design rows, the active one marked with
-    the `accent/mint` dot and selected. Its sheet and parts are Hierarchy's (UD24). The Sheet
+  - Rows: a folder row with its count of designs, open and closed; design rows, the active one marked
+    with the `accent/mint` dot and selected. Its sheet and parts are Hierarchy's (UD24). The Sheet
     summary card shows "Sheet 1", "schematic", the part, net and instrument
     counts and the file name. "Sheet 1" and "schematic" are UI labels until sheets have names.
     A count that is unavailable is hidden, never shown as a placeholder.
@@ -1170,11 +1170,13 @@ agent's edit in it are illustrative.
     `text/secondary`. The folder's count and the search cover both.
   - Listed: `.omnia` files directly inside the folder. Not listed: hidden files (as on Home),
     links that lead out of the folder, and an open design reached by another name of the folder.
-  - A folder is read when the tab is shown and, while it is, when a design is opened, saved or
-    closed; at most two folders at a time. A file added by another program appears at the next
+  - A folder is read when the tab is shown (also when Home, a hidden window or a too small one
+    gives it back) and, while it is, when a design is opened, saved or closed; at most two
+    folders at a time. A file added by another program appears at the next
     of these. A folder that cannot be read lists only its open designs, without a message.
   - Activating a closed design opens it as `Open…` does, so a file deleted meanwhile gives that
-    dialog (UTC-open-bad), and its row goes.
+    dialog (UTC-open-bad), and its row goes. The second click of a double click does nothing,
+    because the first may have moved another file under the pointer.
   - Only the rows near those in view are built, so a folder of thousands of designs scrolls like
     a small one. There is no limit on how many are listed.
 

@@ -342,6 +342,7 @@ pub struct ProjectPane {
     /// The rows drawn now, in display order; rebuilt when the view, the search or a chevron
     /// changes.
     rows: Vec<Row>,
+    row_rebuilds: u64,
     rows_built: usize,
     tree_focus: FocusHandle,
     /// The row the arrow keys last reached or a click last hit; see [`Self::cursor_index`].
@@ -392,6 +393,7 @@ impl ProjectPane {
             query: String::new(),
             collapsed: BTreeSet::new(),
             rows: Vec::new(),
+            row_rebuilds: 0,
             rows_built: 0,
             // The search field has index 0, so the tree follows it.
             tree_focus: cx.focus_handle().tab_index(1),
@@ -436,12 +438,18 @@ impl ProjectPane {
         &self.rows
     }
 
+    /// How many times the list of rows was rebuilt.
+    pub fn row_rebuilds(&self) -> u64 {
+        self.row_rebuilds
+    }
+
     /// How many rows the last render built.
     pub fn rows_built(&self) -> usize {
         self.rows_built
     }
 
     fn rebuild_rows(&mut self) {
+        self.row_rebuilds += 1;
         self.rows = self.view.rows(&self.query, &self.collapsed);
     }
 
@@ -487,7 +495,17 @@ impl ProjectPane {
         if self.view == view {
             return;
         }
+        // Counts change with every placed part, and the rows of a large folder do not.
+        let same_rows = self.view.active == view.active
+            && self.view.closed == view.closed
+            && self.view.designs.len() == view.designs.len()
+            && std::iter::zip(&self.view.designs, &view.designs)
+                .all(|(a, b)| (a.id, &a.name, &a.folder) == (b.id, &b.name, &b.folder));
         self.view = view;
+        if same_rows {
+            cx.notify();
+            return;
+        }
         let active = self.view.active_design().map(|design| design.id);
         if active != self.last_active {
             self.last_active = active;
@@ -603,6 +621,13 @@ impl ProjectPane {
         };
         let closed = matches!(row.key, RowKey::Closed(_));
         let group = SharedString::from(format!("{prefix}-row-{n}"));
+        // Keyed by what the row is, not where: a press must not carry over to another file when
+        // a folder read moves the rows.
+        let row_id = match &row.key {
+            RowKey::Group(key) => format!("{prefix}-group-{key:?}"),
+            RowKey::Design(id) => format!("{prefix}-design-{id}"),
+            RowKey::Closed(path) => format!("{prefix}-closed-{path:?}"),
+        };
 
         // The chevron is its own button beside the label, so a press on it never reaches the
         // row's activation.
@@ -613,7 +638,7 @@ impl ProjectPane {
                     let _ = pane.update(cx, |pane, cx| pane.toggle(&key, cx));
                 })
             };
-            let chevron_id: ElementId = format!("{prefix}-chevron-{n}").into();
+            let chevron_id: ElementId = format!("{row_id}-chevron").into();
             let element = div()
                 .id(chevron_id.clone())
                 .debug_selector(move || format!("{prefix}-chevron-{n}"))
@@ -648,10 +673,14 @@ impl ProjectPane {
                 .h_full()
                 .into_any_element()
         };
-        let label_id: ElementId = format!("{prefix}-label-{n}").into();
+        let label_id: ElementId = format!("{row_id}-label").into();
         let label_handler: ClickHandler = {
             let (pane, key) = (pane, row.key.clone());
-            Rc::new(move |_, _, cx| {
+            Rc::new(move |event, _, cx| {
+                // The first click of a double click may have moved another file under the pointer.
+                if event.click_count() > 1 && !matches!(key, RowKey::Group(_)) {
+                    return;
+                }
                 let _ = pane.update(cx, |pane, cx| {
                     pane.set_cursor(key.clone(), cx);
                     pane.activate_row(&key, cx);
@@ -718,7 +747,7 @@ impl ProjectPane {
             .debug_selector(move || fill_selector.clone());
 
         let mut element = div()
-            .id(ElementId::Name(group.clone()))
+            .id(ElementId::Name(row_id.into()))
             .debug_selector(move || selector.clone())
             .group(group)
             .role(Role::TreeItem)
@@ -2252,5 +2281,134 @@ mod workspace_tests {
         cx.run_until_parked();
         assert_eq!(labels(&fx, cx)[1..], ["d4999"]);
         assert!(area.contains(&bounds(cx, "project-closed-1").center()));
+    }
+
+    /// Rows move when a design opens or a folder is read again: the second click of a double
+    /// click, and the release of a press, must not act on the file now under the pointer.
+    #[gpui::test]
+    fn uq30_a_click_acts_on_the_file_it_began_on(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+        let dir = TestDir::new("clicks");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for name in ["x", "b", "c"] {
+            dir.design(&format!("{name}.omnia"));
+        }
+        open_path(&fx, dir.0.join("x.omnia"), cx);
+        close_tab(&fx, 0, cx);
+        open_project(&h, cx);
+        assert_eq!(labels(&fx, cx)[1..], ["x", "b", "c"]);
+        let press = |position, click_count, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(position, None, Modifiers::none());
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+        };
+        let release = |position, click_count, cx: &mut VisualTestContext| {
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let documents =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| fx.workspace.read(cx).documents().len());
+
+        // `c` moves above `b`, which is then under the second click.
+        let at = bounds(cx, "project-closed-3").center();
+        for click in [1, 2] {
+            press(at, click, cx);
+            release(at, click, cx);
+        }
+        assert_eq!(labels(&fx, cx)[1..], ["x", "c", "b"]);
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("c", 2));
+
+        // `a` appears at the pressed place, and `b` moves down.
+        let at = bounds(cx, "project-closed-3").center();
+        press(at, 1, cx);
+        dir.design("a.omnia");
+        let document = cx.update(|_, cx| fx.workspace.read(cx).active_document().unwrap().clone());
+        cx.update(|_, cx| document.update(cx, |document, cx| document.mark_saved(cx)));
+        cx.run_until_parked();
+        assert_eq!(labels(&fx, cx)[1..], ["x", "c", "a", "b"]);
+        release(at, 1, cx);
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("c", 2));
+        // The next whole click works.
+        press(at, 1, cx);
+        release(at, 1, cx);
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("a", 3));
+    }
+
+    /// UQ30: the tab is shown again when Home, a hidden window or a small one gives it back, and
+    /// its folders are read then. One Save As is one read, and a placed part none and no new rows.
+    #[gpui::test]
+    fn uq30_returning_to_the_screen_reads_again(cx: &mut TestAppContext) {
+        use gpui::{WindowVisibility, size};
+        let dir = TestDir::new("return");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        open_path(&fx, dir.design("x.omnia"), cx);
+        close_tab(&fx, 0, cx);
+        open_project(&h, cx);
+        let window = cx.update(|window, _| window.window_handle());
+        for (n, case) in ["home", "hidden", "narrow"].into_iter().enumerate() {
+            let before = reads(&fx, cx);
+            for away in [true, false] {
+                match case {
+                    "home" => cx.update(|window, cx| {
+                        h.shell.update(cx, |shell, cx| {
+                            if away {
+                                shell.show_home(window, cx)
+                            } else {
+                                shell.show_workspace(window, cx)
+                            }
+                        })
+                    }),
+                    "hidden" => cx.simulate_window_visibility_change(
+                        window,
+                        if away {
+                            WindowVisibility::Hidden
+                        } else {
+                            WindowVisibility::Visible
+                        },
+                    ),
+                    _ => cx.simulate_resize(size(px(if away { 500.0 } else { 1440.0 }), px(900.0))),
+                }
+                cx.run_until_parked();
+                if away {
+                    dir.design(&format!("new{n}.omnia"));
+                    assert_eq!(reads(&fx, cx), before, "{case}: away");
+                }
+            }
+            assert_eq!(reads(&fx, cx), before + 1, "{case}: back");
+            assert_eq!(labels(&fx, cx).len(), n + 3, "{case}");
+        }
+
+        let before = reads(&fx, cx);
+        let document = cx.update(|_, cx| fx.workspace.read(cx).active_document().unwrap().clone());
+        let path = dir.design("z.omnia");
+        cx.update(|_, cx| {
+            document.update(cx, |document, cx| {
+                document.set_path(path, cx);
+                document.mark_saved(cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(reads(&fx, cx), before + 1, "Save As");
+        assert_eq!(labels(&fx, cx)[1..], ["z", "new0", "new1", "new2", "x"]);
+
+        let rebuilds = cx.update(|_, cx| fx.pane.read(cx).row_rebuilds());
+        place(&fx, "omnia:resistor", "R1", cx);
+        cx.update(|_, cx| {
+            let pane = fx.pane.read(cx);
+            assert_eq!(pane.view().active_design().unwrap().parts, Some(1));
+            assert_eq!(pane.row_rebuilds(), rebuilds);
+        });
+        assert_eq!(reads(&fx, cx), before + 1);
     }
 }

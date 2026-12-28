@@ -30,11 +30,28 @@ pub struct ClosedDesign {
 /// The closed designs of each folder, in natural name order.
 pub type ClosedDesigns = BTreeMap<PathBuf, Vec<ClosedDesign>>;
 
-/// The `.omnia` files directly inside `folder` that are none of the `open` ones, sorted by name.
-/// Hidden files are left out, and so is a link that leads out of the folder.
-pub fn closed_designs(folder: &Path, open: &[PathBuf]) -> io::Result<Vec<ClosedDesign>> {
+/// A design file of a folder, open or not, and where it really is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundDesign {
+    design: ClosedDesign,
+    real: PathBuf,
+}
+
+/// What reading a folder gave.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FolderContents {
+    /// Its designs, in natural name order.
+    designs: Vec<FoundDesign>,
+    /// Where the open designs reached through this folder really are.
+    open: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Reads the `.omnia` files directly inside `folder`, and finds out where those of the `open`
+/// designs that lie in it really are. Hidden files are left out, and so is a link that leads out
+/// of the folder. Touches no other folder, so a dead drive holds up only its own.
+pub fn read_folder(folder: &Path, open: &[PathBuf]) -> io::Result<FolderContents> {
     let real_folder = fs::canonicalize(folder)?;
-    let mut found = Vec::new();
+    let mut designs = Vec::new();
     for entry in fs::read_dir(folder)?.flatten() {
         let name = entry.file_name();
         let path = folder.join(&name);
@@ -44,34 +61,32 @@ pub fn closed_designs(folder: &Path, open: &[PathBuf]) -> io::Result<Vec<ClosedD
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if kind.is_symlink() {
-            let inside = fs::canonicalize(&path)
-                .is_ok_and(|real| real.is_file() && real.parent() == Some(&*real_folder));
-            if !inside {
-                continue;
+        let real = if kind.is_symlink() {
+            match fs::canonicalize(&path) {
+                Ok(real) if real.is_file() && real.parent() == Some(&*real_folder) => real,
+                _ => continue,
             }
-        } else if !kind.is_file() {
+        } else if kind.is_file() {
+            real_folder.join(&name)
+        } else {
             continue;
-        }
-        // An open design may be reached by another name of its folder, or in another case. Only
-        // one of the same name is looked up, so an unrelated dead drive holds nothing up here.
-        let same_name = |open: &&PathBuf| {
-            open.file_name()
-                .is_some_and(|open| open.eq_ignore_ascii_case(&name))
         };
-        let is_open = open.iter().filter(same_name).any(|open| {
-            *open == path
-                || fs::canonicalize(open).is_ok_and(|real| real == real_folder.join(&name))
-        });
-        if !is_open {
-            found.push(ClosedDesign {
-                name: Document::name_for_path(&path),
-                path: path.into(),
-            });
-        }
+        let design = ClosedDesign {
+            name: Document::name_for_path(&path),
+            path: path.into(),
+        };
+        designs.push(FoundDesign { design, real });
     }
-    found.sort_by(|a, b| natural_cmp(&a.name, &b.name).then_with(|| a.path.cmp(&b.path)));
-    Ok(found)
+    designs.sort_by(|a, b| {
+        let (a, b) = (&a.design, &b.design);
+        natural_cmp(&a.name, &b.name).then_with(|| a.path.cmp(&b.path))
+    });
+    let open = open
+        .iter()
+        .filter(|path| path.parent() == Some(folder))
+        .filter_map(|path| Some((path.clone(), fs::canonicalize(path).ok()?)))
+        .collect();
+    Ok(FolderContents { designs, open })
 }
 
 /// What is known about the open designs' folders, and which of them are being read or wait for
@@ -82,12 +97,12 @@ pub struct ProjectFiles {
     stale: bool,
     /// The open designs' files, sorted.
     open: Vec<PathBuf>,
-    found: ClosedDesigns,
+    found: BTreeMap<PathBuf, FolderContents>,
     waiting: VecDeque<PathBuf>,
     running: HashSet<PathBuf>,
     /// Folder reads started so far.
     reads: u64,
-    /// `found` without the open designs.
+    /// The designs of `found` that are not open under any name.
     closed: Arc<ClosedDesigns>,
 }
 
@@ -157,28 +172,35 @@ impl ProjectFiles {
     }
 
     /// `folder` was read. One that could not be read lists nothing.
-    pub fn finish(&mut self, folder: PathBuf, designs: io::Result<Vec<ClosedDesign>>) {
+    pub fn finish(&mut self, folder: PathBuf, contents: io::Result<FolderContents>) {
         self.running.remove(&folder);
         let wanted = |path: &PathBuf| path.parent() == Some(&*folder);
         if !self.open.iter().any(wanted) {
             return;
         }
-        self.found.insert(folder, designs.unwrap_or_default());
+        self.found.insert(folder, contents.unwrap_or_default());
         self.refresh();
     }
 
     fn refresh(&mut self) {
-        let is_open = |path: &Path| {
-            self.open
-                .binary_search_by(|open| open.as_path().cmp(path))
-                .is_ok()
+        let open: HashSet<&Path> = self.open.iter().map(PathBuf::as_path).collect();
+        let real: HashSet<&Path> = self
+            .found
+            .values()
+            .flat_map(|contents| &contents.open)
+            .filter(|(path, _)| open.contains(path.as_path()))
+            .map(|(_, real)| real.as_path())
+            .collect();
+        let is_open = |found: &&FoundDesign| {
+            open.contains(&*found.design.path) || real.contains(found.real.as_path())
         };
         let closed: ClosedDesigns = self
             .found
             .iter()
-            .map(|(folder, designs)| {
-                let closed = designs.iter().filter(|design| !is_open(&design.path));
-                (folder.clone(), closed.cloned().collect())
+            .map(|(folder, contents)| {
+                let closed = contents.designs.iter().filter(|found| !is_open(found));
+                let closed = closed.map(|found| found.design.clone());
+                (folder.clone(), closed.collect())
             })
             .collect();
         if *self.closed != closed {
@@ -220,9 +242,17 @@ pub(super) mod tests {
         }
     }
 
+    /// The closed designs listed for `folder`, which holds one of the `open` ones, once every
+    /// folder is read.
     fn names(folder: &Path, open: &[PathBuf]) -> Vec<String> {
-        let found = closed_designs(folder, open).expect("the folder is readable");
-        found.iter().map(|d| d.name.to_string()).collect()
+        let mut state = ProjectFiles::default();
+        state.show(open.to_vec());
+        while let Some(folder) = state.start_next() {
+            let contents = read_folder(&folder, state.open());
+            state.finish(folder, contents);
+        }
+        let closed = &state.closed()[folder];
+        closed.iter().map(|d| d.name.to_string()).collect()
     }
 
     /// UQ30: `.omnia` files directly inside the folder, in natural order, without the open ones,
@@ -259,9 +289,38 @@ pub(super) mod tests {
         symlink("gone.omnia", a.join("broken.omnia")).unwrap();
         let alias = dir.0.join("alias");
         symlink(&a, &alias).unwrap();
-        assert_eq!(names(&a, &[]), ["inside", "x", "y"]);
-        assert_eq!(names(&a, &[alias.join("y.omnia")]), ["inside", "x"]);
-        assert_eq!(names(&alias, &[a.join("y.omnia")]), ["inside", "x"]);
+        assert_eq!(names(&a, &[a.join("y.omnia")]), ["inside", "x"]);
+        // One file, whichever of its names it was opened by.
+        assert_eq!(names(&a, &[a.join("x.omnia")]), ["y"]);
+        assert_eq!(names(&a, &[a.join("inside.omnia")]), ["y"]);
+        // Two names of one folder: neither lists what is open through the other.
+        let both = [a.join("y.omnia"), alias.join("x.omnia")];
+        assert!(names(&a, &both).is_empty());
+        assert!(names(&alias, &both).is_empty());
+    }
+
+    /// A design opened in another case of its name is not listed as closed, where the file system
+    /// ignores case.
+    #[test]
+    fn uq30_an_open_design_in_another_case_is_not_closed() {
+        let dir = TestDir::new("case");
+        dir.design("\u{c5}ngstr\u{f6}m.omnia");
+        dir.design("other.omnia");
+        let lower = dir.0.join("\u{e5}ngstr\u{f6}m.omnia");
+        if lower.is_file() {
+            assert_eq!(names(&dir.0, &[lower]), ["other"]);
+        }
+    }
+
+    /// UB10: a read never touches another open design's folder, which may be on a dead drive.
+    #[test]
+    fn ub10_a_read_stays_in_its_folder() {
+        let dir = TestDir::new("own");
+        let own = dir.design("a/main.omnia");
+        let other = dir.design("b/main.omnia");
+        let contents = read_folder(&dir.0.join("a"), &[own.clone(), other]).unwrap();
+        assert_eq!(contents.open.len(), 1);
+        assert_eq!(contents.open[0].0, own);
     }
 
     /// Nothing is read twice at once, nothing at all while hidden, and a listing for a folder
@@ -272,6 +331,16 @@ pub(super) mod tests {
             path: Path::new(path).into(),
             name: "x".into(),
         };
+        let contents = |paths: &[&str]| {
+            let found = |path: &&str| FoundDesign {
+                design: design(path),
+                real: PathBuf::from(path),
+            };
+            Ok(FolderContents {
+                designs: paths.iter().map(found).collect(),
+                open: Vec::new(),
+            })
+        };
         let mut state = ProjectFiles::default();
         let (a, b, c) = ("/a/1.omnia", "/b/1.omnia", "/c/1.omnia");
         state.show([a, b, c].map(PathBuf::from).to_vec());
@@ -280,10 +349,7 @@ pub(super) mod tests {
         assert_eq!(state.start_next(), None, "two at a time");
         // An edit changes no path: nothing is read again.
         state.show([c, b, a].map(PathBuf::from).to_vec());
-        state.finish(
-            "/a".into(),
-            Ok(vec![design("/a/2.omnia"), design("/a/3.omnia")]),
-        );
+        state.finish("/a".into(), contents(&["/a/2.omnia", "/a/3.omnia"]));
         assert_eq!(state.start_next(), Some("/c".into()));
         assert_eq!(state.closed()[Path::new("/a")].len(), 2);
 
@@ -291,13 +357,13 @@ pub(super) mod tests {
         state.show([a, "/a/2.omnia", b].map(PathBuf::from).to_vec());
         assert_eq!(state.closed()[Path::new("/a")], [design("/a/3.omnia")]);
         assert_eq!(state.start_next(), None, "b and c are still being read");
-        state.finish("/c".into(), Ok(vec![design("/c/2.omnia")]));
+        state.finish("/c".into(), contents(&["/c/2.omnia"]));
         assert!(
             !state.closed().contains_key(Path::new("/c")),
             "c has no open design"
         );
         assert_eq!(state.start_next(), Some("/a".into()));
-        state.finish("/b".into(), Ok(Vec::new()));
+        state.finish("/b".into(), contents(&[]));
 
         state.hide();
         assert_eq!(state.start_next(), None, "hidden");
