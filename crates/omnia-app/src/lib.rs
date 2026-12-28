@@ -224,7 +224,7 @@ fn open_shell_window(
 ) -> gpui::Result<WindowHandle<Shell>> {
     let had_active_theme = cx.has_global::<ActiveTheme>();
     install_recent_files(cx);
-    install_projects(cx);
+    let projects_warning = install_projects(cx);
     install_window_state_path(cx);
     install_recovery_dir(cx);
     let prefs_outcome = install_prefs(cx);
@@ -277,7 +277,7 @@ fn open_shell_window(
             }
         };
         agent_workspace = Some(workspace.clone());
-        if let Some((title, detail)) = prefs_outcome.warning {
+        for (title, detail) in prefs_outcome.warning.into_iter().chain(projects_warning) {
             workspace.update(cx, |ws, cx| {
                 ws.push_toast(toast::ToastKind::Warning, title, Some(detail), cx);
             });
@@ -349,18 +349,39 @@ fn install_recent_files(cx: &mut App) {
 }
 
 /// Loads the saved project folders (`UD26`); reads only `projects.ron`, never the folders (`UB1`).
-fn install_projects(cx: &mut App) {
-    if let Some(dirs) = persist::Dirs::from_env() {
-        let path = dirs.projects_path();
-        if !cx.has_global::<persist::ProjectList>() {
-            cx.set_global(persist::ProjectList::load_or_default(&path).into_value());
-        }
-        if !cx.has_global::<persist::ProjectsPath>() {
-            cx.set_global(persist::ProjectsPath(path));
-        }
-    } else if !cx.has_global::<persist::ProjectList>() {
-        cx.set_global(persist::ProjectList::default());
+/// Returns the toast for a file that could not be read.
+fn install_projects(cx: &mut App) -> Option<(SharedString, SharedString)> {
+    if cx.has_global::<persist::ProjectList>() {
+        return None;
     }
+    if !cx.has_global::<persist::ProjectsPath>()
+        && let Some(dirs) = persist::Dirs::from_env()
+    {
+        cx.set_global(persist::ProjectsPath(dirs.projects_path()));
+    }
+    let outcome = cx
+        .try_global::<persist::ProjectsPath>()
+        .map(|path| persist::ProjectList::load_or_default(&path.0));
+    let warning = outcome
+        .as_ref()
+        .and_then(|outcome| outcome.error())
+        .map(|err| {
+            (
+                "Saved projects unreadable; starting with none.".into(),
+                format!("{err}. The file is kept as projects.ron.bad when you add a project.")
+                    .into(),
+            )
+        });
+    cx.set_global(outcome.map(|o| o.into_value()).unwrap_or_default());
+    if warning.is_some() {
+        home::project_list::keep_unreadable_projects(cx);
+    }
+    cx.on_app_quit(|cx| {
+        home::project_list::flush_projects(cx);
+        async {}
+    })
+    .detach();
+    warning
 }
 
 fn install_window_state_path(cx: &mut App) {
