@@ -3,7 +3,7 @@
 //!
 //! - Preferences live in `prefs.ron` inside the per-user configuration directory (`%APPDATA%\Omnia`
 //!   on Windows, `$XDG_CONFIG_HOME/omnia` or `~/.config/omnia` on Linux).
-//! - State (`recent.ron`, `window.ron`, `recovery/`) lives inside the per-user state directory
+//! - State (`recent.ron`, `projects.ron`, `window.ron`, `recovery/`) lives inside the per-user state directory
 //!   (`%LOCALAPPDATA%\Omnia` on Windows, `$XDG_STATE_HOME/omnia` or `~/.local/state/omnia` on
 //!   Linux).
 //! - Writes go through [`write_atomic`] (exclusive temp file in the destination directory,
@@ -38,6 +38,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const PREFS_FILE_NAME: &str = "prefs.ron";
 /// Recent files state file name (`UK14`).
 pub const RECENT_FILE_NAME: &str = "recent.ron";
+/// Saved project folders state file name (`UK14`, `UD26`).
+pub const PROJECTS_FILE_NAME: &str = "projects.ron";
 /// Window state file name (`UK14`).
 pub const WINDOW_FILE_NAME: &str = "window.ron";
 /// Recovery directory name under the state directory (`UK14`).
@@ -58,6 +60,7 @@ pub enum PersistError {
     InvalidWiring(InvalidFollowThreshold),
     InvalidSimulator(EmitError),
     InvalidRecent(String),
+    InvalidProject(String),
     InvalidWindow(String),
 }
 
@@ -69,6 +72,7 @@ impl fmt::Display for PersistError {
             Self::InvalidWiring(err) => write!(f, "invalid wiring preference: {err}"),
             Self::InvalidSimulator(err) => write!(f, "invalid simulator preference: {err}"),
             Self::InvalidRecent(msg) => write!(f, "invalid recent file entry: {msg}"),
+            Self::InvalidProject(msg) => write!(f, "invalid project folder: {msg}"),
             Self::InvalidWindow(msg) => write!(f, "invalid window state: {msg}"),
         }
     }
@@ -80,7 +84,10 @@ impl std::error::Error for PersistError {
             Self::Io(err) => Some(err),
             Self::InvalidWiring(err) => Some(err),
             Self::InvalidSimulator(err) => Some(err),
-            Self::Format(_) | Self::InvalidRecent(_) | Self::InvalidWindow(_) => None,
+            Self::Format(_)
+            | Self::InvalidRecent(_)
+            | Self::InvalidProject(_)
+            | Self::InvalidWindow(_) => None,
         }
     }
 }
@@ -200,6 +207,11 @@ impl Dirs {
     /// Path to `recent.ron` inside `state` (`UK14`).
     pub fn recent_path(&self) -> PathBuf {
         self.state.join(RECENT_FILE_NAME)
+    }
+
+    /// Path to `projects.ron` inside `state` (`UK14`, `UD26`).
+    pub fn projects_path(&self) -> PathBuf {
+        self.state.join(PROJECTS_FILE_NAME)
     }
 
     /// Path to `window.ron` inside `state` (`UK14`).
@@ -836,6 +848,133 @@ impl RecentFiles {
     }
 }
 
+/// One saved project folder in `projects.ron` (`UD26`). A struct so later fields can default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectEntry {
+    pub path: PathBuf,
+}
+
+impl ProjectEntry {
+    fn validate(&self) -> Result<(), PersistError> {
+        if !self.path.is_absolute() {
+            return Err(PersistError::InvalidProject(format!(
+                "{:?} is not an absolute path",
+                self.path
+            )));
+        }
+        // RON text cannot hold such a path, and one would make every later save fail.
+        if self.path.to_str().is_none() {
+            return Err(PersistError::InvalidProject(format!(
+                "{:?} is not valid Unicode",
+                self.path
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Folders the user saved as projects, in the order they were added (`UD26`, `UQ3`).
+///
+/// Only paths are kept: names, counts and whether a folder exists come from a scan. Paths are
+/// compared lexically here so that loading at startup never touches the listed folders, which may
+/// be on a slow or absent drive (`UB1`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectList {
+    entries: Vec<ProjectEntry>,
+}
+
+impl Global for ProjectList {}
+
+/// Optional disk path for persisting [`ProjectList`] outside isolated tests (`UD10`, `UD26`).
+#[derive(Clone, Debug)]
+pub struct ProjectsPath(pub PathBuf);
+
+impl Global for ProjectsPath {}
+
+impl ProjectList {
+    /// Creates an empty project list.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Saved projects in the order they were added.
+    pub fn entries(&self) -> &[ProjectEntry] {
+        &self.entries
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Whether `path` is saved.
+    pub fn contains(&self, path: &Path) -> bool {
+        self.entries.iter().any(|entry| entry.path == path)
+    }
+
+    /// Appends `path`, returning `false` if it is already saved. A path that could not be stored
+    /// is refused and the list is unchanged.
+    pub fn add(&mut self, path: PathBuf) -> Result<bool, PersistError> {
+        let entry = ProjectEntry { path };
+        entry.validate()?;
+        if self.contains(&entry.path) {
+            return Ok(false);
+        }
+        self.entries.push(entry);
+        Ok(true)
+    }
+
+    /// Forgets `path`, returning `true` if it was saved. Nothing on disk is touched.
+    pub fn remove(&mut self, path: &Path) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|entry| entry.path != path);
+        self.entries.len() != before
+    }
+
+    /// Serializes the list to deterministic RON (`UINV10`).
+    pub fn to_ron_string(&self) -> Result<String, PersistError> {
+        to_ron_bytes(self)
+    }
+
+    /// Parses and validates `projects.ron` text, keeping the first of any repeated path.
+    pub fn from_ron_str(text: &str) -> Result<Self, PersistError> {
+        let parsed: Self =
+            ron::from_str(text).map_err(|err| PersistError::Format(err.to_string()))?;
+        let mut list = Self::new();
+        for entry in parsed.entries {
+            list.add(entry.path)?;
+        }
+        Ok(list)
+    }
+
+    /// Loads `projects.ron` strictly, returning `Err` if missing, unreadable, corrupt or invalid.
+    pub fn load(path: &Path) -> Result<Self, PersistError> {
+        let text = read_utf8(path)?;
+        Self::from_ron_str(&text)
+    }
+
+    /// Loads `projects.ron` for startup (`UD10`), returning an empty list when missing or
+    /// unreadable and leaving an unreadable file untouched.
+    pub fn load_or_default(path: &Path) -> LoadOutcome<Self> {
+        match Self::load(path) {
+            Ok(list) => LoadOutcome::Loaded(list),
+            Err(PersistError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
+                LoadOutcome::Missing(Self::default())
+            }
+            Err(error) => LoadOutcome::Unreadable {
+                fallback: Self::default(),
+                error,
+            },
+        }
+    }
+
+    /// Atomically writes `projects.ron` to `path` (`UD10`, `UINV10`).
+    pub fn save(&self, path: &Path) -> Result<(), PersistError> {
+        let text = self.to_ron_string()?;
+        write_atomic(path, text.as_bytes())?;
+        Ok(())
+    }
+}
+
 /// Persisted main-window size, position, maximised flag and last display (`UD10`, `UK1`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -1294,6 +1433,96 @@ mod tests {
             bytes1, bytes2,
             "UINV10: recent.ron must round-trip byte for byte"
         );
+    }
+
+    #[test]
+    fn uinv10_projects_round_trip_byte_for_byte() {
+        let dir = TempDir::new("projects-rt");
+        let path = dir.path().join("nested").join(PROJECTS_FILE_NAME);
+
+        let mut two = ProjectList::new();
+        assert!(two.add(dir.path().join("zeta")).expect("add zeta"));
+        assert!(two.add(dir.path().join("Ampli \u{3a9}")).expect("add"));
+        for list in [ProjectList::new(), two] {
+            list.save(&path).expect("save projects");
+            let bytes1 = fs::read(&path).expect("read projects");
+            let loaded = ProjectList::load(&path).expect("load projects");
+            assert_eq!(loaded, list, "UD26: order added is kept");
+            loaded.save(&path).expect("re-save projects");
+            assert_eq!(bytes1, fs::read(&path).expect("re-read projects"));
+        }
+        assert!(temp_files_in(path.parent().expect("parent")).is_empty());
+    }
+
+    #[test]
+    fn ud26_project_list_adds_once_and_remove_leaves_files_alone() {
+        let dir = TempDir::new("projects-edit");
+        let folder = dir.path().join("amp");
+        fs::create_dir_all(&folder).expect("create project folder");
+        let sheet = folder.join("a.omnia");
+        fs::write(&sheet, b"sheet").expect("write sheet");
+
+        let mut list = ProjectList::new();
+        assert!(list.add(folder.clone()).expect("first add"));
+        assert!(!list.add(folder.clone()).expect("second add"));
+        assert_eq!(list.entries().len(), 1);
+        // A folder that does not exist is still a valid entry (UQ34: a missing drive).
+        assert!(list.add(dir.path().join("gone")).expect("missing folder"));
+
+        for bad in ["", "relative/amp"] {
+            let before = list.clone();
+            assert!(matches!(
+                list.add(PathBuf::from(bad)),
+                Err(PersistError::InvalidProject(_))
+            ));
+            assert_eq!(list, before, "a refused path changes nothing");
+        }
+
+        assert!(list.remove(&folder));
+        assert!(!list.remove(&folder));
+        assert_eq!(fs::read(&sheet).expect("sheet kept"), b"sheet");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ud26_project_list_refuses_a_path_ron_cannot_store() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let mut list = ProjectList::new();
+        let path = PathBuf::from(OsStr::from_bytes(b"/tmp/\xff"));
+        assert!(matches!(
+            list.add(path),
+            Err(PersistError::InvalidProject(_))
+        ));
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn ud10_projects_missing_corrupt_and_repeated_entries() {
+        let dir = TempDir::new("projects-bad");
+        let path = dir.path().join(PROJECTS_FILE_NAME);
+        assert!(ProjectList::load_or_default(&path).is_missing());
+        assert!(!path.exists(), "a missing file is not created");
+
+        for corrupt in [
+            "not ron",
+            r#"(entries: [(path: "")])"#,
+            r#"(entries: [(path: "relative")])"#,
+        ] {
+            fs::write(&path, corrupt).expect("write corrupt projects");
+            let outcome = ProjectList::load_or_default(&path);
+            assert!(outcome.error().is_some(), "{corrupt}");
+            assert!(outcome.value().is_empty());
+            assert_eq!(fs::read_to_string(&path).expect("untouched"), corrupt);
+        }
+
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        let entry = |path: &PathBuf| ProjectEntry { path: path.clone() };
+        let repeated = to_ron_bytes(&ProjectList {
+            entries: vec![entry(&b), entry(&a), entry(&b)],
+        })
+        .expect("serialize repeated entries");
+        let list = ProjectList::from_ron_str(&repeated).expect("load repeated entries");
+        assert_eq!(list.entries(), [entry(&b), entry(&a)]);
     }
 
     #[test]

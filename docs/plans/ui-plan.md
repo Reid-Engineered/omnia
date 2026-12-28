@@ -134,7 +134,7 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | UK11 | Docks (chosen) | Toolbox: left of the sheet, default 260 wide, 200 to 480. Bottom dock (Spreadsheet, Results): default 240 high, 120 to 60% of the body. Sheet area never below 320x240: a dock that would push it below collapses. Splitter hit area 6 px, drawn as 1 px `rule`. |
 | UK12 | Timing (chosen) | Autosave 60 s after the first unsaved edit, deferred until 2 s without input and never during a gesture (retrying every 500 ms while a pointer-held gesture or save is active). Toast lifetime 8 s. Status message until the next input or 5 s. Tooltip delay 500 ms. Panels, menus and dialogs appear without animation. |
 | UK13 | Lists (chosen) | Recent files kept: 20. Home shows 6 cards; the list view shows all 20. Window menu lists every open tab. |
-| UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `window.ron`; recovery under `recovery/`. Locations in UD10. |
+| UK14 | Files | Extension `.omnia`. Untitled documents "Untitled 1", "Untitled 2", … per session. Preference file `prefs.ron`; state files `recent.ron`, `projects.ron` (UD26), `window.ron`; recovery under `recovery/`. Locations in UD10. |
 | UK15 | Toolbox header and tabs (UD22) | From `design/build-toolbox-variations.mjs`, direction A, laid out at the 260 default width (UK11); horizontal insets 16 at every width. Header: "Toolbox" Chakra Petch SemiBold 15 `text/primary` at (16, 13); the `view.toolbox` shortcut chip from the live keymap (UQ11), 20 high, radius 5, `bg/inset`, Source Code Pro Medium 11 `text/secondary`, right edge 16 from the panel's; a 1 px `rule` divider at y = 44. Tab bar at y = 56, 28 high, `bg/inset`, radius 8, three equal segments; the active segment is a raised pill inset 3 (22 high, radius 6, `bg/raised`); labels Inter 12, SemiBold `text/primary` when active, Medium `text/secondary` otherwise. Panes start at y = 96. Project: search field 32 high, radius 7, `bg/inset`, 1 px `rule`, 16 px `search` icon; tree rows 30 high, 14 indent per level, the selected row `bg/raised` radius 6; 14 px `chevron-down`/`chevron-right`, 16 px `folder-open`, `file`, `components`, `gauge` icons; names Inter 12.5; counts Source Code Pro 10.5 right-aligned; the active design's 6 px `accent/mint` dot; then a `rule` divider, a "Sheet" heading (Chakra Petch SemiBold 14) and a summary card (`bg/inset`, 1 px `rule`, radius 10) with name, kind, Parts, Nets, Instruments and File. Visibility: "N of M layers visible" Source Code Pro Medium 10.5 at y = 96 with a 14 px `rotate-clockwise` Restore all button at the right; group headings Source Code Pro SemiBold 10, letter-spacing 0.5; rows 28 high, 10 between groups; checkbox 14x14, radius 4 (on: `text/primary` fill with a 10 px `check` in `button/on-primary`, stroke 1.8; off: `bg/inset` with a `rule` stroke); labels Inter Medium 12.5, `text/primary` on, `text/secondary` off. The study's `text/muted` counts, placeholders and headings take UQ1's substitution (`text/secondary`), and its 9 px card labels use UK7's 9.5 px floor. The Sheet card is `bg/inset`, where Gray `text/secondary` is 4.43:1, so its labels and the "schematic" kind take `text/primary` too (U7.3). The study's `text/secondary` on `bg/inset` (the shortcut chip and the unselected tab labels) takes `text/primary` (Gray 4.43:1, UQ1); weight and the raised pill mark the selected tab (U7.1). Panes keep the 16 inset at the bottom as well (chosen, U7.1). All icons are already vendored. |
 
 ### Constants for UD23 to UD25 (approved at UH6, 2026-12-26)
@@ -147,6 +147,7 @@ the task that builds them, which also edits the constants they replace (roadmap 
 | UK16 | Stacked toolbars (UD23) | Replaces UK3's height, groups and give-way widths, UK4's dock, and UK5's panel toggles. Row 1 is 36 high; row 2 is 37 with its 1 px `rule` on top: 73 in total, on `bg/panel`. The sheet starts at y = 115 (92 today). Rows inset 10 from both edges. Buttons take clicks over 30x30 (32x30 for the placement icons) with no dead space between them, but their hover and active fill is drawn 26x28 (28x28), so neighbouring fills are 4 apart (UINV20); hover `bg/inset`; active `bg/raised` with a 1 px `rule` border. Icons 18 px at 1.35 px; the twelve placement icons keep 22 px at 1.45 px. No group fills: groups are separated by a 1x20 hairline (`text/muted` at 45% opacity) with 7 on each side. Row 1 is 937 wide with its insets, row 2 is 779. The analysis picker, Run, Pause, Stop, time pill and "In use" picker keep UK3's widths; the pickers are 28 high. |
 | UK17 | Design Toolbox stack (UD24) | Replaces UK15's header and tab bar. Two `bg/panel` panels, radius 10, 6 apart, in the UK11 Toolbox dock. Headers are 34 high: Chakra Petch SemiBold 14, a 1 px `rule` below, 24x24 icon buttons. Top panel: "Design Toolbox" header with a close button; a search field 28 high, inset 10; tree rows 24 high with a 22 high fill, so a hovered row stays 2 clear of the selected one, 16 indent per level with guide lines, Inter 12.5, counts and values Source Code Pro 10.5; a bottom tab bar 30 high on `bg/inset`, tabs 26 high, 4 apart, with 7 px side padding, Inter 12, SemiBold when active. The active tab is `bg/panel` and joins the panel above; a hovered tab is a separate 20 high `bg/card` pill, never the active tab's shape or colour. Bottom panel: Inspector, 208 high by default with its header, 120 to 60% of the dock (chosen), 34 when collapsed. It starts collapsed when the dock is under 480 high. |
 | UK18 | Agent dock (UD25) | Right of the sheet and left of the instruments strip, 300 wide, not resizable, 6 from both. The sheet keeps at least 480 beside it (chosen; UK11's 320 still holds without it). Header 34 high, as UK17. Text buttons 28 high, or 22 for Disconnect and Undo; radius 7. Request card inset 10, `bg/card`, 1 px `rule`, radius 9. Activity rows: time in Source Code Pro 11 in a 36 px column, text Inter 12.5, detail Inter 11.5. Toolbar badge 14 high, `button/primary` fill, Inter SemiBold 9.5. |
+| UK19 | Project scan (UD26, chosen) | Per project: 8 folder levels below it, 2,000 designs, 20,000 directory entries examined. |
 
 ## 4. GPUI facts
 
@@ -418,7 +419,7 @@ while the canvas §10 reference/golden upgrade gate is pending.
 | `ToolboxPanel` (UD22) | active `ToolboxTab`, the cached project view, search text, expanded rows; `PartInspector` as the Inspector pane | its own input; the project view on tab-list and `DocumentEvent` changes; the Inspector feed while open on Inspector |
 | `HomeScreen`, `FirstBootScreen`, dialogs | their own state | their own input |
 
-- App globals: `Prefs` (UD14), `ActiveTheme` (UD13), `RecentFiles` (UD10).
+- App globals: `Prefs` (UD14), `ActiveTheme` (UD13), `RecentFiles` (UD10), `ProjectList` (UD26).
 - The status bar follows the active tab: on a tab switch `Workspace` calls
   `Readouts::follow(&canvas)`, which replaces its `CanvasEvent` subscription, and
   `StatusBar::follow`, which resets the message and hint (U1.8 split T1.5's combined view;
@@ -578,7 +579,7 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
 
 - Preferences: `prefs.ron` in the per-user configuration directory: `%APPDATA%\Omnia\` on
   Windows; `$XDG_CONFIG_HOME/omnia/` (default `~/.config/omnia/`) on Linux.
-- State: `recent.ron`, `window.ron` (size, maximised, last screen) and `recovery/` in the per-user
+- State: `recent.ron`, `projects.ron` (UD26), `window.ron` (size, maximised, last screen) and `recovery/` in the per-user
   state directory: `%LOCALAPPDATA%\Omnia\` on Windows; `$XDG_STATE_HOME/omnia/` (default
   `~/.local/state/omnia/`) on Linux. Wayland ignores a restored window position; size and
   maximised state are restored.
@@ -801,7 +802,8 @@ and U8.5 build them and update it.
     yet, so their cards have no status pill.
   - `Projects` (`UQ3`, folders of standalone `.omnia` sheets): Chakra Petch `Projects` header,
     `+ New project ⇧⌘N`, `Add folder…`, multi-sheet mosaic folder cards, and a dashed `+ New
-    project` card.
+    project` card. How projects are saved, scanned and created is UD26 (U9); until U9.2 lands
+    the cards come from recent files only.
 - First boot (`Setup · verified 0.1`, locked 2026-12-03): Appearance, Schematic symbols, Part
   libraries, and Simulator (`ngspice` stable / `RIS-C` preview), Enter accepts defaults and writes
   `prefs.ron`.
@@ -1178,6 +1180,35 @@ agent's edit in it are illustrative.
 - **Focus.** After the sheet and instrument frames, before the instruments strip. A new request
   never takes focus; it is announced to assistive technology as a status.
 
+### UD26 Saved project folders on Home. DECIDED (owner, 2026-12-27)
+
+- **A project is a saved folder.** There is no project file and no `.omnia` change (UQ3 stands).
+  `projects.ron` (UD10) holds absolute folder paths in the order they were added. Loading it reads
+  no listed folder, so an absent drive cannot delay launch (UB1).
+- **Contents come from a scan** of the folder and its subfolders (UQ33), within UK19's limits.
+  Hidden folders are skipped and symlinked folders are not followed. Designs sort by path relative
+  to the project, and a design in a subfolder shows that subfolder. Reaching a limit is shown as
+  "N+ sheets", never as an exact count.
+- **Scans run on the background executor**, when Home is shown or refreshed and when a project is
+  added. There is no watcher or timer (UB4). Cards appear at once and counts follow; a result from
+  an older scan is dropped.
+- **Two groups.** Saved projects first. Then "Recent folders": parent folders of recent files that
+  are neither saved nor inside a saved project, each with "Add to projects". Opening or saving a
+  design never saves its folder (UQ34).
+- **Previews.** Recent files use their stored summary. Other designs are read in the background
+  only once their project is opened, and cached in memory by path and modified time. An unreadable
+  design keeps its card, without artwork.
+- **Add folder…** uses the native picker (UG4). Whether the choice is an already saved folder under
+  another name (`files::paths_match`) is decided off the UI thread. **New project** (Ctrl+Shift+N)
+  asks for a name and a location and creates the folder; an existing name is an error, never
+  reused. A new design started from a project offers that folder in Save As.
+- **Remove from projects** forgets the path and touches no file. A folder that cannot be found
+  keeps its card, marked "Folder not found".
+- **An unreadable `projects.ron`** starts an empty list and a toast (UD11). Because the list cannot
+  be rebuilt, the first save after that keeps the old file as `projects.ron.bad`.
+- The Toolbox's Project tab is separate: it follows open designs and, by UQ30, does not scan
+  subfolders.
+
 ## 7. Invariants
 
 Each has a test; the task that adds it is in brackets.
@@ -1193,7 +1224,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV7 | No path loses work silently: closing or quitting with a modified document always passes through the unsaved-changes dialog; Cancel changes nothing; a failed save neither marks the document saved nor alters the existing file. [U2.3, U2.4] |
 | UINV8 | Switching tabs, any number of times, leaves each document's camera, selection, tool, undo and redo depth and history cursor unchanged. [U2.2] |
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
-| UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6] |
+| UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron`, `projects.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6, U9.1] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
 | UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, the open Toolbox (its tabs, then the active pane's stops; UD22, U7.1), sheet, instrument frames, strip, tabs, toggles, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
@@ -1215,6 +1246,7 @@ drops UINV16's draft-commit exception, because a tab switch no longer hides the 
 | UINV18 | The Hierarchy lists exactly the active document's parts, each once, in an order that does not depend on insertion or hash-map order. [U8.3] |
 | UINV19 | The Agent dock's own updates (a log entry, a badge change, a session attaching or leaving, hover) paint `SheetView` 0 times. Opening or closing it is a dock resize (UB3). [U8.5] |
 | UINV20 | Neighbouring controls never look joined: for any two adjacent toolbar buttons, Toolbox tabs or tree rows, with one selected and the other hovered, the drawn fills are at least 2 px apart, and there is no gap in what can be clicked between two buttons of a group or two rows. [U8.1, U8.2, U8.3] |
+| UINV21 | A project scan is deterministic and harmless: the same files give the same list whatever order the system returns them in, a stale scan never replaces a newer one, and scanning, adding or removing a project changes no file in the folder. [U9.2, U9.3] |
 
 ## 8. Scenarios
 
@@ -1268,6 +1300,7 @@ UTC-small, UTC-toolbox-tabs, UTC-toolbox-activate and UTC-project-tree to match.
 | UTC-inspector-panel | Select a resistor, type a valid value without Enter, switch Hierarchy to Visibility; then collapse the Inspector; double-click another part | The tab switch leaves the draft and its focus alone. Collapsing commits it as one undo step and moves focus to the collapse button. The double-click expands the panel and focuses the primary field. Headless. |
 | UTC-agent-dock | At 960x600 with the Toolbox open, press Ctrl+4, then Ctrl+1, then widen the window to 1440 | The Agent dock replaces the Toolbox, then the Toolbox replaces it, then both show. The sheet is never narrower than 480 beside the Agent dock. Headless. |
 | UTC-agent-setup | Open the Agent dock with no session; press Copy | The clipboard holds a command whose program is an existing file beside the running app, quoted when its path has spaces. Headless. |
+| UTC-projects | Save a folder holding 25 designs, 5 of them in a subfolder; open 20 designs elsewhere; restart; rename the folder; remove the project | The card says 25 sheets throughout, including after its designs leave recents. Once renamed it stays, marked "Folder not found". Removing it changes no file. Headless. [U9.2, U9.3] |
 
 ## 9. Spikes
 
@@ -1612,6 +1645,18 @@ pub struct WindowState { pub width: f32, pub height: f32, pub x: Option<f32>, pu
 
 // ---- workspace.rs ----
 pub struct RecentFilesPath(pub PathBuf);
+// persist.rs (UD26, U9.1)
+pub struct ProjectEntry { pub path: PathBuf }
+pub struct ProjectList { /* Vec<ProjectEntry>, order added */ }           // App global
+impl ProjectList {
+    pub fn entries(&self) -> &[ProjectEntry];
+    pub fn contains(&self, path: &Path) -> bool;
+    pub fn add(&mut self, path: PathBuf) -> Result<bool, PersistError>;   // false: already saved
+    pub fn remove(&mut self, path: &Path) -> bool;
+    pub fn load_or_default(path: &Path) -> LoadOutcome<Self>;
+    pub fn save(&self, path: &Path) -> Result<(), PersistError>;
+}
+pub struct ProjectsPath(pub PathBuf);
 pub struct PrefsPath(pub PathBuf);
 pub struct WindowStatePath(pub PathBuf);
 // Note: crate-private `RecentSaver` serializes background `recent.ron` writes under `io_lock`
@@ -2013,7 +2058,7 @@ workspace `omnia-parts` crate for catalog-backed placement.
 | --- | --- | --- |
 | `gpui`, `gpui_platform` (pinned) | Everything drawn, actions, pickers, tests | Apache-2.0 |
 | `toml` 1, `tempfile` 3 (already in the workspace) | U6.4 part manifest and private export staging | MIT or Apache-2.0 |
-| `serde`, `ron` (already in the workspace) | `prefs.ron`, `recent.ron`, `window.ron`, recovery metadata | MIT or Apache-2.0 |
+| `serde`, `ron` (already in the workspace) | `prefs.ron`, `recent.ron`, `projects.ron`, `window.ron`, recovery metadata | MIT or Apache-2.0 |
 | `omnia-doc`, `omnia-canvas`, `omnia-theme`, `omnia-symbols` | Documents, sheet, tokens, part list | This repository |
 | Tabler Icons 3.19.0, outline (the 13 icons in UD17 and the 12 of the 0.1 visual pass, added to `vendor/tabler-icons/outline/`) | Icons | MIT |
 | Chakra Petch, Asimovian (already vendored, `vendor/fonts/chakra-petch/`, `vendor/asimovian/`) | Headers and brand moments (UK7) | SIL OFL 1.1 |
@@ -2082,6 +2127,9 @@ kept every default and approved section 14 as written.
 | UQ30 | Does the Project tab also list closed designs in the same folders (UD24)? The mockup draws them. | No: UQ22's default stands, open designs only. The proposal recommends yes, limited to `.omnia` files directly in the folders of open designs; U8.4 builds it only on a yes. | 2026-12-26, owner at UH6: **yes**, limited as recommended. Once U8.4 lands this replaces UQ22's "open designs only"; subfolders are still not scanned. |
 | UQ31 | When do U8 and A6 merge, given the `UQ17` freeze? | After the `0.1.0` tag, and after U7.2 and U7.3. | Default kept at UH6, 2026-12-26. A4.6 is a separate exception (mcp-plan.md AQ19). |
 | UQ32 | If UD24 is approved, are Windows goldens still captured for the three-top-tab Toolbox (U7.4)? | No. U8.6 captures the new layout and replaces U7.4 and UH5. If UD24 is declined, U7.4 runs as written. | 2026-12-26, owner: approved UD24 at UH6; default kept, so U7.4 and UH5 are replaced by U8.6 and UH7. |
+| UQ33 | Does a saved project include designs in subfolders (UD26)? | No, top level only. | 2026-12-27, owner: **yes**, include subfolders. Bounded by UK19. UQ30 is unchanged for the Toolbox's Project tab. |
+| UQ34 | Does opening or saving a design save its folder as a project (UD26)? | No. It shows under "Recent folders" with "Add to projects". | Default kept (owner, 2026-12-27). |
+| UQ35 | When does U9 merge, given the `UQ17` freeze? | After the `0.1.0` tag. | Default kept (owner, 2026-12-27). |
 
 ## 14. Changes to the canvas and wiring plans
 

@@ -78,6 +78,7 @@ mockup first (U1), then File and Edit actions on real documents (U2).
 | U5 | Integration as canvas tasks land; final report on `1k` and `10k` sheets | U5.6 | All UB with real sheets; UH4 |
 | U7 | Design Toolbox (UD22): tab shell and Inspector, layer visibility, Project tree; Toolbox goldens (moved to U8.6, UQ32) | U7.3 | UB3 and UINV2 with the Toolbox; UINV12, UINV15, UINV16; UH7 in place of UH5 |
 | U8 | Stacked toolbars (UD23), Toolbox with the Inspector below (UD24), Agent dock (UD25) | U8.6 | UH6 (signed 2026-12-26); UB2, UB3 and UB5 with the new layout; UINV12, UINV15, UINV17 to UINV20; UH7 |
+| U9 | Saved project folders on Home (UD26) | U9.5 | UB1 with saved projects; UINV10, UINV21; UTC-projects; UH8 |
 
 ## Dependency overview
 
@@ -97,6 +98,7 @@ U1.7 + U4.5 -> U7.1 -> U7.3 -----------+
 U7.1 + U3.3 + T8.2 -> U7.2 ------------+-> U7.4 [UH5; replaced by U8.6]          T8.1 -> T8.2 (canvas)
 U8.0 [UH6] + U7.2 + U7.3 -> U8.1 -> U8.2 -> U8.3 -> U8.4
 U8.4 + A6.2 -> U8.5 ; U8.5 + A6.3 -> U8.6 [UH7]
+U3.4 + U4.6 -> U9.1 -> U9.2 -> U9.3 -> U9.4 -> U9.5 [UH8]
 ```
 
 ## Where each task fits
@@ -131,6 +133,7 @@ without being drawn.
 | U8.1 to U8.4 | nothing in canvas or wiring | after U7.2, U7.3 and the `0.1.0` tag (UQ31) |
 | U8.5 | mcp-roadmap.md A6.2 | after U8.4 and A6.2; not while A6.6 is editing `workspace.rs` |
 | U8.6 | mcp-roadmap.md A6.3 | after U8.5 and A6.3 |
+| U9.1 to U9.5 | nothing in canvas or wiring | **now**, in order; merge after the `0.1.0` tag (UQ35). U9.3 and U9.4 not while a U8 task is editing `workspace.rs` |
 
 ## Human checkpoints
 
@@ -144,6 +147,7 @@ without being drawn.
 | UH5 | During U7.4 | Approves the Windows Toolbox goldens (closed, and open on Inspector, Project and Visibility, both themes, 1.0, 1.25, 1.5) against the direction A boards, with the list of every visible difference. **Replaced by UH7** (UQ32, 2026-12-26). |
 | UH6 | U8.0 | Opens `design/omnia-stacked-bars-agent.html`. Approves, changes or declines UD23, UD24 and UD25 separately, and answers UQ29 to UQ32 or leaves their defaults. HA6 (mcp-roadmap.md) is the same sitting. **Approved 2026-12-26**: all three; UQ30 yes, other defaults kept. |
 | UH7 | During U8.6 | Approves the Windows goldens of the new layout against the boards, with the list of every visible difference. |
+| UH8 | During U9.5 | Approves the Windows Home goldens with saved projects (empty, saved and recent groups, project view, folder not found, New project dialog). |
 | — | Each gate | Runs the prepared reference script at the Orion laptop with other apps closed. |
 
 ---
@@ -902,6 +906,58 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 
 ---
 
+## Milestone U9: saved project folders
+
+The owner approved UD26 on 2026-12-27. Every task builds to UQ33 to UQ35 and merges after the
+`0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
+
+### U9.1 Plan and storage · done
+- Lane: shell · Depends: U3.4, U4.6 · Read: UD10, UD15, UD26, UINV10, UQ3, UQ33 to UQ35
+- Owns: ui-plan.md UD26 and its rows; this milestone; `ProjectList` in
+  `crates/omnia-app/src/persist.rs`; `install_projects` in `lib.rs`
+- Do: record the decisions. Add `projects.ron` with its load, save, add and remove, and load it at
+  startup.
+- Done when: tests cover the byte-for-byte round trip (UINV10), missing, corrupt and repeated
+  entries, refused paths, and removal leaving files alone.
+
+### U9.2 Scan and project view · todo
+- Lane: shell · Depends: U9.1 · Read: UD15, UD26, UK19, UB1, UB4, UINV1, UINV12, UINV21
+- Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`
+- Do: the bounded background scan, the saved and recent groups, counts, the "Folder not found"
+  state, the project view with subfolder labels, and lazy previews.
+- Done when: the scan half of UTC-projects passes headless; a property test shuffles directory
+  order (UINV21); tests cover each UK19 limit, a symlink loop, hidden folders, an unreadable
+  subfolder, a stale result and a saved project inside another; no scan runs on the UI thread.
+
+### U9.3 Add and remove projects · todo
+- Lane: shell · Depends: U9.2 · Read: UD7, UD11, UD26, UG4, UINV12, UINV21
+- Owns: `home/*`, the Home events in `shell.rs`, the folder picker in `workspace.rs`, the
+  unreadable-list toast in `lib.rs`, saving in `persist.rs`
+- Do: `Add folder…`, "Add to projects" and "Remove from projects"; save the list in the
+  background; keep an unreadable `projects.ron` as `projects.ron.bad`.
+- Done when: UTC-projects passes headless; tests cover a cancelled picker, no picker (UG4), a
+  folder already saved under another name, a failed save, and `projects.ron.bad`.
+
+### U9.4 New project · todo
+- Lane: shell · Depends: U9.3 · Read: UD3, UD5, UD16, UD26, UINV12, UINV13
+- Owns: `crates/omnia-app/src/dialogs/new_project.rs` (new), `actions.rs`, `shell.rs`, the Save As
+  folder in `document.rs` and `workspace.rs`, `crates/omnia-app/tests/focus.rs`
+- Do: the dialog, Ctrl+Shift+N, and the project folder offered by Save As for a design started in
+  a project.
+- Done when: tests cover an existing name, names the system refuses, a read-only location, Esc
+  returning focus, and the Save As folder.
+
+### U9.5 Goldens, timing and sign-off · todo → UH8
+- Lane: bench · Depends: U9.4 · Read: UD21, UB1, UB8, UK19
+- Owns: the Home cases in `crates/omnia-app/tests/home_firstboot_golden.rs`, their goldens,
+  `docs/measurements/U9.5.md`, the Home options in `crates/omnia-bench`
+- Do: render the UH8 cases on the Windows machine in both themes at 1.0, 1.25 and 1.5. Prepare the
+  one-command Orion run of UB1 with saved projects at the UK19 limits and ask the owner for it.
+- Done when: set `needs-human`; after UH8 approves and the Orion run is recorded, commit the
+  goldens and set `done`.
+
+---
+
 ## Log
 
 Append one entry per finished or blocked task. Newest last.
@@ -1341,3 +1397,5 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U7.2 and U7.3 merge authorization (UQ28) — Owner explicitly approved overriding the post-`0.1.0` hold and merging PR #393, then PR #391, now. Recorded the answer in ui-plan.md UQ28; U8 and A6 keep their hold (UQ31). Docs only; no measurements.
 
 2026-12-27 First boot rebuilt to `Setup · verified 0.1` (`UK9`, `UD15`, `UQ1`, `UQ9`, `UQ17`, `D8`; PR #405) — Owner decision: the frame `Setup · verified 0.1` in `design/omnia.figcraft` (page `Screens · 0.1`) is the only First boot design. `design/mockups/first-boot-{graphite,gray}.png` are deleted and `build-omnia.mjs` no longer draws them, so they cannot be used by mistake; `docs/measurements/U3.7/make-side-by-side.py` therefore needs an older checkout to rerun, and its recorded images stay. An export of the frame is `design/boards/first-boot-setup-verified-0.1.png`. The screen is rebuilt from the frame's measurements: thin-line globe running off the hero's right edge (`brand/omnia-globe-line.svg`, `brand/omnia-globe-hairline.svg`), 308 px rule, 20 px tagline, card and row sizes, pills and status marks. `Open a sample`, the section hints and the self-test timings are gone because the frame has none; a failed or unavailable engine still says so in its row. Differences from the frame: the KiCad and own-parts rows wait until after `0.1.0` (`UQ9`); the library row gives this build's own symbol count and leaves out `IEEE and IEC` and `MIT`, which are not true of every built-in symbol; and where the frame's text or ring colour is too faint for `UQ1`, the next stronger token is used. Rendered on macOS in both themes; the Windows goldens (`home_firstboot_golden`) are still to be captured. Nothing measured.
+
+2026-12-27 U9.1 done (UD26, UK14, UK19, UD10, UINV10, UINV21, UTC-projects, UQ33 to UQ35, UH8) — Owner approved saved project folders on Home: subfolders included (UQ33), no automatic saving (UQ34), merge after the `0.1.0` tag (UQ35). Milestone U9 added. `persist.rs` gains `ProjectList`, `ProjectEntry` and `ProjectsPath` (`projects.ron` in the state directory); `lib.rs` loads it at startup without touching the listed folders. No visible change. Chosen: UK19's scan limits; relative and non-Unicode paths are refused, because RON cannot store the latter and one would make every later save fail. For U9.3: `load_or_default` leaves an unreadable file alone but nothing reports it yet; add the toast and keep `projects.ron.bad` before the first save. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` passes except ten golden suites, which fail identically on unmodified `main` caa60c11: nine compare against goldens rendered on Windows (some not captured yet), and `home_preview_golden` reports that the preview thumbnail matches the fallback (0/68224 pixels differ), cause not investigated. Independent review pending.
