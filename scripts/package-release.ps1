@@ -11,7 +11,7 @@ scripts/build-ngspice.ps1 -BundleDir unless -NgspiceBundle names one, and writes
 .sha256. The layout matches scripts/package-release.sh:
 
   omnia-app.exe, omnia.exe   the desktop application and the command-line tool
-  ngspice\                   the unmodified, audited SD12 bundle (omnia-ngspice-worker.exe, the
+  ngspice\                   the audited SD12 bundle, as built (omnia-ngspice-worker.exe, the
                              replaceable libngspice-0.dll and its exempt MinGW runtime DLLs,
                              AUDIT.txt, MANIFEST.sha256, REPLACING-LIBNGSPICE.txt, licenses\, source\)
   examples\                  curated example circuits (examples/circuits/)

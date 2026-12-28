@@ -147,8 +147,8 @@ for it:
 - `libngspice` is a separate shared library loaded at run time by `omnia-ngspice-worker`
   (`libloading`); no Omnia program links it, so a user can replace it with a modified build
   without relinking anything.
-- The bundle contains the complete, unmodified ngspice source (`source/ngspice-47.tar.gz`), the
-  Omnia patch to it (`source/ngspice-patches/`), the build recipe, the ngspice
+- The bundle contains the complete upstream ngspice source (`source/ngspice-47.tar.gz`), the
+  Omnia patch applied to it (`source/ngspice-patches/`), the build recipe, the ngspice
   `COPYING` (LGPL v2.1 text included) and `numparam` readme under
   `licenses/`, and `REPLACING-LIBNGSPICE.txt` with the replacement steps.
 - Windows bundles also carry the MinGW runtime DLLs the library imports, directly or through
