@@ -92,8 +92,9 @@ cargo deny check
 CI splits `cargo test --workspace` into `cargo nextest run --workspace` (which runs test
 binaries in parallel), `cargo test --workspace --doc`, and a `cargo test` of the
 `harness = false` window and golden suites, which nextest cannot list. Together they run the
-same tests. A new `harness = false` test target must be added to both
-`.config/nextest.toml` and that step in `ci.yml`.
+same tests. A new `harness = false` test target must be added to
+`.config/nextest.toml` and to that step in both `ci.yml` jobs (`check` for Windows, `check-unix`
+for Linux and macOS).
 
 Say in the pull request which checks you ran locally and which you left to CI.
 
@@ -167,7 +168,7 @@ Say in the pull request which checks you ran locally and which you left to CI.
 | --- | --- |
 | Orion laptop (Linux, Wayland) | Reference machine; the only one that certifies a budget |
 | Windows development machines | Builds, tests, golden images and diagnostics; certify nothing |
-| CI (`windows-latest`) | Standard checks; window tests skip themselves on the headless runner |
+| CI (`windows-latest`, `ubuntu-latest`, `macos-latest`, `macos-15-intel`) | Standard checks; window tests skip themselves on the headless runner |
 
 Reference runs need the owner at the desk with other apps closed. Prepare the scripts so
 that a run is one command, and ask for the run rather than approximating it elsewhere.

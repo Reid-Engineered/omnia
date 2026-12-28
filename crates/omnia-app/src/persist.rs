@@ -1483,12 +1483,21 @@ mod tests {
         assert_eq!(fs::read(&sheet).expect("sheet kept"), b"sheet");
     }
 
-    #[cfg(unix)]
     #[test]
     fn ud26_project_list_refuses_a_path_ron_cannot_store() {
-        use std::os::unix::ffi::OsStrExt as _;
+        #[cfg(unix)]
+        let path = {
+            use std::os::unix::ffi::OsStrExt as _;
+            PathBuf::from(OsStr::from_bytes(b"/tmp/\xff"))
+        };
+        #[cfg(windows)]
+        let path = {
+            use std::os::windows::ffi::OsStringExt as _;
+            // `C:\` followed by an unpaired surrogate.
+            PathBuf::from(OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800]))
+        };
+        assert!(path.is_absolute());
         let mut list = ProjectList::new();
-        let path = PathBuf::from(OsStr::from_bytes(b"/tmp/\xff"));
         assert!(matches!(
             list.add(path),
             Err(PersistError::InvalidProject(_))

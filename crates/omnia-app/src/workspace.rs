@@ -10,19 +10,17 @@
 use crate::{
     actions::{
         self, AcSweepAnalysis, AnalysisChoice, CanvasEdits, CloseTab, CommandState, Cut,
-        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, DockTool, EngineChoice,
-        InstrumentKind, NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlacePart,
+        CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, EngineChoice, InstrumentKind,
+        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGround, PlacePart,
         PreviousTab, Redo, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool,
         ShowHome, StopSimulation, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
         ToggleToolbox, TransientAnalysis, Undo, ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
     },
     chrome::{
-        DraftingDock, MenuBar, TitleBar, Toolbar,
-        dock::{DOCK_BOTTOM_GAP, DOCK_HEIGHT, DOCK_WIDTH},
-        tab_order,
+        MenuBar, TitleBar, Toolbar, tab_order,
         tab_strip::{TAB_ROW_HEIGHT, TabInfo, TabStrip, TabStripEvent},
         title_bar::TITLE_BAR_HEIGHT,
-        toolbar::TOOLBAR_HEIGHT,
+        toolbar::{TOOLBAR_HEIGHT, ToolbarTool},
     },
     dialogs::{UnsavedChoice, UnsavedItem},
     document::{DocState, Document, DocumentEvent, HistoryMark, LoadedDoc, RecoveredDoc},
@@ -100,6 +98,9 @@ pub const TAB_ROW_GAP: f32 = 8.0;
 pub const STATUS_GAP: f32 = 10.0;
 /// The first document's name (UK14).
 pub const FIRST_UNTITLED: &str = "Untitled 1";
+
+/// The library symbol `Place > Ground` places: the one Sources > Ground lists (UD23).
+const GROUND_SYMBOL: &str = "Ground-COM-General";
 
 /// The region the docks and the sheet share for a window of `viewport` logical pixels: right
 /// of the window's left inset, left of the strip, between the toolbar and the tab row.
@@ -291,8 +292,6 @@ struct Sheet {
     toolbar: Entity<Toolbar>,
     canvas: Option<Entity<SheetCanvas>>,
     strip: Entity<InstrumentStrip>,
-    /// The floating wire and drafting dock over the sheet (`UK4`).
-    dock: Entity<DraftingDock>,
     instruments: Entity<InstrumentLayer>,
     tab_strip: Entity<TabStrip>,
     panels: [Entity<StubPanel>; 3],
@@ -347,6 +346,8 @@ struct Sheet {
     _results_subscription: Subscription,
     _toolbox_subscription: Subscription,
     history_subscription: Option<Subscription>,
+    /// Follows the active canvas's tool for the toolbar (UD23).
+    tool_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
     _theme_subscription: Subscription,
     _prefs_subscription: Subscription,
@@ -467,7 +468,6 @@ impl Workspace {
         let title_bar = cx.new(|_| TitleBar::new(menu_bar.clone()));
         let toolbar = cx.new(|cx| Toolbar::new(state.clone(), cx));
         let strip = cx.new(|_| InstrumentStrip::new());
-        let dock = cx.new(|cx| DraftingDock::new(state.clone(), cx));
         let instruments = cx.new(|_| InstrumentLayer::new(&strip));
         let tab_strip = cx.new(|_| TabStrip::with_doc_tabs(tabs));
         let panels = Panel::ALL.map(|panel| cx.new(|_| StubPanel::new(panel)));
@@ -602,7 +602,6 @@ impl Workspace {
             toolbar,
             canvas,
             strip,
-            dock,
             instruments,
             tab_strip,
             panels,
@@ -638,6 +637,7 @@ impl Workspace {
             _results_subscription: results_subscription,
             _toolbox_subscription: toolbox_subscription,
             history_subscription: None,
+            tool_subscription: None,
             _clipboard_subscription: clipboard_subscription,
             _theme_subscription: theme_subscription,
             _prefs_subscription: prefs_subscription,
@@ -867,6 +867,44 @@ impl Workspace {
             .as_ref()
             .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
         sheet.window_subscriptions_bound = true;
+        self.follow_canvas_tool(cx);
+    }
+
+    /// Keeps the toolbar's active tool equal to the active canvas's (UD23): now, and whenever
+    /// the canvas's gesture owner changes. A sync inside `render` would be too late, because
+    /// the frame being drawn has already chosen which cached views to redraw.
+    fn follow_canvas_tool(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let overlay = sheet
+            .canvas
+            .as_ref()
+            .and_then(|canvas| canvas.read(cx).overlay());
+        sheet.tool_subscription =
+            overlay.map(|overlay| cx.observe(&overlay, |this, _, cx| this.sync_toolbar_tool(cx)));
+        self.sync_toolbar_tool(cx);
+    }
+
+    /// Notifies the toolbar only when the tool it shows flips. Placing a part or a label shows
+    /// no tool: neither has a tool button.
+    fn sync_toolbar_tool(&self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let tool = sheet
+            .canvas
+            .as_ref()
+            .and_then(|canvas| match canvas.read(cx).tool(cx) {
+                Tool::Select | Tool::ZoomArea => Some(ToolbarTool::Select),
+                Tool::Wire => Some(ToolbarTool::Wire),
+                Tool::Label | Tool::Place(_) => None,
+            });
+        if sheet.toolbar.read(cx).tool() != tool {
+            sheet
+                .toolbar
+                .update(cx, |toolbar, cx| toolbar.set_tool(tool, cx));
+        }
     }
 
     /// Opens a new untitled document in a new tab and activates it (UD7, UK14).
@@ -1076,6 +1114,7 @@ impl Workspace {
                 window.focus(&workspace_focus, cx);
             }
         }
+        self.follow_canvas_tool(cx);
         self.sync_active_ui(Some(window), cx);
         cx.notify();
     }
@@ -3388,6 +3427,18 @@ impl Workspace {
         self.start_place_tool(symbol, window, cx);
     }
 
+    /// `Place > Ground` (UD23): arms placement of the catalog's ground symbol, exactly as
+    /// choosing Sources > Ground does.
+    fn place_ground(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ground = self
+            .sheet
+            .as_ref()
+            .and_then(|sheet| sheet.library.by_name(GROUND_SYMBOL));
+        if let Some(symbol) = ground {
+            self.place_part(symbol, window, cx);
+        }
+    }
+
     /// Opens or raises the live floating instrument frame for `kind`, mounting its
     /// simulation view (`XSC1`, `XMM1`, `XBP1`) inside `InstrumentLayer` (`U4.1`, `S3.6`).
     pub fn open_live_instrument(
@@ -3615,10 +3666,6 @@ impl Workspace {
         sheet.docks.toggle(panel);
         // A splitter that leaves with its dock never reports its drag end (11.6.2).
         sheet.splitter_dragging = false;
-        let open = sheet.docks.is_open(panel);
-        sheet
-            .tab_strip
-            .update(cx, |strip, cx| strip.set_panel_open(panel, open, cx));
         let docks = sheet.docks;
         sheet.state.update(cx, |state, cx| {
             state.toolbox = docks.toolbox;
@@ -3800,11 +3847,6 @@ impl Workspace {
 
     pub fn instrument_strip(&self) -> Option<&Entity<InstrumentStrip>> {
         self.sheet.as_ref().map(|sheet| &sheet.strip)
-    }
-
-    /// The floating wire and drafting dock (`UK4`).
-    pub fn drafting_dock(&self) -> Option<&Entity<DraftingDock>> {
-        self.sheet.as_ref().map(|sheet| &sheet.dock)
     }
 
     /// `Place > Select` (V): the active sheet's select tool, through `SheetCanvas::set_tool`
@@ -4968,7 +5010,7 @@ fn canvas_action<A: gpui::Action>(
         }
         dispatching.set(true);
         let _guard = DispatchGuard(dispatching.clone());
-        // Starting a tool from the dock restores the sheet's single-key context (UQ14).
+        // Starting a tool from the toolbar restores the sheet's single-key context (UQ14).
         if focus_sheet {
             window.focus(&focus, cx);
         }
@@ -5024,23 +5066,6 @@ impl Render for Workspace {
         let sheet_focus_visible = sheet.canvas.as_ref().is_some_and(|canvas| {
             canvas.read(cx).focus_handle().is_focused(window) && window.last_input_was_keyboard()
         });
-        // UK4: the dock shows the active canvas tool. `Workspace` renders on every drawn frame
-        // (UG19), so it compares here and notifies the dock only when the tool flips.
-        // Placing a part shows no dock tool: the dock has no place tool yet (rule 14).
-        let dock_tool = sheet
-            .canvas
-            .as_ref()
-            .and_then(|canvas| match canvas.read(cx).tool(cx) {
-                Tool::Select | Tool::ZoomArea => Some(DockTool::Select),
-                Tool::Wire => Some(DockTool::Wire),
-                Tool::Label => Some(DockTool::Label),
-                Tool::Place(_) => None,
-            });
-        if sheet.dock.read(cx).tool() != dock_tool {
-            sheet
-                .dock
-                .update(cx, |dock, cx| dock.set_tool(dock_tool, cx));
-        }
         let inspector_for_sheet = sheet.inspector.clone();
         let sheet_area = div()
             .id("sheet-area")
@@ -5104,25 +5129,6 @@ impl Render for Workspace {
                         .border_color(theme::color(active.focus_ring)),
                 )
             })
-            // UK4: the dock floats centred 14 px above the sheet's bottom edge, under the
-            // instrument frames and toasts.
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(px(DOCK_BOTTOM_GAP))
-                    .flex()
-                    .justify_center()
-                    .child(
-                        sheet.dock.clone().cached(
-                            StyleRefinement::default()
-                                .w(px(DOCK_WIDTH))
-                                .h(px(DOCK_HEIGHT))
-                                .flex_none(),
-                        ),
-                    ),
-            )
             .child(
                 sheet.instruments.clone().cached(
                     StyleRefinement::default()
@@ -5311,6 +5317,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, action: &PlacePart, window, cx| {
                 this.place_part(action.symbol, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PlaceGround, window, cx| {
+                this.place_ground(window, cx);
             }))
             .on_action(cx.listener(|this, _: &SelectTool, window, cx| {
                 this.select_tool(window, cx);
@@ -5530,9 +5539,7 @@ fn multimeter_status_hint(
 mod tests {
     use super::*;
     use crate::{
-        chrome::tab_strip::{
-            NEW_TAB_SIZE, TAB_EXTRA_WIDTH, TAB_GAP, tab_selector, toggle_selector,
-        },
+        chrome::tab_strip::{NEW_TAB_SIZE, TAB_EXTRA_WIDTH, TAB_GAP, tab_selector},
         instruments::strip::{
             STRIP_ITEM_INSET, STRIP_ITEM_PITCH, STRIP_ITEM_SIZE, STRIP_PADDING_TOP, item_selector,
         },
@@ -5542,10 +5549,10 @@ mod tests {
     };
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size};
 
-    /// The sheet at 1440x900 with no dock open (UK4): x = 8, y = 92 (6 below the 36 + 50 of
+    /// The sheet at 1440x900 with no dock open (UK4, UK16): x = 8, y = 115 (6 below the 36 + 73 of
     /// title bar and toolbar), 6 left of the 52 px strip that ends 8 from the right edge, and
     /// 8 above the tab row, which ends 10 above the 40 px status bar.
-    const SHEET: (f32, f32, f32, f32) = (8.0, 92.0, 1366.0, 718.0);
+    const SHEET: (f32, f32, f32, f32) = (8.0, 115.0, 1366.0, 695.0);
 
     #[gpui::test]
     fn uk4_sheet_area_and_instruments_strip_at_1440x900(cx: &mut TestAppContext) {
@@ -5553,7 +5560,7 @@ mod tests {
         assert_eq!(rect(bounds(cx, "sheet-area")), SHEET);
         assert_eq!(dock_area((1440.0, 900.0)), (SHEET.2, SHEET.3));
         let strip = rect(bounds(cx, "instruments-strip"));
-        assert_eq!(strip, (1380.0, 92.0, STRIP_WIDTH, 718.0), "strip");
+        assert_eq!(strip, (1380.0, 115.0, STRIP_WIDTH, 695.0), "strip");
         assert_eq!(strip.0 - (SHEET.0 + SHEET.2), STRIP_GAP, "6 from the sheet");
         assert_eq!(
             1440.0 - (strip.0 + strip.2),
@@ -5653,19 +5660,9 @@ mod tests {
             "\"+\" 32x32, 6 after the tab"
         );
 
-        // Toggles right-aligned at the row's end, 6 apart, 32 high.
-        let mut right = row.0 + row.2;
-        for panel in Panel::ALL.into_iter().rev() {
-            let toggle = rect(bounds(cx, toggle_selector(panel)));
-            assert_eq!(toggle.0 + toggle.2, right, "{panel:?} right edge");
-            assert_eq!((toggle.1, toggle.3), (818.0, TAB_ROW_HEIGHT), "{panel:?}");
-            right = toggle.0 - TAB_GAP;
-        }
-        assert_eq!(
-            1440.0 - (row.0 + row.2),
-            EDGE_INSET,
-            "toggles end 8 from the edge"
-        );
+        assert_eq!(1440.0 - (row.0 + row.2), EDGE_INSET);
+        // UD23: the panel toggles are in the toolbar.
+        assert!(cx.debug_bounds("tab-toggles").is_none());
     }
 
     #[gpui::test]
@@ -5705,28 +5702,28 @@ mod tests {
         let top = SHEET.3 - BOTTOM_DEFAULT_HEIGHT - SPLITTER_HIT_SIZE;
         assert_eq!(
             rect(bounds(cx, "dock-toolbox")),
-            (8.0, 92.0, TOOLBOX_DEFAULT_WIDTH, top),
+            (8.0, SHEET.1, TOOLBOX_DEFAULT_WIDTH, top),
             "Toolbox left of the sheet, 260 wide"
         );
         assert_eq!(
             rect(bounds(cx, "splitter-toolbox")),
-            (268.0, 92.0, SPLITTER_HIT_SIZE, top),
+            (268.0, SHEET.1, SPLITTER_HIT_SIZE, top),
             "6 px splitter hit area"
         );
         assert_eq!(
             rect(bounds(cx, "sheet-area")),
             (
                 274.0,
-                92.0,
+                SHEET.1,
                 SHEET.2 - TOOLBOX_DEFAULT_WIDTH - SPLITTER_HIT_SIZE,
                 top
             )
         );
         assert_eq!(
             rect(bounds(cx, "splitter-bottom")),
-            (8.0, 92.0 + top, SHEET.2, SPLITTER_HIT_SIZE)
+            (8.0, SHEET.1 + top, SHEET.2, SPLITTER_HIT_SIZE)
         );
-        let bottom_y = 92.0 + top + SPLITTER_HIT_SIZE;
+        let bottom_y = SHEET.1 + top + SPLITTER_HIT_SIZE;
         let half = (SHEET.2 - crate::panels::BOTTOM_PANEL_GAP) / 2.0;
         assert_eq!(
             rect(bounds(cx, "dock-spreadsheet")),
@@ -5738,7 +5735,7 @@ mod tests {
             (8.0 + half + 6.0, bottom_y, half, BOTTOM_DEFAULT_HEIGHT)
         );
         // The strip and the tab row do not move.
-        assert_eq!(rect(bounds(cx, "instruments-strip")).1, 92.0);
+        assert_eq!(rect(bounds(cx, "instruments-strip")).1, SHEET.1);
         assert_eq!(rect(bounds(cx, "tab-strip")).1, 818.0);
 
         // At the minimum window size the bottom dock gives way so the sheet keeps 240.

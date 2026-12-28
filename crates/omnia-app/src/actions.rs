@@ -36,6 +36,7 @@ gpui::actions!(
         ToggleSpreadsheet,
         ToggleResults,
         PlaceNetLabel,
+        PlaceGround,
         SelectTool,
         TransientAnalysis,
         AcSweepAnalysis,
@@ -217,17 +218,37 @@ pub enum MenuPlace {
     },
 }
 
-/// Toolbar groups in UK3 order.
+/// Toolbar groups in UK16 order: row 1, then row 2, each left to right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolbarGroup {
     File,
     Edit,
     Zoom,
-    Component,
+    /// The panel toggles (`UD23`).
+    Panels,
     Sim,
+    Component,
+    /// Select, Wire, Ground and Probe.
+    Draw,
+    /// Rotate and Mirror.
+    Orient,
 }
 
-/// Where an action appears in the workspace toolbar (UK3).
+impl ToolbarGroup {
+    /// Every group, in display order.
+    pub const ALL: [Self; 8] = [
+        Self::File,
+        Self::Edit,
+        Self::Zoom,
+        Self::Panels,
+        Self::Sim,
+        Self::Component,
+        Self::Draw,
+        Self::Orient,
+    ];
+}
+
+/// Where an action appears in the workspace toolbar (UK16).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ToolbarPlace {
     None,
@@ -723,13 +744,16 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "edit.rotate",
         label: "Rotate",
-        icon: None,
+        icon: Some("rotate-clockwise"),
         menu: MenuPlace::At {
             menu: TopMenu::Edit,
             group: 3,
             order: 0,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Orient,
+            order: 0,
+        },
         bindings: &[b("r", KeyContext::Sheet)],
         action: Rotate,
         enabled: ready_doc,
@@ -738,13 +762,16 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "edit.mirror_horizontal",
         label: "Mirror Horizontal",
-        icon: None,
+        icon: Some("flip-vertical"),
         menu: MenuPlace::At {
             menu: TopMenu::Edit,
             group: 3,
             order: 1,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Orient,
+            order: 1,
+        },
         bindings: &[b("x", KeyContext::Sheet)],
         action: MirrorHorizontal,
         enabled: ready_doc,
@@ -865,7 +892,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 1,
             order: 0,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Panels,
+            order: 0,
+        },
         bindings: &[b("ctrl-1", KeyContext::Workspace)],
         action: ToggleToolbox,
         enabled: in_workspace,
@@ -880,7 +910,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 1,
             order: 1,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Panels,
+            order: 1,
+        },
         bindings: &[b("ctrl-2", KeyContext::Workspace)],
         action: ToggleSpreadsheet,
         enabled: in_workspace,
@@ -889,13 +922,16 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "view.results",
         label: "Results",
-        icon: Some("layout-bottombar"),
+        icon: Some("chart-line"),
         menu: MenuPlace::At {
             menu: TopMenu::View,
             group: 1,
             order: 2,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Panels,
+            order: 2,
+        },
         bindings: &[b("ctrl-3", KeyContext::Workspace)],
         action: ToggleResults,
         enabled: in_workspace,
@@ -965,7 +1001,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 0,
             order: 0,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Draw,
+            order: 0,
+        },
         bindings: &[b("v", KeyContext::Sheet)],
         action: SelectTool,
         enabled: ready_doc,
@@ -980,7 +1019,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 1,
             order: 0,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Draw,
+            order: 1,
+        },
         bindings: &[b("w", KeyContext::Sheet)],
         action: PlaceWire,
         enabled: ready_doc,
@@ -999,6 +1041,24 @@ pub static ACTIONS: &[ActionSpec] = &[
         bindings: &[],
         action: PlaceNetLabel,
         enabled: never,
+        checked: never,
+    },
+    action_spec! {
+        id: "place.ground",
+        label: "Ground",
+        icon: Some("circuit-ground"),
+        menu: MenuPlace::At {
+            menu: TopMenu::Place,
+            group: 1,
+            order: 2,
+        },
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Draw,
+            order: 2,
+        },
+        bindings: &[],
+        action: PlaceGround,
+        enabled: place_part_enabled,
         checked: never,
     },
     // ---- Simulate (all disabled in stage 2, UD19) ----
@@ -1481,7 +1541,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 2,
             order: 14,
         },
-        toolbar: ToolbarPlace::None,
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Draw,
+            order: 3,
+        },
         bindings: &[],
         action: ToggleInstrument {
             kind: InstrumentKind::Probe,
@@ -1523,110 +1586,6 @@ pub static ACTIONS: &[ActionSpec] = &[
 ];
 
 /// Looks up an action specification by stable `id` (e.g. `"file.save"`).
-/// The canvas tool a drafting-dock item shows as active (`UK4`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DockTool {
-    Select,
-    Wire,
-    Label,
-}
-
-/// One button of the floating wire and drafting dock (`UK4`, `UD3`). `action` names the
-/// registry action the button dispatches; `None` is a tool the canvas cannot do yet, drawn
-/// disabled (roadmap rule 14). Label, icon and shortcut come from the registry when `action` is
-/// set, so the dock writes none of its own (UINV3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DockItem {
-    /// Debug selector suffix: `dock-<key>`.
-    pub key: &'static str,
-    /// Label for an item with no registry action.
-    pub label: &'static str,
-    /// Icon for an item with no registry action.
-    pub icon: &'static str,
-    pub action: Option<&'static str>,
-    /// The tool shown as active while this item's tool is on.
-    pub tool: Option<DockTool>,
-    /// Cluster 0, 1 or 2; hairlines separate clusters.
-    pub cluster: u8,
-}
-
-const fn dock(
-    key: &'static str,
-    label: &'static str,
-    icon: &'static str,
-    action: Option<&'static str>,
-    tool: Option<DockTool>,
-    cluster: u8,
-) -> DockItem {
-    DockItem {
-        key,
-        label,
-        icon,
-        action,
-        tool,
-        cluster,
-    }
-}
-
-/// The dock's 12 buttons in `UK4` order: Select, Wire, Junction, Net label, Ground | Place part,
-/// Rotate, Mirror, Text | Probe, Pan, Snap grid.
-pub static DOCK_ITEMS: &[DockItem] = &[
-    dock(
-        "select",
-        "Select",
-        "pointer",
-        Some("place.select"),
-        Some(DockTool::Select),
-        0,
-    ),
-    dock(
-        "wire",
-        "Wire",
-        crate::assets::UI_WIRE_TOOL,
-        Some("place.wire"),
-        Some(DockTool::Wire),
-        0,
-    ),
-    dock("junction", "Junction", "point", None, None, 0),
-    dock(
-        "net-label",
-        "Net label",
-        "tag",
-        Some("place.net_label"),
-        Some(DockTool::Label),
-        0,
-    ),
-    dock("ground", "Ground", "circuit-ground", None, None, 0),
-    dock("place-part", "Place part", "components", None, None, 1),
-    dock(
-        "rotate",
-        "Rotate",
-        "rotate-clockwise",
-        Some("edit.rotate"),
-        None,
-        1,
-    ),
-    dock(
-        "mirror",
-        "Mirror",
-        "flip-vertical",
-        Some("edit.mirror_horizontal"),
-        None,
-        1,
-    ),
-    dock("text", "Text", "typography", None, None, 1),
-    dock(
-        "probe",
-        "Probe",
-        "needle",
-        Some("window.instrument.probe"),
-        None,
-        2,
-    ),
-    dock("pan", "Pan", "hand-stop", None, None, 2),
-    dock("snap-grid", "Snap grid", "grid-dots", None, None, 2),
-];
-
 pub fn action_spec(id: &str) -> Option<&'static ActionSpec> {
     ACTIONS.iter().find(|spec| spec.id == id)
 }
@@ -2123,6 +2082,10 @@ mod tests {
                 ],
             ),
             (
+                "place.ground",
+                [false, false, false, false, false, false, false, true, false],
+            ),
+            (
                 "simulate.transient",
                 [false, false, false, false, false, false, false, true, true],
             ),
@@ -2304,40 +2267,13 @@ mod tests {
         assert!(!place_part_enabled(&saved_clean));
     }
 
-    /// UK4, UD3, UINV3: the dock lists 12 items in three clusters (5, 4, 3); every item with
-    /// an action names a registered, menu-reachable action, and every icon is embedded.
-    #[test]
-    fn uk4_dock_items_come_from_the_registry() {
-        assert_eq!(DOCK_ITEMS.len(), 12);
-        let per_cluster: Vec<usize> = (0..3)
-            .map(|c| DOCK_ITEMS.iter().filter(|i| i.cluster == c).count())
-            .collect();
-        assert_eq!(per_cluster, [5, 4, 3]);
-        assert!(DOCK_ITEMS.windows(2).all(|w| w[0].cluster <= w[1].cluster));
-        let mut keys = HashSet::new();
-        for item in DOCK_ITEMS {
-            assert!(keys.insert(item.key), "duplicate dock key {}", item.key);
-            assert!(assets::icon_bytes(item.icon).is_some(), "{}", item.icon);
-            if let Some(id) = item.action {
-                let spec = action_spec(id).unwrap_or_else(|| panic!("dock action {id}"));
-                assert!(spec.menu != MenuPlace::None, "{id}");
-            }
-        }
-    }
-
     #[test]
     fn uinv3_mouse_reachable_and_parameterized_actions_are_well_formed() {
         use gpui::Action as _;
 
         // Every toolbar and instrument-strip item is mouse-reachable and must have a menu path
         // or a binding (UINV3).
-        for group in [
-            ToolbarGroup::File,
-            ToolbarGroup::Edit,
-            ToolbarGroup::Zoom,
-            ToolbarGroup::Component,
-            ToolbarGroup::Sim,
-        ] {
+        for group in ToolbarGroup::ALL {
             for spec in toolbar_actions(group) {
                 assert!(action_spec(spec.id).is_some());
                 assert!(

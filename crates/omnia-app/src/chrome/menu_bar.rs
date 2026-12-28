@@ -1046,8 +1046,8 @@ mod tests {
     use crate::theme::ActiveTheme;
     use crate::widgets::text_field::{TextField, TextFieldEvent};
     use gpui::{
-        FocusHandle, Focusable as _, Modifiers, Point, StyleRefinement, TestAppContext,
-        VisualTestContext, size,
+        Decorations, FocusHandle, Focusable as _, Modifiers, Point, StyleRefinement,
+        TestAppContext, Tiling, VisualTestContext, size,
     };
     use omnia_canvas::{Camera, SheetCanvas};
     use omnia_doc::Pt;
@@ -1169,6 +1169,17 @@ mod tests {
         fn zoom_ins(&self, cx: &mut VisualTestContext) -> u32 {
             cx.update(|_, cx| self.shell.read(cx).zoom_ins.get())
         }
+    }
+
+    /// GPUI test windows default to [`Decorations::Server`]. On Linux the title bar draws
+    /// its own controls only under [`Decorations::Client`], so tests that look up those
+    /// controls must set the decoration mode and redraw the cached title bar.
+    fn set_linux_decorations(h: &H, cx: &mut VisualTestContext, decorations: Decorations) {
+        let handle = cx.update(|window, _| window.window_handle());
+        cx.simulate_window_decorations_change(handle, decorations);
+        let title_bar = cx.update(|_, cx| h.shell.read(cx).title_bar.clone());
+        cx.update(|_, cx| title_bar.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
     }
 
     fn setup(cx: &mut TestAppContext) -> (H, &mut VisualTestContext) {
@@ -1813,6 +1824,15 @@ mod tests {
     #[gpui::test]
     fn uk2_debug_bounds_of_the_title_and_menu_bar(cx: &mut TestAppContext) {
         let (h, cx) = setup(cx);
+        if cfg!(target_os = "linux") {
+            set_linux_decorations(
+                &h,
+                cx,
+                Decorations::Client {
+                    tiling: Tiling::default(),
+                },
+            );
+        }
         let bar = cx.debug_bounds("title-bar").expect("title bar");
         assert_eq!(bar.origin, Point::default());
         assert_eq!(bar.size.height, px(TITLE_BAR_HEIGHT));
@@ -1892,6 +1912,36 @@ mod tests {
         let title = cx.debug_bounds("window-title").expect("title");
         assert!((title.center().x - bar.center().x).abs() <= px(1.0));
         assert!((title.center().y - bar.center().y).abs() <= px(1.0));
+
+        // Linux `Decorations::Server` fallback (US1): hide the client controls, keep menus
+        // and the title.
+        if cfg!(target_os = "linux") {
+            set_linux_decorations(&h, cx, Decorations::Server);
+            for control in WindowControl::ALL {
+                assert!(
+                    cx.debug_bounds(control.selector()).is_none(),
+                    "Linux server decorations must hide {}",
+                    control.selector()
+                );
+            }
+            for selector in labels {
+                assert!(
+                    cx.debug_bounds(selector).is_some(),
+                    "Linux server decorations must keep {selector}"
+                );
+            }
+            assert!(
+                cx.debug_bounds("window-title").is_some(),
+                "Linux server decorations must keep the title"
+            );
+            set_linux_decorations(
+                &h,
+                cx,
+                Decorations::Client {
+                    tiling: Tiling::default(),
+                },
+            );
+        }
 
         // The title mirrors the document (UD1).
         assert_eq!(window_title(None, false), "Omnia");

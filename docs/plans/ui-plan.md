@@ -123,9 +123,9 @@ All from `design/build-omnia.mjs` unless marked "chosen". Logical pixels.
 | --- | --- | --- |
 | UK1 | Window | Mockup frame 1440x900. Default size 1440x900 clamped to 90% of the display (chosen). Minimum 960x600 (chosen). Backdrop `bg/backdrop`. |
 | UK2 | Title and menu bar | One row, 36 high, `bg/backdrop`. Logo slot 22x22 at (12, 7) on Windows/Linux (and macOS full screen), or (78, 7) on windowed macOS to clear the native traffic lights at (12, 11) (`UD1`, `title_bar.rs`); the slot holds the bare Omnia globe mark (`brand/omnia-mark.svg`, 20x19.4, `text/primary`, no background tile; locked 2026-12-07 on `Screens · 0.1`, applied in the 0.1 visual pass) and acts as a Home button in the editor (dispatches `ShowHome` on click without taking GPUI focus, `bg/raised` on hover, radius `LOGO_RADIUS`, tooltip "Home"). The SVG is served unmodified, so its stroke is the asset's own (about 1.1 px at 20 px) rather than the mockup's 1.35. On Home the row is drawn bare (`TitleBar::bare`, `UK8`): no logo slot, no centred title text and no traffic-light inset, on `bg/panel` above the main sheet, the first menu label 16 px into the column (`BARE_MENU_INSET = 6`), showing only `File` and `Help` (`HOME_MENUS`). Menu labels Inter 13 starting 4 px after the logo slot (`x = 48` on Windows/Linux; `MENU_BAR_X = 38`, `MENU_LABEL_PADDING = 10`), each label's width plus 20 apart: File, Edit, View, Place, Simulate, Tools, Reports, Window, Help in the workspace, and File, Help on Home. Title Inter 12.5 `text/secondary`, centred on the full row when it fits and otherwise clamped and ellipsised inside the free band beside the menus with a 12 px gap on each side. Right-hand window controls minus, square, x at 16 px, 30 apart from the right edge on Windows and client-decorated Linux; omitted on macOS where native left-side traffic lights are shown. |
-| UK3 | Toolbar | 50 high, `bg/panel`. Groups 34 high, `bg/inset`, radius 9, 2 px padding; buttons 30x30, radius 7, active `bg/raised`; icons 18 px, stroke 1.35 (Tabler icons; U6.1, #331 concept B: the twelve placement icons alone render at 22 px with a 1.45 px stroke from a 20 × 20 viewBox, see the Assets note on the Study A toolbar glyphs). 8 between groups, 14 before the place strip with a 1x22 `rule` divider. Order: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), place strip (12 category buttons), "In use · N" picker (116 wide, `rule` stroke), Create component (34 wide group, one 30x30 button, U6.4; 8 apart, so the two take the 158 the picker had), then right-aligned: analysis picker (118 wide), run controls (136 wide: Run 60x28 `button/primary`, pause, stop), simulation-time pill (74x24, radius 12, `rule` stroke). Part dropdowns (U6.3, concept E of `docs/omnia-5-review.md` item 7, `design/omnia-5-sources.figcraft`): the category and "In use" popovers are 266 wide, radius 11, with a 39 px header (title Inter SemiBold 13 `text/primary`, "N parts" Inter 11 `text/secondary`, `rule` divider) over a list that scrolls past 480 px or the window's height less 160. Parts follow `SYMBOL_CATALOG` order: ungrouped parts first, then each group under a quiet heading (Inter 11 `text/secondary`) after a `rule` divider (Sources: Ground; Independent: DC voltage, AC voltage, Pulse voltage, DC current; Dependent: VCCS, VCVS). A row is 45 high with the part's own 18 px library symbol, its name (Inter Medium 13 `text/primary`) and a description (Inter 11.5 `text/secondary`), or 32 high on one line with descriptions off; "In use" rows add "× N". Only the hovered or keyboard-highlighted row is filled (`bg/raised`, the keyboard row also ringed in `focus/ring`). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Giving way (UD12, chosen): "Place" button 80 wide (`PLACE_BUTTON_WIDTH`), "Zoom" button 80 wide (`ZOOM_BUTTON_WIDTH`), their popovers and the collapsed "In use" popover 220 wide (`OVERFLOW_POPOVER_WIDTH`) with a row list at most 440 high before it scrolls (`OVERFLOW_LIST_MAX_HEIGHT`). They are styled as the part dropdowns: radius 11, the 39 px header ("N parts" on part lists), and 32 px one-line rows with an 18 px glyph (the category icon, the part's symbol, the zoom action's icon, or Tabler `stack-2` for the "In use" row), "× N" on "In use" rows and a `chevron-right` on rows that open a list; only the hovered or keyboard-highlighted row is filled. |
-| UK4 | Sheet area, dock and strip | Sheet at x = 8, y = 92 (6 below the toolbar), radius 10, 6 from the strip. Floating bottom wire & drafting dock (`chrome/dock.rs`, `498x44`, radius 13, dark capsule drawn with the `rail/*` tokens in both themes (`rail/bg` fill, `rail/active` border, hover and hairlines, `rail/icon` icons), centred 14 px above the bottom edge of the sheet, locked 2026-12-07 on `Screens · 0.1`): 3 clusters separated by 1x20 hairlines with 8 px each side — Select, Wire, Junction, Net label, Ground \| Place part, Rotate, Mirror, Text \| Probe, Pan, Snap grid — buttons 35x32 radius 8, 3 apart, icons 18; the active tool is a high-contrast monochrome keycap (`rail/icon-active` fill, `rail/bg` icon). The buttons are the registry's `DOCK_ITEMS` (`UD3`); keys and tooltips come from the live keymap (Select V, Wire W, Rotate R, Mirror X). Junction, Ground, Place part, Text, Pan and Snap grid have no canvas method yet and are drawn disabled (roadmap rule 14); Net label follows `place.net_label`, still disabled. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; only the three sheet instruments, in order Multimeter, Oscilloscope, Bode Plotter (owner correction, 2026-12-11). Probe stays in the drafting dock. Window > Instruments retains the full registry. |
-| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. Panel toggles right-aligned (`Toolbox ⌘1`, `Spreadsheet ⌘2`, `Results ⌘3`), 32 high, `rule` stroke (active uses raised monochrome fill + stronger neutral border), label Inter 12, shortcut Source Code Pro 10.5. Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
+| UK3 | Toolbar | Two rows; their heights, buttons, fills and hairlines are UK16 (U8.1). Icons 18 px, stroke 1.35 (Tabler icons; U6.1, #331 concept B: the twelve placement icons alone render at 22 px with a 1.45 px stroke from a 20 × 20 viewBox, see the Assets note on the Study A toolbar glyphs). Row 1, left to right: file (new, open, save, print), edit (undo, redo, cut, copy, paste), zoom (in, out, area, fit, full screen), panel toggles (Design Toolbox, Spreadsheet, Results; Agent in U8.5), then right-aligned: analysis picker (118 wide), run controls (Run 60x28 `button/primary`, 4 px, then pause and stop: 124 wide), simulation-time pill (74x24, radius 12, `rule` stroke). Row 2: place strip (12 category buttons), "In use · N" picker (116 wide, `rule` stroke), Create component (U6.4, 4 px after the picker), then Select, Wire, Ground and Probe, then Rotate and Mirror. Part dropdowns (U6.3, concept E of `docs/omnia-5-review.md` item 7, `design/omnia-5-sources.figcraft`): the category and "In use" popovers are 266 wide, radius 11, with a 39 px header (title Inter SemiBold 13 `text/primary`, "N parts" Inter 11 `text/secondary`, `rule` divider) over a list that scrolls past 480 px or the window's height less 160. Parts follow `SYMBOL_CATALOG` order: ungrouped parts first, then each group under a quiet heading (Inter 11 `text/secondary`) after a `rule` divider (Sources: Ground; Independent: DC voltage, AC voltage, Pulse voltage, DC current; Dependent: VCCS, VCVS). A row is 45 high with the part's own 18 px library symbol, its name (Inter Medium 13 `text/primary`) and a description (Inter 11.5 `text/secondary`), or 32 high on one line with descriptions off; "In use" rows add "× N". Only the hovered or keyboard-highlighted row is filled (`bg/raised`, the keyboard row also ringed in `focus/ring`). Inset 10 from both window edges (`TOOLBAR_PADDING_X`). Nothing folds or gives way (UINV17). |
+| UK4 | Sheet area and strip | Sheet at x = 8, y = 115 (6 below the toolbar), radius 10, 6 from the strip. Instruments strip 52 wide, 8 from the right edge, `bg/panel`, radius 10; items 36x36, radius 8, every 44; icons 20; a "placed" dot 6 px `text/primary`; only the three sheet instruments, in order Multimeter, Oscilloscope, Bode Plotter (owner correction, 2026-12-11). Probe is in toolbar row 2 (UD23). Window > Instruments retains the full registry. |
+| UK5 | Tab row | 32 high at 8 below the sheet. Tab width = label width + 32, + 12 with the modified dot; 6 apart; radius 8. Active: `bg/panel`, Inter SemiBold 12.5 `text/primary`. Inactive: `rule` stroke, Inter 12.5 `text/secondary`. Modified dot 6 px `text/secondary`. "+" 32x32. The panel toggles are in toolbar row 1 (UD23). Overflowing tabs scroll between two chevrons 24 wide (`TAB_CHEVRON_WIDTH`, chosen). |
 | UK6 | Status bar | 40 high (T1.5's `STATUS_BAR_HEIGHT`), `bg/panel`, 1 px `rule` on top. Left: message Inter 12 `text/secondary` at x = 14; context hint Inter 12 at x = 220. ERC indicator right-aligned, ending at the readouts (x = 840 at the 1440 mockup width; its text began at x = 760 before U6.2): a pill 28 high, radius 7, `bg/raised` while hovered or open, with a 6 px severity dot (`mark/conflict` errors, `status/warning` warnings, else `text/secondary`), the label and a 14 px `chevron-up`; it opens the ERC issues popover (U6.2, `docs/omnia-5-review.md` item 3). Right-aligned readouts Source Code Pro 11.5 `text/secondary`, 5 spaces apart. Giving way (UD12, chosen): the narrowest hint slot is 160 (`HINT_MIN_WIDTH`) and 166 is kept for the ERC pill (`ERC_RESERVE`, the width of "ERC 2 err · 1 warn" with its dot and chevron in `design/omnia-5-erc.figcraft`; 96 before U6.2), so the hint is drawn in a status bar at least 546 wide (`HINT_MIN_BAR_WIDTH`: 14 + 192 message + 14 + 160 + 166). |
 | UK7 | Type | Four SIL OFL 1.1 faces (locked 2026-12-07, all loaded by `load_fonts`; family names in `omnia_app::fonts`): **Asimovian** for brand moments (Setup tagline, first-run `Welcome to`; the `omnia` wordmark itself is the official `brand/omnia-wordmark.svg`); **Chakra Petch** (500 Medium / 600 SemiBold) for utilitarian view, panel and drawer headers (`Projects`, `Preferences`, `Plugins`, `Place part`, `Toolbox`, `Spreadsheet`, `Transient`); **Inter** 400/500/600 at 11 to 14.5 px for UI chrome; **Source Code Pro** 400/500/600 at 9.5 to 11.5 px for values, shortcuts, paths, readouts and counts. |
 | UK8 | Home & Projects | Option B unified sidebar (owner decision 2026-12-09, `home-ui-direction` notes; supersedes the floating two-piece rail locked 2026-12-07). One full-height sidebar inside the window, 288 wide (`SIDEBAR_WIDTH`) on `bg/panel`: a 36 px top row that clears the native macOS traffic lights at (12, 11) with the collapse toggle (30x30) on its right; the official globe-O `omnia` wordmark (`brand/omnia-wordmark.svg`, 26 high, no version badge); primary nav rows 38 high, radius 10 — Home, Projects (folder count), Omnia basics (built-in symbol count); a hairline, then `Recent` quick-jump rows (at most 8, `SIDEBAR_RECENT_MAX`); a hairline, then the utility dock — Plugins (outline 4-point star) and Settings (`adjustments-horizontal`, shortcut from the live keymap) — above the `v0.1.0 · local library` footer. `New design` and `Open` are not in the sidebar. Collapsed it is a 76 px icon rail (`SIDEBAR_COLLAPSED_WIDTH`, wide enough for the traffic lights) with the expand toggle below the traffic-light row, the bare globe mark and the same rows as icons; the sidebar and the rail are never shown together. The main column holds the bare menu row (`UK2`) above the inset main sheet: `bg/sheet` (`#F4F4F2` Gray / `#161619` Graphite, a `Theme` variable in `design/omnia.figcraft`), 1 px `rule`, radius 14, 8 from the window's right and bottom, padding 32: `+ New design` (primary) and `Open file…` with live shortcuts and the chirp wave (420x64, left out below an 860 wide sheet); `Recent N \| Examples N` segments, `Search…` (240 wide) and `Grid \| List`; a hairline; then 3-column framed cards (`300` high, 20 apart; the preview frame `208` high on `stage/paper` with a `rule` border; title and part count over folder path and time), dropping to 2 and 1 columns at 960 and 680 wide sheets (`UD12`). `Projects` shows one folder card per project folder (132 high). |
@@ -144,9 +144,14 @@ the task that builds them, which also edits the constants they replace (roadmap 
 
 | ID | Constant | Value |
 | --- | --- | --- |
-| UK16 | Stacked toolbars (UD23) | Replaces UK3's height, groups and give-way widths, UK4's dock, and UK5's panel toggles. Row 1 is 36 high; row 2 is 37 with its 1 px `rule` on top: 73 in total, on `bg/panel`. The sheet starts at y = 115 (92 today). Rows inset 10 from both edges. Buttons take clicks over 30x30 (32x30 for the placement icons) with no dead space between them, but their hover and active fill is drawn 26x28 (28x28), so neighbouring fills are 4 apart (UINV20); hover `bg/inset`; active `bg/raised` with a 1 px `rule` border. Icons 18 px at 1.35 px; the twelve placement icons keep 22 px at 1.45 px. No group fills: groups are separated by a 1x20 hairline (`text/muted` at 45% opacity) with 7 on each side. Row 1 is 937 wide with its insets, row 2 is 779. The analysis picker, Run, Pause, Stop, time pill and "In use" picker keep UK3's widths; the pickers are 28 high. |
+| UK16 | Stacked toolbars (UD23) | Built by U8.1. Row 1 is 36 high; row 2 is 37 with its 1 px `rule` on top: 73 in total, on `bg/panel`. The sheet starts at y = 115. Rows inset 10 from both edges. Buttons take clicks over 30x30 (32x30 for the placement icons) with no dead space between them, but their hover and active fill is drawn 26x28 (28x28), so neighbouring fills are 4 apart (UINV20); hover `bg/inset`; active `bg/raised` with a 1 px `rule` border. Icons 18 px at 1.35 px; the twelve placement icons keep 22 px at 1.45 px. No group fills: groups are separated by a 1x20 hairline (`text/muted` at 45% opacity) with 7 on each side. Row 1 is 937 wide with its insets, row 2 is 779. The analysis picker, Run, Pause, Stop, time pill and "In use" picker keep UK3's widths; the pickers are 28 high. |
 | UK17 | Design Toolbox stack (UD24) | Replaces UK15's header and tab bar. Two `bg/panel` panels, radius 10, 6 apart, in the UK11 Toolbox dock. Headers are 34 high: Chakra Petch SemiBold 14, a 1 px `rule` below, 24x24 icon buttons. Top panel: "Design Toolbox" header with a close button; a search field 28 high, inset 10; tree rows 24 high with a 22 high fill, so a hovered row stays 2 clear of the selected one, 16 indent per level with guide lines, Inter 12.5, counts and values Source Code Pro 10.5; a bottom tab bar 30 high on `bg/inset`, tabs 26 high, 4 apart, with 7 px side padding, Inter 12, SemiBold when active. The active tab is `bg/panel` and joins the panel above; a hovered tab is a separate 20 high `bg/card` pill, never the active tab's shape or colour. Bottom panel: Inspector, 208 high by default with its header, 120 to 60% of the dock (chosen), 34 when collapsed. It starts collapsed when the dock is under 480 high. |
 | UK18 | Agent dock (UD25) | Right of the sheet and left of the instruments strip, 300 wide, not resizable, 6 from both. The sheet keeps at least 480 beside it (chosen; UK11's 320 still holds without it). Header 34 high, as UK17. Text buttons 28 high, or 22 for Disconnect and Undo; radius 7. Request card inset 10, `bg/card`, 1 px `rule`, radius 9. Activity rows: time in Source Code Pro 11 in a 36 px column, text Inter 12.5, detail Inter 11.5. Toolbar badge 14 high, `button/primary` fill, Inter SemiBold 9.5. |
+
+### Constants for UD26 (chosen 2026-12-27, not yet reviewed by the owner)
+
+| ID | Constant | Value |
+| --- | --- | --- |
 | UK19 | Project scan (UD26, chosen) | Per project: 8 folder levels below it, 2,000 designs, 20,000 directory entries examined. |
 
 ## 4. GPUI facts
@@ -204,7 +209,7 @@ captures deferred layers and the title bar (US5). All five spikes are complete; 
  │   │    └── ToastLayer ·cached·
  │   └── InstrumentsStrip ·cached·
  ├── Dock(Spreadsheet | Results) ·cached·, optional
- ├── TabStrip ·cached·        tabs, modified dots, panel toggles
+ ├── TabStrip ·cached·        tabs, modified dots
  ├── StatusBar ·cached· + Readouts ·cached·   message, hint, ERC | Readout elements (UD18, US3)
  └── ModalLayer (deferred)    dialogs; blocks input beneath (UINV13)
 
@@ -411,8 +416,8 @@ while the canvas §10 reference/golden upgrade gate is pending.
 | `Workspace` | documents, active index, chrome entities, dock layout | tab switch, dock toggle or resize |
 | `Document` | `Entity<Doc>`, `Entity<SheetCanvas>`, path, saved cursor, load/save/autosave state | its own lifecycle; emits `DocumentEvent` |
 | `TitleBar`, `MenuBar` | title text; open menu, highlighted item | title or modified change; its own input |
-| `Toolbar` | picker open state, give-way step, overflow popover page and highlight | `CommandState` flips it shows; its own input; its laid-out width; part-picker data while collapsed |
-| `TabStrip` | scroll offset, hover | document list, modified flags, active index, dock toggles |
+| `Toolbar` | picker open state and highlight, active tool | `CommandState` flips it shows; the active canvas's tool changing; its own input |
+| `TabStrip` | scroll offset, hover | document list, modified flags, active index |
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
 | `ToastLayer` | queue of at most 3 toasts | push, dismiss, expiry |
@@ -599,9 +604,9 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
 
 ### UD12 Layout: docks, splitters, and a defined order of giving way. DECIDED
 
-**Approved change (UH6, 2026-12-26):** UD23 removes the toolbar's give-way order, UD24 changes when the
-Inspector is fed, and UD25 adds a right dock. This section describes the app until U8.1, U8.2
-and U8.5 build them and update it.
+**Approved change (UH6, 2026-12-26):** UD24 changes when the
+Inspector is fed, and UD25 adds a right dock. This section describes the app until U8.2
+and U8.5 build them and update it. UD23's part (the toolbar no longer gives way) is built (U8.1).
 
 - The Toolbox dock is left of the sheet. Spreadsheet and Results share the bottom dock and sit
   side by side when both are open. Sizes, limits and the sheet's minimum are UK11. Ctrl+1, 2 and
@@ -659,31 +664,16 @@ and U8.5 build them and update it.
 - Toggling is instant (UK12): no animated size changes, because an animated dock would resize
   the sheet every frame. A splitter drag changes the sheet's viewport and so repaints the sheet,
   at most once per frame (UB3).
-- Below the mockup's width, the toolbar gives way right to left in this order: the place strip
-  collapses into one "Place" popover button, then the "In use" picker into it, then the zoom
-  group into an overflow menu. The analysis and run controls stay. Tabs scroll horizontally with
+- The toolbar never gives way: both rows fit at the minimum window size (UD23, UINV17). Tabs scroll horizontally with
   chevrons once they overflow. The three instrument buttons fit without scrolling at the minimum
   window size. In the bottom row, the two `.cached()` sibling views give way independently so cursor
   updates never re-render the status bar (UINV2) and `StatusBar` keeps its right-aligned ERC slot
   beside the fixed `600 px` `Readouts` view (at UK6's `x = 760` mockup coordinate at 1440 px): the
   status bar drops the context hint, and the readouts view drops the counts then the simulation time
   (owner update, 2026-12-04). Docks collapse before the sheet area goes below 320x240.
-- Each step is taken when the one before no longer fits with 8 between the left controls and the
-  analysis picker. From the UK3 widths: everything from 1408, "Place" from 1102, "In use" inside
-  "Place" from 936, the "Zoom" button below 936. The Create component button (U6.4) sits in the
-  158 the "In use" picker had. It leaves the toolbar with that picker below 1102, when "In use"
-  moves into the "Place" popover. Tools > Create component… stays available, so none of these
-  thresholds moved. At the 960 minimum, and at 948 inside a 6 px
-  client-decoration inset, the zoom group still fits.
-- The toolbar, tab strip and status bar choose from their own laid-out width, in the frame that
+- The tab strip and status bar choose from their own laid-out width, in the frame that
   lays them out, never from the window's width.
-- The "Place" popover lists the twelve categories, and "In use · N parts" once that has
-  collapsed too; a category or "In use" opens its list in the same popover. The "Zoom" popover
-  lists the zoom actions. They follow UQ14: arrows and Tab move over enabled rows, Enter
-  chooses, Right opens a list, Left and Esc go back one level, and no pointer input moves GPUI
-  focus. A resize that removes a trigger closes its popover and moves focus held by a removed
-  control to the control that replaced it.
-- Overflowing tabs scroll by chevron or wheel; "+" and the panel toggles do not move. A tab that
+- Overflowing tabs scroll by chevron or wheel; "+" does not move. A tab that
   becomes active or takes keyboard focus is scrolled into view.
 - Status bar and readouts give way independently (owner update, 2026-12-04): `StatusBar` takes
   the width remaining beside the fixed `600 px` `Readouts` view (`UK6` places ERC at `x = 760` at
@@ -822,7 +812,7 @@ and U8.5 build them and update it.
   `chevron-right`, `chevron-left`, `check`, `alert-triangle`, `info-circle`, `settings`,
   `keyboard`, `file`, `trash`, `restore`, `layout-sidebar`, `layout-bottombar`, `table`. The 0.1
   visual pass adds 12 more from 3.19.0: `pointer`, `point`, `tag`, `circuit-ground`,
-  `rotate-clockwise`, `flip-vertical`, `typography`, `hand-stop`, `grid-dots` (drafting dock),
+  `rotate-clockwise`, `flip-vertical`, `typography`, `hand-stop`, `grid-dots` (the drafting dock U8.1 removed),
   `adjustments-horizontal` (Settings), `layout-sidebar-left-collapse` and
   `layout-sidebar-left-expand` (Home sidebar toggle). The ERC issues popover (U6.2) adds 4 more
   from 3.19.0: `circle-x` (error rows), `circle-check` (clear), `chevron-up` (indicator) and
@@ -837,7 +827,7 @@ and U8.5 build them and update it.
   `ui/` paths. Each has a 20 × 20 viewBox and a 1.5 px rounded stroke tinted by the icon token.
 - The Study A toolbar glyphs (`UK3`, `UK4`) are also Omnia's own SVGs in
   `crates/omnia-app/assets/ui/`, every one a 20 × 20 viewBox in `currentColor` tinted by the
-  icon token: `wire-tool.svg` (drafting-dock Wire button and the `place.wire` action) and the
+  icon token: `wire-tool.svg` (the `place.wire` action and its toolbar button) and the
   twelve place-strip glyphs `place-sources.svg`, `place-basic.svg`, `place-diodes.svg`,
   `place-transistors.svg`, `place-analog.svg`, `place-logic.svg`, `place-mcu.svg`,
   `place-indicators.svg`, `place-power.svg`, `place-misc.svg`, `place-electromech.svg` and
@@ -1080,7 +1070,7 @@ tab. U7.2 and U7.3 are still built to this section; U8.2 then updates it.
 - Not in this pass: closed files and directory scans, a project file model, hierarchical sheets
   (UQ3), project editing, ERC mark, probe and note layers, per-document visibility.
 
-### UD23 Two stacked toolbars, no floating dock. DECIDED (UH6, 2026-12-26)
+### UD23 Two stacked toolbars, no floating dock. DECIDED (UH6, 2026-12-26); built by U8.1
 
 The mockup for UD23 to UD25 is `design/omnia-stacked-bars-agent.html`; open it in a browser.
 Its Toolbox tabs, tree, layers, dock toggles, theme and agent controls work; the other buttons,
@@ -1204,7 +1194,7 @@ agent's edit in it are illustrative.
   reused. A new design started from a project offers that folder in Save As.
 - **Remove from projects** forgets the path and touches no file. A folder that cannot be found
   keeps its card, marked "Folder not found".
-- **An unreadable `projects.ron`** starts an empty list and a toast (UD11). Because the list cannot
+- **An unreadable `projects.ron`**, including one with any invalid entry, starts an empty list and a toast (UD11). Because the list cannot
   be rebuilt, the first save after that keeps the old file as `projects.ron.bad`.
 - The Toolbox's Project tab is separate: it follows open designs and, by UQ30, does not scan
   subfolders.
@@ -1226,7 +1216,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
 | UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron`, `projects.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6, U9.1] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
-| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar, the open Toolbox (its tabs, then the active pane's stops; UD22, U7.1), sheet, instrument frames, strip, tabs, toggles, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
+| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (its tabs, then the active pane's stops; UD22, U7.1), sheet, instrument frames, strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
 | UINV15 | Only the active Toolbox pane is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). [U7.1] |
@@ -1276,7 +1266,7 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-disabled | With no selection, invoke Delete, Cut, Copy by key, menu and toolbar | Nothing changes (UINV5); items shown disabled. Headless. |
 | UTC-type-r | Open the threshold field in Preferences, type "R" and "Ctrl+Z"; with the key target `Sheet`, move in the field with the arrows and press Enter and Esc; then open a menu or popover and, with the field still focused, press the arrows, Enter and Esc again | The field receives the text; no rotate, no document undo. With the key target `Sheet` the arrows, Enter and Esc keep their text-field editing meaning; while a menu or popover is the key target the same keys yield to that overlay instead (UD3, UQ14). Headless. |
 | UTC-dock | Ctrl+1, Ctrl+2, Ctrl+3, drag the bottom splitter 100 px over 20 frames | Each toggle drawn next frame; the drag paints the sheet ≤ once per frame; sheet never below 320x240. Headless; bench. |
-| UTC-small | Resize to 960x600 at 1.0 and 1.5 | Toolbar collapses in UD12's order; tabs scroll; nothing overlaps (`debug_bounds`). Headless; golden. |
+| UTC-small | Resize to 960x600 at 1.0 and 1.5 | Both toolbar rows show every control (UINV17); tabs scroll; nothing overlaps (`debug_bounds`). Headless; golden. |
 | UTC-theme | Switch Graphite → Gray → Match system with the system dark | Every view re-renders once per switch; each open sheet repaints once; the golden equals a fresh start in that theme. Headless; golden; UB7 bench. |
 | UTC-scale | Shell at 1.25, change to 1.5 | Image equals a fresh window at 1.5. Golden (with T7.4 for the sheet). |
 | UTC-instrument | Open two instruments, drag one 200 px over 30 frames, click the other, Esc | Clicked frame on top and the key target; Esc makes the sheet the key target; GPUI focus stays on the sheet; sheet paints 0 throughout apart from the one modality-switch paint at Esc after the click (UQ15), counted separately. Headless; bench. |
@@ -1338,10 +1328,9 @@ crates/omnia-app/src/
   key_target.rs        KeyTargetRouter, KeyTarget, Nav routing (UD3, UQ14)            (U1.5, U4.5)
   chrome/mod.rs        tab_order constants and sheet-focus helper                    (U4.5)
   chrome/title_bar.rs  TitleBar (bare Home row), window controls                     (U1.5, 0.1)
-  chrome/dock.rs       DraftingDock: floating wire & drafting dock                   (0.1 pass)
   chrome/menu_bar.rs   MenuBar, menu popover, keyboard navigation                    (U1.5)
-  chrome/toolbar.rs    Toolbar, overflow                                             (U1.6, U4.3)
-  chrome/tab_strip.rs  TabStrip, panel toggles, scrolling                            (U1.7, U4.3)
+  chrome/toolbar.rs    Toolbar: two rows, active tool                                (U1.6, U8.1)
+  chrome/tab_strip.rs  TabStrip, scrolling                                           (U1.7, U4.3)
   status_bar.rs        StatusBar (T1.5's file, extended), hint dropping              (U1.8, U4.3)
   readout.rs           Readout element, Readouts, slot dropping                      (U1.8, U4.3)
   dialogs/             unsaved.rs, error.rs, prefs.rs, shortcuts.rs, about.rs        (U2.4, U3.3)
@@ -1388,7 +1377,8 @@ gpui::actions!(omnia, [NewDocument, Open, Save, SaveAs, CloseTab, Quit, ShowHome
     Undo, Redo, Cut, Copy, Paste, Delete, SelectAll, ZoomIn, ZoomOut, ZoomArea, ZoomFit,
     ToggleFullScreen, ToggleToolbox, ToggleSpreadsheet, ToggleResults, NextTab, PreviousTab,
     RunSimulation, PauseSimulation, StopSimulation, ShowShortcuts, About, FocusMenuBar,
-    SelectTool]);                          // SelectTool: Place > Select, V in Sheet (0.1 pass, UK4)
+    SelectTool,                            // SelectTool: Place > Select, V in Sheet (0.1 pass, UD23)
+    PlaceGround]);                         // PlaceGround: Place > Ground (U8.1, UD23)
 #[derive(Clone, PartialEq, gpui::Action)] pub struct OpenRecent { pub index: usize }
 #[derive(Clone, PartialEq, gpui::Action)] pub struct SetTheme { pub choice: ThemeChoice }
 #[derive(Clone, PartialEq, gpui::Action)] pub struct ToggleInstrument { pub kind: InstrumentKind }
@@ -1408,10 +1398,6 @@ pub struct ActionSpec {
     pub checked: fn(&CommandState) -> bool,
 }
 pub static ACTIONS: &[ActionSpec];
-pub enum DockTool { Select, Wire, Label }                          // UK4
-pub struct DockItem { pub key: &'static str, pub label: &'static str, pub icon: &'static str,
-                      pub action: Option<&'static str>, pub tool: Option<DockTool>, pub cluster: u8 }
-pub static DOCK_ITEMS: &[DockItem];                // the drafting dock's 12 buttons (UK4, UD3)
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub struct CommandState {
@@ -1516,16 +1502,20 @@ pub mod tab_order {                                                      // UINV
     pub const TOOLBAR_FILE: isize = 2_000;
     pub const TOOLBAR_EDIT: isize = 2_100;
     pub const TOOLBAR_ZOOM: isize = 2_200;
-    pub const TOOLBAR_PLACE_STRIP: isize = 2_300;
-    pub const TOOLBAR_IN_USE: isize = 2_400;
-    pub const TOOLBAR_ANALYSIS: isize = 2_500;
-    pub const TOOLBAR_SIM: isize = 2_600;
+    pub const TOOLBAR_PANELS: isize = 2_300;                             // U8.1
+    pub const TOOLBAR_ANALYSIS: isize = 2_400;
+    pub const TOOLBAR_SIM: isize = 2_450;
+    pub const TOOLBAR_PLACE_STRIP: isize = 2_500;                        // row 2
+    pub const TOOLBAR_IN_USE: isize = 2_550;
+    pub const TOOLBAR_COMPONENT: isize = 2_560;
+    pub const TOOLBAR_DRAW: isize = 2_600;                               // U8.1
+    pub const TOOLBAR_ORIENT: isize = 2_650;                             // U8.1
+    pub const TOOLBOX_BASE: isize = 2_700;
     pub const SHEET: isize = 3_000;
     pub const INSTRUMENT_FRAME_BASE: isize = 4_000;
     pub const INSTRUMENT_STRIP_BASE: isize = 5_000;
     pub const TAB_BASE: isize = 60_000;
     pub const TAB_NEW: isize = 69_999;
-    pub const PANEL_TOGGLE_BASE: isize = 70_000;
     pub const STATUS_BAR: isize = 80_000;
     pub fn configure_sheet_focus(handle: &FocusHandle);
 }
@@ -1533,25 +1523,15 @@ impl MenuBar { pub fn focus_handle(&self) -> &FocusHandle; }             // U4.5
 impl Toolbar {
     pub fn action_focus(&self, id: &str) -> Option<&FocusHandle>;        // U4.5
     pub fn analysis_focus(&self) -> &FocusHandle;                        // U4.5
-    pub fn place_focus(&self) -> &FocusHandle;                           // U4.3
-    pub fn zoom_focus(&self) -> &FocusHandle;                            // U4.3
-    pub fn overflow(&self) -> ToolbarOverflow;                           // U4.3
+    pub fn set_tool(&mut self, tool: Option<ToolbarTool>, cx: &mut Context<Self>); // U8.1
+    pub fn tool(&self) -> Option<ToolbarTool>;                           // U8.1
 }
-pub enum ToolbarPicker { Analysis, Place, InUse, Zoom }                  // Place, InUse, Zoom: U4.3
-pub enum ToolbarOverflow { None, PlaceStrip, InUsePicker, ZoomGroup }    // U4.3, UD12 order
-impl ToolbarOverflow {
-    pub const ALL: [Self; 4];
-    pub fn min_width(self) -> f32;
-    pub fn for_width(width: f32) -> Self;
-}
+pub enum ToolbarPicker { Analysis }
+pub enum ToolbarTool { Select, Wire }                                    // U8.1, UD23
 pub const TOOLBAR_PADDING_X: f32 = 10.0;                                 // U4.3, UK3
-pub const PLACE_BUTTON_WIDTH: f32 = 80.0;
-pub const ZOOM_BUTTON_WIDTH: f32 = 80.0;
-pub const OVERFLOW_POPOVER_WIDTH: f32 = 220.0;
-pub const OVERFLOW_LIST_MAX_HEIGHT: f32 = 440.0;
-pub const PLACE_OVERFLOW_POPOVER: PopoverId;
-pub const IN_USE_OVERFLOW_POPOVER: PopoverId;
-pub const ZOOM_OVERFLOW_POPOVER: PopoverId;
+pub const TOOLBAR_ROW_1_HEIGHT: f32 = 36.0;                              // U8.1, UK16
+pub const TOOLBAR_ROW_2_HEIGHT: f32 = 37.0;
+pub const PLACE_BUTTON_WIDTH: f32 = 32.0;
 pub enum TabStripEvent { Activate(usize), Close(usize) }
 impl EventEmitter<TabStripEvent> for TabStrip {}
 impl TabStrip {
@@ -1561,7 +1541,6 @@ impl TabStrip {
     pub fn set_tab_modified(&mut self, index: usize, modified: bool, cx: &mut Context<Self>);
     pub fn tab_focus(&self, index: usize) -> Option<&FocusHandle>;       // U4.5
     pub fn new_tab_focus(&self) -> Option<&FocusHandle>;                 // U4.5
-    pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle>;    // U4.5
     pub fn viewport(&self) -> &TabViewport;                              // U4.3
     pub fn scroll_offset(&self) -> f32;                                  // U4.3
 }
@@ -2111,7 +2090,7 @@ kept every default and approved section 14 as written.
 | UQ14 | At the pinned revision `Window::focus` calls `refresh()`, which re-renders every cached view, and a mouse-down focuses a focusable element (UG15). Chrome clicks and popovers that take focus would therefore repaint `SheetView`, against UINV2, UB3, UTC-menu-keys and UTC-instrument. Accept the repaint and reword those, or keep pointer input in the chrome from moving focus? | None (raised by U4.2 after UH0's draft). | 2026-11-23 (UH0): keep UINV2, UB3 and their paint counts. Neither a pointer action in the chrome nor F10/Alt+letter calls `Window::focus`; mouse-down focus is suppressed on chrome controls (UG15). The Shell root holds a key target (`Sheet`, `Menu`, `Popover(id)`, `Instrument(id)`); menus, popovers and instrument frames become the key target, not the focused element, and receive arrows, Enter, Esc and Tab through `Nav*` actions bound once in `Shell` and routed by the root's `KeyTarget` router (Esc is no longer a `Sheet` binding; T5.2 provides `SheetCanvas::cancel` instead) (UD2, UD3, UD5; UTC-menu-keys and UTC-instrument reworded to say GPUI focus stays on the sheet, paint counts unchanged). Chrome controls activate from their own mouse-down and mouse-up handlers, never `Div::on_click` (UG16). A focused text field yields navigation keys while an overlay is the key target. GPUI focus moves only for keyboard traversal (Tab, UINV12), for dialogs and text fields, which need the input handler, and when a command starts a canvas tool while focus is outside the sheet (U5.2's `PlacePart`: the tool needs `Sheet`'s bindings; at most one sheet repaint). None of these is a shell-only change under UINV2. If U1.5 finds this cannot be built at the pinned revision, it is set to `blocked (UQ14)` and returns to the owner; the invariants are not reworded to fit. **[U4.5 reconciliation note, 2026-12-03, owner confirmed:** Because `FloatingFrame` in `U4.5` participates in `UINV12` Tab traversal and coexists with open chrome controls (strip items, `tab-new`, the frame close button, the menu bar) without blocking `Tab`/`Shift+Tab`, `Enter`, or arrows, `KeyTargetRouter` narrows `KeyTarget::Instrument(_)` interception in `UD3` to `Nav::Cancel` (`Esc`) only. Pointer clicks and `Esc` still move no GPUI focus (`UTC-instrument` / `UINV2` / `UB3` paint counts unchanged), and `Menu` / `Popover` still intercept every `Nav*` action.**]** |
 | UQ15 | GPUI refreshes the whole window when input switches between mouse and keyboard (UG17), so a click then Esc (UTC-instrument), mouse input then F10 (UTC-menu-keys), or Tab then a pointer move repaints `SheetView` once, whatever the chrome does. Accept one sheet repaint per input-modality switch and say so in UINV2, UB3, UTC-menu-keys and UTC-instrument, or patch the pinned GPUI so a modality change refreshes only views that style on it? | Neither: UINV2, UB3 and the UTC rows stay as written. A task whose acceptance check fails only because of the UG17 refresh is set to `blocked (UQ15)`, records the counts with and without the modality-switch frame, and returns to the owner. | 2026-11-23, owner: accept. A switch between mouse and keyboard input may paint `SheetView` at most once (GPUI's refresh, UG17); shell-caused paints stay 0. UINV2, UB3, UTC-menu-keys and UTC-instrument say so, and every test and bench counts these as `modality_paints`, separately from shell paints, asserting `modality_paints <= modality_switches`. "Shell-caused sheet paints" means sheet paints minus modality paints; every roadmap check that says a sheet paint count is 0 means shell-caused paints, with modality paints bounded as above. GPUI is not patched. **2026-12-17, owner: fix the underlying keyboard repaint as U6.5; the existing allowance remains unchanged pending the GPUI upgrade gate.** |
 | UQ16 | `U1.10` originally created `crates/omnia-bench/src/ui.rs` and `bench idle --shell`, behind Windows goldens `U1.9`/`UH2`, which would block `U2.8` (and downstream `P3.1`). Decouple `ui.rs` creation so `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell` first, and `U1.10` extends `ui.rs` later? | Keep `U1.10` creating `ui.rs`. | 2026-12-01, owner (PR #179 unblocking thread): decouple. `U2.8` creates `crates/omnia-bench/src/ui.rs` (`open`, `save`, `autosave`, `tabs`) and `bench idle --shell [--docs N] [--modified]`; `U1.10` extends `ui.rs` with `menus`, `panels`, `chrome-hover`, `resize`, and `--shell` for `start`/`run`. |
-| UQ17 | Freeze `origin/main` (`38464ef7`, after PRs `#314`, `#316`, `#318`) as the `0.1.0` UI visual baseline before capturing Windows goldens and certifying the remaining Orion UI gates (`U1.10`, `U3.8`, `U4.7`, `U5.5`, `U5.6`), or land the FigCraft Study A Part Inspector refinement (PR `#317`, section `08` of `Screens · 0.1`) first? | Freeze `origin/main` for `0.1.0` and defer Study A to post-`0.1.0`. | 2026-12-11, owner: freeze `origin/main` (`38464ef7`) as the `0.1.0` UI visual baseline and defer Study A Part Inspector polish (`#317`) to post-`0.1.0`. Shipped `0.1.0` visuals (`UK2`, `UK4`, `UK7`–`UK9`, `UD12` `PartInspector`, `UD15` Home Option B, and the 3-instrument right strip) supersede the original `design/mockups/*.png` / `build-omnia.mjs` and the 2026-12-07 floating Home rail. Windows golden baselines (`UB8`, `RC3`) and remaining Orion UI gates target this frozen baseline without further visual churn. **2026-12-12, owner: freeze reopened for the Test Run 1 fixes.** PRs `#325` (source inspector waveform grouping, `UD12`), `#326` (Study A wire-tool and place-strip glyphs, `UK3`, `UK4`), `#327` (softer part selection frame) and `#328` (source label clearance and independent label drag and edit) may change the visual baseline. Once they merge, the Windows golden baselines (`UB8`, `RC3`) are recaptured on the merged `origin/main` and the remaining Orion UI gates target that baseline. The Study A Part Inspector refinement (PR `#317`) stays deferred to post-`0.1.0`. **2026-12-16, owner: implement PR `#322`’s floating XMM1 field meter (`S5.3`), with Windows visual review pending.** **2026-12-17, owner: Design Toolbox direction A locked (`UD22`).** Its build (U7) changes the Toolbox and the Inspector pane, not the docks-closed workspace; when it merges to `main` is `UQ28`, and U7.4 captures its Windows goldens (`UB8`, `RC3` procedure) with the Toolbox closed and open on each tab. **2026-12-27, owner: First boot is brought to its locked design.** PR `#405` rebuilds it to `Setup · verified 0.1` (`UK9`), the only First boot design; its Windows goldens are captured after it merges. The rest of the baseline stays as frozen. |
+| UQ17 | Freeze `origin/main` (`38464ef7`, after PRs `#314`, `#316`, `#318`) as the `0.1.0` UI visual baseline before capturing Windows goldens and certifying the remaining Orion UI gates (`U1.10`, `U3.8`, `U4.7`, `U5.5`, `U5.6`), or land the FigCraft Study A Part Inspector refinement (PR `#317`, section `08` of `Screens · 0.1`) first? | Freeze `origin/main` for `0.1.0` and defer Study A to post-`0.1.0`. | 2026-12-11, owner: freeze `origin/main` (`38464ef7`) as the `0.1.0` UI visual baseline and defer Study A Part Inspector polish (`#317`) to post-`0.1.0`. Shipped `0.1.0` visuals (`UK2`, `UK4`, `UK7`–`UK9`, `UD12` `PartInspector`, `UD15` Home Option B, and the 3-instrument right strip) supersede the original `design/mockups/*.png` / `build-omnia.mjs` and the 2026-12-07 floating Home rail. Windows golden baselines (`UB8`, `RC3`) and remaining Orion UI gates target this frozen baseline without further visual churn. **2026-12-12, owner: freeze reopened for the Test Run 1 fixes.** PRs `#325` (source inspector waveform grouping, `UD12`), `#326` (Study A wire-tool and place-strip glyphs, `UK3`, `UK4`), `#327` (softer part selection frame) and `#328` (source label clearance and independent label drag and edit) may change the visual baseline. Once they merge, the Windows golden baselines (`UB8`, `RC3`) are recaptured on the merged `origin/main` and the remaining Orion UI gates target that baseline. The Study A Part Inspector refinement (PR `#317`) stays deferred to post-`0.1.0`. **2026-12-16, owner: implement PR `#322`’s floating XMM1 field meter (`S5.3`), with Windows visual review pending.** **2026-12-17, owner: Design Toolbox direction A locked (`UD22`).** Its build (U7) changes the Toolbox and the Inspector pane, not the docks-closed workspace; when it merges to `main` is `UQ28`, and U7.4 captures its Windows goldens (`UB8`, `RC3` procedure) with the Toolbox closed and open on each tab. **2026-12-27, owner: First boot is brought to its locked design.** PR `#405` rebuilds it to `Setup · verified 0.1` (`UK9`), the only First boot design; its Windows goldens are captured after it merges. **2026-12-27, owner: saved project folders (`UD26`, U9) merge before the tag (`UQ35`).** U9.2 to U9.4 change Home; U9.5 captures its Windows goldens. The rest of the baseline stays as frozen. |
 | UQ18 | Where does the component wizard's Export write its `.opart`? | The native save picker (`prompt_for_new_path`, UG4) suggests `<part id>.opart` in the active document's folder, else the home folder. Export never replaces an existing file: if the name is taken it says so and writes nothing. The Exported screen shows the path with Show in folder. | Open (raised by #342 review, 2026-12-15). |
 | UQ19 | May the wizard also install the new part into a PQ4 library folder or the open document? | No. Export only writes the file. Review's validation mount is temporary. Installing is a separate, later feature. | Open (raised by #342 review, 2026-12-15). |
 | UQ20 | Which licence does an authored part carry? | With a bundled model, its `[license]` (`spdx`, `source`) is copied. With a model file, the `SPDX-License-Identifier` comment in it, if any, is recorded with `source = "model.lib"`; otherwise no `[license]` table is written and Review shows "Not stated". No model, no table. PK11 governs bundled files only and is not applied to exported parts. | Open (raised by #342 review, 2026-12-15). |
@@ -2122,10 +2101,10 @@ kept every default and approved section 14 as written.
 | UQ25 | Does the active Toolbox tab survive relaunch? | No. It belongs to the window and defaults to Inspector. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ26 | Does selecting a part switch the Toolbox to Inspector? | Only `PartActivated` (double-click) switches to Inspector and focuses the field. A plain selection does not. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
 | UQ27 | What is the Project tab's Instruments count? | Placed parts of the Instrument symbol class in the document, not open floating instrument frames. | Open (proposed in `docs/design-toolbox-plan.md`, 2026-12-17). |
-| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. **2026-12-27, owner: override the hold for U7.2 (PR #393) and U7.3 (PR #391) too, merging #393 and then #391 before the `0.1.0` tag.** U8 and A6 keep theirs (UQ31). |
+| UQ28 | Does the Design Toolbox (U7) merge before `0.1.0`, given the `UQ17` baseline freeze? | No, as with the deferred Study A Part Inspector refinement: U7.1, U7.2 and U7.3 are built and reviewed now and merge after the `0.1.0` tag. T8.2 may merge earlier, because with every layer on it changes nothing visible. | 2026-12-18, owner: override the post-`0.1.0` hold for U7.1 (PR #379) and merge it with T8.2 (PR #380) once CI is green. U7.2 and U7.3 retain the default hold. **2026-12-27, owner: override the hold for U7.2 (PR #393) and U7.3 (PR #391) too, merging #393 and then #391 before the `0.1.0` tag.** U8 and A6 kept theirs until the owner's later answer the same day (UQ31). |
 | UQ29 | Does the floating dock go away completely (UD23)? | Yes. Its working buttons and Ground move to row 2; keeping both would repeat them. | 2026-12-26, owner: approved UD23 at UH6; default kept. |
 | UQ30 | Does the Project tab also list closed designs in the same folders (UD24)? The mockup draws them. | No: UQ22's default stands, open designs only. The proposal recommends yes, limited to `.omnia` files directly in the folders of open designs; U8.4 builds it only on a yes. | 2026-12-26, owner at UH6: **yes**, limited as recommended. Once U8.4 lands this replaces UQ22's "open designs only"; subfolders are still not scanned. |
-| UQ31 | When do U8 and A6 merge, given the `UQ17` freeze? | After the `0.1.0` tag, and after U7.2 and U7.3. | Default kept at UH6, 2026-12-26. A4.6 is a separate exception (mcp-plan.md AQ19). |
+| UQ31 | When do U8 and A6 merge, given the `UQ17` freeze? | After the `0.1.0` tag, and after U7.2 and U7.3. | Default kept at UH6, 2026-12-26. **2026-12-27, owner: lift the hold.** U8 and A6 may be built and merged before the `0.1.0` tag, still after U7.2 and U7.3 and each task's own dependencies. A4.6 is a separate exception (mcp-plan.md AQ19). |
 | UQ32 | If UD24 is approved, are Windows goldens still captured for the three-top-tab Toolbox (U7.4)? | No. U8.6 captures the new layout and replaces U7.4 and UH5. If UD24 is declined, U7.4 runs as written. | 2026-12-26, owner: approved UD24 at UH6; default kept, so U7.4 and UH5 are replaced by U8.6 and UH7. |
 | UQ33 | Does a saved project include designs in subfolders (UD26)? | No, top level only. | 2026-12-27, owner: **yes**, include subfolders. Bounded by UK19. UQ30 is unchanged for the Toolbox's Project tab. |
 | UQ34 | Does opening or saving a design save its folder as a project (UD26)? | No. It shows under "Recent folders" with "Add to projects". | Default kept (owner, 2026-12-27). |
