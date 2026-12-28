@@ -33,6 +33,9 @@ const FEATURE_CLIENT_INFO: &str = "client_info";
 /// The most of a client's name worth sending. The app cleans it and cuts it to AK9.
 const CLIENT_NAME_SEND_CHARS: usize = 256;
 
+/// How long a request whose write failed waits for the reader to say why.
+const CLOSE_REASON_WAIT: Duration = Duration::from_secs(1);
+
 /// Why the channel closed, as told to the person running the client.
 const CLOSED_UNEXPECTEDLY: &str = "local app channel closed";
 const CLOSED_BY_APP: &str = "app shut down";
@@ -109,6 +112,14 @@ struct SharedState {
     in_flight: Mutex<BTreeMap<u64, mpsc::Sender<InFlightMsg>>>,
     pong_waiters: Mutex<VecDeque<mpsc::Sender<bool>>>,
     events: Mutex<Option<mpsc::Sender<BridgeEvent>>>,
+}
+
+impl SharedState {
+    fn closed_event(&self) -> BridgeEvent {
+        BridgeEvent::Shutdown {
+            by_user: self.close_reason.get() == Some(&CLOSED_BY_USER),
+        }
+    }
 }
 
 /// Connected, authenticated local-channel bridge to `omnia-app`.
@@ -215,7 +226,13 @@ impl BridgeClient {
 
     /// Installs or replaces the async event channel for `mcp`.
     pub(crate) fn set_event_sender(&self, sender: mpsc::Sender<BridgeEvent>) {
-        *self.shared.events.lock().expect("events mutex") = Some(sender);
+        let mut events = self.shared.events.lock().expect("events mutex");
+        // The reader sets `closed` before it looks for a sender. If it found none, its event is
+        // repeated here; the receiver ends at the first.
+        if self.shared.closed.load(Ordering::Acquire) {
+            let _ = sender.send(self.shared.closed_event());
+        }
+        *events = Some(sender);
     }
 
     /// Allocates the next monotonic request id on this channel.
@@ -273,12 +290,24 @@ impl BridgeClient {
         };
 
         if let Err(err) = self.send_bytes(frame.as_bytes()) {
+            // A write fails when the app has closed the channel, and the reader is about to learn
+            // why. A frame that is too long was never written.
+            let closed = if err.kind() == io::ErrorKind::InvalidInput {
+                None
+            } else {
+                rx.recv_timeout(CLOSE_REASON_WAIT).ok()
+            };
             self.shared
                 .in_flight
                 .lock()
                 .expect("in_flight mutex")
                 .remove(&id);
-            return Err(err);
+            return Err(match closed {
+                Some(InFlightMsg::Closed(reason)) => {
+                    io::Error::new(io::ErrorKind::ConnectionReset, reason)
+                }
+                _ => err,
+            });
         }
 
         let mut cancel_sent = false;
@@ -480,9 +509,7 @@ fn run_reader(stream: &mut PlatformStream, shared: &Arc<SharedState>) {
         let _ = tx.send(false);
     }
     if let Some(tx) = shared.events.lock().expect("events mutex").as_ref() {
-        let _ = tx.send(BridgeEvent::Shutdown {
-            by_user: reason == CLOSED_BY_USER,
-        });
+        let _ = tx.send(shared.closed_event());
     }
 }
 
@@ -1978,10 +2005,13 @@ mod tests {
             let client =
                 BridgeClient::connect(ClientKind::Serve, Some(&token_path), None).expect("connect");
             let stream = server.join().expect("server");
-            client.set_event_sender(tx);
             while !client.shared.closed.load(Ordering::Acquire) {
                 thread::sleep(Duration::from_millis(1));
             }
+            // A server that starts listening only now still learns that it has ended.
+            client.set_event_sender(tx);
+            let by_user = reason == CLOSED_BY_USER;
+            assert_eq!(rx.try_recv(), Ok(BridgeEvent::Shutdown { by_user }));
             let req = Request::from_slice(br#"{"op":"new","params":{}}"#).expect("request");
             let err = client.request(Form::Envelope, &req).expect_err("closed");
             assert_eq!(err.to_string(), reason);
@@ -1989,6 +2019,41 @@ mod tests {
             drop((client, stream, rx));
             let _ = fs::remove_dir_all(&base);
         }
+    }
+
+    /// A6.2: a request whose write fails because the app closed the channel says why it closed.
+    #[cfg(unix)]
+    #[test]
+    fn a6_2_a_request_cut_off_while_it_is_written_gets_the_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let base = temp_dir("cut");
+        write_owner_only_dir(&base);
+        let sock = base.join("agent.sock");
+        let token_path = base.join("agent.token");
+        write_token_file(&token_path, &sock.to_string_lossy(), 0o600);
+        let listener = UnixListener::bind(&sock).expect("bind");
+        fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).expect("chmod");
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            read_frame(&mut stream).expect("hello");
+            let welcome = br#"{"type":"welcome","protocol":1,"session_id":1,"docs":[]}"#;
+            write_frame(&mut stream, welcome).expect("welcome");
+            // The start of a request too long for the socket's buffer: its writer is waiting.
+            stream.read_exact(&mut [0; 4]).expect("request header");
+            let last = br#"{"type":"shutdown","reason":"disconnected_by_user"}"#;
+            write_frame(&mut stream, last).expect("shutdown");
+        });
+        let client =
+            BridgeClient::connect(ClientKind::Serve, Some(&token_path), None).expect("connect");
+        let path = "p".repeat(4 * 1024 * 1024);
+        let open = json!({ "op": "open", "params": { "path": path } });
+        let req = Request::from_slice(open.to_string().as_bytes()).expect("request");
+        let err = client.request(Form::Envelope, &req).expect_err("closed");
+        assert_eq!(err.to_string(), CLOSED_BY_USER);
+        server.join().expect("server");
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]

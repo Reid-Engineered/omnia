@@ -1086,10 +1086,8 @@ impl<'a> Server<'a> {
             }
         };
 
-        if stateless {
-            // There is no handshake: the first request that carries a name gives it.
-            self.backend
-                .send_client_name(meta.and_then(|m| m.get(META_CLIENT_INFO)));
+        if stateless && !commit_stateless {
+            self.send_stateless_name(params);
         }
 
         let mode = DispatchMode {
@@ -1106,14 +1104,14 @@ impl<'a> Server<'a> {
             }
             "server/discover" => {
                 if commit_stateless {
-                    self.era = Era::Stateless;
+                    self.enter_stateless(params);
                 }
                 out.push(format_result(id, &self.server_discover()));
             }
             "tools/list" => match self.tools_list(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1123,7 +1121,7 @@ impl<'a> Server<'a> {
             "resources/list" => match self.resources_list(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1132,7 +1130,7 @@ impl<'a> Server<'a> {
             "resources/templates/list" => match self.resources_templates_list(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1141,7 +1139,7 @@ impl<'a> Server<'a> {
             "resources/read" => match self.resources_read(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1158,7 +1156,7 @@ impl<'a> Server<'a> {
             "subscriptions/listen" => match self.subscriptions_listen(id, params) {
                 Ok(ack) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(ack);
                 }
@@ -1167,7 +1165,7 @@ impl<'a> Server<'a> {
             "prompts/list" => match self.prompts_list(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1176,7 +1174,7 @@ impl<'a> Server<'a> {
             "prompts/get" => match self.prompts_get(params, stateless) {
                 Ok(result) => {
                     if commit_stateless {
-                        self.era = Era::Stateless;
+                        self.enter_stateless(params);
                     }
                     out.push(format_result(id, &result));
                 }
@@ -1191,6 +1189,19 @@ impl<'a> Server<'a> {
             }
         }
         out
+    }
+
+    /// Locks the stateless era on the first request that passes its method's checks.
+    fn enter_stateless(&mut self, params: &Map<String, Value>) {
+        self.era = Era::Stateless;
+        self.send_stateless_name(params);
+    }
+
+    /// There is no handshake in this era: the first accepted request that carries a name gives it.
+    fn send_stateless_name(&self, params: &Map<String, Value>) {
+        let meta = params.get("_meta").and_then(Value::as_object);
+        self.backend
+            .send_client_name(meta.and_then(|m| m.get(META_CLIENT_INFO)));
     }
 
     // ---- lifecycle and discovery -----------------------------------------------------------
@@ -1361,7 +1372,7 @@ impl<'a> Server<'a> {
         // Tool name and CallToolRequestParams wire shape are valid: if this is the opening
         // stateless request, commit the stateless era now before invoking the service.
         if commit_stateless {
-            self.era = Era::Stateless;
+            self.enter_stateless(params);
         }
 
         // Decode tool arguments strictly from their exact raw JSON slice so duplicate keys,
@@ -5404,6 +5415,7 @@ mod tests {
         (seen, ended)
     }
 
+    #[cfg(unix)]
     const APP_QUIT: &[u8] = br#"{"type":"shutdown"}"#;
 
     #[cfg(unix)]
@@ -5485,6 +5497,26 @@ mod tests {
         lines.push(with(21, "tools/call", call.clone(), second));
         let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
         assert_eq!(names_sent(&seen), [&long[..256]]);
+        ended.expect("served");
+
+        // The opening request can be the tool call itself. Its name still arrives before it.
+        let info = Some(json!({ "name": "opening" }));
+        let line = with(1, "tools/call", call.clone(), info);
+        let (seen, ended) = attach_and_call(features(), &[line], APP_QUIT);
+        assert_eq!(names_sent(&seen), ["opening"]);
+        assert_eq!(seen[0]["type"], "client_info");
+        ended.expect("served");
+
+        // A refused request selects no era, so it gives no name to the handshake that follows.
+        let refused = Some(json!({ "name": "refused" }));
+        let lines = [
+            with(9, "tools/list", json!({ "cursor": "bad" }), refused),
+            handshake_init("2025-11-25"),
+            initialized_notif(),
+            new_doc_call(2),
+        ];
+        let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
+        assert_eq!(names_sent(&seen), ["omnia-test"]);
         ended.expect("served");
 
         for info in nameless {

@@ -41,6 +41,9 @@ const TOKEN_HEX_LEN: usize = 64;
 /// Optional messages this app accepts, named in `welcome` so that a bridge never sends one to an
 /// app that would close the connection over it (mcp-plan.md 11.6.7).
 const FEATURES: [&str; 1] = ["client_info"];
+/// How long a client may take to read what was sent before its connection is cut. Without a limit
+/// one that stopped reading would keep its connection, and the app's exit, waiting.
+const CLOSE_GRACE: Duration = Duration::from_secs(1);
 const SHUTDOWN_APP_QUIT: &[u8] = br#"{"type":"shutdown"}"#;
 const SHUTDOWN_BY_USER: &[u8] = br#"{"type":"shutdown","reason":"disconnected_by_user"}"#;
 
@@ -76,15 +79,8 @@ impl AgentIpcHandle {
         if self.state.stopped.swap(true, Ordering::AcqRel) {
             return;
         }
-        let senders: Vec<mpsc::Sender<WriterMsg>> = {
-            let clients = self.state.clients.lock().expect("clients mutex");
-            clients
-                .values()
-                .map(|c| c.writer_tx.clone())
-                .collect::<Vec<_>>()
-        };
-        for tx in senders {
-            let _ = tx.send(WriterMsg::Shutdown(SHUTDOWN_APP_QUIT));
+        for client in self.state.clients.lock().expect("clients mutex").values() {
+            close_connection(&client.writer_tx, &client.connection, SHUTDOWN_APP_QUIT);
         }
         self.state.queue.close();
         let conn_shutdowns: Vec<StreamShutdown> = {
@@ -264,7 +260,7 @@ fn handle_host_event(
                 .remove(session);
             let clients = state.clients.lock().expect("clients mutex");
             for client in clients.values().filter(|c| c.session == *session) {
-                let _ = client.writer_tx.send(WriterMsg::Shutdown(SHUTDOWN_BY_USER));
+                close_connection(&client.writer_tx, &client.connection, SHUTDOWN_BY_USER);
             }
         }
         AgentHostEvent::JobUpdated { session, job_id } => {
@@ -459,6 +455,29 @@ struct ClientRecord {
     session: SessionId,
     subscribed_uris: Arc<Mutex<BTreeSet<String>>>,
     writer_tx: mpsc::Sender<WriterMsg>,
+    connection: Arc<StreamShutdown>,
+}
+
+/// Sends `frame` as the last one, and cuts the connection if the client has not read it after
+/// [`CLOSE_GRACE`].
+fn close_connection(
+    writer_tx: &mpsc::Sender<WriterMsg>,
+    connection: &Arc<StreamShutdown>,
+    frame: &'static [u8],
+) {
+    if writer_tx.send(WriterMsg::Shutdown(frame)).is_err() {
+        return;
+    }
+    let connection = Arc::downgrade(connection);
+    let _ = thread::Builder::new()
+        .name("omnia-agent-ipc-close".into())
+        .spawn(move || {
+            thread::sleep(CLOSE_GRACE);
+            // Gone when the connection has ended by itself, as it normally has.
+            if let Some(connection) = connection.upgrade() {
+                connection.cut();
+            }
+        });
 }
 
 struct ServerState {
@@ -698,6 +717,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
         return;
     };
     let (writer_tx, writer_rx) = mpsc::channel::<WriterMsg>();
+    let connection = Arc::new(shutdown_handle);
     let subscribed_uris = Arc::new(Mutex::new(BTreeSet::new()));
     {
         let mut clients = state.clients.lock().expect("clients mutex");
@@ -707,6 +727,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
                 session,
                 subscribed_uris: Arc::clone(&subscribed_uris),
                 writer_tx: writer_tx.clone(),
+                connection: Arc::clone(&connection),
             },
         );
         // Remove while still holding `clients` (matching `shutdown()`'s lock order) so
@@ -719,9 +740,10 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
     }
     // Disconnected by the person before `clients` had this connection to tell.
     if !state.is_active(session) && !state.stopped.load(Ordering::Acquire) {
-        let _ = writer_tx.send(WriterMsg::Shutdown(SHUTDOWN_BY_USER));
+        close_connection(&writer_tx, &connection, SHUTDOWN_BY_USER);
     }
 
+    let writer_connection = Arc::clone(&connection);
     let writer_handle = thread::Builder::new()
         .name(format!("omnia-agent-ipc-write-{conn_id}"))
         .spawn(move || {
@@ -738,7 +760,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
                     }
                 }
             }
-            shutdown_handle.shutdown();
+            writer_connection.shutdown();
         });
 
     let in_flight: Arc<Mutex<BTreeMap<u64, CancelToken>>> = Arc::new(Mutex::new(BTreeMap::new()));
@@ -826,7 +848,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
         .lock()
         .expect("clients mutex")
         .remove(&conn_id);
-    let _ = writer_tx.send(WriterMsg::Shutdown(SHUTDOWN_APP_QUIT));
+    close_connection(&writer_tx, &connection, SHUTDOWN_APP_QUIT);
     let _ = state.queue.push(UiCommand::Detach { session });
     if let Ok(handle) = writer_handle {
         let _ = handle.join();
@@ -1319,6 +1341,11 @@ mod platform_unix {
                 let _ = stream.shutdown(Shutdown::Both);
             }
         }
+
+        /// Ends a write the client is not reading.
+        pub(super) fn cut(&self) {
+            self.shutdown();
+        }
     }
 
     impl Read for PlatformStream {
@@ -1505,8 +1532,8 @@ mod platform_windows {
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
-        PIPE_TYPE_BYTE, PIPE_WAIT,
+        ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_BYTE,
+        PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
     };
     use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
     use windows_sys::Win32::System::Threading::{
@@ -1835,6 +1862,15 @@ mod platform_windows {
             // SAFETY: signal per-connection stop first, then cancel any pending overlapped I/O.
             let _ = unsafe { SetEvent(self.conn_stop_event.as_raw_handle()) };
             let _ = unsafe { CancelIoEx(self.handle.as_raw_handle(), null()) };
+        }
+
+        /// Ends a write or a flush the client is not reading. `FlushFileBuffers` waits for the
+        /// client however long it takes and only disconnecting the pipe releases it, which also
+        /// drops what the client had not read.
+        pub(super) fn cut(&self) {
+            self.shutdown();
+            // SAFETY: `handle` is a live server end of a named pipe.
+            let _ = unsafe { DisconnectNamedPipe(self.handle.as_raw_handle()) };
         }
     }
 
@@ -2217,6 +2253,51 @@ mod tests {
         );
     }
 
+    /// A6.2: cutting a connection releases a writer whose client reads nothing, whether the frame
+    /// fits the transport's buffer (a pipe's flush waits) or not (the write waits).
+    #[test]
+    fn a6_2_cutting_a_connection_releases_its_writer() {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        for len in [16, 4 * 1024 * 1024] {
+            let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("oipc_cut_{}_{seq}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            ensure_owner_only_dir(&dir).expect("runtime dir");
+            // A pipe name holds a process id. This one is no running app's.
+            let id = std::process::id() ^ (0x4000_0000 + seq as u32);
+            let (mut listener, endpoint) = bind_platform_listener(&dir, id).expect("listener");
+            let client = thread::spawn(move || {
+                #[cfg(unix)]
+                let client = std::os::unix::net::UnixStream::connect(&endpoint);
+                #[cfg(windows)]
+                let client = fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&endpoint);
+                client.expect("connect")
+            });
+            let stopped = AtomicBool::new(false);
+            let mut stream = listener.accept(&stopped).expect("accept").expect("client");
+            let client = client.join().expect("client thread");
+            let connection = stream.shutdown_handle();
+            let (done_tx, done_rx) = mpsc::channel();
+            thread::spawn(move || {
+                let _ = write_frame(&mut stream, &vec![b' '; len]);
+                let _ = done_tx.send(());
+            });
+            let early = done_rx.recv_timeout(Duration::from_millis(200));
+            if cfg!(windows) || len > 16 {
+                assert!(early.is_err(), "the writer should wait for its client");
+                connection.cut();
+                done_rx
+                    .recv_timeout(Duration::from_secs(10))
+                    .expect("cutting the connection releases the writer");
+            }
+            drop(client);
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
     #[cfg(unix)]
     mod unix_tests {
         use super::*;
@@ -2412,6 +2493,7 @@ mod tests {
                     write_frame(&mut s, hello.to_string().as_bytes()).expect("hello");
                     let welcome = next(&mut s).expect("welcome");
                     assert_eq!(welcome["features"], json!(["client_info"]));
+                    assert_released_bridge_accepts(&welcome);
                     for frame in frames {
                         write_frame(&mut s, frame.to_string().as_bytes()).expect("frame");
                     }
@@ -2446,6 +2528,23 @@ mod tests {
             fn drop(&mut self) {
                 self.ipc.shutdown();
                 let _ = fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        /// The rules by which `bridge.rs` in 0.1.0-pre.1 to 0.1.0-pre.5 takes a `welcome`. Frozen:
+        /// those bridges stay in use, so a change here means the app has broken them.
+        fn assert_released_bridge_accepts(welcome: &Value) {
+            assert_eq!(welcome["type"], "welcome");
+            assert_eq!(welcome["protocol"].as_u64(), Some(1));
+            for doc in welcome["docs"].as_array().expect("docs") {
+                let doc = doc.as_object().expect("doc object");
+                let id = doc["doc_id"].as_str().expect("doc_id");
+                assert!(id.parse::<DocId>().is_ok(), "{id}");
+                assert!(
+                    doc.get("path")
+                        .is_none_or(|path| path.is_null() || path.is_string())
+                );
+                assert!(doc["revision"].is_u64() && doc["dirty"].is_boolean());
             }
         }
 
@@ -2587,6 +2686,39 @@ mod tests {
                 None,
                 "a name ends with its session"
             );
+        }
+
+        /// A6.2: a client that stopped reading holds up neither Disconnect nor the app's exit.
+        #[gpui::test]
+        fn a6_2_a_client_that_stops_reading_is_cut(cx: &mut TestAppContext) {
+            let (h, cx) = open(cx);
+            for quit in [false, true] {
+                let mut app = Served::start(&h, Policy::headless(Roots::empty()), "stall", cx);
+                let mut s = app.attach(vec![], cx);
+                let session = app.sessions(cx)[0].session;
+                for id in 0..200 {
+                    let request = json!({
+                        "type": "request", "id": id, "form": "envelope",
+                        "payload": { "op": "capabilities", "params": {} }
+                    });
+                    write_frame(&mut s, request.to_string().as_bytes()).expect("request");
+                }
+                pump_until(cx, |cx| {
+                    app.host.read_with(cx, |host, _| {
+                        host.activity().map(|entry| entry.count).max() >= Some(200)
+                    })
+                });
+                let start = Instant::now();
+                if quit {
+                    app.ipc.shutdown();
+                } else {
+                    assert!(app.disconnect(session, cx));
+                    pump_until(cx, |_| app.ipc.state.clients.lock().unwrap().is_empty());
+                }
+                assert!(start.elapsed() >= CLOSE_GRACE, "the client was not stalled");
+                assert!(start.elapsed() < Duration::from_secs(8));
+                drop(s);
+            }
         }
 
         /// A6.2: requests already queued when the person disconnects neither run nor are logged.

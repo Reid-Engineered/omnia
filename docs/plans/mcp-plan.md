@@ -1449,8 +1449,8 @@ never used for a decision. Without one the panel says "MCP client", "Command-lin
 **Name message.** `welcome` gains `"features": ["client_info"]`. Only when it is present may the
 bridge send `{"type":"client_info","name":"…"}`, once, after `initialize`. An older app or bridge
 on either side keeps working without a name. In the stateless era (10.5) the name is
-`_meta["io.modelcontextprotocol/clientInfo"].name` of the first request that carries one, sent
-before that request. A blank name is not sent, and the bridge sends at most 256 characters; the
+`_meta["io.modelcontextprotocol/clientInfo"].name` of the first accepted request that carries
+one, sent before that request. A request that is refused before an era is chosen gives no name. A blank name is not sent, and the bridge sends at most 256 characters; the
 app does the cleaning and the cut to AK9. The app counts only the first message, even one whose
 name cannot be shown. `serve` and `call` send none.
 
@@ -1460,7 +1460,8 @@ session; it does not stop the client from attaching again (AQ17). `omnia mcp --a
 code 1 and "disconnected by the user in Omnia" on standard error; `serve --attach` ends the same
 way at its next request. The shutdown is the last frame, so a call in flight ends in the bridge
 with that reason. A request the app had received but not started never runs. When the app quits
-the message has no reason, as before.
+the message has no reason, as before. Whatever closes it, a client that has not read what it was
+sent within one second is cut off, so it can hold up neither Disconnect nor the app's exit.
 
 **Activity.** One entry per finished request, attach and detach, newest first. An entry holds the
 local time, a fixed label for the operation, counts, and the outcome (approved by you, approved
