@@ -9,6 +9,7 @@
 pub mod cards;
 pub mod plugins;
 pub mod preview;
+pub(crate) mod project_list;
 pub mod projects;
 pub mod sidebar;
 
@@ -184,6 +185,12 @@ pub enum HomeEvent {
     DiscardRecovery(RecoveryEntry),
     RemoveRecent(PathBuf),
     OpenTemplate(TemplateItem),
+    /// Asks for a folder to save as a project (`UD26`).
+    AddFolder,
+    /// Saves a folder as a project (`UD26`).
+    AddProject(PathBuf),
+    /// Forgets a saved project; its folder is left alone (`UD26`).
+    RemoveProject(PathBuf),
     /// The sidebar's Settings row (`UK8`): the Preferences dialog (`UD14`).
     OpenSettings,
 }
@@ -213,6 +220,7 @@ pub struct HomeScreen {
     projects: Vec<ProjectFolder>,
     saved_projects: Vec<projects::SavedProject>,
     scans: projects::ScanQueue,
+    real_paths: projects::RealPaths,
     open_project: projects::OpenProject,
     recovery_entries: Vec<RecoveryCardData>,
     templates: Vec<TemplateItem>,
@@ -293,6 +301,7 @@ impl HomeScreen {
             projects: Vec::new(),
             saved_projects: Vec::new(),
             scans: projects::ScanQueue::default(),
+            real_paths: projects::RealPaths::default(),
             open_project: projects::OpenProject::default(),
             recovery_entries: Vec::new(),
             templates: Vec::new(),
@@ -544,7 +553,6 @@ impl HomeScreen {
             .try_global::<RecentFiles>()
             .map(RecentFiles::entries)
             .unwrap_or(&[]);
-        self.projects = build_project_folders(raw_recent);
         let home_dir = home_dir_path();
         self.recent_entries = raw_recent
             .iter()
@@ -552,9 +560,9 @@ impl HomeScreen {
             .map(|entry| build_recent_card(entry, now, home_dir.as_deref()))
             .collect();
         self.refresh_saved_projects(cx);
+        self.rebuild_recent_folders(cx);
+        self.resolve_recent_folders(cx);
         let saved = &self.saved_projects;
-        self.projects
-            .retain(|folder| !saved.iter().any(|p| folder.path.starts_with(&p.path)));
         if let Some(selected) = &self.selected_project
             && !self.projects.iter().any(|p| p.path == *selected)
             && !saved.iter().any(|p| p.path == *selected)

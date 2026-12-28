@@ -797,8 +797,8 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
     yet, so their cards have no status pill.
   - `Projects` (`UQ3`, folders of standalone `.omnia` sheets): Chakra Petch `Projects` header,
     `+ New project ⇧⌘N`, `Add folder…`, multi-sheet mosaic folder cards, and a dashed `+ New
-    project` card. How projects are saved, scanned and created is UD26 (U9); until U9.3 adds
-    the actions no project can be saved, so the cards still come from recent files.
+    project` card. How projects are saved, scanned and created is UD26 (U9). U9.3 built
+    `Add folder…`; both `New project` entries come with U9.4.
 - First boot (`Setup · verified 0.1`, locked 2026-12-03): Appearance, Schematic symbols, Part
   libraries, and Simulator (`ngspice` stable / `RIS-C` preview), Enter accepts defaults and writes
   `prefs.ron`.
@@ -1213,7 +1213,8 @@ agent's edit in it are illustrative.
 - **Two groups.** Saved projects first. Then "Recent folders": parent folders of recent files that
   are neither saved nor inside a saved project, each with "Add to projects". Opening or saving a
   design never saves its folder (UQ34). A recent folder is not scanned: its count and its view are
-  its recent designs, as before. With no saved project the page looks as it did before U9.
+  its recent designs, as before. With no saved project the
+  "Recent folders" heading is left out.
 - **Project view.** A saved project opens under Projects with its sheet count, search, Grid and
   List, and "All projects". `Recent | Examples` is not shown there. Recovery copies of its designs
   come first. Only the drawn designs are read (UK20).
@@ -1222,13 +1223,21 @@ agent's edit in it are illustrative.
   until it is left. An unreadable
   design keeps its card, without artwork.
 - **Add folder…** uses the native picker (UG4). Whether the choice is an already saved folder under
-  another name (`files::paths_match`) is decided off the UI thread. **New project** (Ctrl+Shift+N)
+  another name (`files::paths_match`) is decided off the UI thread; if so, a toast names the saved
+  one. Leaving saved folders out of "Recent folders" compares real paths too, also resolved in the
+  background, so another name for a saved folder can show there briefly after launch. With no
+  picker the error dialog opens, or a toast if another dialog is open (UD11). **New project** (Ctrl+Shift+N)
   asks for a name and a location and creates the folder; an existing name is an error, never
   reused. A new design started from a project offers that folder in Save As.
-- **Remove from projects** forgets the path and touches no file. A folder that cannot be found
-  keeps its card, marked "Folder not found"; one without permission says "Folder can't be read".
+- **Remove from projects**, in the project's view, forgets the path and touches no file.
+  A folder that cannot be found keeps its card, marked "Folder not found"; one without permission
+  says "Folder can't be read".
 - **An unreadable `projects.ron`**, including one with any invalid entry, starts an empty list and a toast (UD11). Because the list cannot
-  be rebuilt, the first save after that keeps the old file as `projects.ron.bad`.
+  be rebuilt, the first save after that keeps the old file as `projects.ron.bad`, replacing an
+  earlier one.
+- **Saving** runs in the background after each change. An older write never replaces a newer one,
+  and quitting waits for a change not yet on disk. A failed save shows a toast, keeps the list in
+  memory, and is tried again at the next change or on quitting.
 - The Toolbox's Project tab is separate: it follows open designs and, by UQ30, does not scan
   subfolders.
 
@@ -1667,6 +1676,7 @@ impl ProjectList {
     pub fn save(&self, path: &Path) -> Result<(), PersistError>;
 }
 pub struct ProjectsPath(pub PathBuf);
+pub fn set_aside_projects(path: &Path) -> io::Result<()>;                 // projects.ron.bad, U9.3
 pub struct PrefsPath(pub PathBuf);
 pub struct WindowStatePath(pub PathBuf);
 // Note: crate-private `RecentSaver` serializes background `recent.ron` writes under `io_lock`
@@ -1820,6 +1830,7 @@ pub enum HomeEvent {
     NewDesign, OpenPrompt, OpenPaths(Vec<PathBuf>), OpenRecent(PathBuf), OpenRecentIndex(usize),
     RestoreRecovery(RecoveryEntry), DiscardRecovery(RecoveryEntry), RemoveRecent(PathBuf),
     OpenTemplate(TemplateItem), OpenSettings,
+    AddFolder, AddProject(PathBuf), RemoveProject(PathBuf),                // UD26, U9.3
 }
 impl EventEmitter<HomeEvent> for HomeScreen {}
 impl HomeScreen {

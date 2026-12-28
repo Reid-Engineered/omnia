@@ -5,10 +5,13 @@
 //! is no watcher or timer (`UB4`). Nothing here writes to a project folder (`UINV21`).
 
 use super::{
-    HomeScreen, HomeSection, RecentCardData, display_stem, folder_label, format_relative_time,
-    preview::PreviewSummary,
+    HomeScreen, HomeSection, RecentCardData, build_project_folders, display_stem, folder_label,
+    format_relative_time, preview::PreviewSummary,
 };
-use crate::{files, persist::ProjectList};
+use crate::{
+    files,
+    persist::{ProjectList, RecentFiles},
+};
 use gpui::{Context, SharedString};
 use omnia_symbols::SymbolLibrary;
 use std::{
@@ -240,6 +243,30 @@ impl ScanQueue {
     }
 }
 
+/// Where saved projects and recent folders really are, so that one reached by two names is seen as
+/// one folder (`UD26`). Found out in the background (`UB1`); until then the names are compared.
+#[derive(Default)]
+pub(super) struct RealPaths {
+    known: HashMap<PathBuf, PathBuf>,
+    waiting: VecDeque<PathBuf>,
+    resolving: bool,
+}
+
+impl RealPaths {
+    /// Records what `path` resolved to, or that it no longer resolves.
+    fn set(&mut self, path: PathBuf, real: Option<PathBuf>) {
+        match real {
+            Some(real) => self.known.insert(path, real),
+            None => self.known.remove(&path),
+        };
+    }
+
+    fn is_inside(&self, folder: &Path, project: &Path) -> bool {
+        let real = |path| self.known.get(path).map_or(path, PathBuf::as_path);
+        folder.starts_with(project) || real(folder).starts_with(real(project))
+    }
+}
+
 /// What reading a design for its card gave; an unreadable design has neither.
 struct LoadedDesign {
     modified: Option<SystemTime>,
@@ -337,15 +364,78 @@ impl HomeScreen {
     fn start_scans(&mut self, cx: &mut Context<Self>) {
         while let Some(path) = self.scans.start_next() {
             let folder = path.clone();
-            let scan = cx
-                .background_executor()
-                .spawn(async move { scan_project(&folder, &PROJECT_SCAN_LIMITS) });
+            let scan = cx.background_executor().spawn(async move {
+                let real = fs::canonicalize(&folder).ok();
+                (real, scan_project(&folder, &PROJECT_SCAN_LIMITS))
+            });
             cx.spawn(async move |this, cx| {
-                let contents = scan.await;
-                let _ = this.update(cx, |this, cx| this.finish_scan(&path, contents, cx));
+                let (real, contents) = scan.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.real_paths.set(path.clone(), real);
+                    this.rebuild_recent_folders(cx);
+                    this.finish_scan(&path, contents, cx);
+                });
             })
             .detach();
         }
+    }
+
+    /// Takes the folders of recent files that are neither saved nor inside a saved project.
+    pub(super) fn rebuild_recent_folders(&mut self, cx: &mut Context<Self>) {
+        let recent = cx.try_global::<RecentFiles>();
+        let mut folders = build_project_folders(recent.map_or(&[], RecentFiles::entries));
+        folders.retain(|folder| {
+            let mut saved = self.saved_projects.iter();
+            !saved.any(|project| self.real_paths.is_inside(&folder.path, &project.path))
+        });
+        if self.projects != folders {
+            self.projects = folders;
+            cx.notify();
+        }
+    }
+
+    /// Finds out where the recent folders really are, one at a time; needless without a project.
+    pub(super) fn resolve_recent_folders(&mut self, cx: &mut Context<Self>) {
+        let recent = cx.try_global::<RecentFiles>();
+        let mut folders = build_project_folders(recent.map_or(&[], RecentFiles::entries));
+        if self.saved_projects.is_empty() {
+            folders.clear();
+        }
+        let saved = &self.saved_projects;
+        self.real_paths.known.retain(|path, _| {
+            folders.iter().any(|f| f.path == *path) || saved.iter().any(|p| p.path == *path)
+        });
+        // The hidden ones too: a link may lead elsewhere by now.
+        self.real_paths.waiting = folders.into_iter().map(|f| f.path).collect();
+        if self.real_paths.resolving || self.real_paths.waiting.is_empty() {
+            return;
+        }
+        self.real_paths.resolving = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next = this.update(cx, |this, _| {
+                    let next = this.real_paths.waiting.pop_front();
+                    this.real_paths.resolving = next.is_some();
+                    next
+                });
+                let Ok(Some(path)) = next else {
+                    return;
+                };
+                let folder = path.clone();
+                let real = cx
+                    .background_executor()
+                    .spawn(async move { fs::canonicalize(folder).ok() })
+                    .await;
+                let landed = this.update(cx, |this, cx| {
+                    this.real_paths.set(path, real);
+                    this.rebuild_recent_folders(cx);
+                });
+                if landed.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
     }
 
     fn finish_scan(&mut self, path: &Path, contents: ProjectContents, cx: &mut Context<Self>) {
