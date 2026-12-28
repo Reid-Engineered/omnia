@@ -410,7 +410,7 @@ while the canvas §10 reference/golden upgrade gate is pending.
 | `Workspace` | documents, active index, chrome entities, dock layout | tab switch, dock toggle or resize |
 | `Document` | `Entity<Doc>`, `Entity<SheetCanvas>`, path, saved cursor, load/save/autosave state | its own lifecycle; emits `DocumentEvent` |
 | `TitleBar`, `MenuBar` | title text; open menu, highlighted item | title or modified change; its own input |
-| `Toolbar` | picker open state, give-way step, overflow popover page and highlight | `CommandState` flips it shows; its own input; its laid-out width; part-picker data while collapsed |
+| `Toolbar` | picker open state and highlight, active tool | `CommandState` flips it shows; the active canvas's tool changing; its own input |
 | `TabStrip` | scroll offset, hover | document list, modified flags, active index |
 | `StatusBar`, `Readouts` | message, hint, ERC state; `Readout` state cells (sibling cached views, US3/UD18) | message/hint/ERC or active tab change; `CanvasEvent::Status` |
 | `InstrumentLayer` | frames: id, rect, z-order, focus | open, close, drag, raise |
@@ -1229,7 +1229,7 @@ runs in CI; "golden" means a Windows golden; "bench" means a reference-machine r
 | UTC-disabled | With no selection, invoke Delete, Cut, Copy by key, menu and toolbar | Nothing changes (UINV5); items shown disabled. Headless. |
 | UTC-type-r | Open the threshold field in Preferences, type "R" and "Ctrl+Z"; with the key target `Sheet`, move in the field with the arrows and press Enter and Esc; then open a menu or popover and, with the field still focused, press the arrows, Enter and Esc again | The field receives the text; no rotate, no document undo. With the key target `Sheet` the arrows, Enter and Esc keep their text-field editing meaning; while a menu or popover is the key target the same keys yield to that overlay instead (UD3, UQ14). Headless. |
 | UTC-dock | Ctrl+1, Ctrl+2, Ctrl+3, drag the bottom splitter 100 px over 20 frames | Each toggle drawn next frame; the drag paints the sheet ≤ once per frame; sheet never below 320x240. Headless; bench. |
-| UTC-small | Resize to 960x600 at 1.0 and 1.5 | Toolbar collapses in UD12's order; tabs scroll; nothing overlaps (`debug_bounds`). Headless; golden. |
+| UTC-small | Resize to 960x600 at 1.0 and 1.5 | Both toolbar rows show every control (UINV17); tabs scroll; nothing overlaps (`debug_bounds`). Headless; golden. |
 | UTC-theme | Switch Graphite → Gray → Match system with the system dark | Every view re-renders once per switch; each open sheet repaints once; the golden equals a fresh start in that theme. Headless; golden; UB7 bench. |
 | UTC-scale | Shell at 1.25, change to 1.5 | Image equals a fresh window at 1.5. Golden (with T7.4 for the sheet). |
 | UTC-instrument | Open two instruments, drag one 200 px over 30 frames, click the other, Esc | Clicked frame on top and the key target; Esc makes the sheet the key target; GPUI focus stays on the sheet; sheet paints 0 throughout apart from the one modality-switch paint at Esc after the click (UQ15), counted separately. Headless; bench. |
@@ -1339,7 +1339,8 @@ gpui::actions!(omnia, [NewDocument, Open, Save, SaveAs, CloseTab, Quit, ShowHome
     Undo, Redo, Cut, Copy, Paste, Delete, SelectAll, ZoomIn, ZoomOut, ZoomArea, ZoomFit,
     ToggleFullScreen, ToggleToolbox, ToggleSpreadsheet, ToggleResults, NextTab, PreviousTab,
     RunSimulation, PauseSimulation, StopSimulation, ShowShortcuts, About, FocusMenuBar,
-    SelectTool]);                          // SelectTool: Place > Select, V in Sheet (0.1 pass, UK4)
+    SelectTool,                            // SelectTool: Place > Select, V in Sheet (0.1 pass, UD23)
+    PlaceGround]);                         // PlaceGround: Place > Ground (U8.1, UD23)
 #[derive(Clone, PartialEq, gpui::Action)] pub struct OpenRecent { pub index: usize }
 #[derive(Clone, PartialEq, gpui::Action)] pub struct SetTheme { pub choice: ThemeChoice }
 #[derive(Clone, PartialEq, gpui::Action)] pub struct ToggleInstrument { pub kind: InstrumentKind }

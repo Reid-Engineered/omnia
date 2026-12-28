@@ -346,6 +346,8 @@ struct Sheet {
     _results_subscription: Subscription,
     _toolbox_subscription: Subscription,
     history_subscription: Option<Subscription>,
+    /// Follows the active canvas's tool for the toolbar (UD23).
+    tool_subscription: Option<Subscription>,
     _clipboard_subscription: Subscription,
     _theme_subscription: Subscription,
     _prefs_subscription: Subscription,
@@ -635,6 +637,7 @@ impl Workspace {
             _results_subscription: results_subscription,
             _toolbox_subscription: toolbox_subscription,
             history_subscription: None,
+            tool_subscription: None,
             _clipboard_subscription: clipboard_subscription,
             _theme_subscription: theme_subscription,
             _prefs_subscription: prefs_subscription,
@@ -864,6 +867,44 @@ impl Workspace {
             .as_ref()
             .map(|canvas| SheetCanvas::subscribe_history(canvas, cx, Self::on_canvas_history));
         sheet.window_subscriptions_bound = true;
+        self.follow_canvas_tool(cx);
+    }
+
+    /// Keeps the toolbar's active tool equal to the active canvas's (UD23): now, and whenever
+    /// the canvas's gesture owner changes. A sync inside `render` would be too late, because
+    /// the frame being drawn has already chosen which cached views to redraw.
+    fn follow_canvas_tool(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let overlay = sheet
+            .canvas
+            .as_ref()
+            .and_then(|canvas| canvas.read(cx).overlay());
+        sheet.tool_subscription =
+            overlay.map(|overlay| cx.observe(&overlay, |this, _, cx| this.sync_toolbar_tool(cx)));
+        self.sync_toolbar_tool(cx);
+    }
+
+    /// Notifies the toolbar only when the tool it shows flips. Placing a part or a label shows
+    /// no tool: neither has a tool button.
+    fn sync_toolbar_tool(&self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let tool = sheet
+            .canvas
+            .as_ref()
+            .and_then(|canvas| match canvas.read(cx).tool(cx) {
+                Tool::Select | Tool::ZoomArea => Some(ToolbarTool::Select),
+                Tool::Wire => Some(ToolbarTool::Wire),
+                Tool::Label | Tool::Place(_) => None,
+            });
+        if sheet.toolbar.read(cx).tool() != tool {
+            sheet
+                .toolbar
+                .update(cx, |toolbar, cx| toolbar.set_tool(tool, cx));
+        }
     }
 
     /// Opens a new untitled document in a new tab and activates it (UD7, UK14).
@@ -1073,6 +1114,7 @@ impl Workspace {
                 window.focus(&workspace_focus, cx);
             }
         }
+        self.follow_canvas_tool(cx);
         self.sync_active_ui(Some(window), cx);
         cx.notify();
     }
@@ -4968,7 +5010,7 @@ fn canvas_action<A: gpui::Action>(
         }
         dispatching.set(true);
         let _guard = DispatchGuard(dispatching.clone());
-        // Starting a tool from the dock restores the sheet's single-key context (UQ14).
+        // Starting a tool from the toolbar restores the sheet's single-key context (UQ14).
         if focus_sheet {
             window.focus(&focus, cx);
         }
@@ -5024,23 +5066,6 @@ impl Render for Workspace {
         let sheet_focus_visible = sheet.canvas.as_ref().is_some_and(|canvas| {
             canvas.read(cx).focus_handle().is_focused(window) && window.last_input_was_keyboard()
         });
-        // UD23: the toolbar shows the active canvas tool. `Workspace` renders on every drawn
-        // frame (UG19), so it compares here and notifies the toolbar only when the tool flips.
-        // Placing a part or a label shows no tool: neither has a tool button.
-        let toolbar_tool =
-            sheet
-                .canvas
-                .as_ref()
-                .and_then(|canvas| match canvas.read(cx).tool(cx) {
-                    Tool::Select | Tool::ZoomArea => Some(ToolbarTool::Select),
-                    Tool::Wire => Some(ToolbarTool::Wire),
-                    Tool::Label | Tool::Place(_) => None,
-                });
-        if sheet.toolbar.read(cx).tool() != toolbar_tool {
-            sheet
-                .toolbar
-                .update(cx, |toolbar, cx| toolbar.set_tool(toolbar_tool, cx));
-        }
         let inspector_for_sheet = sheet.inspector.clone();
         let sheet_area = div()
             .id("sheet-area")

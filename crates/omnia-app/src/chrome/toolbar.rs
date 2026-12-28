@@ -814,10 +814,13 @@ impl Toolbar {
         let checked = (spec.checked)(state);
         let toggled = if let Some(tool) = ToolbarTool::of_action(spec.id) {
             Some(self.tool == Some(tool))
-        } else if toolbar_actions(ToolbarGroup::Panels)
-            .iter()
-            .any(|panel| panel.id == spec.id)
-        {
+        } else if matches!(
+            spec.toolbar,
+            crate::actions::ToolbarPlace::At {
+                group: ToolbarGroup::Panels,
+                ..
+            }
+        ) {
             Some(checked)
         } else {
             // Full Screen and Pause expose their pressed state while on (UD20).
@@ -2551,7 +2554,32 @@ mod utc_small {
         ] {
             keys(cx, key);
             assert_eq!(toolbar_tool(&h, cx), Some(expected), "{key}");
+            // The frame the key itself caused, with no further draw, shows the tool as active.
+            for (id, tool) in [
+                ("toolbar-place.select", ToolbarTool::Select),
+                ("toolbar-place.wire", ToolbarTool::Wire),
+            ] {
+                let area = bounds(cx, &format!("{id}-fill"));
+                let raised = cx.update(|window, cx| {
+                    let raised = gpui::Background::from(theme::color(theme::theme(cx).bg_raised));
+                    let scale = window.scale_factor();
+                    window.rendered_scene().quads.iter().any(|quad| {
+                        quad.background == raised
+                            && (quad.bounds.origin.x.0 - f32::from(area.left()) * scale).abs() < 0.5
+                            && (quad.bounds.origin.y.0 - f32::from(area.top()) * scale).abs() < 0.5
+                    })
+                });
+                assert_eq!(raised, tool == expected, "{key}: {id} drawn active");
+            }
         }
+
+        // The tool shown is the active tab's own (UINV8).
+        keys(cx, "w ctrl-n");
+        assert_eq!(toolbar_tool(&h, cx), Some(ToolbarTool::Select), "new tab");
+        keys(cx, "ctrl-shift-tab");
+        assert_eq!(toolbar_tool(&h, cx), Some(ToolbarTool::Wire), "first tab");
+        keys(cx, "v");
+        assert_eq!(toolbar_tool(&h, cx), Some(ToolbarTool::Select));
 
         click_on(cx, "toolbar-window.instrument.probe");
         let layer = cx.update(|_, cx| h.workspace.read(cx).instrument_layer().unwrap().clone());

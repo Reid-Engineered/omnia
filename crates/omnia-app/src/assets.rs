@@ -144,7 +144,7 @@ pub const UI_BODE_PLOTTER: &str = "ui/bode-plotter.svg";
 /// Create component (UK3, U6.4), 20 px grid.
 pub const UI_CHIP_WIZARD: &str = "ui/chip-wizard.svg";
 
-/// Floating drafting-dock wire tool glyph (UK4, Study A `Tool · Wire (W)`), 20 px grid.
+/// Toolbar wire tool glyph (UK3, Study A `Tool · Wire (W)`), 20 px grid.
 pub const UI_WIRE_TOOL: &str = "ui/wire-tool.svg";
 
 /// Top toolbar place-strip schematic category glyphs (UK3, Study A `Place parts`), 20 px grid.
