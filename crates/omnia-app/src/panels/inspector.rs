@@ -15,7 +15,10 @@
 //! command is built; a value that fails shows an inline error and changes nothing, and Esc
 //! restores the document's value (UB3: none of this paints the sheet).
 
-use super::toolbox::{header_button, panel_header};
+use super::{
+    reveal::Reveal,
+    toolbox::{header_button, panel_header},
+};
 use crate::{
     document::{DocState, Document, SelectionTarget},
     theme::{self, ThemeObserver},
@@ -27,8 +30,8 @@ use crate::{
 };
 use gpui::{
     App, ClickEvent, Context, Entity, EntityId, FocusHandle, Focusable, FontWeight, IntoElement,
-    KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Subscription, Window, canvas,
-    div, point, prelude::*, px, transparent_black,
+    KeyDownEvent, Render, Role, SharedString, Subscription, Window, div, prelude::*, px,
+    transparent_black,
 };
 use omnia_doc::{
     Command, DocLineage, EmbeddedPartDef, EmbeddedSimBinding, ItemId, ParamKind, ParamValue,
@@ -38,7 +41,7 @@ use omnia_doc::{
 use omnia_parts::{Catalog, PartQuery, rail_default_name};
 use omnia_symbols::{SymbolId, SymbolLibrary};
 use omnia_theme::Theme;
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 /// Width of a row's label column (chosen, `07 · Part inspector` draft).
 const LABEL_WIDTH: f32 = 96.0;
@@ -179,9 +182,9 @@ pub struct PartInspector {
     defer_blur_commit: bool,
     /// The header's collapse button; `None` outside a Toolbox draws no header.
     toggle: Option<InspectorToggle>,
-    scroll: ScrollHandle,
-    /// The focused control last scrolled into view, so the user can scroll away from it.
-    revealed: Rc<RefCell<Option<FocusHandle>>>,
+    /// Keeps the focused control in view: the panel is 208 high by default (UK17), so most
+    /// fields start out of it.
+    reveal: Reveal<FocusHandle>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -251,8 +254,7 @@ impl PartInspector {
             next_panel_id: 1,
             defer_blur_commit: false,
             toggle: None,
-            scroll: ScrollHandle::new(),
-            revealed: Rc::default(),
+            reveal: Reveal::new(),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -700,6 +702,8 @@ impl PartInspector {
             panel.advanced_open = true;
         }
         let handle = handle.unwrap_or_else(|| panel.designator.field.read(cx).focus_handle(cx));
+        // The same field may have been scrolled away or hidden since it was last shown.
+        self.reveal.reset();
         window.focus(&handle, cx);
         cx.notify();
     }
@@ -2149,45 +2153,20 @@ impl PartInspector {
             )
     }
 
-    /// `row` with the behaviour that, when one of `controls` takes focus, by Tab or by a
-    /// double-clicked part, the body scrolls to show the whole row. The panel is 208 high by
-    /// default (UK17), so most fields start out of view.
+    /// `row`, scrolled into view when one of `controls` takes focus, by Tab or by a
+    /// double-clicked part.
     fn revealed_on_focus(
         &self,
         row: impl IntoElement,
         controls: Vec<FocusHandle>,
         cx: &Context<Self>,
     ) -> gpui::Div {
-        let (scroll, revealed) = (self.scroll.clone(), self.revealed.clone());
-        let inspector = cx.entity_id();
-        div().relative().w_full().child(row).child(
-            canvas(
-                move |bounds, window, cx| {
-                    let Some(focus) = controls.iter().find(|focus| focus.is_focused(window)) else {
-                        return;
-                    };
-                    if revealed.borrow().as_ref() == Some(focus) {
-                        return;
-                    }
-                    revealed.replace(Some(focus.clone()));
-                    let view = scroll.bounds();
-                    let below = (bounds.bottom() - view.bottom()).max(Pixels::ZERO);
-                    // A row taller than the view shows its top.
-                    let by = below.min(bounds.top() - view.top());
-                    if by != Pixels::ZERO {
-                        // This frame is already laid out: scroll the next one.
-                        cx.defer(move |cx| {
-                            let offset = scroll.offset();
-                            scroll.set_offset(point(offset.x, offset.y - by));
-                            cx.notify(inspector);
-                        });
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .inset_0(),
-        )
+        self.reveal.row(row, cx.entity_id(), move |window| {
+            controls
+                .iter()
+                .find(|focus| focus.is_focused(window))
+                .cloned()
+        })
     }
 
     fn render_param_row(
@@ -2451,7 +2430,7 @@ impl Render for PartInspector {
             self.sync(window, cx);
         }
         if !self.holds_focus(window, cx) {
-            self.revealed.replace(None);
+            self.reveal.reset();
         }
         let active = self.theme_observer.theme(cx);
         let centred = |title: SharedString, hint: &'static str| {
@@ -2479,12 +2458,9 @@ impl Render for PartInspector {
                 )
         };
         let body = match (self.mode, self.panel.as_ref()) {
-            (InspectorMode::Part(_), Some(panel)) => div()
-                .id("inspector-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
+            (InspectorMode::Part(_), Some(panel)) => self
+                .reveal
+                .area("inspector-scroll")
                 .child(self.render_part(panel, active, cx))
                 .into_any_element(),
             (InspectorMode::Summary { count }, _) => centred(

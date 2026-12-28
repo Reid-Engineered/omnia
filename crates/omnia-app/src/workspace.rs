@@ -272,6 +272,14 @@ impl Sheet {
     }
 }
 
+/// The splitters whose drag gates agent mutations (mcp-plan.md 11.6.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DraggedSplitter {
+    Toolbox,
+    Bottom,
+    Inspector,
+}
+
 /// The workspace's views, each a separately cached entity (UD4, D7).
 struct Sheet {
     documents: Vec<Entity<Document>>,
@@ -336,7 +344,8 @@ struct Sheet {
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
     /// A dock splitter drag is under way (mcp-plan.md 11.6.2 `WorkspaceDrag`, A4.2).
-    splitter_dragging: bool,
+    /// The splitter being dragged, if any (mcp-plan.md 11.6.2).
+    splitter_drag: Option<DraggedSplitter>,
     /// Cached `(part_count, net_count)` of the active document (U2.1; U1.8 wires to `StatusBar`).
     active_counts: (usize, usize),
     focus_handle: FocusHandle,
@@ -494,13 +503,18 @@ impl Workspace {
                 match *event {
                     // The Inspector stays as it is on every tab (UD24).
                     ToolboxEvent::TabChanged(_) => this.sync_project(cx),
-                    ToolboxEvent::InspectorToggled(_) => {
-                        // A splitter that leaves never reports its drag end (11.6.2).
-                        this.set_splitter_dragging(false);
+                    ToolboxEvent::InspectorToggled(expanded) => {
+                        if !expanded {
+                            // A splitter that leaves never reports its drag end (11.6.2).
+                            this.end_splitter_drag(DraggedSplitter::Inspector);
+                        }
                         this.apply_inspector_feed(cx);
                     }
-                    ToolboxEvent::SplitterDragging(dragging) => {
-                        this.set_splitter_dragging(dragging)
+                    ToolboxEvent::SplitterDragging(true) => {
+                        this.start_splitter_drag(DraggedSplitter::Inspector)
+                    }
+                    ToolboxEvent::SplitterDragging(false) => {
+                        this.end_splitter_drag(DraggedSplitter::Inspector)
                     }
                 }
             });
@@ -658,7 +672,7 @@ impl Workspace {
             visibility_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
-            splitter_dragging: false,
+            splitter_drag: None,
         });
         // S3.1: the controller makes sim available (Idle) and starts debounced ERC
         // once a ready (non-Loading) document is active.
@@ -1052,6 +1066,9 @@ impl Workspace {
         };
         let old_canvas = sheet.canvas.clone();
         let workspace_focus = sheet.focus_handle.clone();
+        // The outgoing design's Inspector fields leave the window with it. Focus on one would be
+        // lost with them, and every shortcut too, so it goes to the incoming sheet (UINV12).
+        let inspector_focused = sheet.inspector.read(cx).holds_focus(window, cx);
         sheet.active = next_active;
 
         let new_canvas = next_active.and_then(|index| {
@@ -1080,6 +1097,7 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|old| old.read(cx).focus_handle().contains_focused(window, cx))
                 || workspace_focus.is_focused(window)
+                || inspector_focused
                 || window.focused(cx).is_none());
 
         // U1.8: the status views follow the incoming canvas instead of being rebuilt
@@ -3693,8 +3711,16 @@ impl Workspace {
                     .update(cx, |toolbox, cx| toolbox.dock_opened(height, cx));
             }
         }
-        // A splitter that leaves with its dock never reports its drag end (11.6.2).
-        sheet.splitter_dragging = false;
+        // A splitter that leaves with its dock never reports its drag end; one that stays is
+        // still being dragged (11.6.2).
+        let drawn = match sheet.splitter_drag {
+            Some(DraggedSplitter::Toolbox | DraggedSplitter::Inspector) => sheet.docks.toolbox,
+            Some(DraggedSplitter::Bottom) => sheet.docks.spreadsheet || sheet.docks.results,
+            None => false,
+        };
+        if !drawn {
+            sheet.splitter_drag = None;
+        }
         let docks = sheet.docks;
         sheet.state.update(cx, |state, cx| {
             state.toolbox = docks.toolbox;
@@ -3756,12 +3782,20 @@ impl Workspace {
     pub fn splitter_dragging(&self) -> bool {
         self.sheet
             .as_ref()
-            .is_some_and(|sheet| sheet.splitter_dragging)
+            .is_some_and(|sheet| sheet.splitter_drag.is_some())
     }
 
-    fn set_splitter_dragging(&mut self, dragging: bool) {
+    fn start_splitter_drag(&mut self, splitter: DraggedSplitter) {
         if let Some(sheet) = &mut self.sheet {
-            sheet.splitter_dragging = dragging;
+            sheet.splitter_drag = Some(splitter);
+        }
+    }
+
+    fn end_splitter_drag(&mut self, splitter: DraggedSplitter) {
+        if let Some(sheet) = &mut self.sheet
+            && sheet.splitter_drag == Some(splitter)
+        {
+            sheet.splitter_drag = None;
         }
     }
 
@@ -3840,7 +3874,11 @@ impl Workspace {
         toolbar.update(cx, |bar, cx| bar.close_popovers(cx));
         erc_bar.update(cx, |bar, cx| bar.dismiss(cx));
         instruments.update(cx, |layer, _| layer.cancel_drag());
-        ws.update(cx, |ws, _| ws.set_splitter_dragging(false));
+        ws.update(cx, |ws, _| {
+            if let Some(sheet) = &mut ws.sheet {
+                sheet.splitter_drag = None;
+            }
+        });
     }
 
     pub fn focus_handle(&self) -> Option<&FocusHandle> {
@@ -4968,9 +5006,17 @@ fn register_mouse_input_capture<E: gpui::MouseEvent>(
 }
 
 fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
-    let (id, label) = match panel {
-        Panel::Toolbox => ("splitter-toolbox", "Toolbox splitter"),
-        Panel::Spreadsheet | Panel::Results => ("splitter-bottom", "Bottom dock splitter"),
+    let (id, label, dragged) = match panel {
+        Panel::Toolbox => (
+            "splitter-toolbox",
+            "Toolbox splitter",
+            DraggedSplitter::Toolbox,
+        ),
+        Panel::Spreadsheet | Panel::Results => (
+            "splitter-bottom",
+            "Bottom dock splitter",
+            DraggedSplitter::Bottom,
+        ),
     };
     let splitter = match panel {
         Panel::Toolbox => Splitter::vertical(id),
@@ -4978,11 +5024,11 @@ fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
     };
     splitter
         .aria_label(label)
-        .on_drag_start(cx.listener(|this, _, _, _| this.set_splitter_dragging(true)))
+        .on_drag_start(cx.listener(move |this, _, _, _| this.start_splitter_drag(dragged)))
         .on_drag(cx.listener(move |this, event: &SplitterDragEvent, _, cx| {
             this.drag_splitter(panel, f32::from(event.delta), cx);
         }))
-        .on_drag_end(cx.listener(|this, _, _, _| this.set_splitter_dragging(false)))
+        .on_drag_end(cx.listener(move |this, _, _, _| this.end_splitter_drag(dragged)))
 }
 
 fn cached_panel(panel: &Entity<StubPanel>) -> impl IntoElement {

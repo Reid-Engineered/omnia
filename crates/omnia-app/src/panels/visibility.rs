@@ -17,6 +17,7 @@
 //! mouse-down refresh (UG15, UG16, UQ14), so hovering or pressing a row paints the sheet 0
 //! times; only the toggle's own change repaints the shown sheet, once.
 
+use super::reveal::Reveal;
 use crate::{
     fonts,
     persist::{Prefs, VisibilityPrefsFile},
@@ -142,6 +143,7 @@ pub struct VisibilityPane {
     layers: VisibilityPrefsFile,
     layer_focus: [FocusHandle; 5],
     restore_focus: FocusHandle,
+    reveal: Reveal<FocusHandle>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -165,6 +167,7 @@ impl VisibilityPane {
                 .unwrap_or_default(),
             layer_focus,
             restore_focus,
+            reveal: Reveal::new(),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -283,6 +286,19 @@ impl VisibilityPane {
             .into_any_element()
     }
 
+    /// `row`, scrolled into view when `control` takes focus.
+    fn revealed_on_focus(
+        &self,
+        row: AnyElement,
+        control: &FocusHandle,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let control = control.clone();
+        self.reveal.row(row, cx.entity_id(), move |window| {
+            control.is_focused(window).then(|| control.clone())
+        })
+    }
+
     fn render_layer(
         &self,
         layer: Layer,
@@ -364,12 +380,17 @@ impl Render for VisibilityPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
+        if !self.holds_focus(window, cx) {
+            self.reveal.reset();
+        }
         let header = self.render_header(active, window, cx);
+        let header = self.revealed_on_focus(header, &self.restore_focus, cx);
         let mut groups = Vec::new();
         for (n, (heading, layers)) in GROUPS.iter().enumerate() {
             let mut rows = Vec::new();
             for layer in *layers {
-                rows.push(self.render_layer(*layer, active, window, cx));
+                let row = self.render_layer(*layer, active, window, cx);
+                rows.push(self.revealed_on_focus(row, self.layer_focus(*layer), cx));
             }
             groups.push(
                 div()
@@ -397,12 +418,13 @@ impl Render for VisibilityPane {
                     .children(rows),
             );
         }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .children(groups)
+        // The pane scrolls in a short dock, and the focused control stays in view.
+        div().size_full().flex().flex_col().child(
+            self.reveal
+                .area("visibility-scroll")
+                .child(header)
+                .children(groups),
+        )
     }
 }
 

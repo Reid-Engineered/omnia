@@ -608,9 +608,8 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
 - **Toolbox part inspector** (added 2026-12-09; drafts in `design/omnia.figcraft`, section
   `07 · Part inspector (draft)`, Gray and Graphite; Study A refinement in section `08` of
   `Screens · 0.1`, PR #317, is deferred to post-`0.1.0` per the 2026-12-11 `UQ17` freeze; the 2026-12-12 reopening admits only the Test Run 1 fixes). The
-  Toolbox dock's
-  content is `panels::inspector::PartInspector`, mounted with `StubPanel::set_content` (the
-  `dock-toolbox` selector, `KeyContext::Panel` and `PANEL_RADIUS` frame are unchanged). It shows
+  Toolbox dock's lower panel is `panels::inspector::PartInspector` (UD24; the `dock-toolbox`
+  selector and `KeyContext::Panel` are unchanged). It shows
   an empty state, a selection summary (several items, or one wire or label), or the one selected
   part: header (definition name, else symbol name, and the binding: primitive kind, `.model`,
   `.subckt` or unmodelled), Designator (`SetText`, empty refused inline), Value only when the
@@ -655,8 +654,10 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
   header (title, designator, collapse button) above its body, and "while the Toolbox is open"
   above means open with the panel expanded. `PartActivated` also expands the panel before
   focusing the field, on whatever tab the Toolbox shows. The panel is 208 high by default, so a
-  control that takes focus, by Tab or by `PartActivated`, scrolls its row into view once
-  (chosen, U8.2).
+  control that takes focus, by Tab or by `PartActivated`, scrolls its row into view, and again
+  when the row or the panel changes size, but not when the user scrolls away
+  (`panels::reveal`; chosen, U8.2). When another design is activated while a field has focus,
+  focus moves to the incoming sheet, because the field leaves with its design (UINV12).
 - Toggling is instant (UK12): no animated size changes, because an animated dock would resize
   the sheet every frame. A splitter drag changes the sheet's viewport and so repaints the sheet,
   at most once per frame (UB3).
@@ -1036,16 +1037,20 @@ place, the Inspector tab and the row-by-row focus stops. Below, only what still 
     drawn inside `panels/visibility.rs`: the one in `approval.rs` is private to that dialog and
     drawn at 16 px, so no `widgets/checkbox.rs` is added.
 - **Not document data.** Tabs, the project tree and layer visibility never change a document,
-  its undo history, modified or autosave state, ERC or simulation results (UINV16). The one
-  document change a tab switch can carry is the Inspector draft commit under Hidden focus: an
-  edit the user already typed, committed through the Inspector's existing path, not a change
-  caused by Toolbox view state.
+  its undo history, modified or autosave state, ERC or simulation results (UINV16). Collapsing
+  the Inspector or closing the Toolbox can carry the draft commit under Hidden focus: an edit
+  the user already typed, committed through the Inspector's existing path. A tab switch never
+  does (UD24).
 - **Selectors.** Tests and goldens address the Toolbox by these `debug_selector` names, beside
-  the kept `dock-toolbox` and `inspector` (UD12): `toolbox-header`, `toolbox-tabs` (the tab
-  list), `toolbox-tab-inspector`, `toolbox-tab-project`, `toolbox-tab-visibility`,
-  `toolbox-pane` (the mounted pane); Project: `project-search`, `project-empty`,
+  the kept `dock-toolbox` and `inspector` (UD12): `toolbox-panel`, `toolbox-header`,
+  `toolbox-close`, `toolbox-tabs` (the tab list), `toolbox-tab-hierarchy`,
+  `toolbox-tab-visibility`, `toolbox-tab-project` (each with a `-fill`), `toolbox-pane` (the
+  mounted pane), `splitter-inspector`, `toolbox-inspector`, `inspector-header`,
+  `inspector-header-designator`, `inspector-collapse`; Hierarchy: `hierarchy-search`,
+  `hierarchy-empty`, `hierarchy-scroll`, `hierarchy-tree`, `hierarchy-design-<n>`,
+  `hierarchy-chevron-<n>`, `hierarchy-sheet`, `hierarchy-active-dot`; Project: `project-search`, `project-empty`,
   `project-tree`, `project-group-<n>`, `project-design-<n>`, `project-chevron-<n>` (`<n>` the
-  0-based row index in display order), `project-sheet`, `project-instruments`,
+  0-based row index in display order; rows also have a `-fill`), `project-scroll`,
   `project-summary`, `project-active-dot`; Visibility: `visibility-count`, `visibility-restore-all`,
   `visibility-layer-designators`, `visibility-layer-values`, `visibility-layer-net-names`,
   `visibility-layer-pin-numbers`, `visibility-layer-grid`. A layer UQ24 adds later takes
@@ -1126,6 +1131,9 @@ agent's edit in it are illustrative.
   - Both trees are `panels::project::ProjectPane`s that differ by `TreeKind`. A tree's cursor
     row carries the focus ring. It starts on the selected row, follows the active design, moves
     on a click, stops at both ends, and moves to the folder when a collapse hides its row.
+  - Short docks (UINV12): the Inspector gives way first, down to its 120 minimum, to keep the
+    upper panel 160 high. Each pane scrolls and keeps its focused row in view; Project's summary
+    card scrolls with the rows, and under a 96 high pane the search field does too.
   - A collapsed Inspector is not fed, so its header shows no designator.
   - The Inspector's height and state belong to the window and are not saved, as UQ25's tab.
   - GPUI redraws a cached view's nested views with it, so a Toolbox repaint (a tab switch, a row
@@ -1178,7 +1186,7 @@ Each has a test; the task that adds it is in brackets.
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
 | UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
-| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (close button, search field, tree or pane, bottom tabs, then the Inspector's collapse button and fields; a tree is one stop; UD24, U8.2), sheet, instrument frames, strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
+| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (close button, search field, tree or pane, bottom tabs, then the Inspector's collapse button and fields; a tree is one stop, and the focused row is scrolled into view; UD24, U8.2), sheet, instrument frames, strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
 | UINV15 | Only the active one of the Toolbox's Hierarchy, Visibility and Project panes is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). A collapsed Inspector renders only its header, whose button is its one stop (UD24). [U7.1, U8.2] |
@@ -1294,7 +1302,8 @@ crates/omnia-app/src/
   panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
                        inspector.rs: PartInspector (UD12); toolbox.rs: ToolboxPanel,
                        ToolboxTab (U7.1, U8.2); visibility.rs (U7.2); project.rs:
-                       ProjectPane, TreeKind (U7.3, U8.2)
+                       ProjectPane, TreeKind (U7.3, U8.2); reveal.rs: focused row
+                       in view (U8.2)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, plugins.rs, preview.rs          (U3.4, U4.6)
   first_boot.rs        FirstBootScreen                                               (U3.5)

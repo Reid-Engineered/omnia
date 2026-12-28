@@ -15,6 +15,7 @@
 
 pub mod inspector;
 pub mod project;
+mod reveal;
 pub mod toolbox;
 pub mod visibility;
 
@@ -53,6 +54,9 @@ pub const INSPECTOR_DEFAULT_HEIGHT: f32 = 208.0;
 pub const INSPECTOR_MIN_HEIGHT: f32 = 120.0;
 /// The Inspector's maximum height as a fraction of the Toolbox dock (UK17).
 pub const INSPECTOR_MAX_FRACTION: f32 = 0.6;
+/// Height the Toolbox's upper panel keeps while the Inspector can give way, down to its minimum
+/// (chosen: header, search field, two rows and tabs).
+pub const TOOLBOX_TOP_MIN_HEIGHT: f32 = 160.0;
 /// A Toolbox dock lower than this opens with the Inspector collapsed (UK17).
 pub const INSPECTOR_COLLAPSE_BELOW: f32 = 480.0;
 /// Panel corner radius (chosen: the sheet's radius, UK4).

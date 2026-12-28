@@ -18,7 +18,7 @@
 
 use super::{
     INSPECTOR_COLLAPSE_BELOW, INSPECTOR_DEFAULT_HEIGHT, INSPECTOR_MAX_FRACTION,
-    INSPECTOR_MIN_HEIGHT, PANEL_RADIUS, TOOLBOX_PANEL_GAP,
+    INSPECTOR_MIN_HEIGHT, PANEL_RADIUS, TOOLBOX_PANEL_GAP, TOOLBOX_TOP_MIN_HEIGHT,
     inspector::{INSPECTOR_HEADER_HEIGHT, InspectorToggle, PartInspector, render_header},
     project::{ProjectPane, ProjectView, TreeKind},
     visibility::VisibilityPane,
@@ -338,7 +338,10 @@ impl ToolboxPanel {
     /// shrinks), from the drawn height, clamped to UK17. A drag that cannot move the splitter
     /// leaves the chosen height alone (UD12).
     pub fn drag_inspector(&mut self, delta: f32, cx: &mut Context<Self>) {
-        let room = (self.dock_height.get() * INSPECTOR_MAX_FRACTION).max(INSPECTOR_MIN_HEIGHT);
+        let dock = self.dock_height.get();
+        let room = (dock * INSPECTOR_MAX_FRACTION)
+            .min(dock - TOOLBOX_PANEL_GAP - TOOLBOX_TOP_MIN_HEIGHT)
+            .max(INSPECTOR_MIN_HEIGHT);
         let drawn = self.inspector_height.clamp(INSPECTOR_MIN_HEIGHT, room);
         let height = (drawn - delta).clamp(INSPECTOR_MIN_HEIGHT, room);
         if height != drawn {
@@ -509,14 +512,14 @@ impl ToolboxPanel {
         let panel = panel_frame(active)
             .debug_selector(|| "toolbox-inspector".to_owned())
             .tab_group()
-            .tab_index(INSPECTOR_TAB_GROUP)
-            .flex_none();
+            .tab_index(INSPECTOR_TAB_GROUP);
         if !self.inspector_expanded() {
             let gap = div().flex_none().h(px(TOOLBOX_PANEL_GAP));
             let header = render_header(None, false, &self.inspector_toggle, active);
             return (
                 gap.into_any_element(),
                 panel
+                    .flex_none()
                     .h(px(INSPECTOR_HEADER_HEIGHT))
                     .child(header)
                     .into_any_element(),
@@ -534,6 +537,10 @@ impl ToolboxPanel {
             panel
                 .h(px(self.inspector_height))
                 .max_h(relative(INSPECTOR_MAX_FRACTION))
+                .min_h(px(INSPECTOR_MIN_HEIGHT))
+                // In a short dock the Inspector gives way first, down to its minimum; only then
+                // does the upper panel go under `TOOLBOX_TOP_MIN_HEIGHT`.
+                .flex_shrink(1.0e6)
                 .child(
                     AnyView::from(self.inspector.clone())
                         .cached(StyleRefinement::default().size_full()),
@@ -633,7 +640,9 @@ impl Render for ToolboxPanel {
             .child(
                 panel_frame(active)
                     .debug_selector(|| "toolbox-panel".to_owned())
-                    .flex_1()
+                    .flex_grow(1.0)
+                    .flex_shrink(1.0)
+                    .flex_basis(px(TOOLBOX_TOP_MIN_HEIGHT))
                     .min_h_0()
                     .child(self.render_top_header(active))
                     .child(self.render_pane())
@@ -767,28 +776,51 @@ mod workspace_tests {
         cx.update(|_, cx| fx.toolbox.read(cx).inspector_expanded())
     }
 
-    /// Whether the focused inspector row lies inside the inspector's body.
-    fn focused_control_in_view(fx: &Fx, cx: &mut VisualTestContext) -> bool {
-        let slot = cx.update(|window, cx| {
-            let inspector = fx.inspector.read(cx);
-            [
-                FieldSlot::Designator,
-                FieldSlot::Param("capacitance".into()),
-            ]
-            .into_iter()
-            .find(|slot| {
-                inspector
-                    .field(slot)
-                    .is_some_and(|field| field.read(cx).focus_handle(cx).is_focused(window))
-            })
-        });
-        let selector = match slot {
-            Some(FieldSlot::Designator) => "inspector-designator",
-            Some(_) => "inspector-param-capacitance",
-            None => return true,
+    /// The focused inspector control's selector: a parameter's row, the designator, the value or
+    /// a reset button.
+    fn focused_control(fx: &Fx, cx: &mut VisualTestContext) -> &'static str {
+        // R1's and C1's controls, in every state these tests put them in.
+        const PARAMS: [&str; 2] = ["resistance", "capacitance"];
+        let focused = cx.update(|window, cx| window.focused(cx)).expect("focus");
+        let field = |slot: FieldSlot, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let field = fx.inspector.read(cx).field(&slot)?;
+                Some(field.read(cx).focus_handle(cx))
+            }) == Some(focused.clone())
         };
-        let (body, row) = (bounds(cx, "inspector"), bounds(cx, selector));
-        row.top() >= body.top() && row.bottom() <= body.bottom()
+        if field(FieldSlot::Designator, cx) {
+            return "inspector-designator";
+        }
+        for name in PARAMS {
+            if field(FieldSlot::Param(name.into()), cx) {
+                return if name == "resistance" {
+                    "inspector-param-resistance"
+                } else {
+                    "inspector-param-capacitance"
+                };
+            }
+        }
+        for selector in ["inspector-reset-resistance", "inspector-reset-capacitance"] {
+            if cx.debug_bounds(selector).is_some() {
+                return selector;
+            }
+        }
+        panic!("an unidentified inspector control has focus");
+    }
+
+    fn in_view(area: &str, row: &str, cx: &mut VisualTestContext) -> bool {
+        let (area, row) = (bounds(cx, area), bounds(cx, row));
+        row.top() >= area.top() && row.bottom() <= area.bottom()
+    }
+
+    fn scroll_to_top(area: &str, cx: &mut VisualTestContext) {
+        let at = bounds(cx, area).center();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(2000.0))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
     }
 
     fn collapse_focused(fx: &Fx, cx: &mut VisualTestContext) -> bool {
@@ -940,7 +972,7 @@ mod workspace_tests {
         assert_eq!(tab(&fx, cx), ToolboxTab::Visibility);
         assert!(h.sheet_focused(cx), "a pointer tab switch moves no focus");
         let (_, project1, visibility1) = pane_renders(&fx, cx);
-        assert!(visibility1 > 0, "the pane shows in the next frame");
+        assert!(visibility1 > 0, "the pane shows");
         assert_eq!(project1, 0, "UINV15: hidden Project");
 
         click_on(cx, "toolbox-tab-project");
@@ -1149,24 +1181,323 @@ mod workspace_tests {
         // So is every control Tab reaches, in both directions.
         to_keyboard(&h, cx);
         for key in ["tab", "shift-tab"] {
-            let mut stops = 0;
-            loop {
-                keys(cx, key);
-                if !inspector_holds_focus(&fx, cx) {
-                    break;
+            let mut seen = vec![];
+            while inspector_holds_focus(&fx, cx) || seen.is_empty() {
+                if inspector_holds_focus(&fx, cx) {
+                    let control = focused_control(&fx, cx);
+                    assert!(in_view("inspector", control, cx), "{key}: {control}");
+                    seen.push(control);
+                    assert!(seen.len() < 20, "{seen:?}");
                 }
-                stops += 1;
-                assert!(stops < 40);
-                assert!(
-                    focused_control_in_view(&fx, cx),
-                    "{key} {stops}: the focused control is scrolled into view"
-                );
+                keys(cx, key);
             }
-            // Step back in for the other direction.
-            if key == "tab" {
-                assert!(stops > 0);
+            if key == "shift-tab" {
+                assert!(seen.contains(&"inspector-designator"), "{seen:?}");
+            }
+            assert!(seen.contains(&"inspector-param-capacitance"), "{seen:?}");
+        }
+    }
+
+    /// Double-clicks R1 (placed at the origin) and returns its resistance field's focus handle.
+    fn inspect_r1(h: &H, fx: &Fx, cx: &mut VisualTestContext) -> FocusHandle {
+        let at = cx.update(|_, cx| h.canvas.read(cx).camera().world_to_pixels(Pt::ZERO));
+        double_click(at, cx);
+        let slot = FieldSlot::Param("resistance".into());
+        cx.update(|_, cx| {
+            let field = fx.inspector.read(cx).field(&slot).expect("resistance");
+            field.read(cx).focus_handle(cx)
+        })
+    }
+
+    /// UD12, UINV12: the focused field is brought into view again after a collapse, a shrink or
+    /// an inline error, and the user can scroll away from it.
+    #[gpui::test]
+    fn ud12_the_focused_field_stays_in_view(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        place_r1(&fx, cx);
+        toggle_toolbox(&h, cx);
+        to_mouse(&h, cx);
+        inspect_r1(&h, &fx, cx);
+        let row = "inspector-param-resistance";
+        assert!(in_view("inspector", row, cx));
+
+        scroll_to_top("inspector", cx);
+        assert!(!in_view("inspector", row, cx), "scrolling away is kept");
+        click_on(cx, "inspector-collapse");
+        inspect_r1(&h, &fx, cx);
+        assert!(in_view("inspector", row, cx), "after a collapse");
+        scroll_to_top("inspector", cx);
+        inspect_r1(&h, &fx, cx);
+        assert!(in_view("inspector", row, cx), "double-clicked again");
+
+        cx.update(|_, cx| {
+            fx.toolbox
+                .update(cx, |toolbox, cx| toolbox.drag_inspector(1000.0, cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            rect(bounds(cx, "toolbox-inspector")).3,
+            INSPECTOR_MIN_HEIGHT
+        );
+        assert!(in_view("inspector", row, cx), "after a shrink");
+
+        cx.update(|_, cx| {
+            fx.toolbox.update(cx, |toolbox, cx| {
+                toolbox.drag_inspector(INSPECTOR_MIN_HEIGHT - INSPECTOR_DEFAULT_HEIGHT, cx)
+            })
+        });
+        cx.run_until_parked();
+        keys(cx, "ctrl-a");
+        cx.simulate_input("nonsense");
+        keys(cx, "enter");
+        assert!(
+            in_view("inspector", "inspector-param-resistance-error", cx),
+            "the inline error"
+        );
+    }
+
+    /// UINV12: activating another design while an Inspector field has focus moves focus to the
+    /// incoming sheet, so shortcuts keep working; from a tree, focus stays on the tree.
+    #[gpui::test]
+    fn uinv12_activating_a_design_never_loses_focus(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place_r1(&fx, cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)));
+        cx.run_until_parked();
+        click_on(cx, "tab-0");
+        toggle_toolbox(&h, cx);
+        for (tab, row) in [
+            ("toolbox-tab-hierarchy", "hierarchy-design-2"),
+            ("toolbox-tab-project", "project-design-2"),
+            ("toolbox-tab-project", "tab-1"),
+        ] {
+            click_on(cx, tab);
+            let field = inspect_r1(&h, &fx, cx);
+            assert!(cx.update(|window, _| field.is_focused(window)));
+            click_on(cx, row);
+            let sheet = cx.update(|_, cx| {
+                let ws = h.workspace.read(cx);
+                assert_eq!(ws.active_index(), Some(1), "{row}");
+                ws.canvas().unwrap().read(cx).focus_handle().clone()
+            });
+            assert!(cx.update(|window, _| sheet.is_focused(window)), "{row}");
+            keys(cx, "ctrl-1");
+            assert!(cx.debug_bounds("dock-toolbox").is_none(), "Ctrl+1 works");
+            keys(cx, "ctrl-1");
+            click_on(cx, "tab-0");
+        }
+        assert_eq!(resistance(&fx, r1, cx), "10k");
+    }
+
+    /// UINV12, UK11, UK17: in the shortest docks every control of the upper panel can be reached
+    /// and is in view when it has focus, and the Inspector gives way first.
+    #[gpui::test]
+    fn uinv12_short_docks_keep_focused_controls_in_view(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                for n in 0..12 {
+                    let doc = cx.new(|_| Doc::new());
+                    let path = format!("/omnia-u82/p/d{n}.omnia").into();
+                    ws.open_doc(doc, Some(path), format!("d{n}").into(), window, cx);
+                }
+            })
+        });
+        cx.run_until_parked();
+        toggle_toolbox(&h, cx);
+        for (width, height, spreadsheet) in [
+            (1280.0, 720.0, false),
+            (1280.0, 720.0, true),
+            (960.0, 600.0, false),
+            (960.0, 600.0, true),
+        ] {
+            cx.simulate_resize(gpui::size(px(width), px(height)));
+            cx.update(|_, cx| {
+                h.workspace.update(cx, |ws, cx| {
+                    let open = ws.command_state().unwrap().read(cx).spreadsheet;
+                    if open != spreadsheet {
+                        ws.toggle_panel(Panel::Spreadsheet, cx);
+                    }
+                })
+            });
+            cx.run_until_parked();
+            let case = format!("{width}x{height}, spreadsheet {spreadsheet}");
+            let dock = rect(bounds(cx, "dock-toolbox"));
+            let top = rect(bounds(cx, "toolbox-panel"));
+            let bottom = rect(bounds(cx, "toolbox-inspector"));
+            assert!(
+                (bottom.1 + bottom.3 - dock.1 - dock.3).abs() < 0.5,
+                "{case}"
+            );
+            assert!(bottom.3 >= INSPECTOR_MIN_HEIGHT, "{case}: {bottom:?}");
+            assert!(
+                top.3 >= TOOLBOX_TOP_MIN_HEIGHT - 0.5 || bottom.3 <= INSPECTOR_MIN_HEIGHT + 0.5,
+                "{case}: the Inspector gives way first"
+            );
+            to_keyboard(&h, cx);
+            for (tab, prefix) in [
+                (ToolboxTab::Hierarchy, "hierarchy"),
+                (ToolboxTab::Project, "project"),
+            ] {
+                cx.update(|_, cx| {
+                    fx.toolbox
+                        .update(cx, |toolbox, cx| toolbox.set_tab(tab, None, cx))
+                });
+                cx.run_until_parked();
+                let pane = cx.update(|_, cx| fx.toolbox.read(cx).active_tree().unwrap().clone());
+                let (search, tree) = cx.update(|_, cx| {
+                    let pane = pane.read(cx);
+                    (
+                        pane.search_field().read(cx).focus_handle(cx),
+                        pane.tree_focus().clone(),
+                    )
+                });
+                focus(&search, cx);
+                assert!(
+                    in_view("toolbox-pane", &format!("{prefix}-search"), cx),
+                    "{case}: {prefix} search"
+                );
+                // Entering the tree shows the cursor, and so does every step up and down.
+                keys(cx, "tab");
+                assert!(cx.update(|window, _| tree.is_focused(window)));
+                for key in ["", "up", "up", "up", "down", "down"] {
+                    if !key.is_empty() {
+                        keys(cx, key);
+                    }
+                    let row = cx.update(|_, cx| {
+                        let pane = pane.read(cx);
+                        let at = pane.cursor_index().unwrap();
+                        match pane.visible_rows()[at].key {
+                            crate::panels::project::RowKey::Group(_) => {
+                                format!("{prefix}-group-{at}")
+                            }
+                            crate::panels::project::RowKey::Design(_) => {
+                                format!("{prefix}-design-{at}")
+                            }
+                            crate::panels::project::RowKey::Sheet(_) => format!("{prefix}-sheet"),
+                        }
+                    });
+                    let area = format!("{prefix}-scroll");
+                    assert!(in_view(&area, &row, cx), "{case}: {row} after {key:?}");
+                }
+            }
+            cx.update(|_, cx| {
+                fx.toolbox.update(cx, |toolbox, cx| {
+                    toolbox.set_tab(ToolboxTab::Visibility, None, cx)
+                })
+            });
+            cx.run_until_parked();
+            let close = cx.update(|_, cx| fx.toolbox.read(cx).close_focus().clone());
+            focus(&close, cx);
+            for selector in std::iter::once("visibility-restore-all").chain(
+                crate::panels::visibility::Layer::ALL
+                    .into_iter()
+                    .map(|layer| layer.selector()),
+            ) {
+                keys(cx, "tab");
+                assert!(in_view("toolbox-pane", selector, cx), "{case}: {selector}");
             }
         }
+    }
+
+    /// UD24: activating a design from the focused tree keeps its row in view.
+    #[gpui::test]
+    fn ud24_activation_keeps_the_cursor_in_view(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                for _ in 0..30 {
+                    ws.new_document(window, cx);
+                }
+            })
+        });
+        cx.run_until_parked();
+        toggle_toolbox(&h, cx);
+        let tree = cx.update(|_, cx| {
+            fx.toolbox
+                .read(cx)
+                .hierarchy_pane()
+                .read(cx)
+                .tree_focus()
+                .clone()
+        });
+        focus(&tree, cx);
+        assert!(in_view("hierarchy-scroll", "hierarchy-sheet", cx));
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| tree.is_focused(window)));
+        assert!(in_view("hierarchy-scroll", "hierarchy-sheet", cx));
+    }
+
+    /// mcp-plan.md 11.6.2: a toggle that leaves the dragged splitter in place does not end its
+    /// drag; one that removes it does.
+    #[gpui::test]
+    fn unrelated_toggles_keep_the_splitter_drag_guard(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        toggle_toolbox(&h, cx);
+        let dragging = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| h.workspace.read(cx).splitter_dragging())
+        };
+        let press = |splitter: &str, cx: &mut VisualTestContext| {
+            let at = bounds(cx, splitter).center();
+            cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+            at
+        };
+        let set_expanded = |expanded: bool, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                fx.toolbox.update(cx, |toolbox, cx| {
+                    toolbox.set_inspector_expanded(expanded, Some(window), cx)
+                })
+            });
+            cx.run_until_parked();
+        };
+
+        press("splitter-inspector", cx);
+        keys(cx, "ctrl-2");
+        assert!(dragging(cx), "Spreadsheet leaves the Inspector's splitter");
+        set_expanded(false, cx);
+        assert!(!dragging(cx), "collapsing removes it");
+        let at = bounds(cx, "sheet-area").center();
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+
+        let at = press("splitter-toolbox", cx);
+        assert!(dragging(cx));
+        set_expanded(true, cx);
+        assert!(dragging(cx), "the Inspector leaves the Toolbox's splitter");
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+        assert!(!dragging(cx));
+    }
+
+    /// UD22 Tabs, UG15, UQ14: Enter and Space activate the focused tab, focus stays on it, and
+    /// each focus move paints the sheet at most once.
+    #[gpui::test]
+    fn ud22_keyboard_tab_activation_keeps_focus_on_the_tab(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        toggle_toolbox(&h, cx);
+        let handle = |tab: ToolboxTab, cx: &mut VisualTestContext| {
+            cx.update(|_, cx| fx.toolbox.read(cx).tab_focus(tab).clone())
+        };
+        let first = handle(ToolboxTab::Hierarchy, cx);
+        focus(&first, cx);
+        let before = h.sheet_paints(cx);
+        for (tab, key) in [
+            (ToolboxTab::Visibility, "enter"),
+            (ToolboxTab::Project, "space"),
+        ] {
+            keys(cx, "tab");
+            keys(cx, key);
+            assert_eq!(cx.update(|_, cx| fx.toolbox.read(cx).tab()), tab);
+            let focus = handle(tab, cx);
+            assert!(cx.update(|window, _| focus.is_focused(window)), "{tab:?}");
+        }
+        let paints = h.sheet_paints(cx) - before;
+        assert!(paints <= 2, "{paints} sheet paints for 2 focus moves");
     }
 
     /// UK17, UB3: the Inspector's splitter keeps the panel between 120 and 60% of the dock,

@@ -17,7 +17,7 @@
 //! strip's `Workspace::activate` path; chevrons only expand or collapse.
 //!
 //! A tree is one UINV12 stop after its search field (UD24). Up and Down move a cursor row, which
-//! carries the focus ring and scrolls into view; Enter or Space activates it, Left and Right
+//! carries the focus ring and stays in view; Enter or Space activates it, Left and Right
 //! collapse and expand it. The cursor starts on the selected row, and a click moves it. Only the
 //! mounted pane exists (UINV15).
 //!
@@ -25,7 +25,7 @@
 //! the chevrons say (chosen: a collapsed group must not hide a match); the chevrons' own state is
 //! kept and returns when the search is cleared.
 
-use super::toolbox::focus_ring;
+use super::{reveal::Reveal, toolbox::focus_ring};
 use crate::{
     fonts,
     theme::{self, ThemeObserver},
@@ -37,11 +37,11 @@ use crate::{
 };
 use gpui::{
     AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _,
-    FontWeight, IntoElement, KeyDownEvent, Render, Role, ScrollHandle, SharedString, Subscription,
-    Window, div, prelude::*, px,
+    FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString, Subscription, Window,
+    canvas, div, prelude::*, px,
 };
 use omnia_theme::Theme;
-use std::{collections::BTreeSet, path::PathBuf, rc::Rc};
+use std::{cell::Cell, collections::BTreeSet, path::PathBuf, rc::Rc};
 
 /// Tree row height, all of it clickable (UK17).
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -60,6 +60,9 @@ pub const SEARCH_HEIGHT: f32 = 28.0;
 pub const PANE_INSET: f32 = 10.0;
 /// Inset of the rows from the panel's edges (chosen: the mockup's).
 const TREE_INSET: f32 = 6.0;
+/// Below this pane height the search field scrolls with the rows, so that a row still fits
+/// (chosen: the search field and two rows).
+const SHORT_PANE: f32 = 96.0;
 /// Search field corner radius (UK15).
 pub const SEARCH_RADIUS: f32 = 7.0;
 /// Summary card corner radius (UK15).
@@ -327,7 +330,10 @@ pub struct ProjectPane {
     tree_focus: FocusHandle,
     /// The row the arrow keys last reached or a click last hit; see [`Self::cursor_index`].
     cursor: Option<RowKey>,
-    scroll: ScrollHandle,
+    /// Keeps the focused tree's cursor row in view (`None`: the search field, when it scrolls).
+    reveal: Reveal<Option<RowKey>>,
+    /// Whether the pane is too short to keep the search field fixed; from its last layout.
+    short: Rc<Cell<bool>>,
     last_active: Option<u64>,
     renders: u64,
     theme_observer: ThemeObserver,
@@ -372,7 +378,8 @@ impl ProjectPane {
             // The search field has index 0, so the tree follows it.
             tree_focus: cx.focus_handle().tab_index(1),
             cursor: None,
-            scroll: ScrollHandle::new(),
+            reveal: Reveal::new(),
+            short: Rc::default(),
             last_active: None,
             renders: 0,
             theme_observer: ThemeObserver::default(),
@@ -437,7 +444,7 @@ impl ProjectPane {
         }
     }
 
-    /// Moves the cursor one row up or down, stopping at the ends, and scrolls it into view.
+    /// Moves the cursor one row up or down, stopping at the ends.
     fn move_cursor(&mut self, down: bool, cx: &mut Context<Self>) {
         let rows = self.visible_rows();
         let Some(at) = self.cursor_in(&rows) else {
@@ -448,7 +455,6 @@ impl ProjectPane {
         } else {
             at.saturating_sub(1)
         };
-        self.scroll.scroll_to_item(next);
         self.set_cursor(rows[next].key.clone(), cx);
     }
 
@@ -594,7 +600,7 @@ impl ProjectPane {
         &self,
         n: usize,
         row: &Row,
-        ring: bool,
+        (cursor, ring): (bool, bool),
         active: &'static Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -763,7 +769,7 @@ impl ProjectPane {
         if let Some(expanded) = row.expanded {
             element = element.aria_expanded(expanded);
         }
-        if Some(n) == self.cursor_index() {
+        if cursor {
             element = element.aria_active_descendant();
         }
         no_pointer_focus(element)
@@ -912,13 +918,27 @@ impl Render for ProjectPane {
         let rows = self.visible_rows();
         let empty = rows.is_empty();
         let cursor = self.cursor_in(&rows);
-        let keyboard = self.tree_focus.is_focused(window) && window.last_input_was_keyboard();
+        let tree_focused = self.tree_focus.is_focused(window);
+        let ring = tree_focused && window.last_input_was_keyboard();
+        let short = self.short.get();
+        if !tree_focused && !(short && self.holds_focus(window, cx)) {
+            self.reveal.reset();
+        }
+        let view = cx.entity_id();
         let rows: Vec<AnyElement> = rows
             .iter()
             .enumerate()
             .map(|(n, row)| {
-                let ring = keyboard && cursor == Some(n);
-                self.render_row(n, row, ring, active, window, cx)
+                if cursor != Some(n) {
+                    return self.render_row(n, row, (false, false), active, window, cx);
+                }
+                let element = self.render_row(n, row, (true, ring), active, window, cx);
+                let (focus, key) = (self.tree_focus.clone(), row.key.clone());
+                self.reveal
+                    .row(element, view, move |window| {
+                        focus.is_focused(window).then(|| Some(key.clone()))
+                    })
+                    .into_any_element()
             })
             .collect();
         let card = match self.kind {
@@ -933,38 +953,69 @@ impl Render for ProjectPane {
             .aria_label("Open designs")
             // An empty tree is not a stop.
             .track_focus(&self.tree_focus.clone().tab_stop(!empty))
-            .track_scroll(&self.scroll)
             .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
                 if pane.on_tree_key(event, cx) {
                     cx.stop_propagation();
                 }
             }))
-            .flex_1()
-            .min_h_0()
+            .flex_none()
             .mt(px(4.0))
             .px(px(TREE_INSET))
             .pt(px(2.0))
             .pb(px(8.0))
             .flex()
             .flex_col()
-            .overflow_y_scroll()
             .children(rows)
             .when(empty, |tree| tree.child(self.render_empty(active)));
+        let search = self.render_search(active);
+        let (fixed, scrolled) = if short {
+            let focus = self.search.read(cx).focus_handle(cx);
+            let search = self.reveal.row(search, view, move |window| {
+                focus.is_focused(window).then_some(None)
+            });
+            (None, Some(search))
+        } else {
+            (Some(search), None)
+        };
+        let measured = self.short.clone();
         div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_search(active))
-            .child(no_pointer_focus(tree))
-            .when_some(card, |pane, card| {
-                pane.child(
-                    div()
-                        .flex_none()
-                        .px(px(PANE_INSET))
-                        .pb(px(PANE_INSET))
-                        .child(card),
+            .child(
+                canvas(
+                    move |bounds, _, cx| {
+                        let short = bounds.size.height < px(SHORT_PANE);
+                        if measured.replace(short) != short {
+                            cx.defer(move |cx| cx.notify(view));
+                        }
+                    },
+                    |_, _, _, _| {},
                 )
-            })
+                .absolute()
+                .inset_0(),
+            )
+            .children(fixed)
+            .child(
+                // The rows and the card scroll together, so a short pane still reaches both;
+                // with room to spare the card sits at the bottom.
+                self.reveal
+                    .area(ElementId::Name(format!("{prefix}-scroll").into()))
+                    .debug_selector(move || format!("{prefix}-scroll"))
+                    .children(scrolled)
+                    .child(no_pointer_focus(tree))
+                    .when_some(card, |area, card| {
+                        area.child(
+                            div()
+                                .flex_none()
+                                .mt_auto()
+                                .px(px(PANE_INSET))
+                                .pb(px(PANE_INSET))
+                                .child(card),
+                        )
+                    }),
+            )
     }
 }
 
