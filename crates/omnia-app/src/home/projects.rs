@@ -205,7 +205,7 @@ fn list_folder(folder: &Path) -> io::Result<Listing> {
 }
 
 #[cfg(windows)]
-fn is_hidden(entry: &fs::DirEntry, name: &OsString) -> bool {
+pub(crate) fn is_hidden(entry: &fs::DirEntry, name: &OsString) -> bool {
     use std::os::windows::fs::MetadataExt as _;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     name.as_encoded_bytes().starts_with(b".")
@@ -215,7 +215,7 @@ fn is_hidden(entry: &fs::DirEntry, name: &OsString) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_hidden(_: &fs::DirEntry, name: &OsString) -> bool {
+pub(crate) fn is_hidden(_: &fs::DirEntry, name: &OsString) -> bool {
     name.as_encoded_bytes().starts_with(b".")
 }
 

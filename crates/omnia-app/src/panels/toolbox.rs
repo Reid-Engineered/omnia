@@ -1502,6 +1502,9 @@ mod workspace_tests {
                                 crate::panels::project::RowKey::Design(_) => {
                                     format!("project-design-{at}")
                                 }
+                                crate::panels::project::RowKey::Closed(_) => {
+                                    format!("project-closed-{at}")
+                                }
                             }
                         }
                     });

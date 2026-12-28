@@ -16,6 +16,7 @@
 pub mod hierarchy;
 pub mod inspector;
 pub mod project;
+pub mod project_files;
 mod reveal;
 pub mod toolbox;
 pub mod visibility;

@@ -39,6 +39,7 @@ use crate::{
         hierarchy::{DesignLine, HierarchyEvent, HierarchyView},
         inspector::PartInspector,
         project::{DesignEntry, ProjectEvent, ProjectView},
+        project_files::{self, ProjectFiles},
         toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
         visibility::VisibilityEvent,
     },
@@ -314,6 +315,7 @@ impl Sheet {
             designs,
             active: self.active,
             instruments,
+            closed: self.project_files.closed().clone(),
         }
     }
 }
@@ -385,6 +387,8 @@ struct Sheet {
     last_instrument_result_version: u64,
     /// The shown tree missed a change while its dock was off screen.
     tree_stale: bool,
+    /// The closed designs the Project tree lists (UQ30).
+    project_files: ProjectFiles,
     _instruments_subscription: Subscription,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
@@ -703,6 +707,7 @@ impl Workspace {
             last_scope_result_version: 0,
             last_instrument_result_version: 0,
             tree_stale: false,
+            project_files: ProjectFiles::default(),
             _instruments_subscription: instruments_subscription,
             readouts,
             toast_layer,
@@ -962,8 +967,11 @@ impl Workspace {
             Some(cx.subscribe_in(
                 &project,
                 window,
-                |this, _, event: &ProjectEvent, window, cx| match *event {
-                    ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
+                |this, _, event: &ProjectEvent, window, cx| match event {
+                    ProjectEvent::Activate(id) => this.activate_design_by_id(*id, window, cx),
+                    ProjectEvent::Open(path) => {
+                        this.open_paths(vec![path.to_path_buf()], window, cx)
+                    }
                 },
             )),
         ];
@@ -2601,6 +2609,9 @@ impl Workspace {
             let docs = sheet.documents.clone();
             sheet.recovery.on_doc_changed(emitter, &docs, cx);
         }
+        if matches!(event, DocumentEvent::Saved) {
+            sheet.project_files.saved();
+        }
         // A rename, Save As (folder), load or count change reaches the Project tree whichever
         // tab it happened in (UD22).
         if matches!(
@@ -2810,8 +2821,43 @@ impl Workspace {
             return;
         };
         sheet.tree_stale = !sheet.toolbox_on_screen(cx);
+        if sheet.tree_stale || sheet.toolbox_tab(cx) != Some(ToolboxTab::Project) {
+            sheet.project_files.hide();
+        }
         if !sheet.tree_stale {
             self.feed_tree(cx);
+        }
+    }
+
+    /// How many folder reads the Project tree has started (UQ30).
+    pub fn project_folder_reads(&self) -> u64 {
+        self.sheet
+            .as_ref()
+            .map_or(0, |sheet| sheet.project_files.reads())
+    }
+
+    /// Reads the folders that wait for it in the background (UQ30, UB10).
+    fn read_project_folders(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        while let Some(folder) = sheet.project_files.start_next() {
+            let open = sheet.project_files.open().to_vec();
+            let read = cx.background_executor().spawn({
+                let folder = folder.clone();
+                async move { project_files::closed_designs(&folder, &open) }
+            });
+            cx.spawn(async move |this, cx| {
+                let designs = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(sheet) = &mut this.sheet {
+                        sheet.project_files.finish(folder, designs);
+                    }
+                    this.sync_project(cx);
+                    this.read_project_folders(cx);
+                });
+            })
+            .detach();
         }
     }
 
@@ -2827,10 +2873,17 @@ impl Workspace {
                 pane.update(cx, |pane, cx| pane.set_view(view, cx));
             }
             Some(ToolboxTab::Project) => {
+                let paths = sheet
+                    .documents
+                    .iter()
+                    .filter_map(|document| document.read(cx).path().map(PathBuf::from))
+                    .collect();
+                sheet.project_files.show(paths);
                 let view = sheet.project_view(cx);
                 sheet
                     .toolbox
                     .update(cx, |toolbox, cx| toolbox.set_project_view(view, cx));
+                self.read_project_folders(cx);
             }
             Some(ToolboxTab::Visibility) | None => {}
         }
