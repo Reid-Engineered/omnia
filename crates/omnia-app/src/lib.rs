@@ -224,6 +224,7 @@ fn open_shell_window(
 ) -> gpui::Result<WindowHandle<Shell>> {
     let had_active_theme = cx.has_global::<ActiveTheme>();
     install_recent_files(cx);
+    install_projects(cx);
     install_window_state_path(cx);
     install_recovery_dir(cx);
     let prefs_outcome = install_prefs(cx);
@@ -344,6 +345,21 @@ fn install_recent_files(cx: &mut App) {
         }
     } else if !cx.has_global::<persist::RecentFiles>() {
         cx.set_global(persist::RecentFiles::default());
+    }
+}
+
+/// Loads the saved project folders (`UD26`); reads only `projects.ron`, never the folders (`UB1`).
+fn install_projects(cx: &mut App) {
+    if let Some(dirs) = persist::Dirs::from_env() {
+        let path = dirs.projects_path();
+        if !cx.has_global::<persist::ProjectList>() {
+            cx.set_global(persist::ProjectList::load_or_default(&path).into_value());
+        }
+        if !cx.has_global::<persist::ProjectsPath>() {
+            cx.set_global(persist::ProjectsPath(path));
+        }
+    } else if !cx.has_global::<persist::ProjectList>() {
+        cx.set_global(persist::ProjectList::default());
     }
 }
 
