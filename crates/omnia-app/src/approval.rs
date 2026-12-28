@@ -4,7 +4,7 @@
 
 use crate::{
     Shell, Workspace,
-    agent_activity::{Approval, Ticket},
+    agent_activity::{ActivityOutcome, Approval, Ticket},
     agent_host::{AppDocHost, GestureGate, NewTabNames, checked_out, closed_window},
     chrome::{menu_bar::MENU_ROW_HEIGHT, tab_strip::TAB_ROW_HEIGHT, toolbar::TOOLBAR_HEIGHT},
     dialogs::{DIALOG_WIDTH, attach_dialog_nav, dialog_card},
@@ -1204,6 +1204,37 @@ struct DropCancelGuard {
     app: AsyncApp,
 }
 
+/// Closes a log item whose task is dropped before its first poll, when no [`DropCancelGuard`]
+/// exists yet. It touches only the log: the request itself never started (AINV15).
+struct UnstartedTicket(Option<(Ticket, WeakEntity<crate::AgentHost>, AsyncApp)>);
+
+impl UnstartedTicket {
+    fn new(ticket: Ticket, cx: &Context<crate::AgentHost>) -> Self {
+        Self(Some((ticket, cx.weak_entity(), cx.to_async())))
+    }
+
+    /// The task runs now and closes the item itself.
+    fn start(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for UnstartedTicket {
+    fn drop(&mut self) {
+        let Some((ticket, host, app)) = self.0.take() else {
+            return;
+        };
+        app.spawn(async move |cx| {
+            let _ = host.update(cx, |host, cx| {
+                host.activity
+                    .close(ticket, ActivityOutcome::Cancelled, None);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
 impl Drop for DropCancelGuard {
     fn drop(&mut self) {
         if !self.completed {
@@ -2278,7 +2309,9 @@ impl crate::AgentHost {
                 && !matches!(status, RequestStatus::NotRun)
             {
                 self.activity.set_approval(ticket, Approval::Repeated);
+                let unstarted = UnstartedTicket::new(ticket, cx);
                 return cx.spawn(async move |this, cx| {
+                    unstarted.start();
                     this.update(cx, |host, cx| {
                         let response = host.handle_internal(session, &sanitized_req, cx);
                         host.finish_request(ticket, session, &response, cx);
@@ -2433,19 +2466,21 @@ impl crate::AgentHost {
         let bg = cx.background_executor().clone();
         let (tx, rx) = oneshot();
         let pending_id = self.approval.alloc_pending_id();
-        // Made before the task so that dropping it unpolled still cancels the request.
-        let guard = DropCancelGuard {
-            pending_id,
-            ticket,
-            completed: false,
-            cancel: cancel.clone(),
-            host: cx.weak_entity(),
-            app: cx.to_async(),
-        };
+        let host_weak = cx.weak_entity();
+        let app = cx.to_async();
+        let unstarted = UnstartedTicket::new(ticket, cx);
 
         cx.spawn(async move |this, cx| {
-            // Moves the whole guard in; naming only its field would leave the rest behind.
-            let mut guard = guard;
+            unstarted.start();
+            let mut guard = DropCancelGuard {
+                pending_id,
+                ticket,
+                completed: false,
+                cancel: cancel.clone(),
+                host: host_weak,
+                app,
+            };
+
             let bg_result = bg
                 .spawn(async move {
                     let (after, change) =
@@ -2565,8 +2600,7 @@ impl crate::AgentHost {
                         reply: tx,
                     },
                 };
-                host.approval.queue.push_back(item);
-                host.pump_approvals(cx);
+                host.enqueue_approval(item, cx);
             });
 
             if enqueue_ok.is_err() {
@@ -2881,8 +2915,7 @@ impl crate::AgentHost {
                                 total_steps,
                             },
                         };
-                        host.approval.queue.push_back(item);
-                        host.pump_approvals(cx);
+                        host.enqueue_approval(item, cx);
                     });
                 }
             }
@@ -3043,8 +3076,7 @@ impl crate::AgentHost {
                 }
             },
         };
-        self.approval.queue.push_back(item);
-        self.pump_approvals(cx);
+        self.enqueue_approval(item, cx);
 
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
@@ -3176,8 +3208,7 @@ impl crate::AgentHost {
                 reply: tx,
             },
         };
-        self.approval.queue.push_back(item);
-        self.pump_approvals(cx);
+        self.enqueue_approval(item, cx);
 
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
@@ -3292,8 +3323,7 @@ impl crate::AgentHost {
             wire_key,
             work: PendingWork::Close { args, reply: tx },
         };
-        self.approval.queue.push_back(item);
-        self.pump_approvals(cx);
+        self.enqueue_approval(item, cx);
 
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
@@ -3310,6 +3340,14 @@ impl crate::AgentHost {
             guard.completed = true;
             resp
         })
+    }
+
+    /// Queues `item`. The session is now waiting, even while another request holds the dialog, so
+    /// whoever shows its state is told.
+    fn enqueue_approval(&mut self, item: QueuedApproval, cx: &mut Context<Self>) {
+        self.approval.queue.push_back(item);
+        cx.notify();
+        self.pump_approvals(cx);
     }
 
     /// Advances the approval queue: presents the head item when the window is idle and modal-free,

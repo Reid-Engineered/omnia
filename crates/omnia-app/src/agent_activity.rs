@@ -170,6 +170,8 @@ struct Step {
 }
 
 impl Step {
+    /// Follows the document once per update. Omnia never undoes and edits in one update; if it
+    /// did, this would miss the undo. Whether Undo is offered never depends on it.
     fn observe(&mut self, now: Commit) {
         if now.lineage != self.commit.lineage {
             return;
@@ -1084,6 +1086,88 @@ mod tests {
             assert_eq!(a.view(cx).state, SessionState::Idle);
         }
         assert_eq!(a.lines(cx).len(), 3);
+    }
+
+    /// Dropping a request that never started cancels nothing else that shares its token (AINV15).
+    #[gpui::test]
+    fn dropping_an_unstarted_request_leaves_a_shared_token_alone(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let a = Agent::attach(&h, app(), cx);
+        let req = Request::new(apply(a.doc_id, 0, vec![place("R1", 0)]), None).unwrap();
+        let shared = CancelToken::new();
+        let task = a.host.update(cx, |host, cx| {
+            host.submit_with_cancel(a.session, req, shared.clone(), cx)
+        });
+        drop(task);
+        cx.run_until_parked();
+        assert!(!shared.is_cancelled());
+        assert_eq!(a.lines(cx)[0], "Added R1 | Cancelled");
+    }
+
+    /// A replay dropped before it runs closes its item. The edit ran through the service alone,
+    /// so only the service's cache holds the answer, as when the app's cache has evicted it.
+    #[gpui::test]
+    fn a_dropped_replay_does_not_stay_in_flight(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let a = Agent::attach(&h, app(), cx);
+        let edit = apply(a.doc_id, 0, vec![place("R1", 0)]);
+        let req = Request::new(edit, Some("k".into())).unwrap();
+        a.host.update(cx, |host, cx| {
+            let done = host.handle_internal(a.session, &req, cx);
+            assert!(done.outcome().is_ok());
+        });
+        let task = a
+            .host
+            .update(cx, |host, cx| host.submit(a.session, req.clone(), cx));
+        assert_eq!(a.view(cx).state, SessionState::Working);
+        drop(task);
+        cx.run_until_parked();
+        assert_eq!(a.view(cx).state, SessionState::Idle);
+        assert_eq!(a.lines(cx)[0], "Added R1 | Cancelled");
+    }
+
+    /// Whoever shows the sessions is told when one starts waiting behind another's dialog.
+    #[gpui::test]
+    fn observers_see_a_session_wait_behind_another_dialog(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let a = Agent::attach(&h, app(), cx);
+        let b = Agent::join(&a.host, ClientKind::Serve, cx);
+        a.start(apply(a.doc_id, 0, vec![place("R1", 0)]), cx);
+        let last = Rc::new(RefCell::new(None));
+        let seen = last.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.observe(&a.host, move |host, cx| {
+                *seen.borrow_mut() = Some(host.read(cx).session_views()[1]);
+            })
+        });
+        b.start(apply(b.doc_id, 0, vec![place("R2", 1)]), cx);
+        let view = last.borrow().expect("observers were told");
+        assert_eq!(
+            (view.state, view.waiting),
+            (SessionState::WaitingForApproval, 1)
+        );
+    }
+
+    /// A retry cancelled before it ran is cancelled, though the service holds an earlier answer.
+    #[gpui::test]
+    fn a_cancelled_retry_is_not_already_answered(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let a = Agent::attach(&h, Policy::headless(Roots::empty()), cx);
+        let edit = apply(a.doc_id, 0, vec![place("R1", 0)]);
+        let req = Request::new(edit, Some("k".into())).unwrap();
+        let cancel = CancelToken::new();
+        for _ in 0..2 {
+            a.host.update(cx, |host, cx| {
+                let mut sink = omnia_agent::NoopProgress;
+                let mut call = omnia_agent::CallContext::new(&cancel, &mut sink);
+                host.handle_with_cx(a.session, &req, omnia_agent::Form::Envelope, &mut call, cx);
+            });
+            cancel.cancel(CancelReason::Client);
+        }
+        assert_eq!(
+            a.lines(cx)[..2],
+            ["Added R1 | Cancelled", "Added R1 | Done"]
+        );
     }
 
     /// Done-when: repeated reads join, also when a poll alternates two reads or another session

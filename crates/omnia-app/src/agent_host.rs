@@ -1035,7 +1035,10 @@ impl AgentHost {
         cx: &mut Context<Self>,
     ) -> Response {
         let ticket = self.begin_request(session, req, cx);
-        if self.activity.is_open(ticket) && self.answered_before(session, req) {
+        if self.activity.is_open(ticket)
+            && !call.is_cancelled()
+            && self.answered_before(session, req)
+        {
             self.activity.set_approval(ticket, Approval::Repeated);
         }
         let response = self.handle_internal_with_cx(session, req, form, call, cx);
