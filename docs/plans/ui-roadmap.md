@@ -851,7 +851,7 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
   UINV20 test covers the bottom tabs; a hidden pane and a collapsed Inspector render no body and expose no stops; tab switches paint
   `SheetView` 0 times and the splitter at most once per frame.
 
-### U8.3 Hierarchy tree · needs-human (scrolling allocates; see the log, 2026-12-28)
+### U8.3 Hierarchy tree · done
 - Lane: shell · Depends: U8.2 · Read: UD24, UK17, UB2, UB3, UB5, UINV12, UINV16, UINV18, UQ3
 - Owns: `crates/omnia-app/src/panels/hierarchy.rs` (new), the Hierarchy pane in
   `panels/toolbox.rs`, the hierarchy feed in `workspace.rs`, a public category lookup in
@@ -861,7 +861,9 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
   `Workspace::jump_to_part`.
 - Done when: UTC-hierarchy passes headless; a property test rebuilds the same parts inserted in
   another order and gets the same rows (UINV18); hovering beside the selected row keeps UINV20; a closed or hidden Hierarchy does no work on an
-  edit; on `10k`, only visible rows are built and scrolling allocates nothing once warm (UB5);
+  edit; on `10k`, only visible rows are built and scrolling allocates nothing once warm (UB5)
+  (the owner accepted on 2026-12-28 that scrolling allocates: `uniform_list` takes its rows as a
+  `Vec`, and the Toolbox around the list redraws with it);
   the rebuild after one edit on `10k` is measured and logged, and moves to the background
   executor if its UI-thread part exceeds one refresh interval.
 
@@ -1433,3 +1435,5 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-28 U8.3 review (#418) — Independent review by GPT-6.3 Astra found two P1, six P2 and three P3 issues, all confirmed; the re-check below found some fixes incomplete. P1: after a switch to another design the tree could show the previous design's values; its part list is now reused only within one document's history. P1: rows with the same stored text but different shown values kept insertion order (`UINV18`); they now sort by the value shown, then symbol name, then id, and the property test covers it. P2: the allocation test did not cover the scrolling path itself. It now covers producing the rows, and finds one allocation each time `uniform_list` asks for them, three per frame: GPUI takes the rows as a `Vec`. Reading what the rows show still allocates nothing. P2: the focused row stays in view in a short pane; a vanished cursor row falls back within its own design; an open Hierarchy that is off screen waits until it is shown; a tree that empties hands its focus on; and the measurement follows the repetitions rule of canvas plan section 2.1: `rename` 2.10 ms, the median of ten run p99s (2.06 to 2.21), on an M1 Max with other work running, no budget claimed. P3: a press no longer survives a release elsewhere; rows report their value and position to assistive technology; the hover test checks the colours. The review also confirmed the U8.2 review fixes. Older and not fixed: when a very small window (500x600, below the minimum) removes a dock by itself, focus can stay on a control that is no longer drawn.
 
 2026-12-28 U8.3 re-check (#418) — GPT-6.3 Astra re-checked the fixes: both P1 fixes hold, three others were incomplete. Fixed since, each with a test that failed before its fix: a tree in a window that is covered or minimized, or whose dock has no height, waits too; a press is element state now, so it ends when the pane leaves the screen. Also fixed: `run.sh` reported success when a run failed, and two published numbers were rounded twice. Scrolling: GPUI redraws the ancestors of a scrolled list as well, and the re-check counted eight more allocations of ours per frame there, three tab handlers in the Toolbox and five ids in `widgets::button::activation`. Those eight are gone. The three `Vec`s remain, and so do others not counted, such as the Toolbox's button handlers and labels, because the counter covers the list alone. So "scrolling allocates nothing once warm" is not met, and the task is `needs-human` until the owner accepts that or asks for the list and its surroundings to be reworked. Not covered by a test: the rows' `aria_*` bindings (accessibility is inactive in headless tests; checked by reading), and an allocation of ours added inside `render_row`. Outside Owns: `widgets/button.rs`.
+
+2026-12-28 U8.3 owner decision (#418) — The owner accepted that scrolling the Hierarchy allocates (three `Vec`s per frame for `uniform_list`, plus the Toolbox redrawing around the list, not counted), so U8.3 is `done`. UB5 itself is unchanged: its pan, zoom and hover runs do not scroll this list. The owner merged without a further review of the fixes made after the re-check.

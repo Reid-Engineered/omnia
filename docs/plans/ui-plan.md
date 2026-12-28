@@ -1128,6 +1128,7 @@ agent's edit in it are illustrative.
 - **Large sheets.** The Hierarchy is a cached list, rebuilt only when the document's parts
   change and only while it is visible; no paint reads `Doc`. Only visible rows are built (GPUI's
   `uniform_list`, to be read at the pinned revision). A `10k` sheet must stay inside UB2 and UB5.
+  Scrolling the list itself may allocate (owner, 2026-12-28; U8.3).
 - **One tab stop per tree.** The Hierarchy and Project trees each take one stop: arrows move
   between rows, Enter activates, Left and Right collapse and expand. UD22 makes every row a
   stop, which would put thousands of stops before the sheet.
