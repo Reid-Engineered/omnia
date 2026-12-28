@@ -1,10 +1,11 @@
 //! The Toolbox dock's part inspector: designator, typed parameters, the fallback value and the
 //! catalog variant of the one selected part (`ui-plan.md` Toolbox inspector, `PD6`, `PD8`).
 //!
-//! The inspector is its own cached view (UD4), the Inspector pane of
-//! [`super::toolbox::ToolboxPanel`] (UD22): the Toolbox draws the header, the tab bar and the
-//! pane's outer padding, so the inspector draws only its body. `Workspace` hands it the active
-//! [`Document`] only while the Toolbox is open on Inspector ([`PartInspector::set_document`]); the inspector reads the document and its selection at
+//! The inspector is its own cached view (UD4), the lower panel of
+//! [`super::toolbox::ToolboxPanel`] (UD24). It draws the panel's header, with the shown part's
+//! designator and the collapse button, and its body. `Workspace` hands it the active
+//! [`Document`] only while the Toolbox is open and the panel expanded
+//! ([`PartInspector::set_document`]); the inspector reads the document and its selection at
 //! render and rebuilds its fields only when the part or its definition changes, so a new
 //! revision of the same part keeps the field entities, their focus and any unsaved draft.
 //!
@@ -14,12 +15,17 @@
 //! command is built; a value that fails shows an inline error and changes nothing, and Esc
 //! restores the document's value (UB3: none of this paints the sheet).
 
+use super::{
+    reveal::Reveal,
+    toolbox::{header_button, panel_header},
+};
+use crate::key_target::KeyTargetRouter;
 use crate::{
     document::{DocState, Document, SelectionTarget},
     theme::{self, ThemeObserver},
     widgets::{
         Icon, TextButton,
-        button::no_pointer_focus,
+        button::{ClickHandler, no_pointer_focus},
         text_field::{TextField, TextFieldEvent, single_line},
     },
 };
@@ -175,8 +181,61 @@ pub struct PartInspector {
     next_panel_id: u64,
     /// Suppresses blur-triggered commits while an unsaved-changes modal owns focus (`UINV7`).
     defer_blur_commit: bool,
+    /// The header's collapse button; `None` outside a Toolbox draws no header.
+    toggle: Option<InspectorToggle>,
+    /// Keeps the focused control in view: the panel is 208 high by default (UK17), so most
+    /// fields start out of it.
+    reveal: Reveal<FocusHandle>,
     renders: u64,
     theme_observer: ThemeObserver,
+}
+
+/// Height of the Inspector's header, and of the collapsed panel (UK17).
+pub const INSPECTOR_HEADER_HEIGHT: f32 = 34.0;
+
+/// The Inspector's collapse button: one focus handle and handler for the header drawn expanded
+/// (by [`PartInspector`]) and collapsed (by the Toolbox), so keyboard focus survives a toggle.
+#[derive(Clone)]
+pub struct InspectorToggle {
+    pub focus: FocusHandle,
+    pub on_toggle: ClickHandler,
+}
+
+/// The Inspector panel's header (UK17): title, the shown part's designator and the collapse
+/// button. A collapsed Inspector is not fed, so it shows no designator (chosen, U8.2).
+pub(super) fn render_header(
+    designator: Option<SharedString>,
+    expanded: bool,
+    toggle: &InspectorToggle,
+    active: &'static Theme,
+) -> impl IntoElement {
+    let on_toggle = toggle.on_toggle.clone();
+    let (icon, label) = if expanded {
+        ("chevron-down", "Collapse")
+    } else {
+        ("chevron-up", "Expand")
+    };
+    panel_header("inspector-header", "Inspector", active)
+        .when(!expanded, |header| header.border_b_0())
+        .children(designator.map(|designator| {
+            div()
+                .debug_selector(|| "inspector-header-designator".to_owned())
+                .flex_none()
+                .max_w(px(96.0))
+                .truncate()
+                .font_family(crate::fonts::MONO)
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(11.5))
+                .text_color(theme::color(active.text_primary))
+                .child(designator)
+        }))
+        .child(
+            header_button("inspector-collapse", icon, &toggle.focus)
+                .aria_label(format!("{label} Inspector"))
+                .aria_expanded(expanded)
+                .tooltip(label)
+                .on_click(move |event, window, cx| on_toggle(event, window, cx)),
+        )
 }
 
 impl Default for PartInspector {
@@ -195,9 +254,16 @@ impl PartInspector {
             panel: None,
             next_panel_id: 1,
             defer_blur_commit: false,
+            toggle: None,
+            reveal: Reveal::new(),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
+    }
+
+    /// Gives the header its collapse button (UD24).
+    pub(super) fn set_toggle(&mut self, toggle: InspectorToggle) {
+        self.toggle = Some(toggle);
     }
 
     /// Suppresses or re-enables blur-triggered commits while an unsaved-changes confirmation
@@ -503,6 +569,10 @@ impl PartInspector {
         }
         self.stale = false;
         self.key = key;
+        let had_focus = self
+            .holds_focus(window, cx)
+            .then(|| window.focused(cx))
+            .flatten();
         match self.snapshot(cx) {
             Snapshot::Empty => {
                 self.flush_valid_drafts(Some(window), cx);
@@ -592,6 +662,18 @@ impl PartInspector {
             }
         }
         self.key = self.current_key(cx);
+        // The focused control went with its part (an undo, an agent's delete). Focus goes to the
+        // sheet, or every shortcut would be dead (UINV12). Deferred: `render` calls this, and a
+        // caller such as `focus_primary` may still pick a control of the new panel.
+        if let Some(lost) = had_focus
+            && !self.holds_focus(window, cx)
+        {
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none_or(|now| now == lost) {
+                    KeyTargetRouter::focus_sheet(window, cx);
+                }
+            });
+        }
     }
 
     /// Syncs, then focuses the control a double-click on `part` should land in: the primary
@@ -637,6 +719,8 @@ impl PartInspector {
             panel.advanced_open = true;
         }
         let handle = handle.unwrap_or_else(|| panel.designator.field.read(cx).focus_handle(cx));
+        // The same field may have been scrolled away or hidden since it was last shown.
+        self.reveal.reset();
         window.focus(&handle, cx);
         cx.notify();
     }
@@ -1800,20 +1884,25 @@ impl PartInspector {
             .flex_col()
             .gap(px(10.0))
             .child(section_label("PROPERTIES", active))
-            .child(Self::render_field_row(
-                panel_id,
-                FieldRow {
-                    id: "inspector-designator".to_owned(),
-                    label: "Designator".into(),
-                    state: &panel.designator,
-                    unit: None,
-                    reset: None,
-                },
-                active,
-                cx,
-            ));
+            .child({
+                let row = Self::render_field_row(
+                    panel_id,
+                    FieldRow {
+                        id: "inspector-designator".to_owned(),
+                        label: "Designator".into(),
+                        state: &panel.designator,
+                        unit: None,
+                        reset: None,
+                    },
+                    active,
+                    cx,
+                )
+                .into_any_element();
+                let focus = panel.designator.field.read(cx).focus_handle(cx);
+                self.revealed_on_focus(row, vec![focus], cx)
+            });
         if let Some(value) = &panel.value {
-            properties = properties.child(Self::render_field_row(
+            let row = Self::render_field_row(
                 panel_id,
                 FieldRow {
                     id: "inspector-value".to_owned(),
@@ -1824,7 +1913,10 @@ impl PartInspector {
                 },
                 active,
                 cx,
-            ));
+            )
+            .into_any_element();
+            let focus = value.field.read(cx).focus_handle(cx);
+            properties = properties.child(self.revealed_on_focus(row, vec![focus], cx));
         }
 
         let model = (!panel.variants.is_empty()).then(|| {
@@ -1920,7 +2012,11 @@ impl PartInspector {
                             this.set_variant(panel_id, key_source.clone(), cx);
                         }
                     }));
-                list = list.child(no_pointer_focus(row));
+                list = list.child(self.revealed_on_focus(
+                    no_pointer_focus(row),
+                    vec![variant.focus.clone()],
+                    cx,
+                ));
             }
             div()
                 .flex()
@@ -2025,9 +2121,13 @@ impl PartInspector {
                             this.toggle_advanced(panel_id, cx);
                         }
                     }));
-                params = params
-                    .child(div().pt(px(2.0)).child(rule(active)))
-                    .child(no_pointer_focus(toggle));
+                params = params.child(div().pt(px(2.0)).child(rule(active))).child(
+                    self.revealed_on_focus(
+                        no_pointer_focus(toggle),
+                        vec![panel.advanced_focus.clone()],
+                        cx,
+                    ),
+                );
                 if expanded {
                     let mut adv = div()
                         .id("inspector-advanced-section")
@@ -2070,7 +2170,43 @@ impl PartInspector {
             )
     }
 
+    /// `row`, scrolled into view when one of `controls` takes focus, by Tab or by a
+    /// double-clicked part.
+    fn revealed_on_focus(
+        &self,
+        row: impl IntoElement,
+        controls: Vec<FocusHandle>,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        self.reveal.row(row, cx.entity_id(), move |window| {
+            controls
+                .iter()
+                .find(|focus| focus.is_focused(window))
+                .cloned()
+        })
+    }
+
     fn render_param_row(
+        &self,
+        panel_id: u64,
+        row: &ParamRow,
+        active: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let mut controls = match &row.control {
+            ParamControl::Field(state) => vec![state.field.read(cx).focus_handle(cx)],
+            ParamControl::Bool { focus, .. } => vec![focus.clone()],
+            ParamControl::Enum { variants, .. } => {
+                variants.iter().map(|(_, focus)| focus.clone()).collect()
+            }
+        };
+        controls.push(row.reset_focus.clone());
+        let element = self.render_param_controls(panel_id, row, active, cx);
+        self.revealed_on_focus(element, controls, cx)
+            .into_any_element()
+    }
+
+    fn render_param_controls(
         &self,
         panel_id: u64,
         row: &ParamRow,
@@ -2310,6 +2446,9 @@ impl Render for PartInspector {
         if self.stale {
             self.sync(window, cx);
         }
+        if !self.holds_focus(window, cx) {
+            self.reveal.reset();
+        }
         let active = self.theme_observer.theme(cx);
         let centred = |title: SharedString, hint: &'static str| {
             div()
@@ -2336,11 +2475,9 @@ impl Render for PartInspector {
                 )
         };
         let body = match (self.mode, self.panel.as_ref()) {
-            (InspectorMode::Part(_), Some(panel)) => div()
-                .id("inspector-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
+            (InspectorMode::Part(_), Some(panel)) => self
+                .reveal
+                .area("inspector-scroll")
                 .child(self.render_part(panel, active, cx))
                 .into_any_element(),
             (InspectorMode::Summary { count }, _) => centred(
@@ -2358,16 +2495,41 @@ impl Render for PartInspector {
             )
             .into_any_element(),
         };
-        div()
-            .id("inspector")
-            .debug_selector(|| "inspector".to_owned())
-            .role(Role::Group)
-            .aria_label("Inspector")
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme::color(active.bg_panel))
-            .child(body)
+        let designator = match (self.mode, self.panel.as_ref()) {
+            (InspectorMode::Part(_), Some(panel)) => Some(panel.designator.committed.clone()),
+            _ => None,
+        };
+        let header = self
+            .toggle
+            .as_ref()
+            .map(|toggle| render_header(designator, true, toggle, active));
+        div().size_full().flex().flex_col().children(header).child(
+            // The body's stops follow the header's button (UINV12). The group has no id, so
+            // it never becomes a stop itself.
+            div()
+                .tab_group()
+                .tab_index(1)
+                .flex_1()
+                .min_h_0()
+                .px(px(12.0))
+                .py(px(10.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("inspector")
+                        .debug_selector(|| "inspector".to_owned())
+                        .role(Role::Group)
+                        .aria_label("Inspector")
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .bg(theme::color(active.bg_panel))
+                        .child(body),
+                ),
+        )
     }
 }
 
@@ -2610,6 +2772,11 @@ mod workspace_tests {
             h.sheet_paints(cx) - before <= 1,
             "a dock toggle paints at most once"
         );
+        // These tests click controls all over the body, so give the panel its full height
+        // (UK17); at the default height the lower ones are scrolled out of view.
+        let toolbox = cx.update(|_, cx| h.workspace.read(cx).toolbox().unwrap().clone());
+        cx.update(|_, cx| toolbox.update(cx, |toolbox, cx| toolbox.drag_inspector(-1000.0, cx)));
+        cx.run_until_parked();
     }
 
     /// UB3/UB5 and the selection pitfall: switching R1 -> C1 directly (no `has_selection`

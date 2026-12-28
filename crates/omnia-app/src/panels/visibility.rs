@@ -17,6 +17,7 @@
 //! mouse-down refresh (UG15, UG16, UQ14), so hovering or pressing a row paints the sheet 0
 //! times; only the toggle's own change repaints the shown sheet, once.
 
+use super::reveal::Reveal;
 use crate::{
     fonts,
     persist::{Prefs, VisibilityPrefsFile},
@@ -142,6 +143,7 @@ pub struct VisibilityPane {
     layers: VisibilityPrefsFile,
     layer_focus: [FocusHandle; 5],
     restore_focus: FocusHandle,
+    reveal: Reveal<FocusHandle>,
     renders: u64,
     theme_observer: ThemeObserver,
 }
@@ -165,6 +167,7 @@ impl VisibilityPane {
                 .unwrap_or_default(),
             layer_focus,
             restore_focus,
+            reveal: Reveal::new(),
             renders: 0,
             theme_observer: ThemeObserver::default(),
         }
@@ -283,6 +286,19 @@ impl VisibilityPane {
             .into_any_element()
     }
 
+    /// `row`, scrolled into view when `control` takes focus.
+    fn revealed_on_focus(
+        &self,
+        row: AnyElement,
+        control: &FocusHandle,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        let control = control.clone();
+        self.reveal.row(row, cx.entity_id(), move |window| {
+            control.is_focused(window).then(|| control.clone())
+        })
+    }
+
     fn render_layer(
         &self,
         layer: Layer,
@@ -364,12 +380,17 @@ impl Render for VisibilityPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
+        if !self.holds_focus(window, cx) {
+            self.reveal.reset();
+        }
         let header = self.render_header(active, window, cx);
+        let header = self.revealed_on_focus(header, &self.restore_focus, cx);
         let mut groups = Vec::new();
         for (n, (heading, layers)) in GROUPS.iter().enumerate() {
             let mut rows = Vec::new();
             for layer in *layers {
-                rows.push(self.render_layer(*layer, active, window, cx));
+                let row = self.render_layer(*layer, active, window, cx);
+                rows.push(self.revealed_on_focus(row, self.layer_focus(*layer), cx));
             }
             groups.push(
                 div()
@@ -397,12 +418,13 @@ impl Render for VisibilityPane {
                     .children(rows),
             );
         }
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .children(groups)
+        // The pane scrolls in a short dock, and the focused control stays in view.
+        div().size_full().flex().flex_col().child(
+            self.reveal
+                .area("visibility-scroll")
+                .child(header)
+                .children(groups),
+        )
     }
 }
 
@@ -795,13 +817,18 @@ mod workspace_tests {
         assert!(sheet_focused(&fx, cx));
         click_on(cx, Layer::Designators.selector());
 
-        // Keyboard: from the last tab, Tab walks Restore all and the five checkboxes, then the
-        // sheet; each move costs at most one sheet paint.
+        // Keyboard: from the close button, Tab walks Restore all and the five checkboxes, then
+        // the first bottom tab (UD24); each move costs at most one sheet paint.
         to_keyboard(&h, cx);
         let toolbox = cx.update(|_, cx| fx.workspace.read(cx).toolbox().unwrap().clone());
-        let last_tab =
-            cx.update(|_, cx| toolbox.read(cx).tab_focus(ToolboxTab::Visibility).clone());
-        cx.update(|window, cx| window.focus(&last_tab, cx));
+        let (close, first_tab) = cx.update(|_, cx| {
+            let toolbox = toolbox.read(cx);
+            (
+                toolbox.close_focus().clone(),
+                toolbox.tab_focus(ToolboxTab::Hierarchy).clone(),
+            )
+        });
+        cx.update(|window, cx| window.focus(&close, cx));
         cx.run_until_parked();
         let paints = sheet_paints(&fx, cx);
         let mut stops = vec![cx.update(|_, cx| fx.pane.read(cx).restore_focus().clone())];
@@ -817,8 +844,8 @@ mod workspace_tests {
         }
         keys(cx, "tab");
         assert!(
-            sheet_focused(&fx, cx),
-            "the sheet follows the last checkbox"
+            cx.update(|window, _| first_tab.is_focused(window)),
+            "the tabs follow the last checkbox"
         );
         let moved = sheet_paints(&fx, cx)[1] - paints[1];
         assert!(moved <= 7, "{moved} sheet paints for 7 focus moves");
@@ -842,8 +869,8 @@ mod workspace_tests {
         assert!(cx.update(|window, _| stops[0].is_focused(window)));
         assert_eq!(untouched(&fx, cx), before_all, "UINV16");
 
-        // Hidden: Inspector unmounts the pane; no render, no stop (UINV15).
-        click_on(cx, "toolbox-tab-inspector");
+        // Hidden: Hierarchy unmounts the pane; no render, no stop (UINV15).
+        click_on(cx, "toolbox-tab-hierarchy");
         let renders = cx.update(|_, cx| fx.pane.read(cx).render_count());
         cx.update(|_, cx| {
             let mut next = cx.global::<Prefs>().clone();
