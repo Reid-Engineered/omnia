@@ -920,9 +920,10 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Done when: tests cover the byte-for-byte round trip (UINV10), missing, corrupt and repeated
   entries, refused paths, and removal leaving files alone.
 
-### U9.2 Scan and project view · todo
+### U9.2 Scan and project view · done
 - Lane: shell · Depends: U9.1 · Read: UD15, UD26, UK19, UB1, UB4, UINV1, UINV12, UINV21
-- Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`
+- Owns: `crates/omnia-app/src/home/projects.rs` (new), `home/mod.rs`, `home/cards.rs`,
+  the Projects count in `home/sidebar.rs`
 - Do: the bounded background scan, the saved and recent groups, counts, the "Folder not found"
   state, the project view with subfolder labels, and lazy previews.
 - Done when: the scan half of UTC-projects passes headless; a property test shuffles directory
@@ -952,7 +953,8 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Lane: bench · Depends: U9.4 · Read: UD21, UB1, UB8, UK19
 - Owns: the Home cases in `crates/omnia-app/tests/home_firstboot_golden.rs`, their goldens,
   `docs/measurements/U9.5.md`, the Home options in `crates/omnia-bench`
-- Do: render the UH8 cases on the Windows machine in both themes at 1.0, 1.25 and 1.5. Add saved
+- Do: make the golden harness wait for the scans and previews, which its back-to-back shots now
+  outrun; then render the UH8 cases on the Windows machine in both themes at 1.0, 1.25 and 1.5. Add saved
   projects to `bench start --home` and to UB1's command in ui-plan.md section 2. Prepare the
   one-command Orion run of UB1 with saved projects at the UK19 limits and ask the owner for it.
 - Done when: set `needs-human`; after UH8 approves and the Orion run is recorded, commit the
@@ -1409,3 +1411,5 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U9.1 done (UD26, UK14, UK19, UD10, UINV10, UINV21, UTC-projects, UQ33 to UQ35, UH8) — Owner approved saved project folders on Home: subfolders included (UQ33), no automatic saving (UQ34), merging before the `0.1.0` tag (UQ35). Milestone U9 added. `persist.rs` gains `ProjectList`, `ProjectEntry` and `ProjectsPath` (`projects.ron` in the state directory); `lib.rs` loads it at startup without touching the listed folders. No visible change. Chosen: UK19's scan limits; relative and non-Unicode paths are refused, because RON cannot store the latter and one would make every later save fail. For U9.3: `load_or_default` leaves an unreadable file alone but nothing reports it yet; add the toast and keep `projects.ron.bad` before the first save. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` passes except ten golden suites, which fail identically on unmodified `main` caa60c11: nine compare against goldens rendered on Windows (some not captured yet), and `home_preview_golden` reports that the preview thumbnail matches the fallback (0/68224 pixels differ), cause not investigated.
 
 2026-12-27 U9.1 review (#414) — Independent review by Claude Sonnet 5.5 of 5ed098ea found no code blocker. Fixed: updated from main; UQ17 and `RC3` now say U9 changes Home before the tag; UK19 has its own heading and is marked as not owner-approved; a Windows test covers refusing a non-Unicode path; UD26 states that one invalid entry makes the file unreadable; U9.3 names the Windows path forms to deduplicate; U9.5 owns the bench command for saved projects.
+
+2026-12-27 U9.2 done (UD26, UK19, UK20, UB1, UB4, UINV21, UTC-projects scan half) — Owner approved UK19's limits. New `home/projects.rs`: `scan_project` (level by level, each folder sorted before any limit applies), a queue with one scan per folder and two at a time, and the saved-project view with paging and previews read one by one in the background. `cards.rs` draws saved projects, then "Recent folders"; with no saved project the page is unchanged, and nothing can be saved until U9.3. Deviations, now in UD26: recent folders are not scanned (one could be a whole home folder); hidden files are skipped as well as hidden folders (macOS writes `._name.omnia` companions); an unreadable subfolder also gives "N+ sheets"; stale results are prevented by running one scan per folder instead of being dropped. Tests: each limit, listing order (property test, UINV21), link loops, hidden and unreadable folders, one project inside another, refresh and removal during a scan, opening during a scan, paging and search, and the scan half of UTC-projects. Views checked by eye on macOS in both themes from the golden harness; no goldens changed. Checks on macOS (not a budget): formatting, both Clippy runs and `cargo deny` pass; `cargo test --workspace` fails only the ten golden suites listed under U9.1; all 66 Home, First boot and dialog images are byte-identical to `main` ed5ac7c4. For U9.5: the harness captures before background work lands. For U9.3: `HomeScreen::refresh` picks up a changed `ProjectList`.
