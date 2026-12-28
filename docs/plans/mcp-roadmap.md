@@ -60,7 +60,7 @@ As in AGENTS.md: `cargo fmt --all --check`, `cargo clippy --workspace --all-targ
 | A4.1 | T4.3, T5.2 | after T5.2 |
 | A4.3 | T5.3 | after T5.3 |
 | A4.6 | nothing | done, before the `0.1.0` tag (AQ19) |
-| A6.1, A6.2, A6.6 | nothing in canvas or wiring | after the `0.1.0` tag, U7.2 and U7.3 (ui-plan.md UQ31) |
+| A6.1, A6.2, A6.6 | nothing in canvas or wiring | after U7.2 and U7.3; the `0.1.0` hold was lifted 2026-12-27 (ui-plan.md UQ31) |
 | A6.3 | ui-roadmap.md U8.5 | after U8.5 |
 
 ## Dependency overview
@@ -342,8 +342,8 @@ own in turn.
 
 ## Milestone A6: Agent dock
 
-The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after the `0.1.0` tag,
-U7.2 and U7.3 (ui-plan.md UQ31). A6.1, A6.6 and A6.3 all edit `approval.rs`, so they run in that
+The owner approved AD15 and 11.6.8 at HA6 on 2026-12-26. Building starts after U7.2 and
+U7.3; the owner lifted the `0.1.0` hold on 2026-12-27 (ui-plan.md UQ31). A6.1, A6.6 and A6.3 all edit `approval.rs`, so they run in that
 order. The layout tasks are ui-roadmap.md milestone U8.
 
 ### A6.0 Owner review of the Agent dock · done → HA6 signed 2026-12-26

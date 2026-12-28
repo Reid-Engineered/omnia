@@ -128,7 +128,7 @@ without being drawn.
 | U7.2 | T8.2 (`LayerVisibility`, `SheetCanvas::set_layer_visibility`) | after T8.2 and U7.1 |
 | U7.4 | nothing beyond U7.2 and U7.3 | not run; replaced by U8.6 (UQ32) |
 | U8.0 | nothing | done |
-| U8.1 to U8.4 | nothing in canvas or wiring | after U7.2, U7.3 and the `0.1.0` tag (UQ31) |
+| U8.1 to U8.4 | nothing in canvas or wiring | after U7.2 and U7.3; the `0.1.0` hold was lifted 2026-12-27 (UQ31) |
 | U8.5 | mcp-roadmap.md A6.2 | after U8.4 and A6.2; not while A6.6 is editing `workspace.rs` |
 | U8.6 | mcp-roadmap.md A6.3 | after U8.5 and A6.3 |
 
@@ -798,8 +798,8 @@ time (AGENTS.md), so whichever starts second waits for the first to merge.
 
 ## Milestone U8: stacked toolbars, Toolbox layout and Agent dock
 
-The owner approved UD23, UD24 and UD25 at UH6 on 2026-12-26. Building starts after the `0.1.0`
-tag (UQ31). Every task reads the mockup
+The owner approved UD23, UD24 and UD25 at UH6 on 2026-12-26. The owner lifted
+the `0.1.0` hold on 2026-12-27 (UQ31), so building starts now. Every task reads the mockup
 `design/omnia-stacked-bars-agent.html` and its boards, uses only existing Theme tokens, and
 builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 `workspace.rs` and `tests/focus.rs`, so they run one at a time, after U7.2 and U7.3 merge.
@@ -814,7 +814,7 @@ builds to the answers of UQ29 to UQ32. U8.1 to U8.5 all touch
 - Done when: UD23, UD24 and UD25 each carry a dated answer, and UQ29 to UQ32 an answer or a kept
   default.
 
-### U8.1 Stacked toolbars · todo
+### U8.1 Stacked toolbars · done
 - Lane: shell · Depends: U8.0, U7.2, U7.3 · Read: UD23, UD3, UD12, UK3, UK4, UK5, UK16, UB3,
   UINV3, UINV5, UINV12, UINV17, UQ1, UQ14, UQ29
 - Owns: `crates/omnia-app/src/chrome/toolbar.rs`, `chrome/dock.rs` (deleted), `chrome/mod.rs`,
@@ -1341,3 +1341,9 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-27 U7.2 and U7.3 merge authorization (UQ28) — Owner explicitly approved overriding the post-`0.1.0` hold and merging PR #393, then PR #391, now. Recorded the answer in ui-plan.md UQ28; U8 and A6 keep their hold (UQ31). Docs only; no measurements.
 
 2026-12-27 First boot rebuilt to `Setup · verified 0.1` (`UK9`, `UD15`, `UQ1`, `UQ9`, `UQ17`, `D8`; PR #405) — Owner decision: the frame `Setup · verified 0.1` in `design/omnia.figcraft` (page `Screens · 0.1`) is the only First boot design. `design/mockups/first-boot-{graphite,gray}.png` are deleted and `build-omnia.mjs` no longer draws them, so they cannot be used by mistake; `docs/measurements/U3.7/make-side-by-side.py` therefore needs an older checkout to rerun, and its recorded images stay. An export of the frame is `design/boards/first-boot-setup-verified-0.1.png`. The screen is rebuilt from the frame's measurements: thin-line globe running off the hero's right edge (`brand/omnia-globe-line.svg`, `brand/omnia-globe-hairline.svg`), 308 px rule, 20 px tagline, card and row sizes, pills and status marks. `Open a sample`, the section hints and the self-test timings are gone because the frame has none; a failed or unavailable engine still says so in its row. Differences from the frame: the KiCad and own-parts rows wait until after `0.1.0` (`UQ9`); the library row gives this build's own symbol count and leaves out `IEEE and IEC` and `MIT`, which are not true of every built-in symbol; and where the frame's text or ring colour is too faint for `UQ1`, the next stronger token is used. Rendered on macOS in both themes; the Windows goldens (`home_firstboot_golden`) are still to be captured. Nothing measured.
+
+2026-12-27 U8 and A6 hold lifted (`UQ31`) — The owner answered `UQ31`: lift the hold. U8 and A6 may be built and merged before the `0.1.0` tag, in their existing order. Recorded in ui-plan.md section 13, this roadmap and mcp-roadmap.md. Merging U8 changes the `UQ17` baseline: Windows goldens that show the workspace need the U8.6 recapture, and release-candidate checks made on the old layout need repeating.
+
+2026-12-27 U8.1 done (`UD23`, `UD3`, `UD12`, `UK3`, `UK4`, `UK5`, `UK16`, `UINV12`, `UINV17`, `UINV20`, UTC-bars-fit, UTC-ground) — The toolbar is two rows, 73 high, and the sheet starts at y = 115. Row 1: file, edit, zoom, the three panel toggles, then analysis, run controls and time; row 2: placement icons, "In use", Create component, Select, Wire, Ground, Probe, Rotate, Mirror. `place.ground` is a registry action in the Place menu that arms the catalog ground. `chrome/dock.rs`, `DOCK_ITEMS`, the tab row's toggles and the "Place", "In use" and "Zoom" overflow are deleted. Room for the Agent toggle (U8.5) is held by a test at 948. Tests: both rows at 1440x900 to 960x600 at 1.0 and 1.5; Ground as one undo step; tool clicks, keys and toolbar hover paint the static sheet 0 times; neighbouring fills at least 2 px apart. Outside Owns: `parts/picker.rs`, because the place strip and "In use" picker are drawn inside row 2 and needed its button geometry. Test-only: the shared `SHEET_POINT` moved from y = 500 to 512, because the sheet's centre moved 11.5 and the old point hovered a part at the origin; the bench chrome-hover sweep now crosses each toolbar row. Glyph files only the dock used stay vendored. Goldens are not recaptured here (U8.6, Windows). No measurements and no budget claimed.
+
+2026-12-27 U8.1 review (#415) — Independent review by GPT-6.3 Astra found one P2 and two P3 issues, all confirmed and fixed. P2: pressing V, W or Esc with the pointer still left the old tool highlighted until the next redraw, because `Workspace::render` told the cached toolbar about the tool after GPUI had chosen which views to redraw; the deleted dock synced the same way. `Workspace` now observes the active canvas's gesture owner and syncs before the frame. The tool test checks the drawn highlight in the frame each key causes, and failed before the fix; it also covers switching tabs. P3: toolbar renders no longer rebuild the panel action list for each button. P3: UD4, UTC-small, the action list and two code comments still described the overflow or the dock.

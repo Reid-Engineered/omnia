@@ -1711,10 +1711,11 @@ pub(crate) mod test_support {
         pub canvas: Entity<SheetCanvas>,
     }
 
-    /// A point over the sheet with nothing interactive above it.
+    /// A point over the sheet with nothing interactive above it, 49.5 below the sheet's centre
+    /// (UK16), clear of a part placed at the document's origin.
     pub const SHEET_POINT: Point<Pixels> = Point {
         x: px(700.0),
-        y: px(500.0),
+        y: px(512.0),
     };
 
     pub fn open(cx: &mut TestAppContext) -> (H, &mut VisualTestContext) {
@@ -1846,7 +1847,7 @@ mod tests {
     use super::*;
     use crate::{
         actions::{InstrumentKind, ToggleInstrument, TopMenu},
-        chrome::{menu_bar::MenuBarMode, tab_strip::toggle_selector, title_bar::WindowControl},
+        chrome::{menu_bar::MenuBarMode, title_bar::WindowControl, toolbar::action_selector},
         instruments::strip::item_selector,
         key_target::KeyTarget,
         panels::Panel,
@@ -1994,7 +1995,7 @@ mod tests {
         if !cfg!(target_os = "macos") {
             targets.extend(WindowControl::ALL.map(|control| control.selector().to_owned()));
         }
-        targets.extend(Panel::ALL.map(|panel| toggle_selector(panel).to_owned()));
+        targets.extend(Panel::ALL.map(|panel| action_selector(panel.action_id())));
         targets.extend(crate::workspace::SHEET_INSTRUMENTS.map(|(kind, _, _)| item_selector(kind)));
         let tab_renders = cx.update(|_, cx| tab_strip.read(cx).render_count());
         let strip_renders = cx.update(|_, cx| strip.read(cx).render_count());
@@ -2046,11 +2047,11 @@ mod tests {
     }
 
     #[gpui::test]
-    fn panel_toggles_redraw_the_strip_and_resize_the_sheet_once(cx: &mut TestAppContext) {
+    fn panel_toggles_redraw_the_toolbar_and_resize_the_sheet_once(cx: &mut TestAppContext) {
         // A toggle press is a dock change, not a hover: it resizes the sheet, the one shell
         // change that may repaint it, at most once (D7, UINV2, UB3). It moves no focus, and its
-        // CommandState flip re-renders neither the toolbar nor the title bar, which do not show
-        // it.
+        // CommandState flip re-renders the toolbar, which shows it (UD23), and neither the tab
+        // strip nor the title bar, which do not.
         let (h, cx) = open(cx);
         assert_eq!(to_mouse(&h, cx), (0, 0));
         let (tab_strip, toolbar, title_bar) = cx.update(|_, cx| {
@@ -2062,26 +2063,26 @@ mod tests {
             )
         });
         for panel in Panel::ALL {
-            move_to(cx, toggle_selector(panel));
+            let toggle = action_selector(panel.action_id());
+            move_to(cx, &toggle);
             let before = h.sheet_paints(cx);
             let toolbar_renders = cx.update(|_, cx| toolbar.read(cx).render_count());
             let title_renders = cx.update(|_, cx| title_bar.read(cx).render_count());
             let tab_renders = cx.update(|_, cx| tab_strip.read(cx).render_count());
-            click_on(cx, toggle_selector(panel));
+            click_on(cx, &toggle);
             assert!(
                 cx.debug_bounds(panel.selector()).is_some(),
                 "{panel:?} drawn in the next frame"
             );
-            assert!(cx.update(|_, cx| tab_strip.read(cx).is_panel_open(panel)));
-            assert!(cx.update(|_, cx| tab_strip.read(cx).render_count()) > tab_renders);
+            assert!(cx.update(|_, cx| toolbar.read(cx).render_count()) > toolbar_renders);
             let paints = h.sheet_paints(cx) - before;
             assert!(
                 paints <= 1,
                 "{panel:?}: {paints} sheet paints for one dock change"
             );
             assert_eq!(
-                cx.update(|_, cx| toolbar.read(cx).render_count()),
-                toolbar_renders
+                cx.update(|_, cx| tab_strip.read(cx).render_count()),
+                tab_renders
             );
             assert_eq!(
                 cx.update(|_, cx| title_bar.read(cx).render_count()),

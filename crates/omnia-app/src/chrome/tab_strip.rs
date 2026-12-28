@@ -1,31 +1,26 @@
-//! The tab row under the sheet (UK5): one tab per document with its modified dot, "+", and the
-//! three right-aligned panel toggles (Ctrl+1, 2, 3).
+//! The tab row under the sheet (UK5): one tab per document with its modified dot, then "+".
 //!
-//! Once the tabs overflow the room left of the toggles, they scroll horizontally between two
-//! chevrons while "+" and the toggles stay put (UD12). The wheel scrolls the tabs too. A tab
-//! that becomes active or takes keyboard focus is scrolled into view, as is, after a resize,
-//! the keyboard-focused tab or else the active one. The arithmetic ([`TabViewport`]) uses the tabs' shaped label widths, so
-//! the frame that first overflows already draws the chevrons.
+//! Once the tabs overflow the row, they scroll horizontally between two chevrons while "+" stays
+//! put (UD12). The wheel scrolls the tabs too. A tab that becomes active or takes keyboard focus
+//! is scrolled into view, as is, after a resize, the keyboard-focused tab or else the active
+//! one. The arithmetic ([`TabViewport`]) uses the tabs' shaped label widths, so the frame that
+//! first overflows already draws the chevrons.
 //!
-//! A cached view (UD4), notified only by the document list, the modified flags, the active
-//! index and the dock toggles. Hover notifies only this view (UINV2). Tabs, "+" and the toggles
-//! dispatch their registry actions from the focused element and never move GPUI focus or
-//! refresh the window (UQ14, UG15, UG16).
+//! A cached view (UD4), notified only by the document list, the modified flags and the active
+//! index. Hover notifies only this view (UINV2). Tabs and "+" dispatch their registry actions
+//! from the focused element and never move GPUI focus or refresh the window (UQ14, UG15, UG16).
 
 use super::{tab_order, toolbar::fit_to_size};
 use crate::{
     actions::{self, NewDocument},
     key_target::KeyTargetRouter,
-    keymap,
-    panels::Panel,
     theme::{self, ThemeObserver},
     widgets::{Icon, button::no_pointer_focus},
 };
 use gpui::{
     Action, AnyElement, App, Context, Div, ElementId, EventEmitter, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, MouseButton, OperatingSystem, Pixels, Render, Role, ScrollHandle,
-    SharedString, Size, Stateful, TextRun, Toggled, WeakEntity, Window, div, font, point,
-    prelude::*, px,
+    IntoElement, KeyDownEvent, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, Size,
+    Stateful, TextRun, WeakEntity, Window, div, font, point, prelude::*, px,
 };
 use std::{rc::Rc, sync::Arc};
 
@@ -33,7 +28,7 @@ use std::{rc::Rc, sync::Arc};
 pub const TAB_ROW_HEIGHT: f32 = 32.0;
 /// Tab corner radius (UK5).
 pub const TAB_RADIUS: f32 = 8.0;
-/// Space between tabs, and between the toggles (UK5).
+/// Space between tabs (UK5).
 pub const TAB_GAP: f32 = 6.0;
 /// A tab's label inset from its left edge (mockup: text at 14).
 pub const TAB_PADDING_LEFT: f32 = 14.0;
@@ -49,20 +44,8 @@ pub const TAB_BORDER: f32 = 1.0;
 pub const NEW_TAB_SIZE: f32 = 32.0;
 /// "+" icon size (mockup).
 pub const NEW_TAB_ICON_SIZE: f32 = 16.0;
-/// A panel toggle's label inset from its left edge (mockup: text at 12).
-pub const TOGGLE_PADDING_LEFT: f32 = 12.0;
-/// Space between a toggle's label and its shortcut (chosen).
-pub const TOGGLE_SHORTCUT_GAP: f32 = 10.0;
-/// A toggle's shortcut inset from its right edge (chosen).
-pub const TOGGLE_PADDING_RIGHT: f32 = 10.0;
-/// A panel toggle's `rule` stroke, outside its padding.
-const TOGGLE_BORDER: f32 = 1.0;
 /// Tab label text size (UK5).
 const TAB_TEXT_SIZE: f32 = 12.5;
-/// Toggle label text size (UK5).
-const TOGGLE_TEXT_SIZE: f32 = 12.0;
-/// Toggle shortcut text size (UK5).
-const TOGGLE_SHORTCUT_SIZE: f32 = 10.5;
 /// Width of each scroll chevron beside overflowing tabs (UD12; chosen).
 pub const TAB_CHEVRON_WIDTH: f32 = 24.0;
 /// Scroll chevron icon size (chosen: the "+" icon's).
@@ -228,15 +211,6 @@ pub fn tab_selector(index: usize) -> String {
     format!("tab-{index}")
 }
 
-/// The strip's selector for a panel toggle.
-pub const fn toggle_selector(panel: Panel) -> &'static str {
-    match panel {
-        Panel::Toolbox => "panel-toggle-toolbox",
-        Panel::Spreadsheet => "panel-toggle-spreadsheet",
-        Panel::Results => "panel-toggle-results",
-    }
-}
-
 type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// Pointer activation without `on_click` and without mouse-down focus (UG15, UG16, UQ14): the
@@ -307,25 +281,15 @@ fn dispatching(action: fn() -> Box<dyn Action>) -> Activate {
     Rc::new(move |window, cx| window.dispatch_action(action(), cx))
 }
 
-fn current_os() -> OperatingSystem {
-    match std::env::consts::OS {
-        "linux" => OperatingSystem::Linux,
-        "macos" => OperatingSystem::Mac,
-        _ => OperatingSystem::Windows,
-    }
-}
-
 /// The tab strip view (UD4).
 pub struct TabStrip {
     tabs: Vec<TabInfo>,
     tab_keys: Vec<u64>,
     active: usize,
     hovered_tab: Option<usize>,
-    open_panels: [bool; 3],
     tab_focus: Vec<(u64, FocusHandle)>,
     dropped_tab_focus: Vec<FocusHandle>,
     new_tab_focus: Option<FocusHandle>,
-    toggle_focus: Option<[FocusHandle; 3]>,
     /// The tab list's scroll position (UD4: the strip owns it).
     scroll: ScrollHandle,
     /// The arithmetic of the last frame, which a chevron press steps through.
@@ -351,11 +315,9 @@ impl TabStrip {
             tab_keys: Vec::new(),
             active: 0,
             hovered_tab: None,
-            open_panels: [false; 3],
             tab_focus: Vec::new(),
             dropped_tab_focus: Vec::new(),
             new_tab_focus: None,
-            toggle_focus: None,
             scroll: ScrollHandle::new(),
             viewport: TabViewport::default(),
             reveal_active: true,
@@ -378,11 +340,9 @@ impl TabStrip {
             tab_keys: keys,
             active: 0,
             hovered_tab: None,
-            open_panels: [false; 3],
             tab_focus: Vec::new(),
             dropped_tab_focus: Vec::new(),
             new_tab_focus: None,
-            toggle_focus: None,
             scroll: ScrollHandle::new(),
             viewport: TabViewport::default(),
             reveal_active: true,
@@ -399,13 +359,6 @@ impl TabStrip {
                     .tab_index(tab_order::TAB_NEW)
                     .tab_stop(true),
             );
-        }
-        if self.toggle_focus.is_none() {
-            self.toggle_focus = Some(std::array::from_fn(|index| {
-                cx.focus_handle()
-                    .tab_index(tab_order::PANEL_TOGGLE_BASE + index as isize)
-                    .tab_stop(true)
-            }));
         }
         let expected_keys: Vec<u64> = if self.tab_keys.len() == self.tabs.len() {
             self.tab_keys.clone()
@@ -457,13 +410,6 @@ impl TabStrip {
     /// Focus handle for the new-tab (`+`) button, if rendered (`UINV12`).
     pub fn new_tab_focus(&self) -> Option<&FocusHandle> {
         self.new_tab_focus.as_ref()
-    }
-
-    /// Focus handle for panel toggle `panel`, if rendered (`UINV12`).
-    pub fn toggle_focus(&self, panel: Panel) -> Option<&FocusHandle> {
-        self.toggle_focus
-            .as_ref()
-            .map(|handles| &handles[panel as usize])
     }
 
     pub fn tabs(&self) -> &[TabInfo] {
@@ -555,19 +501,6 @@ impl TabStrip {
         }
     }
 
-    /// Shows whether `panel` is open on its toggle; notifies only on a change.
-    pub fn set_panel_open(&mut self, panel: Panel, open: bool, cx: &mut Context<Self>) {
-        let slot = &mut self.open_panels[panel as usize];
-        if *slot != open {
-            *slot = open;
-            cx.notify();
-        }
-    }
-
-    pub fn is_panel_open(&self, panel: Panel) -> bool {
-        self.open_panels[panel as usize]
-    }
-
     /// How many times this view has rendered.
     pub fn render_count(&self) -> u64 {
         self.renders
@@ -599,7 +532,7 @@ impl TabStrip {
 
     /// Recomputes the scroll arithmetic for a row `row_width` wide and scrolls to what must
     /// be seen.
-    fn lay_out_tabs(&mut self, row_width: f32, toggles_width: f32, window: &Window) {
+    fn lay_out_tabs(&mut self, row_width: f32, window: &Window) {
         let widths = self.tabs.iter().enumerate().map(|(index, tab)| {
             let weight = if index == self.active {
                 FontWeight::SEMIBOLD
@@ -614,8 +547,8 @@ impl TabStrip {
             };
             label + TAB_EXTRA_WIDTH + dot
         });
-        // The tabs and chevrons share what "+" and the toggles leave of the row.
-        let room = (row_width - toggles_width - TAB_GAP - (TAB_GAP + NEW_TAB_SIZE)).max(0.0);
+        // The tabs and chevrons share what "+" leaves of the row.
+        let room = (row_width - (TAB_GAP + NEW_TAB_SIZE)).max(0.0);
         let viewport = TabViewport::new(widths, room);
         let scale_factor = window.scale_factor();
         let scale_changed = self.last_scale_factor != scale_factor;
@@ -920,96 +853,6 @@ impl TabStrip {
         let base = with_tab_focus(base, focus, px(TAB_RADIUS), window, active_theme);
         pressable(base, &id, dispatching(|| Box::new(NewDocument)), window, cx)
     }
-
-    /// A panel toggle and the width it lays out at.
-    fn toggle(&self, panel: Panel, window: &mut Window, cx: &mut App) -> (Stateful<Div>, f32) {
-        let active_theme = theme::theme(cx);
-        let open = self.is_panel_open(panel);
-        let spec = actions::action_spec(panel.action_id()).expect("registered panel toggle");
-        let mut workspace_ctx = gpui::KeyContext::default();
-        workspace_ctx.add(crate::actions::KeyContext::Workspace.as_str());
-        let shortcut = window
-            .bindings_for_action_in_context((spec.build)().as_ref(), workspace_ctx)
-            .last()
-            .map(|binding| keymap::format_keybinding(binding, current_os()));
-        let selector = toggle_selector(panel);
-        let id = ElementId::Name(selector.into());
-        let build = spec.build;
-        let label_width = text_width(
-            window,
-            &spec.label.into(),
-            "Inter",
-            FontWeight::NORMAL,
-            TOGGLE_TEXT_SIZE,
-        );
-        let shortcut_width = shortcut.as_ref().map_or(0.0, |keys| {
-            TOGGLE_SHORTCUT_GAP
-                + text_width(
-                    window,
-                    &SharedString::from(keys.clone()),
-                    "Source Code Pro",
-                    FontWeight::NORMAL,
-                    TOGGLE_SHORTCUT_SIZE,
-                )
-        });
-        let width = 2.0 * TOGGLE_BORDER
-            + TOGGLE_PADDING_LEFT
-            + label_width
-            + shortcut_width
-            + TOGGLE_PADDING_RIGHT;
-        let base = div()
-            .id(id.clone())
-            .debug_selector(move || selector.to_owned())
-            .role(Role::Button)
-            .aria_label(spec.label)
-            .aria_toggled(if open { Toggled::True } else { Toggled::False })
-            .when_some(shortcut.clone(), |this, keys| this.aria_keyshortcuts(keys))
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap(px(TOGGLE_SHORTCUT_GAP))
-            .h(px(TAB_ROW_HEIGHT))
-            .pl(px(TOGGLE_PADDING_LEFT))
-            .pr(px(TOGGLE_PADDING_RIGHT))
-            .rounded(px(TAB_RADIUS))
-            .border_1()
-            .border_color(theme::color(active_theme.rule))
-            .when(open, |this| this.bg(theme::color(active_theme.bg_panel)))
-            .hover(|style| style.bg(theme::color(active_theme.bg_inset)))
-            .child(
-                div()
-                    .font_family("Inter")
-                    .text_size(px(TOGGLE_TEXT_SIZE))
-                    // UQ1/UD20: closed toggles sit on `bg/backdrop` (hover `bg/inset`), where
-                    // Gray `text/secondary` fails 4.5:1; use `text/primary` for labels and
-                    // shortcuts.
-                    .text_color(theme::color(active_theme.text_primary))
-                    .child(spec.label),
-            )
-            .when_some(shortcut, |this, keys| {
-                this.child(
-                    div()
-                        .font_family("Source Code Pro")
-                        .text_size(px(TOGGLE_SHORTCUT_SIZE))
-                        .text_color(theme::color(active_theme.text_primary))
-                        .child(keys),
-                )
-            });
-        let focus = &self
-            .toggle_focus
-            .as_ref()
-            .expect("ensure_focus runs before toggle")[panel as usize];
-        let base = with_tab_focus(base, focus, px(TAB_RADIUS), window, active_theme);
-        let toggle = pressable(
-            base,
-            &id,
-            Rc::new(move |window, cx| window.dispatch_action(build(), cx)),
-            window,
-            cx,
-        );
-        (toggle, width)
-    }
 }
 
 impl Render for TabStrip {
@@ -1032,7 +875,7 @@ impl Render for TabStrip {
 }
 
 impl TabStrip {
-    /// The tabs, "+" and the toggles in a row of `size`.
+    /// The tabs and "+" in a row of `size`.
     fn row(
         &mut self,
         size: Size<Pixels>,
@@ -1040,23 +883,7 @@ impl TabStrip {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let strip = cx.weak_entity();
-        let mut toggles = div()
-            .id("tab-toggles")
-            .debug_selector(|| "tab-toggles".to_owned())
-            .role(Role::Group)
-            .aria_label("Panel toggles")
-            .flex()
-            .flex_row()
-            .flex_none()
-            .gap(px(TAB_GAP))
-            .items_center();
-        let mut toggles_width = TAB_GAP * (Panel::ALL.len() - 1) as f32;
-        for panel in Panel::ALL {
-            let (toggle, width) = self.toggle(panel, window, cx);
-            toggles_width += width;
-            toggles = toggles.child(toggle);
-        }
-        self.lay_out_tabs(f32::from(size.width), toggles_width, window);
+        self.lay_out_tabs(f32::from(size.width), window);
         let overflows = self.viewport.overflows();
         let mut scroller = div()
             .id("tab-scroll")
@@ -1099,10 +926,7 @@ impl TabStrip {
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
-            .gap(px(TAB_GAP))
             .child(tabs)
-            .child(toggles)
             .into_any_element()
     }
 }
@@ -1327,8 +1151,7 @@ mod scroll_tests {
         tab.left() >= view.left() - px(1.0) && tab.right() <= view.right() + px(1.0)
     }
 
-    /// The scroll arithmetic measures what GPUI lays out: tab widths, the toggles and so the
-    /// viewport.
+    /// The scroll arithmetic measures what GPUI lays out: tab widths and so the viewport.
     #[gpui::test]
     fn ud12_arithmetic_matches_the_drawn_row(cx: &mut TestAppContext) {
         let (strip, cx) = open(cx, 12);
@@ -1347,12 +1170,11 @@ mod scroll_tests {
             "viewport {drawn:?} vs {}",
             viewport.width()
         );
-        // "+" and the toggles stay beside the scrolled tabs, inside the row.
+        // "+" stays beside the scrolled tabs, inside the row.
         let right = at(cx, chevron_selector(true)).unwrap();
         let plus = at(cx, "tab-new").unwrap();
-        let toggles = at(cx, "tab-toggles").unwrap();
-        assert!(right.right() <= plus.left() && plus.right() <= toggles.left());
-        assert!(toggles.right() <= px(960.0 - EDGE_INSET));
+        assert!(right.right() <= plus.left());
+        assert!(plus.right() <= px(960.0 - EDGE_INSET));
     }
 
     #[gpui::test]

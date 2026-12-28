@@ -35,9 +35,9 @@ use omnia_app::{
         InstrumentKind, NewDocument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, TopMenu,
     },
     chrome::{
-        tab_strip::{chevron_selector, tab_selector, toggle_selector},
+        tab_strip::{chevron_selector, tab_selector},
         title_bar::{DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE, WindowControl},
-        toolbar::{ToolbarOverflow, ToolbarPicker},
+        toolbar::{PLACE_CATEGORIES, ToolbarPicker},
     },
     home::preview::PreviewSummary,
     instruments::strip::item_selector,
@@ -526,7 +526,6 @@ mod headless {
         sf: f32,
         context: &str,
     ) -> Vec<(String, Bounds<Pixels>)> {
-        let step = cx.update(|_, cx| workspace.read(cx).toolbar().unwrap().read(cx).overflow());
         let mut required: Vec<String> = [
             "title-logo",
             "menu-bar-labels",
@@ -545,26 +544,19 @@ mod headless {
         ]
         .map(str::to_owned)
         .to_vec();
-        required.push(
-            if step < ToolbarOverflow::ZoomGroup {
-                "toolbar-group-zoom"
-            } else {
-                "toolbar-zoom-overflow"
-            }
-            .to_owned(),
+        // UINV17: every control of both rows is drawn at every size.
+        required.extend(
+            [
+                "toolbar-group-zoom",
+                "toolbar-group-panels",
+                "toolbar-in-use",
+                "toolbar-component",
+                "toolbar-group-draw",
+                "toolbar-group-orient",
+            ]
+            .map(str::to_owned),
         );
-        match step {
-            ToolbarOverflow::None => {
-                required.extend(["toolbar-place-strip", "toolbar-in-use"].map(str::to_owned));
-            }
-            ToolbarOverflow::PlaceStrip => {
-                required.extend(["toolbar-place", "toolbar-in-use"].map(str::to_owned));
-            }
-            ToolbarOverflow::InUsePicker | ToolbarOverflow::ZoomGroup => {
-                required.push("toolbar-place".to_owned());
-            }
-        }
-        required.extend(Panel::ALL.map(|panel| toggle_selector(panel).to_owned()));
+        required.extend(PLACE_CATEGORIES.map(|c| format!("toolbar-place-{}", c.id)));
 
         let mut boxes: Vec<(String, Bounds<Pixels>)> = required
             .into_iter()
@@ -1049,7 +1041,7 @@ mod headless {
             0,
             "UTC-scale workspace 1440x900 graphite 1.5->1.0",
         );
-        // UK1 minimum size (960x600) with UD12 overflowed toolbar, scrolling tabs, and dropped hint.
+        // UK1 minimum size (960x600) with both toolbar rows whole, scrolling tabs, and dropped hint.
         verify_headless_migration_matches_fresh(
             MIN_WINDOW_SIZE,
             1.25,
@@ -1060,7 +1052,7 @@ mod headless {
             "UTC-scale workspace small 960x600 graphite 1.25->1.5",
         );
 
-        // Also check Toolbar overflow popovers at 960x600 across 1.0, 1.25, and 1.5.
+        // Also check a toolbar popover at 960x600 across 1.0, 1.25, and 1.5.
         let mut app = TestAppContext::single();
         init_app(&mut app, ThemeChoice::Graphite);
         let (shell, cx) = app.add_window_view(|window, cx| {
@@ -1079,28 +1071,23 @@ mod headless {
                 .unwrap()
                 .clone()
         });
-        assert_eq!(
-            cx.update(|_, cx| toolbar.read(cx).overflow()),
-            ToolbarOverflow::InUsePicker,
-            "UD12 at 960x600 collapses place strip and In use"
-        );
-        let place_center = bounds(cx, "toolbar-place").center();
-        cx.simulate_mouse_down(place_center, MouseButton::Left, Modifiers::none());
-        cx.simulate_mouse_up(place_center, MouseButton::Left, Modifiers::none());
+        let trigger = bounds(cx, "toolbar-analysis").center();
+        cx.simulate_mouse_down(trigger, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(trigger, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
         assert_eq!(
             cx.update(|_, cx| toolbar.read(cx).open_picker()),
-            Some(ToolbarPicker::Place)
+            Some(ToolbarPicker::Analysis)
         );
         cx.simulate_scale_factor_change(1.5);
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
-            assert_quads_device_aligned(window.rendered_scene(), "overflow popover 1.25->1.5");
+            assert_quads_device_aligned(window.rendered_scene(), "analysis popover 1.25->1.5");
         });
         assert!(
-            drawn(cx, "toolbar-place-popover").is_some(),
-            "overflow popover remains rendered after live scale change"
+            drawn(cx, "toolbar-analysis-popover").is_some(),
+            "analysis popover remains rendered after live scale change"
         );
 
         println!("test headless_utc_scale_workspace_parity ... ok");

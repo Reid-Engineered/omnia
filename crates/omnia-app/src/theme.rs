@@ -535,25 +535,6 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::StageInk,
         ThemeToken::StagePaper,
     ),
-    // ---- chrome/dock.rs ----
-    ContrastPair::icon(
-        "chrome::dock",
-        "tool icon on the capsule (UK4)",
-        ThemeToken::RailIcon,
-        ThemeToken::RailBg,
-    ),
-    ContrastPair::icon(
-        "chrome::dock",
-        "hovered tool icon",
-        ThemeToken::RailIcon,
-        ThemeToken::RailActive,
-    ),
-    ContrastPair::icon(
-        "chrome::dock",
-        "active tool keycap icon",
-        ThemeToken::RailBg,
-        ThemeToken::RailIconActive,
-    ),
     // ---- chrome/title_bar.rs ----
     ContrastPair::icon(
         "chrome::title_bar",
@@ -647,23 +628,35 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         ThemeToken::BgRaised,
     ),
     // ---- chrome/toolbar.rs ----
-    ContrastPair::text(
+    ContrastPair::icon(
         "chrome::toolbar",
-        "dropdown trigger enabled and disabled label (UQ1)",
+        "button icon enabled and disabled (UK16, UQ1)",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "chrome::toolbar",
+        "button icon hovered",
+        ThemeToken::TextSecondary,
+        ThemeToken::BgInset,
+    ),
+    ContrastPair::icon(
+        "chrome::toolbar",
+        "placement icon",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgPanel,
+    ),
+    ContrastPair::icon(
+        "chrome::toolbar",
+        "placement icon hovered",
         ThemeToken::TextPrimary,
         ThemeToken::BgInset,
     ),
     ContrastPair::icon(
         "chrome::toolbar",
-        "dropdown trigger enabled and disabled chevron (UQ1)",
-        ThemeToken::TextSecondary,
-        ThemeToken::BgInset,
-    ),
-    ContrastPair::text(
-        "chrome::toolbar",
-        "overflow popover heading",
-        ThemeToken::TextSecondary,
-        ThemeToken::BgCard,
+        "active button icon",
+        ThemeToken::TextPrimary,
+        ThemeToken::BgRaised,
     ),
     ContrastPair::text(
         "chrome::toolbar",
@@ -833,24 +826,6 @@ pub const DECLARED_CONTRAST_PAIRS: &[ContrastPair] = &[
         "chrome::tab_strip",
         "new tab plus icon hover",
         ThemeToken::TextSecondary,
-        ThemeToken::BgInset,
-    ),
-    ContrastPair::text(
-        "chrome::tab_strip",
-        "open panel toggle label and shortcut (UQ1)",
-        ThemeToken::TextPrimary,
-        ThemeToken::BgPanel,
-    ),
-    ContrastPair::text(
-        "chrome::tab_strip",
-        "closed panel toggle label and shortcut (UQ1)",
-        ThemeToken::TextPrimary,
-        ThemeToken::BgBackdrop,
-    ),
-    ContrastPair::text(
-        "chrome::tab_strip",
-        "closed panel toggle label and shortcut hover (UQ1)",
-        ThemeToken::TextPrimary,
         ThemeToken::BgInset,
     ),
     // ---- panels/mod.rs ----
