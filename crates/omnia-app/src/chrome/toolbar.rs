@@ -1,114 +1,113 @@
-//! Workspace toolbar (UK3, UD3, UD19, UINV5).
+//! The two stacked workspace toolbars (UK16, UD23, UD3, UD19, UINV5, UINV17).
 //!
-//! The file, edit and zoom groups and the run controls are generated from the
-//! single action registry ([`crate::actions::ACTIONS`]) through
-//! [`crate::actions::toolbar_actions`]; no label, icon or shortcut is written
-//! here for a registered action. The place strip and the "In use" picker are
-//! the [`PartPicker`] view (U4.2), embedded with `.cached(..)` so its popovers
-//! and its part count never re-render the toolbar. The analysis picker, Run, Pause, Stop and the simulation-time pill
-//! render the UD19 unavailable state while `CommandState::sim` is
+//! Row 1 holds file, edit, zoom and the panel toggles, then, right-aligned, the analysis
+//! picker, the run controls and the simulation-time pill. Row 2 holds the place strip, "In use"
+//! and Create component, then Select, Wire, Ground and Probe, then Rotate and Mirror.
+//!
+//! Every button except the place strip's is generated from the single action registry
+//! ([`crate::actions::ACTIONS`]) through [`crate::actions::toolbar_actions`]; no label, icon or
+//! shortcut is written here for a registered action. The place strip and the "In use" picker
+//! are the [`PartPicker`] view (U4.2), embedded with `.cached(..)` so its popovers and its part
+//! count never re-render the toolbar. The analysis picker, Run, Pause, Stop and the
+//! simulation-time pill render the UD19 unavailable state while `CommandState::sim` is
 //! [`SimState::Unavailable`].
 //!
-//! The toolbar is its own view, embedded with `.cached(..)` by its parent
-//! (U1.7). It observes the per-window [`CommandState`] entity and notifies
-//! itself only when a value it actually shows changes: the `enabled` /
-//! `checked` result of every registry toolbar action, the analysis picker's
-//! enabled state, and the simulation state behind the time pill. Flipping a
-//! `CommandState` field the toolbar does not show (`tab_count`, the dock
-//! toggles, `theme`, `canvas_edits.delete`, `canvas_edits.place`, ...) never
-//! re-renders it; `canvas_edits.place` is the picker's to show.
+//! The toolbar is its own view, embedded with `.cached(..)` by its parent (U1.7). It observes
+//! the per-window [`CommandState`] entity and notifies itself only when a value it shows
+//! changes: the `enabled` / `checked` result of every registry toolbar action, the analysis
+//! picker's enabled state, the simulation state behind the time pill and the active canvas tool
+//! ([`Toolbar::set_tool`]). Flipping a `CommandState` field the toolbar does not show
+//! (`tab_count`, `theme`, `canvas_edits.delete`, ...) never re-renders it.
 //!
 //! The analysis picker never moves GPUI focus (UQ14, U1.5): its trigger suppresses mouse-down
 //! focus, its open popover becomes the window's key target (`KeyTarget::Popover`), so Esc
 //! closes it wherever focus is, and a click outside it that lands outside the trigger is
 //! consumed, so the sheet below never takes focus from that press.
 //!
-//! Below the width that holds everything, the toolbar gives way right to left in UD12's order
-//! ([`ToolbarOverflow`]): the place strip collapses into one "Place" popover button, then the
-//! "In use" picker moves into it, then the zoom group moves into a "Zoom" popover button. The
-//! analysis picker, the run controls and the time pill stay. The popover buttons follow the
-//! analysis picker's rules above. The step is chosen from the width the toolbar is laid out at,
-//! in that same frame (`fit_to_size`); a popover whose trigger a resize removes is closed, and
-//! GPUI focus held by a removed control moves to the control that replaced it, just after that
-//! frame.
+//! Nothing folds (UD23): both rows fit the smallest supported layout, 948 px wide, with every
+//! control drawn (UINV17).
 
 use super::tab_order;
 use crate::actions::{
     AcSweepAnalysis, ActionSpec, AnalysisChoice, CommandState, CycleSimEngine, DcOpAnalysis,
-    DcSweepAnalysis, PlacePart, SimState, ToolbarGroup, TransientAnalysis, action_spec,
-    place_part_enabled, toolbar_actions,
+    DcSweepAnalysis, SimState, ToolbarGroup, TransientAnalysis, action_spec, toolbar_actions,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::keymap;
 use crate::parts::PartPicker;
 use crate::parts::picker::{
-    PART_PICKER_WIDTH, PICKER_HEADER_HEIGHT, PICKER_POPOVER_RADIUS, PICKER_ROW_HEIGHT,
-    PICKER_ROW_HEIGHT_COMPACT, PICKER_SYMBOL_SIZE, PickerPopover,
+    PART_PICKER_HEIGHT, PART_PICKER_WIDTH, PICKER_POPOVER_RADIUS, PICKER_ROW_HEIGHT,
 };
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::button::{
-    BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
-};
-use crate::widgets::{
-    ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton,
-};
+use crate::widgets::button::{self, ICON_BUTTON_SIZE, no_pointer_focus};
+use crate::widgets::icon::DEFAULT_ICON_SIZE;
+use crate::widgets::tooltip::TOOLTIP_DELAY;
+use crate::widgets::{Icon, Popover, PopoverCloseEvent, PopoverCloseReason, TextButton, Tooltip};
 use gpui::{
-    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement,
-    KeyDownEvent, MouseButton, OperatingSystem, Pixels, Render, Role, ScrollHandle, SharedString,
-    Size, Stateful, StyleRefinement, Subscription, WeakEntity, Window, canvas, div, point,
-    prelude::*, px, svg,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
+    IntoElement, KeyDownEvent, MouseButton, OperatingSystem, Pixels, Render, RenderOnce, Role,
+    SharedString, Size, Stateful, StyleRefinement, Subscription, Toggled, WeakEntity, Window,
+    canvas, div, point, prelude::*, px,
 };
-use omnia_doc::SymbolId;
 use omnia_symbols::SymbolLibrary;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Toolbar height (UK3).
-pub const TOOLBAR_HEIGHT: f32 = 50.0;
-/// Horizontal gap between toolbar groups (UK3).
+/// Height of row 1 (UK16).
+pub const TOOLBAR_ROW_1_HEIGHT: f32 = 36.0;
+/// Height of row 2, with its 1 px `rule` on top (UK16).
+pub const TOOLBAR_ROW_2_HEIGHT: f32 = 37.0;
+/// Height of both rows (UK16: 73).
+pub const TOOLBAR_HEIGHT: f32 = TOOLBAR_ROW_1_HEIGHT + TOOLBAR_ROW_2_HEIGHT;
+/// Space around the pickers, the run controls and the time pill (UK16 mockup).
 pub const TOOLBAR_GROUP_GAP: f32 = 8.0;
-/// Space before the place strip, holding the divider (UK3).
-pub const PLACE_STRIP_LEADING: f32 = 14.0;
-/// Place-strip divider size (UK3: 1x22).
+/// Size of the hairline between two groups (UK16: 1x20).
 pub const DIVIDER_WIDTH: f32 = 1.0;
-/// Place-strip divider height (UK3: 1x22).
-pub const DIVIDER_HEIGHT: f32 = 22.0;
-/// Placement-strip icon size (UK3, U6.1 concept B): 22 px inside the
-/// unchanged `ICON_BUTTON_SIZE` buttons; every other toolbar icon stays 18.
+/// Height of the hairline between two groups (UK16: 1x20).
+pub const DIVIDER_HEIGHT: f32 = 20.0;
+/// Space on each side of a group hairline (UK16).
+pub const DIVIDER_MARGIN: f32 = 7.0;
+/// Opacity of a group hairline, drawn in `text/muted` (UK16).
+pub const DIVIDER_OPACITY: f32 = 0.45;
+/// Placement-strip icon size (UK16, U6.1 concept B); every other toolbar icon is 18.
 pub const PLACE_ICON_SIZE: f32 = 22.0;
-/// "In use" picker width (UK3).
+/// Width of a placement-strip button (UK16: 32x30).
+pub const PLACE_BUTTON_WIDTH: f32 = 32.0;
+/// How much narrower a button's drawn fill is than its click area (UK16: 26 of 30). Buttons of
+/// a group touch, so neighbouring fills are this far apart (UINV20).
+pub const BUTTON_FILL_INSET_X: f32 = 4.0;
+/// How much shorter a button's drawn fill is than its click area (UK16: 28 of 30).
+pub const BUTTON_FILL_INSET_Y: f32 = 2.0;
+/// "In use" picker width (UK3, kept by UK16).
 pub const IN_USE_PICKER_WIDTH: f32 = 116.0;
-/// Analysis picker width (UK3).
+/// Space between "In use" and Create component (UK16 mockup).
+pub const COMPONENT_GAP: f32 = 4.0;
+/// Analysis picker width (UK3, kept by UK16).
 pub const ANALYSIS_PICKER_WIDTH: f32 = 118.0;
 /// Width of the analysis dropdown, wider than its trigger like the part dropdowns (concept E).
 pub const ANALYSIS_POPOVER_WIDTH: f32 = 224.0;
-/// Run-controls group width (UK3).
-pub const RUN_CONTROLS_WIDTH: f32 = 136.0;
-/// Run button size inside the run-controls group (UK3: 60x28).
+/// Run button size (UK3, kept by UK16: 60x28).
 pub const RUN_BUTTON_WIDTH: f32 = 60.0;
-/// Run button height inside the run-controls group (UK3: 60x28).
+/// Run button height (UK3, kept by UK16: 60x28).
 pub const RUN_BUTTON_HEIGHT: f32 = 28.0;
-/// Simulation-time pill size (UK3: 74x24, radius 12).
+/// Space between Run and Pause (UK16 mockup).
+pub const RUN_BUTTON_GAP: f32 = 4.0;
+/// Run-controls width: Run, its gap, Pause and Stop.
+pub const RUN_CONTROLS_WIDTH: f32 = RUN_BUTTON_WIDTH + RUN_BUTTON_GAP + 2.0 * ICON_BUTTON_SIZE;
+/// Simulation-time pill size (UK3, kept by UK16: 74x24, radius 12).
 pub const TIME_PILL_WIDTH: f32 = 74.0;
 /// Simulation-time pill height (UK3: 74x24, radius 12).
 pub const TIME_PILL_HEIGHT: f32 = 24.0;
 /// Simulation-time pill corner radius (UK3: 74x24, radius 12).
 pub const TIME_PILL_RADIUS: f32 = 12.0;
-/// Picker and group height (UK3 groups are 34 high).
-pub const PICKER_HEIGHT: f32 = 34.0;
-/// Toolbar inset from the window's left and right edges (mockup).
+/// Height of the analysis and "In use" pickers (UK16).
+pub const PICKER_HEIGHT: f32 = 28.0;
+/// Corner radius of the pickers and of a button's fill (UK16 mockup).
+pub const PICKER_RADIUS: f32 = 7.0;
+/// Toolbar inset from the window's left and right edges (UK16).
 pub const TOOLBAR_PADDING_X: f32 = 10.0;
-/// Width of the "Place" button the place strip collapses into (UD12; chosen).
-pub const PLACE_BUTTON_WIDTH: f32 = 80.0;
-/// Width of the "Zoom" button the zoom group collapses into (UD12; chosen).
-pub const ZOOM_BUTTON_WIDTH: f32 = 80.0;
-/// Width of the "Place" and "Zoom" overflow popovers (chosen).
-pub const OVERFLOW_POPOVER_WIDTH: f32 = 220.0;
-/// Tallest an overflow popover's row list grows before it scrolls: with its title it stays
-/// below the toolbar and inside the UK1 960x600 window (chosen).
-pub const OVERFLOW_LIST_MAX_HEIGHT: f32 = 440.0;
 
 /// Tooltip for every simulation control while simulation is unavailable (UD19).
 pub const SIM_UNAVAILABLE_TOOLTIP: &str = "Simulation is not available in this build";
@@ -135,7 +134,7 @@ pub struct PlaceCategory {
     pub icon: &'static str,
 }
 
-/// The twelve place-strip categories in mockup order (UK3, U4.2, Study A `Place parts`).
+/// The twelve place-strip categories in mockup order (UK16, U4.2, Study A `Place parts`).
 pub const PLACE_CATEGORIES: [PlaceCategory; 12] = [
     PlaceCategory {
         id: "sources",
@@ -201,112 +200,38 @@ pub const PLACE_CATEGORIES: [PlaceCategory; 12] = [
 
 /// The analysis picker's key target while its popover is open (UQ14).
 pub const ANALYSIS_POPOVER: PopoverId = PopoverId("analysis-picker");
-/// The "Place" overflow popover's key target while open (UD12, UQ14).
-pub const PLACE_OVERFLOW_POPOVER: PopoverId = PopoverId("toolbar-place-overflow");
-/// The key target of the "In use" popover the toolbar draws once the place strip has collapsed.
-pub const IN_USE_OVERFLOW_POPOVER: PopoverId = PopoverId("toolbar-in-use-overflow");
-/// The "Zoom" overflow popover's key target while open (UD12, UQ14).
-pub const ZOOM_OVERFLOW_POPOVER: PopoverId = PopoverId("toolbar-zoom-overflow");
 
-/// Which toolbar picker popover is open, if any (UD4: the toolbar owns it).
+/// Which popover the toolbar itself owns is open, if any (UD4). The part dropdowns belong to
+/// [`PartPicker`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolbarPicker {
     Analysis,
-    /// The "Place" button's list of categories (UD12).
-    Place,
-    /// The "In use" list while the place strip is collapsed and the picker is not (UD12).
-    InUse,
-    /// The "Zoom" button's list of zoom actions (UD12).
-    Zoom,
 }
 
 impl ToolbarPicker {
-    const COUNT: usize = 4;
-
     const fn popover_id(self) -> PopoverId {
         match self {
             Self::Analysis => ANALYSIS_POPOVER,
-            Self::Place => PLACE_OVERFLOW_POPOVER,
-            Self::InUse => IN_USE_OVERFLOW_POPOVER,
-            Self::Zoom => ZOOM_OVERFLOW_POPOVER,
         }
     }
 }
 
-/// How far the toolbar has given way, in UD12's order. Each step includes the ones before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum ToolbarOverflow {
-    /// Everything is shown.
-    None,
-    /// The place strip is one "Place" popover button.
-    PlaceStrip,
-    /// The "In use" picker is inside the "Place" popover.
-    InUsePicker,
-    /// The zoom group is a "Zoom" popover button.
-    ZoomGroup,
+/// The canvas tool a row 2 button shows as active (UD23).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolbarTool {
+    Select,
+    Wire,
 }
 
-impl ToolbarOverflow {
-    /// Every step, in the order the toolbar takes them.
-    pub const ALL: [Self; 4] = [
-        Self::None,
-        Self::PlaceStrip,
-        Self::InUsePicker,
-        Self::ZoomGroup,
-    ];
-
-    /// The narrowest toolbar that holds this step with at least [`TOOLBAR_GROUP_GAP`] between
-    /// the left controls and the analysis picker.
-    pub fn min_width(self) -> f32 {
-        let file_and_edit = registry_group_width(ToolbarGroup::File)
-            + TOOLBAR_GROUP_GAP
-            + registry_group_width(ToolbarGroup::Edit);
-        let zoom = if self >= Self::ZoomGroup {
-            ZOOM_BUTTON_WIDTH
-        } else {
-            registry_group_width(ToolbarGroup::Zoom)
-        };
-        let place = match self {
-            Self::None => PART_PICKER_WIDTH,
-            Self::PlaceStrip => PLACE_BUTTON_WIDTH + TOOLBAR_GROUP_GAP + IN_USE_PICKER_WIDTH,
-            Self::InUsePicker | Self::ZoomGroup => PLACE_BUTTON_WIDTH,
-        };
-        let place = if self < Self::InUsePicker {
-            place + TOOLBAR_GROUP_GAP + registry_group_width(ToolbarGroup::Component)
-        } else {
-            place
-        };
-        let simulation = ANALYSIS_PICKER_WIDTH
-            + TOOLBAR_GROUP_GAP
-            + RUN_CONTROLS_WIDTH
-            + TOOLBAR_GROUP_GAP
-            + TIME_PILL_WIDTH;
-        2.0 * TOOLBAR_PADDING_X
-            + file_and_edit
-            + TOOLBAR_GROUP_GAP
-            + zoom
-            + PLACE_STRIP_LEADING
-            + place
-            + TOOLBAR_GROUP_GAP
-            + simulation
+impl ToolbarTool {
+    /// The tool the registry action `id` switches to, if its button shows one.
+    fn of_action(id: &str) -> Option<Self> {
+        match id {
+            "place.select" => Some(Self::Select),
+            "place.wire" => Some(Self::Wire),
+            _ => None,
+        }
     }
-
-    /// The first step, in UD12's order, that fits a toolbar `width` wide; the last step when
-    /// none does (below the UK1 minimum window, which is not supported).
-    pub fn for_width(width: f32) -> Self {
-        Self::ALL
-            .into_iter()
-            .find(|step| step.min_width() <= width)
-            .unwrap_or(Self::ZoomGroup)
-    }
-}
-
-/// The width of a UK3 button group holding `group`'s registry actions.
-fn registry_group_width(group: ToolbarGroup) -> f32 {
-    let buttons = toolbar_actions(group).len() as f32;
-    buttons * ICON_BUTTON_SIZE
-        + (buttons - 1.0).max(0.0) * BUTTON_GROUP_GAP
-        + 2.0 * BUTTON_GROUP_PADDING
 }
 
 /// Fills its parent with an element built for the size it is laid out at, in the same frame.
@@ -325,68 +250,6 @@ pub(crate) fn fit_to_size(
         |_, mut element, window, cx| element.paint(window, cx),
     )
     .size_full()
-}
-
-/// The page the "Place" popover shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PlacePage {
-    Categories,
-    /// The symbols of `PLACE_CATEGORIES[index]`.
-    Category(usize),
-    InUse,
-}
-
-/// What choosing an overflow popover row does.
-#[derive(Clone, Copy)]
-enum RowAction {
-    Category(usize),
-    InUseList,
-    Back,
-    Place(SymbolId),
-    Registry(&'static ActionSpec),
-}
-
-/// The glyph at the start of an overflow row (concept E rows).
-#[derive(Clone, Copy)]
-enum RowGlyph {
-    /// A named UI icon, such as a place-category or zoom glyph.
-    Icon(&'static str),
-    /// A part's own library symbol thumbnail.
-    Symbol(&'static str),
-    /// The "Back" arrow.
-    Back,
-}
-
-/// One row of an overflow popover.
-struct OverflowRow {
-    id: String,
-    label: String,
-    enabled: bool,
-    action: RowAction,
-    glyph: Option<RowGlyph>,
-    /// Quiet text after the label, such as an "In use" count.
-    trailing: Option<String>,
-}
-
-/// Moves a row highlight one step through the enabled rows, wrapping; `None` when no row is
-/// enabled (UD2: a disabled row is skipped).
-fn step_row(rows: &[OverflowRow], current: Option<usize>, forward: bool) -> Option<usize> {
-    let count = rows.len();
-    let start = match (current, forward) {
-        (Some(row), true) => row + 1,
-        (Some(row), false) => row + count.saturating_sub(1),
-        (None, true) => 0,
-        (None, false) => count.saturating_sub(1),
-    };
-    (0..count)
-        .map(|step| {
-            if forward {
-                (start + step) % count
-            } else {
-                (start + count - step) % count
-            }
-        })
-        .find(|&row| rows[row].enabled)
 }
 
 /// The values the toolbar actually shows, projected from [`CommandState`].
@@ -412,17 +275,11 @@ struct ShownState {
 
 impl ShownState {
     fn from_state(state: &CommandState) -> Self {
-        let buttons = [
-            ToolbarGroup::File,
-            ToolbarGroup::Edit,
-            ToolbarGroup::Zoom,
-            ToolbarGroup::Component,
-            ToolbarGroup::Sim,
-        ]
-        .iter()
-        .flat_map(|group| toolbar_actions(*group))
-        .map(|spec| ((spec.enabled)(state), (spec.checked)(state)))
-        .collect();
+        let buttons = ToolbarGroup::ALL
+            .iter()
+            .flat_map(|group| toolbar_actions(*group))
+            .map(|spec| ((spec.enabled)(state), (spec.checked)(state)))
+            .collect();
         Self {
             buttons,
             analysis_enabled: action_spec("simulate.transient")
@@ -437,10 +294,12 @@ impl ShownState {
     }
 }
 
-/// The workspace toolbar view (UK3). Embed with `.cached(..)` (UD4).
+/// The workspace toolbar view (UK16). Embed with `.cached(..)` (UD4).
 pub struct Toolbar {
     state: Entity<CommandState>,
     shown: ShownState,
+    /// The canvas tool drawn as active (UD23); `None` while another tool is on.
+    tool: Option<ToolbarTool>,
     picker: Entity<PartPicker>,
     open_picker: Option<ToolbarPicker>,
     /// Set when a popover closed on this very press (click-outside fires on
@@ -449,10 +308,6 @@ pub struct Toolbar {
     suppress_press: Option<ToolbarPicker>,
     action_focus: HashMap<&'static str, FocusHandle>,
     analysis_focus: FocusHandle,
-    /// The "Place" and "Zoom" overflow buttons (UD12). The "In use" button the toolbar draws
-    /// while collapsed tracks the part picker's own "In use" handle.
-    place_focus: FocusHandle,
-    zoom_focus: FocusHandle,
     /// The keyboard-highlighted row of the analysis popover: the [`AnalysisChoice::ALL`] rows
     /// first, then the two engine rows. `None` until an arrow key or Tab moves it, so a
     /// freshly opened list shows only hover and checks and Enter chooses nothing.
@@ -460,25 +315,12 @@ pub struct Toolbar {
     /// The analysis-popover row pressed with the mouse; it is chosen on release over the same
     /// row (UG16).
     pressed_analysis_row: Option<usize>,
-    /// The id of the overflow-popover row pressed with the mouse; it is chosen on release over
-    /// the same row (UG16). Held by id, not position, and cleared when the page changes, so a
-    /// press can never complete on a different row that took its place.
-    pressed_overflow_row: Option<String>,
-    /// How far the toolbar had given way at its last render (UD12).
-    overflow: ToolbarOverflow,
-    place_page: PlacePage,
-    /// The keyboard-highlighted row of the open overflow popover (UQ14: rows take no focus).
-    row_highlight: Option<usize>,
-    row_scroll: ScrollHandle,
-    /// [`place_part_enabled`], which the "Place" and "In use" popover rows show.
-    place_enabled: bool,
     /// The window's key-target router while a popover is open.
     router: Option<WeakEntity<KeyTargetRouter>>,
-    /// Each popover trigger's bounds, recorded at prepaint (click-outside on it is a press).
-    trigger_bounds: [Rc<Cell<Bounds<Pixels>>>; ToolbarPicker::COUNT],
+    /// The analysis trigger's bounds, recorded at prepaint (click-outside on it is a press).
+    analysis_bounds: Rc<Cell<Bounds<Pixels>>>,
     renders: u64,
     _state_subscription: Subscription,
-    _picker_subscription: Subscription,
     theme_observer: ThemeObserver,
 }
 
@@ -486,48 +328,16 @@ impl Toolbar {
     /// Creates the toolbar observing `state`, the per-window command state.
     pub fn new(state: Entity<CommandState>, cx: &mut Context<Self>) -> Self {
         let shown = ShownState::from_state(state.read(cx));
-        let place_enabled = place_part_enabled(state.read(cx));
         let subscription = cx.observe(&state, |this, entity, cx| {
             let next = ShownState::from_state(entity.read(cx));
-            let place_enabled = place_part_enabled(entity.read(cx));
-            // The place flag is drawn here only on the rows of an open overflow popover.
-            let rows_changed = place_enabled != this.place_enabled
-                && matches!(
-                    this.open_picker,
-                    Some(ToolbarPicker::Place | ToolbarPicker::InUse)
-                );
-            this.place_enabled = place_enabled;
-            if next != this.shown || rows_changed {
+            if next != this.shown {
                 this.shown = next;
                 cx.notify();
             }
         });
         let picker = cx.new(|cx| PartPicker::new(state.clone(), SymbolLibrary::builtin(), cx));
-        // While the part picker is not mounted, the toolbar draws its "In use" data.
-        let picker_subscription = cx.observe(&picker, |this, picker, cx| {
-            if this.overflow == ToolbarOverflow::None {
-                return;
-            }
-            let lists_in_use = this.open_picker == Some(ToolbarPicker::InUse)
-                || (this.open_picker == Some(ToolbarPicker::Place)
-                    && this.place_page == PlacePage::InUse);
-            if lists_in_use {
-                this.row_highlight = None;
-            }
-            if this.open_picker == Some(ToolbarPicker::InUse) && picker.read(cx).in_use_total() == 0
-            {
-                this.dismiss_popover(cx);
-            }
-            cx.notify();
-        });
         let mut action_focus = HashMap::new();
-        for group in [
-            ToolbarGroup::File,
-            ToolbarGroup::Edit,
-            ToolbarGroup::Zoom,
-            ToolbarGroup::Component,
-            ToolbarGroup::Sim,
-        ] {
+        for group in ToolbarGroup::ALL {
             let base = group_tab_base(group);
             for (index, spec) in toolbar_actions(group).into_iter().enumerate() {
                 action_focus.insert(
@@ -542,6 +352,7 @@ impl Toolbar {
             theme_observer: ThemeObserver::default(),
             state,
             shown,
+            tool: Some(ToolbarTool::Select),
             picker,
             open_picker: None,
             suppress_press: None,
@@ -550,28 +361,26 @@ impl Toolbar {
                 .focus_handle()
                 .tab_index(tab_order::TOOLBAR_ANALYSIS)
                 .tab_stop(true),
-            place_focus: cx
-                .focus_handle()
-                .tab_index(tab_order::TOOLBAR_PLACE_STRIP)
-                .tab_stop(true),
-            zoom_focus: cx
-                .focus_handle()
-                .tab_index(tab_order::TOOLBAR_ZOOM)
-                .tab_stop(true),
             analysis_highlight: None,
             pressed_analysis_row: None,
-            pressed_overflow_row: None,
-            overflow: ToolbarOverflow::None,
-            place_page: PlacePage::Categories,
-            row_highlight: None,
-            row_scroll: ScrollHandle::new(),
-            place_enabled,
             router: None,
-            trigger_bounds: std::array::from_fn(|_| Rc::new(Cell::new(Bounds::default()))),
+            analysis_bounds: Rc::new(Cell::new(Bounds::default())),
             renders: 0,
             _state_subscription: subscription,
-            _picker_subscription: picker_subscription,
         }
+    }
+
+    /// The tool drawn as active; notifies only on a change.
+    pub fn set_tool(&mut self, tool: Option<ToolbarTool>, cx: &mut Context<Self>) {
+        if self.tool != tool {
+            self.tool = tool;
+            cx.notify();
+        }
+    }
+
+    /// The tool drawn as active.
+    pub fn tool(&self) -> Option<ToolbarTool> {
+        self.tool
     }
 
     /// Focus handle of the toolbar control for registry action `id`, if present (`UINV12`).
@@ -582,21 +391,6 @@ impl Toolbar {
     /// Focus handle of the analysis picker trigger (`UINV12`).
     pub fn analysis_focus(&self) -> &FocusHandle {
         &self.analysis_focus
-    }
-
-    /// Focus handle of the "Place" overflow button (UD12, `UINV12`).
-    pub fn place_focus(&self) -> &FocusHandle {
-        &self.place_focus
-    }
-
-    /// Focus handle of the "Zoom" overflow button (UD12, `UINV12`).
-    pub fn zoom_focus(&self) -> &FocusHandle {
-        &self.zoom_focus
-    }
-
-    /// How far the toolbar had given way when it last rendered (UD12).
-    pub fn overflow(&self) -> ToolbarOverflow {
-        self.overflow
     }
 
     /// The command-state entity this toolbar observes.
@@ -615,7 +409,7 @@ impl Toolbar {
     }
 
     /// Opens `popover` (closing any other toolbar popover) or closes it if it is the open one
-    /// (UD19, UD4, UD12). The open popover becomes the key target; GPUI focus does not move
+    /// (UD19, UD4). The open popover becomes the key target; GPUI focus does not move
     /// (UQ14).
     fn toggle(&mut self, popover: ToolbarPicker, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.open_picker;
@@ -626,9 +420,6 @@ impl Toolbar {
             return;
         }
         self.open_picker = Some(popover);
-        self.place_page = PlacePage::Categories;
-        self.row_highlight = None;
-        self.row_scroll.set_offset(point(px(0.0), px(0.0)));
         if let Some(router) = KeyTargetRouter::for_window(window, cx) {
             let toolbar = cx.weak_entity();
             router.update(cx, |router, _| {
@@ -661,8 +452,6 @@ impl Toolbar {
         };
         self.analysis_highlight = None;
         self.pressed_analysis_row = None;
-        self.pressed_overflow_row = None;
-        self.row_highlight = None;
         if let Some(router) = self.router.take().and_then(|router| router.upgrade()) {
             router.update(cx, |router, _| {
                 router.close(KeyTarget::Popover(popover.popover_id()))
@@ -695,7 +484,8 @@ impl Toolbar {
         if reason != PopoverCloseReason::ClickOutside {
             return;
         }
-        if self.trigger_bounds[popover as usize]
+        if self
+            .analysis_bounds
             .get()
             .contains(&window.mouse_position())
         {
@@ -716,7 +506,6 @@ impl Toolbar {
     fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         match self.open_picker {
             Some(ToolbarPicker::Analysis) => self.nav_analysis(nav, window, cx),
-            Some(_) => self.nav_rows(nav, window, cx),
             None => {}
         }
     }
@@ -794,252 +583,6 @@ impl Toolbar {
         self.dismiss_popover(cx);
     }
 
-    /// Keys in an overflow popover: arrows and Tab move over the enabled rows, Enter chooses,
-    /// Right enters a list, Left goes back, and Esc closes one level (UD2).
-    fn nav_rows(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.overflow_rows(cx);
-        let nested = self.open_picker == Some(ToolbarPicker::Place)
-            && self.place_page != PlacePage::Categories;
-        let highlighted = self
-            .row_highlight
-            .and_then(|row| rows.get(row))
-            .filter(|row| row.enabled)
-            .map(|row| row.action);
-        match nav {
-            Nav::Cancel if nested => self.back(true, cx),
-            Nav::Cancel => self.dismiss_popover(cx),
-            Nav::Down | Nav::Next | Nav::Up | Nav::Prev => {
-                let forward = matches!(nav, Nav::Down | Nav::Next);
-                let next = step_row(&rows, self.row_highlight, forward);
-                if next != self.row_highlight {
-                    self.row_highlight = next;
-                    if let Some(row) = next {
-                        self.row_scroll.scroll_to_item(row);
-                    }
-                    cx.notify();
-                }
-            }
-            Nav::Confirm => {
-                if let Some(action) = highlighted {
-                    self.activate_row(action, true, window, cx);
-                }
-            }
-            Nav::Right => {
-                if let Some(action @ (RowAction::Category(_) | RowAction::InUseList)) = highlighted
-                {
-                    self.activate_row(action, true, window, cx);
-                }
-            }
-            Nav::Left => {
-                if nested {
-                    self.back(true, cx);
-                }
-            }
-        }
-    }
-
-    /// The rows of the open overflow popover, in display order.
-    fn overflow_rows(&self, cx: &Context<Self>) -> Vec<OverflowRow> {
-        let state = self.state.read(cx);
-        let picker = self.picker.read(cx);
-        let place_enabled = place_part_enabled(state);
-        let back = || OverflowRow {
-            id: "toolbar-place-row-back".to_owned(),
-            label: "Back".to_owned(),
-            enabled: true,
-            action: RowAction::Back,
-            glyph: Some(RowGlyph::Back),
-            trailing: None,
-        };
-        let in_use_rows = || {
-            picker.in_use().iter().map(move |entry| OverflowRow {
-                id: format!("toolbar-in-use-symbol-{}", entry.symbol.0),
-                label: entry.label.to_owned(),
-                enabled: place_enabled,
-                action: RowAction::Place(entry.symbol),
-                glyph: Some(RowGlyph::Symbol(entry.name)),
-                trailing: Some(format!("× {}", entry.count)),
-            })
-        };
-        match (self.open_picker, self.place_page) {
-            (Some(ToolbarPicker::Place), PlacePage::Categories) => {
-                let mut rows: Vec<OverflowRow> = PLACE_CATEGORIES
-                    .iter()
-                    .enumerate()
-                    .map(|(index, category)| OverflowRow {
-                        id: format!("toolbar-place-row-{}", category.id),
-                        label: category.label.to_owned(),
-                        enabled: !picker.category(index).is_empty(),
-                        action: RowAction::Category(index),
-                        glyph: Some(RowGlyph::Icon(category.icon)),
-                        trailing: None,
-                    })
-                    .collect();
-                if self.overflow >= ToolbarOverflow::InUsePicker {
-                    rows.push(OverflowRow {
-                        id: "toolbar-place-row-in-use".to_owned(),
-                        label: "In use".to_owned(),
-                        enabled: picker.in_use_total() > 0,
-                        action: RowAction::InUseList,
-                        glyph: Some(RowGlyph::Icon("stack-2")),
-                        trailing: Some(picker.in_use_total().to_string()),
-                    });
-                }
-                rows
-            }
-            (Some(ToolbarPicker::Place), PlacePage::Category(index)) => std::iter::once(back())
-                .chain(picker.category(index).iter().map(|entry| OverflowRow {
-                    id: format!("toolbar-place-symbol-{}", entry.symbol.0),
-                    label: entry.label.to_owned(),
-                    enabled: place_enabled,
-                    action: RowAction::Place(entry.symbol),
-                    glyph: Some(RowGlyph::Symbol(entry.name)),
-                    trailing: None,
-                }))
-                .collect(),
-            (Some(ToolbarPicker::Place), PlacePage::InUse) => {
-                std::iter::once(back()).chain(in_use_rows()).collect()
-            }
-            (Some(ToolbarPicker::InUse), _) => in_use_rows().collect(),
-            (Some(ToolbarPicker::Zoom), _) => toolbar_actions(ToolbarGroup::Zoom)
-                .into_iter()
-                .map(|spec| OverflowRow {
-                    id: format!("toolbar-zoom-row-{}", spec.id),
-                    label: spec.label.to_owned(),
-                    enabled: (spec.enabled)(state),
-                    action: RowAction::Registry(spec),
-                    glyph: spec.icon.map(RowGlyph::Icon),
-                    trailing: None,
-                })
-                .collect(),
-            (Some(ToolbarPicker::Analysis) | None, _) => Vec::new(),
-        }
-    }
-
-    /// Chooses an overflow row: opens its list, or closes the popover and dispatches.
-    fn activate_row(
-        &mut self,
-        action: RowAction,
-        keyboard: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let state = *self.state.read(cx);
-        match action {
-            RowAction::Category(index) => {
-                self.show_page(PlacePage::Category(index), keyboard, cx);
-            }
-            RowAction::InUseList => self.show_page(PlacePage::InUse, keyboard, cx),
-            RowAction::Back => self.back(keyboard, cx),
-            RowAction::Place(symbol) => {
-                // Re-check `enabled` first (UINV5): the flag may have flipped since the draw.
-                if place_part_enabled(&state) {
-                    self.dismiss_popover(cx);
-                    window.dispatch_action(Box::new(PlacePart { symbol }), cx);
-                }
-            }
-            RowAction::Registry(spec) => {
-                if (spec.enabled)(&state) {
-                    self.dismiss_popover(cx);
-                    window.dispatch_action((spec.build)(), cx);
-                }
-            }
-        }
-    }
-
-    /// Shows a page of the "Place" popover; by keyboard its first enabled row is highlighted.
-    fn show_page(&mut self, page: PlacePage, keyboard: bool, cx: &mut Context<Self>) {
-        self.place_page = page;
-        self.pressed_overflow_row = None;
-        self.row_highlight = None;
-        self.row_scroll.set_offset(point(px(0.0), px(0.0)));
-        if keyboard {
-            let rows = self.overflow_rows(cx);
-            // Skip "Back" on a list page unless it is the only enabled row.
-            self.row_highlight = step_row(&rows, Some(0), true);
-        }
-        cx.notify();
-    }
-
-    /// Returns from a list to the categories; by keyboard the list's own row is highlighted.
-    fn back(&mut self, keyboard: bool, cx: &mut Context<Self>) {
-        let from = match self.place_page {
-            PlacePage::Categories => return,
-            PlacePage::Category(index) => index,
-            PlacePage::InUse => PLACE_CATEGORIES.len(),
-        };
-        self.place_page = PlacePage::Categories;
-        self.pressed_overflow_row = None;
-        self.row_highlight = keyboard.then_some(from);
-        self.row_scroll.set_offset(point(px(0.0), px(0.0)));
-        if keyboard {
-            self.row_scroll.scroll_to_item(from);
-        }
-        cx.notify();
-    }
-
-    /// Adopts the step the current width calls for (UD12). The cleanup runs after this frame:
-    /// moving focus and closing popovers are not render-time work.
-    fn set_overflow(
-        &mut self,
-        overflow: ToolbarOverflow,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.overflow != overflow {
-            self.overflow = overflow;
-            cx.defer_in(window, Self::settle_overflow);
-        }
-    }
-
-    /// Closes popovers whose trigger a resize removed or changed, and moves GPUI focus from a
-    /// removed control to the one that replaced it, so no key is lost (UINV12, UG18).
-    fn settle_overflow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .open_picker
-            .is_some_and(|popover| popover != ToolbarPicker::Analysis)
-        {
-            self.dismiss_popover(cx);
-        }
-        let step = self.overflow;
-        if step != ToolbarOverflow::None {
-            self.picker
-                .update(cx, |picker, cx| picker.close_popover(cx));
-        }
-        let picker = self.picker.read(cx);
-        let category_focused = (0..PLACE_CATEGORIES.len()).any(|index| {
-            picker
-                .trigger_focus(PickerPopover::Category(index))
-                .is_focused(window)
-        });
-        let in_use_focused = picker
-            .trigger_focus(PickerPopover::InUse)
-            .is_focused(window);
-        let zoom_actions = toolbar_actions(ToolbarGroup::Zoom);
-        let zoom_action_focused = zoom_actions
-            .iter()
-            .any(|spec| self.action_focus[spec.id].is_focused(window));
-        let place_hidden = (category_focused && step >= ToolbarOverflow::PlaceStrip)
-            || ((in_use_focused || self.action_focus["tools.create_component"].is_focused(window))
-                && step >= ToolbarOverflow::InUsePicker);
-        let replacement = if place_hidden {
-            Some(self.place_focus.clone())
-        } else if step == ToolbarOverflow::None && self.place_focus.is_focused(window) {
-            Some(picker.trigger_focus(PickerPopover::Category(0)).clone())
-        } else if zoom_action_focused && step >= ToolbarOverflow::ZoomGroup {
-            Some(self.zoom_focus.clone())
-        } else if step < ToolbarOverflow::ZoomGroup && self.zoom_focus.is_focused(window) {
-            zoom_actions
-                .first()
-                .map(|spec| self.action_focus[spec.id].clone())
-        } else {
-            None
-        };
-        if let Some(handle) = replacement {
-            window.focus(&handle, cx);
-        }
-    }
-
     /// How many times this view has rendered (tests check the shown-value rule).
     pub fn render_count(&self) -> u64 {
         self.renders
@@ -1069,78 +612,294 @@ fn group_tab_base(group: ToolbarGroup) -> isize {
         ToolbarGroup::File => tab_order::TOOLBAR_FILE,
         ToolbarGroup::Edit => tab_order::TOOLBAR_EDIT,
         ToolbarGroup::Zoom => tab_order::TOOLBAR_ZOOM,
-        ToolbarGroup::Component => tab_order::TOOLBAR_IN_USE + 1,
+        ToolbarGroup::Panels => tab_order::TOOLBAR_PANELS,
         ToolbarGroup::Sim => tab_order::TOOLBAR_SIM,
+        ToolbarGroup::Component => tab_order::TOOLBAR_COMPONENT,
+        ToolbarGroup::Draw => tab_order::TOOLBAR_DRAW,
+        ToolbarGroup::Orient => tab_order::TOOLBAR_ORIENT,
     }
 }
 
-/// One registry icon button in a file/edit/zoom group (UK3).
-fn registry_icon_button(
-    spec: &'static ActionSpec,
-    state: &CommandState,
-    focus: &FocusHandle,
-    tab_index: isize,
-) -> IconButton {
-    let enabled = (spec.enabled)(state);
-    let button = IconButton::new(
-        format!("toolbar-{}", spec.id),
-        spec.icon.unwrap_or_default(),
-    )
-    .aria_label(spec.label)
-    .focus_handle(focus)
-    .tab_index(tab_index)
-    .disabled(!enabled);
-    // A checked toggle (Full Screen) exposes its pressed state (UD20).
-    let button = if (spec.checked)(state) {
-        button.toggled(true)
-    } else {
-        button
-    };
-    let tooltip = if spec.id == "tools.create_component" {
-        "Create component"
-    } else {
-        spec.label
-    };
-    let button = match shortcut_for(spec) {
-        Some(shortcut) => button.tooltip_with_shortcut(tooltip, Some(shortcut)),
-        None => button.tooltip(tooltip),
-    };
-    button.on_click(move |_, window, cx| {
-        window.dispatch_action((spec.build)(), cx);
-    })
+/// A toolbar control's element id and debug selector for registry action `id`.
+pub fn action_selector(id: &str) -> String {
+    format!("toolbar-{id}")
+}
+
+/// One icon button of either row (UK16). Its click area is 30 high and touches its neighbours';
+/// its hover and active fill is drawn 4 narrower and 2 shorter, so neighbouring fills never look
+/// joined (UINV20). The fill's selector is `<id>-fill`.
+#[derive(IntoElement)]
+pub(crate) struct ToolbarButton {
+    id: SharedString,
+    icon: SharedString,
+    icon_size: f32,
+    width: f32,
+    strong: bool,
+    label: SharedString,
+    tooltip: (SharedString, Option<SharedString>),
+    toggled: Option<bool>,
+    expanded: Option<bool>,
+    disabled: bool,
+    focus: FocusHandle,
+    on_click: Option<button::ClickHandler>,
+}
+
+impl ToolbarButton {
+    pub(crate) fn new(
+        id: impl Into<SharedString>,
+        icon: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        focus: &FocusHandle,
+    ) -> Self {
+        let label = label.into();
+        Self {
+            id: id.into(),
+            icon: icon.into(),
+            icon_size: DEFAULT_ICON_SIZE,
+            width: ICON_BUTTON_SIZE,
+            strong: false,
+            tooltip: (label.clone(), None),
+            label,
+            toggled: None,
+            expanded: None,
+            disabled: false,
+            focus: focus.clone(),
+            on_click: None,
+        }
+    }
+
+    /// A placement-strip button: 32 wide with a 22 px `text/primary` glyph (UK16).
+    pub(crate) fn placement(mut self) -> Self {
+        self.width = PLACE_BUTTON_WIDTH;
+        self.icon_size = PLACE_ICON_SIZE;
+        self.strong = true;
+        self
+    }
+
+    pub(crate) fn tooltip(
+        mut self,
+        text: impl Into<SharedString>,
+        shortcut: Option<SharedString>,
+    ) -> Self {
+        self.tooltip = (text.into(), shortcut);
+        self
+    }
+
+    /// Exposes a pressed state, and draws the active fill while `toggled` (UD20).
+    pub(crate) fn toggled(mut self, toggled: Option<bool>) -> Self {
+        self.toggled = toggled;
+        self
+    }
+
+    /// Exposes a popover's state, and draws the active fill while it is open.
+    pub(crate) fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
+        self
+    }
+
+    pub(crate) fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub(crate) fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ToolbarButton {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let active = theme::theme(cx);
+        let enabled = !self.disabled;
+        let on = enabled && (self.toggled == Some(true) || self.expanded == Some(true));
+        // UQ1/UD20: `text/muted` fails 3.0:1 in Gray, so disabled icons use `text/secondary`.
+        let ink = if on || (self.strong && enabled) {
+            active.text_primary
+        } else {
+            active.text_secondary
+        };
+        let id = ElementId::Name(self.id.clone());
+        let group = self.id.clone();
+        let selector = self.id.clone();
+        let fill_selector = format!("{}-fill", self.id);
+        // Absolute children are placed inside the 2 px focus-ring border.
+        let fill = div()
+            .debug_selector(move || fill_selector)
+            .absolute()
+            .left(px(BUTTON_FILL_INSET_X / 2.0 - button::FOCUS_RING_WIDTH))
+            .top(px(BUTTON_FILL_INSET_Y / 2.0 - button::FOCUS_RING_WIDTH))
+            .w(px(self.width - BUTTON_FILL_INSET_X))
+            .h(px(ICON_BUTTON_SIZE - BUTTON_FILL_INSET_Y))
+            .rounded(px(PICKER_RADIUS))
+            .when(on, |fill| {
+                fill.bg(theme::color(active.bg_raised))
+                    .border_1()
+                    .border_color(theme::color(active.rule))
+            })
+            .when(enabled && !on, |fill| {
+                fill.group_hover(group.clone(), |style| {
+                    style.bg(theme::color(active.bg_inset))
+                })
+            });
+        let (tooltip, shortcut) = self.tooltip;
+        let base = div()
+            .id(id.clone())
+            .debug_selector(move || selector.to_string())
+            .group(group)
+            .role(Role::Button)
+            .aria_label(self.label)
+            .when_some(shortcut.clone(), |this, keys| this.aria_keyshortcuts(keys))
+            .when_some(self.expanded, |this, open| this.aria_expanded(open))
+            .when_some(self.toggled, |this, on| {
+                this.aria_toggled(if on { Toggled::True } else { Toggled::False })
+            })
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .w(px(self.width))
+            .h(px(ICON_BUTTON_SIZE))
+            .rounded(px(8.0))
+            .border_2()
+            .track_focus(&self.focus.tab_stop(enabled))
+            .tooltip_show_delay(TOOLTIP_DELAY)
+            .tooltip(Tooltip::builder(tooltip, shortcut));
+        let base = if enabled {
+            base.cursor_pointer()
+                .focus_visible(|style| style.border_color(theme::color(active.focus_ring)))
+        } else {
+            base.cursor_default().aria_description("unavailable")
+        };
+        let handler = self.on_click.filter(|_| enabled);
+        button::activation(base, &id, handler, window, cx)
+            .child(fill)
+            .child(Icon::new(self.icon).size(px(self.icon_size)).color(ink))
+    }
+}
+
+/// The hairline between two groups (UK16).
+pub(crate) fn group_divider(id: &'static str, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .flex_none()
+        .mx(px(DIVIDER_MARGIN))
+        .w(px(DIVIDER_WIDTH))
+        .h(px(DIVIDER_HEIGHT))
+        .opacity(DIVIDER_OPACITY)
+        .bg(theme::color(theme::theme(cx).text_muted))
+}
+
+/// An unfilled group whose buttons touch (UK16).
+fn button_group(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Group)
+        .aria_label(label)
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
 }
 
 impl Toolbar {
-    /// A UK3 group of registry icon buttons (`toolbar_actions` order).
+    /// The button of registry action `spec` (UD3).
+    fn registry_button(&self, spec: &'static ActionSpec, state: &CommandState) -> ToolbarButton {
+        let checked = (spec.checked)(state);
+        let toggled = if let Some(tool) = ToolbarTool::of_action(spec.id) {
+            Some(self.tool == Some(tool))
+        } else if toolbar_actions(ToolbarGroup::Panels)
+            .iter()
+            .any(|panel| panel.id == spec.id)
+        {
+            Some(checked)
+        } else {
+            // Full Screen and Pause expose their pressed state while on (UD20).
+            checked.then_some(true)
+        };
+        let simulation = matches!(
+            spec.toolbar,
+            crate::actions::ToolbarPlace::At {
+                group: ToolbarGroup::Sim,
+                ..
+            }
+        );
+        let (tooltip, shortcut) = if simulation && state.sim == SimState::Unavailable {
+            (SIM_UNAVAILABLE_TOOLTIP, None)
+        } else if spec.id == "tools.create_component" {
+            ("Create component", None)
+        } else {
+            (spec.label, shortcut_for(spec).map(SharedString::from))
+        };
+        ToolbarButton::new(
+            action_selector(spec.id),
+            spec.icon.unwrap_or_default(),
+            spec.label,
+            &self.action_focus[spec.id],
+        )
+        .tooltip(tooltip, shortcut)
+        .toggled(toggled)
+        .disabled(!(spec.enabled)(state))
+        .on_click(move |_, window, cx| window.dispatch_action((spec.build)(), cx))
+    }
+
+    /// A group of registry icon buttons (`toolbar_actions` order).
     fn registry_group(
         &self,
         id: &'static str,
         label: &'static str,
         group: ToolbarGroup,
         state: &CommandState,
-    ) -> ButtonGroup {
-        let base = group_tab_base(group);
-        let mut element = ButtonGroup::new(id).aria_label(label);
-        for (index, spec) in toolbar_actions(group).into_iter().enumerate() {
-            element = element.child(registry_icon_button(
-                spec,
-                state,
-                &self.action_focus[spec.id],
-                base + index as isize,
-            ));
-        }
-        element
+    ) -> Stateful<Div> {
+        button_group(id, label).children(
+            toolbar_actions(group)
+                .into_iter()
+                .map(|spec| self.registry_button(spec, state)),
+        )
     }
-}
 
-/// A labelled popover button of an overflow step.
-struct Dropdown<'a> {
-    popover: ToolbarPicker,
-    id: &'static str,
-    label: SharedString,
-    width: f32,
-    focus: &'a FocusHandle,
-    enabled: bool,
+    /// Run as the primary text button, then Pause and Stop (UK16).
+    fn run_controls(&self, state: &CommandState) -> Stateful<Div> {
+        let mut group =
+            button_group("toolbar-run-controls", "Simulation controls").w(px(RUN_CONTROLS_WIDTH));
+        for spec in toolbar_actions(ToolbarGroup::Sim) {
+            if spec.id != "simulate.run" {
+                group = group.child(self.registry_button(spec, state));
+                continue;
+            }
+            let tooltip = if state.sim == SimState::Unavailable {
+                SIM_UNAVAILABLE_TOOLTIP
+            } else {
+                spec.label
+            };
+            group = group
+                .child(
+                    TextButton::new(action_selector(spec.id), spec.label)
+                        .primary()
+                        .icon(spec.icon.unwrap_or_default())
+                        .width(px(RUN_BUTTON_WIDTH))
+                        .height(px(RUN_BUTTON_HEIGHT))
+                        .radius(px(PICKER_RADIUS))
+                        .aria_label(spec.label)
+                        .focus_handle(&self.action_focus[spec.id])
+                        .tab_index(tab_order::TOOLBAR_SIM)
+                        .active((spec.checked)(state))
+                        .disabled(!(spec.enabled)(state))
+                        .tooltip(tooltip)
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action((spec.build)(), cx);
+                        }),
+                )
+                .child(div().flex_none().w(px(RUN_BUTTON_GAP)));
+        }
+        group
+    }
 }
 
 /// Records a popover trigger's bounds at prepaint.
@@ -1151,102 +910,6 @@ fn record_bounds(cell: Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
 }
 
 impl Toolbar {
-    /// A labelled popover button of an overflow step (UD12), drawn and driven like the "In use"
-    /// picker: it opens on mouse-down or Enter/Space and never takes focus from a pointer.
-    fn dropdown_trigger(
-        &self,
-        button: Dropdown<'_>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let Dropdown {
-            popover,
-            id,
-            label,
-            width,
-            focus,
-            enabled,
-        } = button;
-        let active = theme::theme(cx);
-        let open = self.open_picker == Some(popover);
-        let focus_visible = enabled && focus.is_focused(window) && window.last_input_was_keyboard();
-        let label_id: SharedString = format!("{id}-label").into();
-        let label_selector = label_id.clone();
-        let trigger = div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .aria_expanded(open)
-            .relative()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .w(px(width))
-            .h(px(PICKER_HEIGHT))
-            .px(px(12.0))
-            .rounded(px(9.0))
-            .bg(theme::color(active.bg_inset))
-            .border_1()
-            .border_color(theme::color(active.rule))
-            .child(record_bounds(self.trigger_bounds[popover as usize].clone()))
-            .child(
-                div()
-                    .id(label_id)
-                    .debug_selector(move || label_selector.to_string())
-                    .font_family("Inter")
-                    .text_size(px(12.0))
-                    // UQ1/UD20: `text/muted` and Gray `text/secondary` (4.43:1) both fail 4.5:1
-                    // on `bg/inset`; use `text/primary`.
-                    .text_color(theme::color(active.text_primary))
-                    .child(label),
-            )
-            .child(Icon::new("chevron-down").size(px(16.0)).color(
-                // UQ1/UD20: `text/muted` on `bg/inset` fails 3.0:1 in Gray; step up to
-                // `text/secondary` (4.43:1).
-                active.text_secondary,
-            ))
-            .when(focus_visible, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .rounded(px(9.0))
-                        .border_2()
-                        .border_color(theme::color(active.focus_ring)),
-                )
-            });
-        let trigger = no_pointer_focus(trigger).track_focus(&focus.clone().tab_stop(enabled));
-        if !enabled {
-            return trigger.cursor_default().aria_description("unavailable");
-        }
-        trigger
-            .cursor_pointer()
-            // Toggle on mouse-down, not click: the open popover's click-outside close fires
-            // on mouse-down, so a click toggle would see the closed state and reopen it.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    cx.stop_propagation();
-                    this.press(popover, window, cx);
-                }),
-            )
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let key = event.keystroke.key.as_str();
-                if (key == "enter" || key == "space")
-                    && !event.is_held
-                    && !event.keystroke.modifiers.modified()
-                {
-                    cx.stop_propagation();
-                    this.toggle(popover, window, cx);
-                }
-            }))
-    }
-
     /// The analysis and engine dropdown, drawn like the part and ERC dropdowns (concept E):
     /// left-aligned rows under inline "Analysis" and "Engine" section headings, with a check
     /// on the current analysis and engine.
@@ -1456,503 +1119,75 @@ impl Toolbar {
             })
             .into_any_element()
     }
+}
 
-    /// The popover of an overflow button, styled as a part dropdown (concept E): a header with
-    /// the title over a list that scrolls when it is taller than [`OVERFLOW_LIST_MAX_HEIGHT`].
-    fn overflow_popover(
-        &self,
-        popover: ToolbarPicker,
-        id: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Popover {
-        let t = theme::theme(cx);
-        let title: SharedString = match (popover, self.place_page) {
-            (ToolbarPicker::Place, PlacePage::Category(index)) => PLACE_CATEGORIES[index].label,
-            (ToolbarPicker::Place, PlacePage::InUse) | (ToolbarPicker::InUse, _) => "In use",
-            (ToolbarPicker::Place, PlacePage::Categories) => "Place",
-            (ToolbarPicker::Zoom, _) => "Zoom",
-            (ToolbarPicker::Analysis, _) => "Analysis",
-        }
-        .into();
-        let rows = self.overflow_rows(cx);
-        // Part lists show their part count beside the title, as the part dropdowns do.
-        // "In use" counts parts, not kinds, like the "In use" dropdown.
-        let count = match (popover, self.place_page) {
-            (ToolbarPicker::Place, PlacePage::InUse) | (ToolbarPicker::InUse, _) => {
-                self.picker.read(cx).in_use_total()
-            }
-            _ => rows
-                .iter()
-                .filter(|row| matches!(row.action, RowAction::Place(_)))
-                .count(),
-        };
-        let count_label = match count {
-            0 => None,
-            1 => Some("1 part".to_owned()),
-            n => Some(format!("{n} parts")),
-        };
-        let mut list = div()
-            .id("toolbar-overflow-rows")
-            .debug_selector(|| "toolbar-overflow-rows".to_owned())
+impl Render for Toolbar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        let active = self.theme_observer.theme(cx);
+        let state = *self.state.read(cx);
+        let row_1 = self.row_1(&state, window, cx);
+        let row_2 = self.row_2(&state, cx);
+        div()
+            .id("toolbar")
+            .debug_selector(|| "toolbar".to_owned())
+            .role(Role::Group)
+            .aria_label("Toolbars")
+            .w_full()
+            .h(px(TOOLBAR_HEIGHT))
             .flex()
             .flex_col()
-            .py(px(6.0))
-            .max_h(px(OVERFLOW_LIST_MAX_HEIGHT))
-            .overflow_y_scroll()
-            .track_scroll(&self.row_scroll);
-        for (index, row) in rows.into_iter().enumerate() {
-            list = list.child(self.overflow_row(index, row, cx));
-        }
-        Popover::new(id)
-            .aria_label(title.clone())
-            .role(Role::Menu)
-            .width(px(OVERFLOW_POPOVER_WIDTH))
-            .radius(px(PICKER_POPOVER_RADIUS))
-            .padding(px(0.0))
-            .offset(point(px(0.0), px(4.0)))
-            .on_close(
-                cx.listener(move |this, event: &PopoverCloseEvent, window, cx| {
-                    this.popover_closed(popover, event.reason, window, cx);
-                }),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(PICKER_HEADER_HEIGHT))
-                    .px(px(16.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(theme::color(t.rule))
-                    .child(
-                        div()
-                            .font_family("Inter")
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.0))
-                            .text_color(theme::color(t.text_primary))
-                            .child(title),
-                    )
-                    .when_some(count_label, |header, count| {
-                        header.child(
-                            div()
-                                .font_family("Inter")
-                                .text_size(px(11.0))
-                                .text_color(theme::color(t.text_secondary))
-                                .child(count),
-                        )
-                    }),
-            )
-            .child(list)
-    }
-
-    /// One row of an overflow popover, styled as a one-line part-dropdown row (concept E):
-    /// glyph, label, quiet trailing text and, for a row that opens a list, a chevron. Rows take
-    /// no focus and activate on mouse-down/up, not `on_click` (UQ14, UG16).
-    fn overflow_row(&self, index: usize, row: OverflowRow, cx: &mut Context<Self>) -> AnyElement {
-        let t = theme::theme(cx);
-        let OverflowRow {
-            id,
-            label,
-            enabled,
-            action,
-            glyph,
-            trailing,
-        } = row;
-        // A disabled row never shows the highlight.
-        let highlighted = enabled && self.row_highlight == Some(index);
-        let opens_list = matches!(action, RowAction::Category(_) | RowAction::InUseList);
-        let ink = if enabled {
-            t.text_primary
-        } else {
-            t.text_secondary
-        };
-        let selector = id.clone();
-        let (pressed_id, released_id, abandoned_id) = (id.clone(), id.clone(), id.clone());
-        let aria: SharedString = match &trailing {
-            Some(trailing) => format!("{label} · {trailing}").into(),
-            None => label.clone().into(),
-        };
-        let glyph_el = glyph.map(|glyph| match glyph {
-            RowGlyph::Icon(name) => Icon::new(name)
-                .size(px(PICKER_SYMBOL_SIZE))
-                .color(ink)
-                .into_any_element(),
-            RowGlyph::Back => Icon::new("chevron-left")
-                .size(px(16.0))
-                .color(t.text_secondary)
-                .into_any_element(),
-            RowGlyph::Symbol(name) => svg()
-                .path(crate::assets::symbol_thumb_path(name))
-                .size(px(PICKER_SYMBOL_SIZE))
-                .text_color(theme::color(ink))
-                .into_any_element(),
-        });
-        no_pointer_focus(div().id(SharedString::from(id)))
-            .debug_selector(move || selector)
-            .role(Role::MenuItem)
-            .aria_label(aria)
-            .when(!enabled, |row| row.aria_description("unavailable"))
             .flex_none()
-            .mx(px(6.0))
-            .h(px(PICKER_ROW_HEIGHT_COMPACT))
-            .pl(px(11.0))
-            .pr(px(10.0))
-            .rounded(px(7.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            // The border is always drawn so a keyboard highlight never shifts the row.
-            .border_1()
-            .border_color(theme::color(if highlighted {
-                t.focus_ring
-            } else {
-                t.bg_card
-            }))
-            .when(highlighted, |row| row.bg(theme::color(t.bg_raised)))
-            .when(enabled, |el| {
-                el.cursor_pointer()
-                    .hover(|style| style.bg(theme::color(t.bg_raised)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.pressed_overflow_row = Some(pressed_id.clone());
-                        }),
-                    )
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            if this.pressed_overflow_row.take().as_ref() == Some(&released_id) {
-                                this.activate_row(action, false, window, cx);
-                            }
-                        }),
-                    )
-                    // A release anywhere else abandons the press.
-                    .on_mouse_up_out(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, _| {
-                            if this.pressed_overflow_row.as_ref() == Some(&abandoned_id) {
-                                this.pressed_overflow_row = None;
-                            }
-                        }),
-                    )
-            })
-            .child(
-                div()
-                    .size(px(PICKER_SYMBOL_SIZE))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(glyph_el),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_family("Inter")
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(13.0))
-                    .text_color(theme::color(ink))
-                    .child(label),
-            )
-            .when_some(trailing, |row, trailing| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .font_family("Inter")
-                        .text_size(px(11.5))
-                        .text_color(theme::color(t.text_secondary))
-                        .child(trailing),
-                )
-            })
-            .when(opens_list, |row| {
-                row.child(
-                    Icon::new("chevron-right")
-                        .size(px(14.0))
-                        .color(t.text_secondary),
-                )
-            })
-            .into_any_element()
+            .bg(theme::color(active.bg_panel))
+            .child(row_1)
+            .child(row_2)
     }
+}
 
-    /// An overflow button with its popover while open.
-    fn overflow_button(
-        &self,
-        popover: ToolbarPicker,
-        trigger: Stateful<Div>,
-        popover_id: &'static str,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .relative()
-            .flex_none()
-            .child(trigger)
-            .when(self.open_picker == Some(popover), |this| {
-                this.child(self.overflow_popover(popover, popover_id, cx))
-            })
-    }
+/// One toolbar row without its height.
+fn toolbar_row(id: &'static str, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_owned())
+        .role(Role::Toolbar)
+        .aria_label(label)
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .px(px(TOOLBAR_PADDING_X))
+}
 
-    /// The zoom group, or the "Zoom" button once it has collapsed (UD12).
-    fn zoom_area(
+impl Toolbar {
+    /// Row 1: file, edit, zoom, panel toggles, then the right-aligned simulation controls.
+    fn row_1(
         &self,
         state: &CommandState,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if self.overflow < ToolbarOverflow::ZoomGroup {
-            return self
-                .registry_group("toolbar-group-zoom", "View", ToolbarGroup::Zoom, state)
-                .into_any_element();
-        }
-        let trigger = self.dropdown_trigger(
-            Dropdown {
-                popover: ToolbarPicker::Zoom,
-                id: "toolbar-zoom-overflow",
-                label: "Zoom".into(),
-                width: ZOOM_BUTTON_WIDTH,
-                focus: &self.zoom_focus,
-                enabled: true,
-            },
-            window,
-            cx,
-        );
-        self.overflow_button(
-            ToolbarPicker::Zoom,
-            trigger,
-            "toolbar-zoom-overflow-popover",
-            cx,
-        )
-        .into_any_element()
-    }
-
-    /// The place strip and "In use" picker (the cached part-picker view, U4.2, UD4), or what
-    /// they have collapsed into (UD12).
-    fn place_area(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        if self.overflow == ToolbarOverflow::None {
-            return self
-                .picker
-                .clone()
-                .cached(
-                    StyleRefinement::default()
-                        .flex_none()
-                        .w(px(PART_PICKER_WIDTH))
-                        .h(px(PICKER_HEIGHT)),
-                )
-                .into_any_element();
-        }
-        let trigger = self.dropdown_trigger(
-            Dropdown {
-                popover: ToolbarPicker::Place,
-                id: "toolbar-place",
-                label: "Place".into(),
-                width: PLACE_BUTTON_WIDTH,
-                focus: &self.place_focus,
-                enabled: true,
-            },
-            window,
-            cx,
-        );
-        let area = div()
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .child(self.overflow_button(
-                ToolbarPicker::Place,
-                trigger,
-                "toolbar-place-popover",
-                cx,
-            ));
-        if self.overflow >= ToolbarOverflow::InUsePicker {
-            return area.into_any_element();
-        }
-        let picker = self.picker.read(cx);
-        let total = picker.in_use_total();
-        let focus = picker.trigger_focus(PickerPopover::InUse).clone();
-        let trigger = self.dropdown_trigger(
-            Dropdown {
-                popover: ToolbarPicker::InUse,
-                id: "toolbar-in-use",
-                label: format!("In use · {total}").into(),
-                width: IN_USE_PICKER_WIDTH,
-                focus: &focus,
-                enabled: total > 0,
-            },
-            window,
-            cx,
-        );
-        area.child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(self.overflow_button(
-                ToolbarPicker::InUse,
-                trigger,
-                "toolbar-in-use-popover",
-                cx,
-            ))
-            .into_any_element()
-    }
-}
-
-impl Render for Toolbar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.renders += 1;
-        let active = self.theme_observer.theme(cx);
-        let toolbar = cx.entity();
-        div()
-            .id("toolbar")
-            .debug_selector(|| "toolbar".to_owned())
-            .role(Role::Toolbar)
-            .aria_label("Toolbar")
-            .w_full()
-            .h(px(TOOLBAR_HEIGHT))
-            .flex_none()
-            .bg(theme::color(active.bg_panel))
-            .child(fit_to_size(move |size, window, cx| {
-                toolbar.update(cx, |toolbar, cx| toolbar.row(size, window, cx))
-            }))
-    }
-}
-
-impl Toolbar {
-    /// The toolbar's controls, for the step a row of `size` calls for (UK3, UD12).
-    fn row(
-        &mut self,
-        size: Size<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let active = theme::theme(cx);
-        let overflow = ToolbarOverflow::for_width(f32::from(size.width));
-        self.set_overflow(overflow, window, cx);
-        let state = *self.state.read(cx);
-        let sim_unavailable = state.sim == SimState::Unavailable;
-        let analysis_spec = action_spec("simulate.transient");
-        let analysis_enabled = analysis_spec.is_some_and(|spec| (spec.enabled)(&state));
-        let engine_enabled =
-            action_spec("simulate.engine").is_some_and(|spec| (spec.enabled)(&state));
+        let enabled = |id| action_spec(id).is_some_and(|spec| (spec.enabled)(state));
+        let analysis_enabled = enabled("simulate.transient");
+        let engine_enabled = enabled("simulate.engine");
         let analysis_focus_visible =
             self.analysis_focus.is_focused(window) && window.last_input_was_keyboard();
-
-        // Run controls from the Sim registry group: Run is the primary text
-        // button, Pause and Stop are icon buttons (UK3).
-        let sim_specs = toolbar_actions(ToolbarGroup::Sim);
-        let run_controls = {
-            let mut group = div()
-                .id("toolbar-run-controls")
-                .debug_selector(|| "toolbar-run-controls".to_owned())
-                .role(Role::Group)
-                .aria_label("Simulation controls")
-                .flex()
-                .flex_row()
-                .flex_none()
-                .items_center()
-                .w(px(RUN_CONTROLS_WIDTH))
-                .h(px(PICKER_HEIGHT))
-                .px(px(6.0))
-                .gap(px(2.0))
-                .rounded(px(9.0))
-                .bg(theme::color(active.bg_inset));
-            for (index, spec) in sim_specs.into_iter().enumerate() {
-                let enabled = (spec.enabled)(&state);
-                let focus = &self.action_focus[spec.id];
-                let tab_index = tab_order::TOOLBAR_SIM + index as isize;
-                if spec.id == "simulate.run" {
-                    let button = TextButton::new(format!("toolbar-{}", spec.id), spec.label)
-                        .primary()
-                        .icon(spec.icon.unwrap_or_default())
-                        .width(px(RUN_BUTTON_WIDTH))
-                        .height(px(RUN_BUTTON_HEIGHT))
-                        .aria_label(spec.label)
-                        .focus_handle(focus)
-                        .tab_index(tab_index)
-                        .active((spec.checked)(&state))
-                        .disabled(!enabled);
-                    let button = if sim_unavailable {
-                        button.tooltip(SIM_UNAVAILABLE_TOOLTIP)
-                    } else {
-                        button.tooltip(spec.label)
-                    };
-                    group = group.child(button.on_click(move |_, window, cx| {
-                        window.dispatch_action((spec.build)(), cx);
-                    }));
-                } else {
-                    let button = IconButton::new(
-                        format!("toolbar-{}", spec.id),
-                        spec.icon.unwrap_or_default(),
-                    )
-                    .aria_label(spec.label)
-                    .focus_handle(focus)
-                    .tab_index(tab_index)
-                    .disabled(!enabled);
-                    // Pause exposes its pressed state while paused (UD20).
-                    let button = if (spec.checked)(&state) {
-                        button.toggled(true)
-                    } else {
-                        button
-                    };
-                    let button = if sim_unavailable {
-                        button.tooltip(SIM_UNAVAILABLE_TOOLTIP)
-                    } else {
-                        button.tooltip(spec.label)
-                    };
-                    group = group.child(button.on_click(move |_, window, cx| {
-                        window.dispatch_action((spec.build)(), cx);
-                    }));
-                }
-            }
-            group
-        };
-
         let analysis_open = self.open_picker == Some(ToolbarPicker::Analysis);
-        let analysis_bounds = self.trigger_bounds[ToolbarPicker::Analysis as usize].clone();
-        let zoom_area = self.zoom_area(&state, window, cx);
-        let place_area = self.place_area(window, cx);
-
-        div()
-            .w(size.width)
-            .h(size.height)
-            .flex()
-            .flex_row()
-            .items_center()
-            .px(px(TOOLBAR_PADDING_X))
-            .gap(px(0.0))
-            .child(self.registry_group("toolbar-group-file", "File", ToolbarGroup::File, &state))
-            .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(self.registry_group("toolbar-group-edit", "Edit", ToolbarGroup::Edit, &state))
-            .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(zoom_area)
-            // 14 px before the place strip, with the 1x22 divider centred (UK3).
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .w(px(PLACE_STRIP_LEADING))
-                    .h(px(PICKER_HEIGHT))
-                    .child(
-                        div()
-                            .id("toolbar-divider")
-                            .debug_selector(|| "toolbar-divider".to_owned())
-                            .w(px(DIVIDER_WIDTH))
-                            .h(px(DIVIDER_HEIGHT))
-                            .bg(theme::color(active.rule)),
-                    ),
-            )
-            // Place strip, compact In use trigger and component wizard (UK3, UD12).
-            .child(place_area)
-            .when(overflow < ToolbarOverflow::InUsePicker, |row| {
-                row.child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-                    .child(self.registry_group(
-                        "toolbar-component",
-                        "Create component",
-                        ToolbarGroup::Component,
-                        &state,
-                    ))
-            })
-            // Right-aligned simulation cluster (UK3).
+        toolbar_row("toolbar-row-1", "Standard")
+            .h(px(TOOLBAR_ROW_1_HEIGHT))
+            .child(self.registry_group("toolbar-group-file", "File", ToolbarGroup::File, state))
+            .child(group_divider("toolbar-divider", cx))
+            .child(self.registry_group("toolbar-group-edit", "Edit", ToolbarGroup::Edit, state))
+            .child(group_divider("toolbar-divider-zoom", cx))
+            .child(self.registry_group("toolbar-group-zoom", "View", ToolbarGroup::Zoom, state))
+            .child(group_divider("toolbar-divider-panels", cx))
+            .child(self.registry_group(
+                "toolbar-group-panels",
+                "Panels",
+                ToolbarGroup::Panels,
+                state,
+            ))
             .child(div().flex_1().min_w_0())
             .child(
                 div()
@@ -1971,13 +1206,14 @@ impl Toolbar {
                             .justify_between()
                             .w(px(ANALYSIS_PICKER_WIDTH))
                             .h(px(PICKER_HEIGHT))
-                            .px(px(12.0))
-                            .rounded(px(9.0))
+                            .pl(px(11.0))
+                            .pr(px(9.0))
+                            .rounded(px(PICKER_RADIUS))
                             .bg(theme::color(active.bg_inset))
                             .border_1()
                             .border_color(theme::color(active.rule))
                             .relative()
-                            .child(record_bounds(analysis_bounds))
+                            .child(record_bounds(self.analysis_bounds.clone()))
                             .track_focus(&self.analysis_focus)
                             .cursor_pointer()
                             // Toggle on mouse-down, not click: the open popover's
@@ -2025,7 +1261,7 @@ impl Toolbar {
                                         .top_0()
                                         .left_0()
                                         .size_full()
-                                        .rounded(px(9.0))
+                                        .rounded(px(PICKER_RADIUS))
                                         .border_2()
                                         .border_color(theme::color(active.focus_ring)),
                                 )
@@ -2033,7 +1269,7 @@ impl Toolbar {
                     )
                     .when(analysis_open, |this| {
                         this.child(self.analysis_popover(
-                            &state,
+                            state,
                             analysis_enabled,
                             engine_enabled,
                             cx,
@@ -2041,7 +1277,7 @@ impl Toolbar {
                     }),
             )
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
-            .child(run_controls)
+            .child(self.run_controls(state))
             .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
             // Simulation-time pill: "—" with no dot while unavailable (UD19).
             .child(
@@ -2071,7 +1307,38 @@ impl Toolbar {
                             .child(format_sim_time(state.sim_time_ms)),
                     ),
             )
-            .into_any_element()
+    }
+
+    /// Row 2: parts, "In use" and Create component, drawing tools, then rotate and mirror.
+    fn row_2(&self, state: &CommandState, cx: &mut Context<Self>) -> Stateful<Div> {
+        toolbar_row("toolbar-row-2", "Components and drawing")
+            .h(px(TOOLBAR_ROW_2_HEIGHT))
+            .border_t_1()
+            .border_color(theme::color(theme::theme(cx).rule))
+            .child(
+                self.picker.clone().cached(
+                    StyleRefinement::default()
+                        .flex_none()
+                        .w(px(PART_PICKER_WIDTH))
+                        .h(px(PART_PICKER_HEIGHT)),
+                ),
+            )
+            .child(div().w(px(COMPONENT_GAP)).flex_none())
+            .child(self.registry_group(
+                "toolbar-component",
+                "Create component",
+                ToolbarGroup::Component,
+                state,
+            ))
+            .child(group_divider("toolbar-divider-draw", cx))
+            .child(self.registry_group("toolbar-group-draw", "Draw", ToolbarGroup::Draw, state))
+            .child(group_divider("toolbar-divider-orient", cx))
+            .child(self.registry_group(
+                "toolbar-group-orient",
+                "Rotate and mirror",
+                ToolbarGroup::Orient,
+                state,
+            ))
     }
 }
 
@@ -2126,18 +1393,16 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    /// UK3, U6.1: concept B enlarges only the placement glyphs; the buttons,
-    /// group and toolbar keep their sizes and the glyph keeps a 4 px inset.
+    /// UK16: the drawn fill is 26x28 of a 30x30 button and 28x28 of a 32x30 placement
+    /// button, so neighbouring fills are 4 apart (UINV20).
     #[test]
-    fn uk3_place_icons_fit_unchanged_buttons() {
-        use crate::widgets::button::{BUTTON_GROUP_HEIGHT, ICON_BUTTON_SIZE};
-        use crate::widgets::icon::DEFAULT_ICON_SIZE;
-        assert_eq!(PLACE_ICON_SIZE, 22.0);
-        assert_eq!(ICON_BUTTON_SIZE, 30.0);
-        assert_eq!(BUTTON_GROUP_HEIGHT, 34.0);
-        assert_eq!(TOOLBAR_HEIGHT, 50.0);
-        assert_eq!(DEFAULT_ICON_SIZE, 18.0);
-        assert_eq!((ICON_BUTTON_SIZE - PLACE_ICON_SIZE) / 2.0, 4.0);
+    fn uk16_sizes_follow_the_plan() {
+        assert_eq!(TOOLBAR_HEIGHT, 73.0);
+        assert_eq!((ICON_BUTTON_SIZE, PLACE_BUTTON_WIDTH), (30.0, 32.0));
+        assert_eq!(ICON_BUTTON_SIZE - BUTTON_FILL_INSET_X, 26.0);
+        assert_eq!(PLACE_BUTTON_WIDTH - BUTTON_FILL_INSET_X, 28.0);
+        assert_eq!(ICON_BUTTON_SIZE - BUTTON_FILL_INSET_Y, 28.0);
+        assert_eq!((DEFAULT_ICON_SIZE, PLACE_ICON_SIZE), (18.0, 22.0));
     }
 
     fn ready_state() -> CommandState {
@@ -2333,12 +1598,10 @@ mod tests {
         assert!(shown(&|s| s.modified = false), "modified");
         // Not shown on the toolbar.
         assert!(!shown(&|s| s.tab_count = 4), "tab_count must not render");
-        assert!(!shown(&|s| s.toolbox = true), "toolbox must not render");
-        assert!(
-            !shown(&|s| s.spreadsheet = true),
-            "spreadsheet must not render"
-        );
-        assert!(!shown(&|s| s.results = true), "results must not render");
+        // The panel toggles are in row 1 (UD23).
+        assert!(shown(&|s| s.toolbox = true), "toolbox");
+        assert!(shown(&|s| s.spreadsheet = true), "spreadsheet");
+        assert!(shown(&|s| s.results = true), "results");
         assert!(
             !shown(&|s| s.theme = ThemeChoice::Gray),
             "theme must not render"
@@ -2348,8 +1611,8 @@ mod tests {
             "canvas_edits.delete is not a toolbar value"
         );
         assert!(
-            !shown(&|s| s.canvas_edits.place = true),
-            "the place flag is shown by the cached PartPicker, never the toolbar"
+            shown(&|s| s.canvas_edits.place = true),
+            "the place flag enables Ground"
         );
         // `untitled` alone shows only when it is the reason Save is enabled.
         let mut untitled_only = base;
@@ -2384,9 +1647,9 @@ mod tests {
         type Step = (&'static str, Box<dyn Fn(&mut CommandState)>, u64);
         let steps: Vec<Step> = vec![
             ("tab_count", Box::new(|s| s.tab_count = 4), 0),
-            ("toolbox", Box::new(|s| s.toolbox = true), 0),
-            ("spreadsheet", Box::new(|s| s.spreadsheet = true), 0),
-            ("results", Box::new(|s| s.results = true), 0),
+            ("toolbox", Box::new(|s| s.toolbox = true), 1),
+            ("spreadsheet", Box::new(|s| s.spreadsheet = true), 1),
+            ("results", Box::new(|s| s.results = true), 1),
             ("theme", Box::new(|s| s.theme = ThemeChoice::Gray), 0),
             (
                 "canvas_edits.delete",
@@ -2396,7 +1659,7 @@ mod tests {
             (
                 "canvas_edits.place",
                 Box::new(|s| s.canvas_edits.place = true),
-                0,
+                1,
             ),
             ("notify without change", Box::new(|_| {}), 0),
             ("full_screen on", Box::new(|s| s.full_screen = true), 1),
@@ -2488,117 +1751,47 @@ mod tests {
         let _ = h.root;
     }
 
+    /// UK16: both rows, their groups and their controls are where the plan puts them; row 1's
+    /// left controls end at 485 (Agent's 30 px come with U8.5) and row 2 is 779 wide.
     #[gpui::test]
-    fn uk3_toolbar_debug_bounds_match_plan(cx: &mut TestAppContext) {
-        let (h, cx) = harness(cx, ready_state());
+    fn uk16_toolbar_debug_bounds_match_plan(cx: &mut TestAppContext) {
+        let (_h, cx) = harness(cx, ready_state());
         cx.simulate_resize(size(px(1440.0), px(900.0)));
         cx.run_until_parked();
-        let _ = &h;
-
-        let toolbar = cx.debug_bounds("toolbar").expect("toolbar bounds");
-        assert_eq!(toolbar.size.width, px(1440.0));
-        assert_eq!(toolbar.size.height, px(TOOLBAR_HEIGHT));
-
-        for (selector, width) in [
-            ("toolbar-group-file", 130.0),
-            ("toolbar-group-edit", 162.0),
-            ("toolbar-group-zoom", 162.0),
+        let mut at = |selector: &str| {
+            let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
+            let b = cx.debug_bounds(selector).expect(selector);
+            (
+                f32::from(b.left()),
+                f32::from(b.top()),
+                f32::from(b.size.width),
+                f32::from(b.size.height),
+            )
+        };
+        for (selector, expected) in [
+            ("toolbar", (0.0, 0.0, 1440.0, 73.0)),
+            ("toolbar-row-1", (0.0, 0.0, 1440.0, 36.0)),
+            ("toolbar-row-2", (0.0, 36.0, 1440.0, 37.0)),
+            // Row 1.
+            ("toolbar-group-file", (10.0, 3.0, 120.0, 30.0)),
+            ("toolbar-divider", (137.0, 8.0, 1.0, 20.0)),
+            ("toolbar-group-edit", (145.0, 3.0, 150.0, 30.0)),
+            ("toolbar-group-zoom", (310.0, 3.0, 150.0, 30.0)),
+            ("toolbar-group-panels", (475.0, 3.0, 90.0, 30.0)),
+            ("toolbar-analysis", (1098.0, 4.0, 118.0, 28.0)),
+            ("toolbar-simulate.run", (1224.0, 4.0, 60.0, 28.0)),
+            ("toolbar-simulate.pause", (1288.0, 3.0, 30.0, 30.0)),
+            ("toolbar-simulate.stop", (1318.0, 3.0, 30.0, 30.0)),
+            ("toolbar-time-pill", (1356.0, 6.0, 74.0, 24.0)),
+            // Row 2, under its 1 px rule.
+            ("toolbar-place-strip", (10.0, 40.0, 384.0, 30.0)),
+            ("toolbar-in-use", (409.0, 41.0, 116.0, 28.0)),
+            ("toolbar-component", (529.0, 40.0, 30.0, 30.0)),
+            ("toolbar-group-draw", (574.0, 40.0, 120.0, 30.0)),
+            ("toolbar-group-orient", (709.0, 40.0, 60.0, 30.0)),
         ] {
-            let bounds = cx.debug_bounds(selector).expect(selector);
-            assert_eq!(bounds.size.height, px(PICKER_HEIGHT), "{selector} height");
-            assert_eq!(bounds.size.width, px(width), "{selector} width");
+            assert_eq!(at(selector), expected, "{selector}");
         }
-
-        let save = cx.debug_bounds("toolbar-file.save").expect("save bounds");
-        assert_eq!(save.size.width, px(30.0));
-        assert_eq!(save.size.height, px(30.0));
-
-        let divider = cx.debug_bounds("toolbar-divider").expect("divider bounds");
-        assert_eq!(divider.size.width, px(DIVIDER_WIDTH));
-        assert_eq!(divider.size.height, px(DIVIDER_HEIGHT));
-
-        let place = cx.debug_bounds("toolbar-place-strip").expect("place strip");
-        assert_eq!(place.size.height, px(PICKER_HEIGHT));
-        assert_eq!(
-            place.size.width,
-            px(crate::parts::picker::PLACE_STRIP_WIDTH)
-        );
-        let picker = cx.debug_bounds("part-picker").expect("part picker");
-        assert_eq!(picker.size.width, px(PART_PICKER_WIDTH));
-        assert_eq!(picker.origin.x, place.origin.x);
-        for selector in [
-            "toolbar-place-sources",
-            "toolbar-place-basic",
-            "toolbar-place-diodes",
-            "toolbar-place-transistors",
-            "toolbar-place-analog",
-            "toolbar-place-logic",
-            "toolbar-place-mcu",
-            "toolbar-place-indicators",
-            "toolbar-place-power",
-            "toolbar-place-misc",
-            "toolbar-place-electromech",
-            "toolbar-place-switches",
-        ] {
-            let bounds = cx.debug_bounds(selector).expect(selector);
-            assert_eq!(bounds.size.width, px(30.0), "{selector} width");
-            assert_eq!(bounds.size.height, px(30.0), "{selector} height");
-        }
-
-        let in_use = cx.debug_bounds("toolbar-in-use").expect("in-use bounds");
-        assert_eq!(in_use.size.width, px(IN_USE_PICKER_WIDTH));
-        assert_eq!(in_use.size.height, px(PICKER_HEIGHT));
-
-        let analysis = cx
-            .debug_bounds("toolbar-analysis")
-            .expect("analysis bounds");
-        assert_eq!(analysis.size.width, px(ANALYSIS_PICKER_WIDTH));
-        assert_eq!(analysis.size.height, px(PICKER_HEIGHT));
-
-        let run_controls = cx
-            .debug_bounds("toolbar-run-controls")
-            .expect("run controls bounds");
-        assert_eq!(run_controls.size.width, px(RUN_CONTROLS_WIDTH));
-        assert_eq!(run_controls.size.height, px(PICKER_HEIGHT));
-
-        let run = cx
-            .debug_bounds("toolbar-simulate.run")
-            .expect("run button bounds");
-        assert_eq!(run.size.width, px(RUN_BUTTON_WIDTH));
-        assert_eq!(run.size.height, px(RUN_BUTTON_HEIGHT));
-
-        let pill = cx
-            .debug_bounds("toolbar-time-pill")
-            .expect("time pill bounds");
-        assert_eq!(pill.size.width, px(TIME_PILL_WIDTH));
-        assert_eq!(pill.size.height, px(TIME_PILL_HEIGHT));
-
-        // UK3 order and gaps, left to right.
-        let file = cx.debug_bounds("toolbar-group-file").unwrap();
-        let edit = cx.debug_bounds("toolbar-group-edit").unwrap();
-        let zoom = cx.debug_bounds("toolbar-group-zoom").unwrap();
-        assert_eq!(
-            edit.origin.x - (file.origin.x + file.size.width),
-            px(TOOLBAR_GROUP_GAP)
-        );
-        assert_eq!(
-            zoom.origin.x - (edit.origin.x + edit.size.width),
-            px(TOOLBAR_GROUP_GAP)
-        );
-        assert_eq!(
-            place.origin.x - (zoom.origin.x + zoom.size.width),
-            px(PLACE_STRIP_LEADING)
-        );
-        assert_eq!(
-            in_use.origin.x - (place.origin.x + place.size.width),
-            px(TOOLBAR_GROUP_GAP)
-        );
-        // Right-aligned cluster ends 10 px from the window edge.
-        assert_eq!(
-            (pill.origin.x + pill.size.width) + px(10.0),
-            toolbar.origin.x + toolbar.size.width
-        );
-        assert!(analysis.origin.x > in_use.origin.x + in_use.size.width);
     }
 
     #[gpui::test]
@@ -3005,7 +2198,7 @@ mod utc_small {
     use super::*;
     use crate::{
         chrome::{
-            tab_strip::{chevron_selector, tab_selector, toggle_selector},
+            tab_strip::{chevron_selector, tab_selector},
             title_bar::{MIN_WINDOW_SIZE, WindowControl, window_options},
         },
         instruments::strip::item_selector,
@@ -3028,24 +2221,6 @@ mod utc_small {
     fn drawn(cx: &mut VisualTestContext, selector: &str) -> Option<Bounds<Pixels>> {
         let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
         cx.debug_bounds(selector)
-    }
-
-    fn toolbar_of(h: &H, cx: &mut VisualTestContext) -> Entity<Toolbar> {
-        cx.update(|_, cx| h.workspace.read(cx).toolbar().unwrap().clone())
-    }
-
-    fn step_of(h: &H, cx: &mut VisualTestContext) -> ToolbarOverflow {
-        let toolbar = toolbar_of(h, cx);
-        cx.update(|_, cx| toolbar.read(cx).overflow())
-    }
-
-    fn open_popover(h: &H, cx: &mut VisualTestContext) -> Option<ToolbarPicker> {
-        let toolbar = toolbar_of(h, cx);
-        cx.update(|_, cx| toolbar.read(cx).open_picker())
-    }
-
-    fn target(h: &H, cx: &mut VisualTestContext) -> KeyTarget {
-        cx.update(|_, cx| h.shell.read(cx).router().read(cx).target())
     }
 
     /// The part of `inner` seen through a scroll viewport, `None` when scrolled out of it.
@@ -3078,6 +2253,27 @@ mod utc_small {
         }
     }
 
+    /// Every control of both rows (UK16, UINV17).
+    fn toolbar_controls() -> Vec<String> {
+        let mut controls: Vec<String> = ToolbarGroup::ALL
+            .into_iter()
+            .flat_map(toolbar_actions)
+            .map(|spec| action_selector(spec.id))
+            .collect();
+        controls.extend(PLACE_CATEGORIES.map(|c| format!("toolbar-place-{}", c.id)));
+        controls
+            .extend(["toolbar-in-use", "toolbar-analysis", "toolbar-time-pill"].map(str::to_owned));
+        controls
+    }
+
+    fn tool(h: &H, cx: &mut VisualTestContext) -> Tool {
+        cx.update(|_, cx| h.canvas.read(cx).tool(cx))
+    }
+
+    fn toolbar_tool(h: &H, cx: &mut VisualTestContext) -> Option<ToolbarTool> {
+        cx.update(|_, cx| h.workspace.read(cx).toolbar().unwrap().read(cx).tool())
+    }
+
     /// Every drawn leaf of the workspace chrome. A required selector that is missing fails;
     /// what a scroll viewport clips is measured as seen through it.
     fn chrome_boxes(
@@ -3085,17 +2281,10 @@ mod utc_small {
         cx: &mut VisualTestContext,
         window: (f32, f32),
     ) -> Vec<(String, Bounds<Pixels>)> {
-        let step = step_of(h, cx);
         let mut required: Vec<String> = [
             "title-logo",
             "menu-bar-labels",
             "window-title",
-            "toolbar-group-file",
-            "toolbar-group-edit",
-            "toolbar-divider",
-            "toolbar-analysis",
-            "toolbar-run-controls",
-            "toolbar-time-pill",
             "sheet-area",
             "instruments-strip",
             "tab-new",
@@ -3104,26 +2293,8 @@ mod utc_small {
         ]
         .map(str::to_owned)
         .to_vec();
-        required.push(
-            if step < ToolbarOverflow::ZoomGroup {
-                "toolbar-group-zoom"
-            } else {
-                "toolbar-zoom-overflow"
-            }
-            .to_owned(),
-        );
-        match step {
-            ToolbarOverflow::None => {
-                required.extend(["toolbar-place-strip", "toolbar-in-use"].map(str::to_owned));
-            }
-            ToolbarOverflow::PlaceStrip => {
-                required.extend(["toolbar-place", "toolbar-in-use"].map(str::to_owned));
-            }
-            ToolbarOverflow::InUsePicker | ToolbarOverflow::ZoomGroup => {
-                required.push("toolbar-place".to_owned());
-            }
-        }
-        required.extend(Panel::ALL.map(|panel| toggle_selector(panel).to_owned()));
+        // UINV17: every toolbar control, at every size.
+        required.extend(toolbar_controls());
         let mut boxes: Vec<(String, Bounds<Pixels>)> = required
             .into_iter()
             .map(|selector| {
@@ -3213,36 +2384,10 @@ mod utc_small {
         assert_eq!(options.window_min_size, Some(MIN_WINDOW_SIZE));
     }
 
-    /// UD12: the widths at which each step is taken, from the UK3 group widths.
-    #[test]
-    fn ud12_toolbar_steps_follow_from_uk3_widths() {
-        assert_eq!(
-            ToolbarOverflow::ALL.map(ToolbarOverflow::min_width),
-            [1408.0, 1102.0, 936.0, 854.0]
-        );
-        for (width, step) in [
-            (1920.0, ToolbarOverflow::None),
-            (1440.0, ToolbarOverflow::None),
-            (1408.0, ToolbarOverflow::None),
-            (1407.0, ToolbarOverflow::PlaceStrip),
-            (1102.0, ToolbarOverflow::PlaceStrip),
-            (1101.0, ToolbarOverflow::InUsePicker),
-            (960.0, ToolbarOverflow::InUsePicker),
-            // The minimum window less a 6 px client-decoration inset on each side.
-            (948.0, ToolbarOverflow::InUsePicker),
-            (936.0, ToolbarOverflow::InUsePicker),
-            (935.0, ToolbarOverflow::ZoomGroup),
-            (854.0, ToolbarOverflow::ZoomGroup),
-            (600.0, ToolbarOverflow::ZoomGroup),
-        ] {
-            assert_eq!(ToolbarOverflow::for_width(width), step, "{width}");
-        }
-    }
-
     /// UTC-small: at 960x600, at 1.0 and 1.5, with every dock open and the tabs overflowing,
-    /// the toolbar has given way in UD12's order, the tabs scroll and nothing overlaps.
+    /// both toolbar rows are whole, the tabs scroll and nothing overlaps.
     #[gpui::test]
-    fn utc_small_960x600_gives_way_and_nothing_overlaps(cx: &mut TestAppContext) {
+    fn utc_small_960x600_nothing_overlaps(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);
         for _ in 0..11 {
             keys(cx, "ctrl-n");
@@ -3254,24 +2399,6 @@ mod utc_small {
             cx.simulate_scale_factor_change(scale);
             resize(cx, 960.0, 600.0);
             assert_eq!(cx.update(|window, _| window.scale_factor()), scale);
-            assert_eq!(step_of(&h, cx), ToolbarOverflow::InUsePicker, "{scale}");
-            for gone in ["part-picker", "toolbar-place-strip", "toolbar-in-use"] {
-                assert!(drawn(cx, gone).is_none(), "{scale}: {gone} collapsed");
-            }
-            // The analysis and run controls stay, at their UK3 widths.
-            for (selector, width) in [
-                ("toolbar-analysis", ANALYSIS_PICKER_WIDTH),
-                ("toolbar-run-controls", RUN_CONTROLS_WIDTH),
-                ("toolbar-time-pill", TIME_PILL_WIDTH),
-                ("toolbar-group-zoom", 162.0),
-                ("toolbar-place", PLACE_BUTTON_WIDTH),
-            ] {
-                assert_eq!(
-                    bounds(cx, selector).size.width,
-                    px(width),
-                    "{scale}: {selector} is not squeezed"
-                );
-            }
             // Tabs scroll: chevrons, and the active (last) tab whole inside the viewport.
             let scroller = bounds(cx, "tab-scroll");
             let active = bounds(cx, &tab_selector(11));
@@ -3300,40 +2427,206 @@ mod utc_small {
         }
     }
 
-    /// UD12's order, right to left, as the window narrows on the real shell: nothing
-    /// overlaps at either side of any step.
+    /// UTC-bars-fit, UINV17, UD23: from 1440x900 to 960x600 and at a laid-out width of 948
+    /// (960 less a client-decoration inset), at 1.0 and 1.5, both rows draw every control, no
+    /// overflow button exists, nothing overlaps and row 1 still has room for the Agent toggle.
     #[gpui::test]
-    fn utc_small_toolbar_gives_way_in_ud12_order(cx: &mut TestAppContext) {
+    fn utc_bars_fit_every_control_at_every_size(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);
         for scale in SCALES {
             cx.simulate_scale_factor_change(scale);
-            for width in [
-                1440.0, 1408.0, 1407.0, 1102.0, 1101.0, 960.0, 936.0, 935.0, 960.0, 1440.0,
+            for (width, height) in [
+                (1440.0, 900.0),
+                (1100.0, 700.0),
+                (960.0, 600.0),
+                (948.0, 600.0),
             ] {
-                resize(cx, width, 600.0);
-                assert_eq!(
-                    step_of(&h, cx),
-                    ToolbarOverflow::for_width(width),
-                    "{width}"
-                );
-                let analysis = bounds(cx, "toolbar-analysis");
-                let before_analysis = match step_of(&h, cx) {
-                    ToolbarOverflow::None => "part-picker",
-                    ToolbarOverflow::PlaceStrip => "toolbar-in-use",
-                    ToolbarOverflow::InUsePicker | ToolbarOverflow::ZoomGroup => "toolbar-place",
-                };
+                resize(cx, width, height);
+                let context = format!("{scale} {width}x{height}");
+                for gone in ["toolbar-place", "toolbar-zoom-overflow", "drafting-dock"] {
+                    assert!(drawn(cx, gone).is_none(), "{context}: {gone}");
+                }
+                let row_1 = bounds(cx, "toolbar-row-1");
+                let row_2 = bounds(cx, "toolbar-row-2");
+                for control in toolbar_controls() {
+                    let area = bounds(cx, &control);
+                    assert!(
+                        [row_1, row_2].iter().any(|row| {
+                            area.left() >= row.left()
+                                && area.right() <= row.right()
+                                && area.top() >= row.top()
+                                && area.bottom() <= row.bottom()
+                        }),
+                        "{context}: {control} {area:?} leaves its row"
+                    );
+                }
+                let free = bounds(cx, "toolbar-analysis").left()
+                    - bounds(cx, "toolbar-group-panels").right();
                 assert!(
-                    analysis.left() - bounds(cx, before_analysis).right()
-                        >= px(TOOLBAR_GROUP_GAP - 0.01),
-                    "{scale} {width}: the left controls keep their distance"
+                    free >= px(ICON_BUTTON_SIZE + TOOLBAR_GROUP_GAP),
+                    "{context}: {free:?} left for Agent and its 8 px"
                 );
-                let pill = bounds(cx, "toolbar-time-pill");
-                assert!(
-                    (f32::from(pill.right()) - (width - TOOLBAR_PADDING_X)).abs() < 1.0 / scale,
-                    "{scale} {width}: nothing is pushed off the right, to a device pixel: {pill:?}"
-                );
-                let boxes = chrome_boxes(&h, cx, (width, 600.0));
-                assert_disjoint(&boxes, (width, 600.0), &format!("{scale} {width}"));
+                let boxes = chrome_boxes(&h, cx, (width, height));
+                assert_disjoint(&boxes, (width, height), &context);
+            }
+        }
+    }
+
+    /// UTC-ground, UD23, UINV5: Ground arms the catalog's ground, one click places it as one
+    /// undo step, and the button is disabled with no document.
+    #[gpui::test]
+    fn utc_ground_places_one_ground_as_one_undo_step(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let ground = SymbolLibrary::builtin()
+            .by_name("Ground-COM-General")
+            .expect("builtin ground");
+        let parts = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let document = h.workspace.read(cx).active_document().unwrap().read(cx);
+                document
+                    .doc()
+                    .read(cx)
+                    .parts()
+                    .map(|(_, part)| part.symbol)
+                    .collect::<Vec<_>>()
+            })
+        };
+        click_on(cx, "toolbar-place.ground");
+        assert_eq!(tool(&h, cx), Tool::Place(ground));
+        assert_eq!(toolbar_tool(&h, cx), None, "placing shows no tool");
+        cx.simulate_mouse_move(SHEET_POINT, None, Modifiers::none());
+        cx.simulate_click(SHEET_POINT, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(parts(cx), [ground]);
+        keys(cx, "escape ctrl-z");
+        assert!(parts(cx).is_empty(), "one undo step");
+
+        // No document: the button is disabled and a press changes nothing.
+        cx.update(|_, cx| {
+            let state = h.workspace.read(cx).command_state().unwrap().clone();
+            state.update(cx, |state, cx| {
+                state.has_document = false;
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        click_on(cx, "toolbar-place.ground");
+        assert_eq!(tool(&h, cx), Tool::Select);
+    }
+
+    /// UD23, UD3, UINV14: Select and Wire switch the canvas tool and show it, following the V,
+    /// W and Esc keys; Probe opens its frame; hover and tool changes move no focus and paint
+    /// the sheet 0 times (UB3, UINV2, UG15).
+    #[gpui::test]
+    fn ud23_tools_follow_clicks_and_keys_without_sheet_paints(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        // A tool change redraws the overlay, whose parent `SheetCanvas` then renders too; the
+        // static sheet is what must not paint (INV11).
+        let static_paints = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let overlay = h.canvas.read(cx).overlay().expect("overlay").read(cx);
+                overlay.sheet_paint_count(cx)
+            })
+        };
+        to_mouse(&h, cx);
+        move_to(cx, "toolbar-place.select");
+        let paints = static_paints(cx);
+        click_on(cx, "toolbar-place.wire");
+        assert_eq!(tool(&h, cx), Tool::Wire);
+        assert_eq!(toolbar_tool(&h, cx), Some(ToolbarTool::Wire));
+        click_on(cx, "toolbar-place.select");
+        assert_eq!(tool(&h, cx), Tool::Select);
+        assert_eq!(toolbar_tool(&h, cx), Some(ToolbarTool::Select));
+        for control in toolbar_controls() {
+            move_to(cx, &control);
+        }
+        assert_eq!(static_paints(cx), paints, "UB3");
+        assert!(h.sheet_focused(cx), "UG15: presses move no focus");
+
+        for (key, expected) in [
+            ("w", ToolbarTool::Wire),
+            ("v", ToolbarTool::Select),
+            ("w", ToolbarTool::Wire),
+            ("escape", ToolbarTool::Select),
+        ] {
+            keys(cx, key);
+            assert_eq!(toolbar_tool(&h, cx), Some(expected), "{key}");
+        }
+
+        click_on(cx, "toolbar-window.instrument.probe");
+        let layer = cx.update(|_, cx| h.workspace.read(cx).instrument_layer().unwrap().clone());
+        assert!(cx.update(|_, cx| {
+            layer
+                .read(cx)
+                .is_open(crate::actions::InstrumentKind::Probe)
+        }));
+    }
+
+    /// UINV20: buttons of a group touch, so no point between them is dead, and their fills are
+    /// at least 2 px apart. The hover fill is really drawn beside each kind of active button.
+    #[gpui::test]
+    fn uinv20_neighbouring_fills_never_touch(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let strip: Vec<String> = PLACE_CATEGORIES
+            .map(|c| format!("toolbar-place-{}", c.id))
+            .to_vec();
+        let groups = ToolbarGroup::ALL.map(|group| {
+            toolbar_actions(group)
+                .into_iter()
+                .filter(|spec| spec.id != "simulate.run")
+                .map(|spec| action_selector(spec.id))
+                .collect::<Vec<_>>()
+        });
+        for scale in [1.0, 1.25, 1.5] {
+            cx.simulate_scale_factor_change(scale);
+            cx.run_until_parked();
+            for group in groups.iter().chain([&strip]) {
+                for pair in group.windows(2) {
+                    let gap = bounds(cx, &pair[1]).left() - bounds(cx, &pair[0]).right();
+                    assert!(
+                        gap.abs() <= px(0.01),
+                        "{scale} {pair:?}: dead space {gap:?}"
+                    );
+                    let fills = bounds(cx, &format!("{}-fill", pair[1])).left()
+                        - bounds(cx, &format!("{}-fill", pair[0])).right();
+                    assert!(fills >= px(2.0), "{scale} {pair:?}: fills {fills:?} apart");
+                }
+            }
+        }
+
+        // Quads of the frame that fill exactly a button's drawn area with `token`.
+        cx.simulate_scale_factor_change(1.0);
+        cx.run_until_parked();
+        let filled = |cx: &mut VisualTestContext, id: &str, token: omnia_theme::Rgba| {
+            let area = bounds(cx, &format!("{id}-fill"));
+            let color = gpui::Background::from(theme::color(token));
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.rendered_scene().quads.iter().any(|quad| {
+                    quad.background == color
+                        && (quad.bounds.origin.x.0 - f32::from(area.left())).abs() < 0.5
+                        && (quad.bounds.origin.y.0 - f32::from(area.top())).abs() < 0.5
+                        && (quad.bounds.size.width.0 - f32::from(area.size.width)).abs() < 0.5
+                })
+            })
+        };
+        let (raised, inset) = cx.update(|_, cx| {
+            let active = theme::theme(cx);
+            (active.bg_raised, active.bg_inset)
+        });
+        to_mouse(&h, cx);
+        click_on(cx, "toolbar-view.spreadsheet");
+        for (on, neighbours) in [
+            ("toolbar-place.select", &["toolbar-place.wire"][..]),
+            (
+                "toolbar-view.spreadsheet",
+                &["toolbar-view.toolbox", "toolbar-view.results"][..],
+            ),
+        ] {
+            for neighbour in neighbours {
+                move_to(cx, neighbour);
+                assert!(filled(cx, on, raised), "{on} is active");
+                assert!(filled(cx, neighbour, inset), "{neighbour} is hovered");
             }
         }
     }
@@ -3383,292 +2676,5 @@ mod utc_small {
                 "{kind:?} {item:?} inside {strip:?}"
             );
         }
-    }
-
-    /// The collapsed "Place" popover reaches every part and "In use" row, stays inside the
-    /// minimum window, and opening and closing it by pointer never paints the sheet (UINV2).
-    #[gpui::test]
-    fn utc_small_place_popover_places_a_part_by_pointer(cx: &mut TestAppContext) {
-        let (h, cx) = open(cx);
-        resize(cx, 960.0, 600.0);
-        let resistor = SymbolLibrary::builtin()
-            .by_name("Resistor-IEEE-Standard")
-            .expect("builtin resistor");
-        let inside = |cx: &mut VisualTestContext, name: &str| {
-            let popover = bounds(cx, name);
-            assert!(
-                popover.right() <= px(960.0) && popover.bottom() <= px(600.0),
-                "{name} {popover:?} inside 960x600"
-            );
-            assert!(popover.top() >= bounds(cx, "toolbar").bottom() - px(4.0));
-        };
-        let focus_before = cx.update(|window, cx| window.focused(cx));
-
-        let paints = h.sheet_paints(cx);
-        click_on(cx, "toolbar-place");
-        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::Place));
-        assert_eq!(target(&h, cx), KeyTarget::Popover(PLACE_OVERFLOW_POPOVER));
-        inside(cx, "toolbar-place-popover");
-        for category in PLACE_CATEGORIES {
-            bounds(cx, &format!("toolbar-place-row-{}", category.id));
-        }
-        // An empty "In use" row and an empty category open nothing.
-        click_on(cx, "toolbar-place-row-in-use");
-        click_on(cx, "toolbar-place-row-logic");
-        assert!(drawn(cx, "toolbar-place-row-back").is_none());
-        // A second press on the trigger closes and does not reopen.
-        click_on(cx, "toolbar-place");
-        assert_eq!(open_popover(&h, cx), None);
-        assert_eq!(target(&h, cx), KeyTarget::Sheet);
-        assert_eq!(h.sheet_paints(cx) - paints, 0, "UINV2: open and close");
-        assert_eq!(cx.update(|window, cx| window.focused(cx)), focus_before);
-
-        // A press outside only dismisses (UQ14).
-        click_on(cx, "toolbar-place");
-        let beside = point(px(200.0), px(300.0));
-        assert!(!bounds(cx, "toolbar-place-popover").contains(&beside));
-        cx.simulate_click(beside, Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(open_popover(&h, cx), None);
-        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Select);
-
-        // Choose the resistor through its category and place it.
-        click_on(cx, "toolbar-place");
-        click_on(cx, "toolbar-place-row-basic");
-        inside(cx, "toolbar-place-popover");
-        click_on(cx, &format!("toolbar-place-symbol-{}", resistor.0));
-        assert_eq!(open_popover(&h, cx), None);
-        assert_eq!(target(&h, cx), KeyTarget::Sheet);
-        assert_eq!(
-            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
-            Tool::Place(resistor)
-        );
-        cx.simulate_mouse_move(SHEET_POINT, None, Modifiers::none());
-        cx.simulate_click(SHEET_POINT, Modifiers::none());
-        cx.run_until_parked();
-        let parts = |cx: &mut VisualTestContext| {
-            cx.update(|_, cx| {
-                let workspace = h.workspace.read(cx);
-                workspace.active_document().unwrap().read(cx).part_count(cx)
-            })
-        };
-        assert_eq!(parts(cx), 1);
-        keys(cx, "escape");
-
-        // "In use" is inside "Place" now, and lists the placed part.
-        to_mouse(&h, cx);
-        click_on(cx, "toolbar-place");
-        click_on(cx, "toolbar-place-row-in-use");
-        inside(cx, "toolbar-place-popover");
-        click_on(cx, &format!("toolbar-in-use-symbol-{}", resistor.0));
-        assert_eq!(
-            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
-            Tool::Place(resistor)
-        );
-        keys(cx, "escape");
-        assert_eq!(parts(cx), 1);
-    }
-
-    /// UG16: a press on an overflow row completes only on release over that same row. A
-    /// keyboard page change while the button is held must not let the row that takes the
-    /// pressed row's place on the new page complete it (review of PR 381).
-    #[gpui::test]
-    fn utc_small_overflow_press_does_not_survive_a_page_change(cx: &mut TestAppContext) {
-        let (h, cx) = open(cx);
-        resize(cx, 960.0, 600.0);
-        to_mouse(&h, cx);
-        let resistor = SymbolLibrary::builtin()
-            .by_name("Resistor-IEEE-Standard")
-            .expect("builtin resistor");
-        click_on(cx, "toolbar-place");
-        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::Place));
-
-        // Hold the mouse on "Basic" (row 1 of the categories).
-        let basic = bounds(cx, "toolbar-place-row-basic").center();
-        cx.simulate_mouse_move(basic, None, Modifiers::none());
-        cx.run_until_parked();
-        cx.simulate_mouse_down(basic, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-
-        // Open "Basic" by keyboard: row 1 of its page is now the resistor.
-        keys(cx, "down");
-        keys(cx, "down");
-        keys(cx, "right");
-        let symbol = format!("toolbar-place-symbol-{}", resistor.0);
-        let over = bounds(cx, &symbol).center();
-
-        // Releasing over the resistor completes nothing: it was never pressed.
-        cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
-        cx.run_until_parked();
-        cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::Place));
-        assert!(drawn(cx, "toolbar-place-row-back").is_some());
-        assert_eq!(cx.update(|_, cx| h.canvas.read(cx).tool(cx)), Tool::Select);
-
-        // A real press and release on the resistor still places it.
-        click_on(cx, &symbol);
-        assert_eq!(open_popover(&h, cx), None);
-        assert_eq!(
-            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
-            Tool::Place(resistor)
-        );
-    }
-
-    /// At the first step the "In use" picker is still its own button beside "Place".
-    #[gpui::test]
-    fn utc_small_in_use_picker_stays_until_the_second_step(cx: &mut TestAppContext) {
-        let (h, cx) = open(cx);
-        resize(cx, 1200.0, 700.0);
-        assert_eq!(step_of(&h, cx), ToolbarOverflow::PlaceStrip);
-        assert_eq!(
-            bounds(cx, "toolbar-in-use").size.width,
-            px(IN_USE_PICKER_WIDTH)
-        );
-        // Disabled while the document has no parts.
-        click_on(cx, "toolbar-in-use");
-        assert_eq!(open_popover(&h, cx), None);
-        let resistor = SymbolLibrary::builtin()
-            .by_name("Resistor-IEEE-Standard")
-            .expect("builtin resistor");
-        click_on(cx, "toolbar-place");
-        assert!(drawn(cx, "toolbar-place-row-in-use").is_none());
-        click_on(cx, "toolbar-place-row-basic");
-        click_on(cx, &format!("toolbar-place-symbol-{}", resistor.0));
-        cx.simulate_mouse_move(SHEET_POINT, None, Modifiers::none());
-        cx.simulate_click(SHEET_POINT, Modifiers::none());
-        cx.run_until_parked();
-        keys(cx, "escape");
-        to_mouse(&h, cx);
-        click_on(cx, "toolbar-in-use");
-        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::InUse));
-        click_on(cx, &format!("toolbar-in-use-symbol-{}", resistor.0));
-        assert_eq!(
-            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
-            Tool::Place(resistor)
-        );
-    }
-
-    /// UD2, UD3, UQ14: the overflow popovers by keyboard. Arrows skip disabled rows, Right
-    /// enters a list, Esc closes one level, and GPUI focus stays on the trigger.
-    #[gpui::test]
-    fn utc_small_overflow_popovers_by_keyboard(cx: &mut TestAppContext) {
-        let (h, cx) = open(cx);
-        resize(cx, 960.0, 600.0);
-        let toolbar = toolbar_of(&h, cx);
-        let place = cx.update(|_, cx| toolbar.read(cx).place_focus().clone());
-        cx.update(|window, cx| window.focus(&place, cx));
-        keys(cx, "enter");
-        assert_eq!(open_popover(&h, cx), Some(ToolbarPicker::Place));
-        // Categories 0..=4 are enabled and "Logic" is not: five presses reach "Analog",
-        // the sixth skips every empty category to "Power".
-        keys(cx, "down down down down down down");
-        keys(cx, "right");
-        assert!(drawn(cx, "toolbar-place-row-back").is_some());
-        let rail = SymbolLibrary::builtin()
-            .by_name("Power-Omnia-RailNeg")
-            .expect("builtin rail");
-        assert!(drawn(cx, &format!("toolbar-place-symbol-{}", rail.0)).is_some());
-        keys(cx, "escape");
-        assert_eq!(
-            open_popover(&h, cx),
-            Some(ToolbarPicker::Place),
-            "one level"
-        );
-        assert!(drawn(cx, "toolbar-place-row-power").is_some());
-        // The category left is highlighted again: Enter reopens it, and Enter chooses.
-        keys(cx, "enter");
-        keys(cx, "enter");
-        assert_eq!(open_popover(&h, cx), None);
-        assert!(matches!(
-            cx.update(|_, cx| h.canvas.read(cx).tool(cx)),
-            Tool::Place(_)
-        ));
-        keys(cx, "escape");
-
-        cx.update(|window, cx| window.focus(&place, cx));
-        keys(cx, "enter escape");
-        assert_eq!(open_popover(&h, cx), None);
-        assert_eq!(target(&h, cx), KeyTarget::Sheet);
-        assert!(cx.update(|window, _| place.is_focused(window)));
-
-        // The zoom group collapses last, into "Zoom".
-        resize(cx, 900.0, 600.0);
-        assert_eq!(step_of(&h, cx), ToolbarOverflow::ZoomGroup);
-        assert!(drawn(cx, "toolbar-group-zoom").is_none());
-        let zoom_button = cx.update(|_, cx| toolbar.read(cx).zoom_focus().clone());
-        cx.update(|window, cx| window.focus(&zoom_button, cx));
-        let zoom =
-            |cx: &mut VisualTestContext| cx.update(|_, cx| h.canvas.read(cx).camera().zoom());
-        let before = zoom(cx);
-        keys(cx, "enter");
-        for spec in toolbar_actions(ToolbarGroup::Zoom) {
-            assert!(drawn(cx, &format!("toolbar-zoom-row-{}", spec.id)).is_some());
-        }
-        keys(cx, "down enter");
-        settle(&h, cx);
-        assert_eq!(open_popover(&h, cx), None);
-        assert!(zoom(cx) > before, "Zoom In ran from the overflow");
-    }
-
-    /// A resize that removes a trigger closes its popover, returns the key target to the
-    /// sheet and moves focus from a removed control to its replacement (UINV12).
-    #[gpui::test]
-    fn utc_small_resizing_strands_neither_popovers_nor_focus(cx: &mut TestAppContext) {
-        let (h, cx) = open(cx);
-        let toolbar = toolbar_of(&h, cx);
-        let (picker, place, zoom_button, zoom_in) = cx.update(|_, cx| {
-            let toolbar = toolbar.read(cx);
-            let first_zoom = toolbar_actions(ToolbarGroup::Zoom)[0].id;
-            (
-                toolbar.picker().clone(),
-                toolbar.place_focus().clone(),
-                toolbar.zoom_focus().clone(),
-                toolbar.action_focus(first_zoom).unwrap().clone(),
-            )
-        });
-
-        // The part picker's popover goes with the strip.
-        click_on(cx, "toolbar-place-basic");
-        assert_eq!(
-            target(&h, cx),
-            KeyTarget::Popover(crate::parts::picker::PART_PICKER_POPOVER)
-        );
-        resize(cx, 960.0, 600.0);
-        assert_eq!(cx.update(|_, cx| picker.read(cx).open_popover()), None);
-        assert_eq!(target(&h, cx), KeyTarget::Sheet);
-
-        // The "Place" popover goes when the strip comes back.
-        click_on(cx, "toolbar-place");
-        resize(cx, 1440.0, 900.0);
-        assert_eq!(open_popover(&h, cx), None);
-        assert_eq!(target(&h, cx), KeyTarget::Sheet);
-        assert!(drawn(cx, "toolbar-place-popover").is_none());
-
-        // Focus on a category button follows into "Place" and back.
-        let basic = cx.update(|_, cx| {
-            picker
-                .read(cx)
-                .trigger_focus(PickerPopover::Category(1))
-                .clone()
-        });
-        let first = cx.update(|_, cx| {
-            picker
-                .read(cx)
-                .trigger_focus(PickerPopover::Category(0))
-                .clone()
-        });
-        cx.update(|window, cx| window.focus(&basic, cx));
-        resize(cx, 960.0, 600.0);
-        assert!(cx.update(|window, _| place.is_focused(window)));
-        resize(cx, 1440.0, 900.0);
-        assert!(cx.update(|window, _| first.is_focused(window)));
-
-        // Likewise the zoom group and "Zoom".
-        cx.update(|window, cx| window.focus(&zoom_in, cx));
-        resize(cx, 900.0, 600.0);
-        assert!(cx.update(|window, _| zoom_button.is_focused(window)));
-        resize(cx, 960.0, 600.0);
-        assert!(cx.update(|window, _| zoom_in.is_focused(window)));
     }
 }

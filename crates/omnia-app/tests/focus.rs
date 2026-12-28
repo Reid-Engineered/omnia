@@ -13,17 +13,16 @@ use omnia_app::{
         ACTIONS, About, AcSweepAnalysis, AskBeforeAgentEdits, CanvasEdits, CloseTab, CommandState,
         Copy, CreateComponent, Cut, CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete,
         InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open,
-        OpenRecent, Paste, PauseSimulation, PlaceNetLabel, PlacePart, PlaceWire, Preferences,
-        PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs,
-        ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome, ShowShortcuts, SimState,
-        StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
-        ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn,
-        ZoomOut, action_spec, toolbar_actions,
+        OpenRecent, Paste, PauseSimulation, PlaceGround, PlaceNetLabel, PlacePart, PlaceWire,
+        Preferences, PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation,
+        Save, SaveAs, ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome, ShowShortcuts,
+        SimState, StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults,
+        ToggleSpreadsheet, ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea,
+        ZoomFit, ZoomIn, ZoomOut, action_spec, toolbar_actions,
     },
     chrome::{
         menu_bar::{MenuBar, MenuBarMode},
-        tab_strip::toggle_selector,
-        toolbar::PLACE_CATEGORIES,
+        toolbar::{PLACE_CATEGORIES, action_selector},
     },
     dialogs::{ErrorDialog, UnsavedDialog, UnsavedItem},
     files::{ErrorAction, FileError, FileErrorReport},
@@ -182,20 +181,31 @@ fn collect_expected_tab_stops(
         // 1. Menu bar (`UINV12`).
         enabled.push(("menu-bar", menu.focus_handle().clone()));
 
-        // 2. Toolbar (`UINV12`): File, Edit, Zoom, Place categories, In use, Analysis, Sim.
-        for group in [ToolbarGroup::File, ToolbarGroup::Edit, ToolbarGroup::Zoom] {
+        // 2. Toolbar (`UINV12`, UD23): row 1, then row 2, each left to right.
+        let group_stops = |group, enabled: &mut TabStops, disabled: &mut TabStops| {
             for spec in toolbar_actions(group) {
                 let handle = toolbar
                     .action_focus(spec.id)
                     .expect("toolbar focus handle")
                     .clone();
-                if (spec.enabled)(&state) {
-                    enabled.push((spec.id, handle));
+                let stops = if (spec.enabled)(&state) {
+                    &mut *enabled
                 } else {
-                    disabled.push((spec.id, handle));
-                }
+                    &mut *disabled
+                };
+                stops.push((spec.id, handle));
             }
+        };
+        for group in [
+            ToolbarGroup::File,
+            ToolbarGroup::Edit,
+            ToolbarGroup::Zoom,
+            ToolbarGroup::Panels,
+        ] {
+            group_stops(group, &mut enabled, &mut disabled);
         }
+        enabled.push(("toolbar-analysis", toolbar.analysis_focus().clone()));
+        group_stops(ToolbarGroup::Sim, &mut enabled, &mut disabled);
         for (index, category) in PLACE_CATEGORIES.iter().enumerate() {
             let handle = picker.trigger_focus(PickerPopover::Category(index)).clone();
             if picker.category(index).is_empty() {
@@ -210,24 +220,12 @@ fn collect_expected_tab_stops(
         } else {
             disabled.push(("toolbar-in-use", in_use_handle));
         }
-        enabled.push((
-            "tools.create_component",
-            toolbar
-                .action_focus("tools.create_component")
-                .unwrap()
-                .clone(),
-        ));
-        enabled.push(("toolbar-analysis", toolbar.analysis_focus().clone()));
-        for spec in toolbar_actions(ToolbarGroup::Sim) {
-            let handle = toolbar
-                .action_focus(spec.id)
-                .expect("sim focus handle")
-                .clone();
-            if (spec.enabled)(&state) {
-                enabled.push((spec.id, handle));
-            } else {
-                disabled.push((spec.id, handle));
-            }
+        for group in [
+            ToolbarGroup::Component,
+            ToolbarGroup::Draw,
+            ToolbarGroup::Orient,
+        ] {
+            group_stops(group, &mut enabled, &mut disabled);
         }
 
         // 3. Sheet (`UINV12`): read the currently active document's canvas, not an older tab's.
@@ -263,20 +261,12 @@ fn collect_expected_tab_stops(
         }
         enabled.push(("tab-new", tabs.new_tab_focus().expect("new tab").clone()));
 
-        // 7. Panel toggles (`UINV12`).
-        for panel in Panel::ALL {
-            enabled.push((
-                "panel-toggle",
-                tabs.toggle_focus(panel).expect("toggle").clone(),
-            ));
-        }
-
-        // 8. Status bar (`UINV12`).
+        // 7. Status bar (`UINV12`).
         enabled.push((
             "status-bar",
             status.focus_handle().expect("status focus").clone(),
         ));
-        // 8b. ERC indicator inside the status bar (`UINV12`, U6.2).
+        // 7b. ERC indicator inside the status bar (`UINV12`, U6.2).
         enabled.push((
             "status-erc",
             ws.erc_bar()
@@ -377,10 +367,12 @@ fn uinv12_tab_and_shift_tab_cycle_workspace_in_order(cx: &mut TestAppContext) {
 
     // Activate new-tab and panel toggle strictly via Tab + Enter / Space.
     let (tab_new, toggle_toolbox) = cx.update(|_, cx| {
-        let tabs = h.workspace.read(cx).tab_strip().unwrap().read(cx);
+        let ws = h.workspace.read(cx);
+        let tabs = ws.tab_strip().unwrap().read(cx);
+        let toolbar = ws.toolbar().unwrap().read(cx);
         (
             tabs.new_tab_focus().unwrap().clone(),
-            tabs.toggle_focus(Panel::Toolbox).unwrap().clone(),
+            toolbar.action_focus("view.toolbox").unwrap().clone(),
         )
     });
     tab_until(cx, &h, &tab_new, total + 1);
@@ -396,10 +388,9 @@ fn uinv12_tab_and_shift_tab_cycle_workspace_in_order(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             h.workspace
                 .read(cx)
-                .tab_strip()
+                .docks()
                 .unwrap()
-                .read(cx)
-                .is_panel_open(Panel::Toolbox)
+                .is_open(Panel::Toolbox)
         }),
         "Space on focused panel toggle opens Toolbox"
     );
@@ -746,7 +737,7 @@ fn uq14_pointer_activation_keeps_focus_and_zero_shell_paints(cx: &mut TestAppCon
 
     // Chrome buttons & status bar pointer clicks never steal GPUI focus from the sheet.
     click_on(cx, "tab-new");
-    click_on(cx, toggle_selector(Panel::Toolbox));
+    click_on(cx, &action_selector(Panel::Toolbox.action_id()));
     click_on(cx, "status-bar");
     assert!(
         h.sheet_focused(cx),
@@ -902,6 +893,7 @@ impl Render for SpyRoot {
         root = on_spy::<PlaceWire>(root, &self.executed);
         root = on_spy::<SelectTool>(root, &self.executed);
         root = on_spy::<PlaceNetLabel>(root, &self.executed);
+        root = on_spy::<PlaceGround>(root, &self.executed);
         root = on_spy::<PlacePart>(root, &self.executed);
         root = on_spy::<TransientAnalysis>(root, &self.executed);
         root = on_spy::<AcSweepAnalysis>(root, &self.executed);
@@ -1150,6 +1142,9 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         "toolbar-group-file",
         "toolbar-group-edit",
         "toolbar-group-zoom",
+        "toolbar-group-panels",
+        "toolbar-group-draw",
+        "toolbar-group-orient",
         "toolbar-place-strip",
         "toolbar-in-use",
         "toolbar-analysis",
@@ -1160,10 +1155,6 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
         "tab-list",
         "tab-0",
         "tab-new",
-        "tab-toggles",
-        toggle_selector(Panel::Toolbox),
-        toggle_selector(Panel::Spreadsheet),
-        toggle_selector(Panel::Results),
         "status-bar",
         "status-message",
         "status-hint",
@@ -1234,8 +1225,8 @@ fn ud20_ug9_chrome_ids_roles_unavailable_and_focus_ring_token(cx: &mut TestAppCo
             ),
             ("tab-new", tabs.new_tab_focus().unwrap().clone(), &[][..]),
             (
-                toggle_selector(Panel::Toolbox),
-                tabs.toggle_focus(Panel::Toolbox).unwrap().clone(),
+                "toolbar-view.toolbox",
+                tb.action_focus("view.toolbox").unwrap().clone(),
                 &[][..],
             ),
             (

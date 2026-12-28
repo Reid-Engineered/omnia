@@ -32,17 +32,13 @@
 use crate::actions::{CommandState, PlacePart, place_part_enabled};
 use crate::chrome::tab_order;
 use crate::chrome::toolbar::{
-    IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PLACE_CATEGORIES, PLACE_ICON_SIZE, PlaceCategory,
-    TOOLBAR_GROUP_GAP,
+    DIVIDER_MARGIN, DIVIDER_WIDTH, IN_USE_PICKER_WIDTH, PICKER_HEIGHT, PICKER_RADIUS,
+    PLACE_BUTTON_WIDTH, PLACE_CATEGORIES, PlaceCategory, ToolbarButton, group_divider,
 };
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::button::{
-    BUTTON_GROUP_GAP, BUTTON_GROUP_PADDING, ICON_BUTTON_SIZE, no_pointer_focus,
-};
-use crate::widgets::{
-    ButtonGroup, Icon, IconButton, Popover, PopoverCloseEvent, PopoverCloseReason,
-};
+use crate::widgets::button::{ICON_BUTTON_SIZE, no_pointer_focus};
+use crate::widgets::{Icon, Popover, PopoverCloseEvent, PopoverCloseReason};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
     MouseButton, Pixels, Render, Role, ScrollHandle, SharedString, Subscription, WeakEntity,
@@ -56,13 +52,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Width of the twelve-button place strip (UK3: 30 px buttons in a group with 2 px padding
-/// and gaps).
-pub const PLACE_STRIP_WIDTH: f32 = PLACE_CATEGORIES.len() as f32 * ICON_BUTTON_SIZE
-    + (PLACE_CATEGORIES.len() - 1) as f32 * BUTTON_GROUP_GAP
-    + 2.0 * BUTTON_GROUP_PADDING;
-/// Width of the whole picker view: place strip, group gap, "In use" picker (UK3).
-pub const PART_PICKER_WIDTH: f32 = PLACE_STRIP_WIDTH + TOOLBAR_GROUP_GAP + IN_USE_PICKER_WIDTH;
+/// Width of the twelve-button place strip (UK16: touching 32 px buttons).
+pub const PLACE_STRIP_WIDTH: f32 = PLACE_CATEGORIES.len() as f32 * PLACE_BUTTON_WIDTH;
+/// Width of the whole picker view: place strip, group hairline, "In use" picker (UK16).
+pub const PART_PICKER_WIDTH: f32 =
+    PLACE_STRIP_WIDTH + DIVIDER_WIDTH + 2.0 * DIVIDER_MARGIN + IN_USE_PICKER_WIDTH;
+/// Height of the picker view: its buttons' click area (UK16).
+pub const PART_PICKER_HEIGHT: f32 = ICON_BUTTON_SIZE;
 /// Width of a category or "In use" dropdown (concept E, `design/omnia-5-sources.figcraft`).
 pub const PICKER_POPOVER_WIDTH: f32 = 266.0;
 /// Corner radius of a dropdown (concept E).
@@ -426,7 +422,7 @@ pub enum PickerPopover {
 }
 
 /// The place strip and the "In use" picker (U4.2). Embed with `.cached(..)` at
-/// [`PART_PICKER_WIDTH`] x [`PICKER_HEIGHT`] (UD4).
+/// [`PART_PICKER_WIDTH`] x [`PART_PICKER_HEIGHT`] (UD4).
 pub struct PartPicker {
     state: Entity<CommandState>,
     /// Symbols per category, in [`PLACE_CATEGORIES`] order; fixed for the library's lifetime.
@@ -1070,21 +1066,22 @@ impl PartPicker {
         } else {
             category.label.to_owned()
         };
-        let trigger = IconButton::new(format!("toolbar-place-{}", category.id), category.icon)
-            .icon_size(px(PLACE_ICON_SIZE))
-            .aria_label(category.label)
-            .aria_expanded(open_here)
-            .tooltip(tooltip)
-            .active(open_here)
-            .disabled(empty)
-            .focus_handle(&self.category_focus[index])
-            .tab_index(tab_order::TOOLBAR_PLACE_STRIP + index as isize)
-            // Mouse presses toggle on mouse-down below; this handles Enter and Space.
-            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                if matches!(event, ClickEvent::Keyboard(_)) {
-                    this.toggle(popover, window, cx);
-                }
-            }));
+        let trigger = ToolbarButton::new(
+            format!("toolbar-place-{}", category.id),
+            category.icon,
+            category.label,
+            &self.category_focus[index],
+        )
+        .placement()
+        .tooltip(tooltip, None)
+        .expanded(open_here)
+        .disabled(empty)
+        // Mouse presses toggle on mouse-down below; this handles Enter and Space.
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                this.toggle(popover, window, cx);
+            }
+        }));
         let mut wrapper = div().relative().flex_none().child(trigger);
         if !empty {
             wrapper = wrapper.on_mouse_down(
@@ -1129,8 +1126,9 @@ impl PartPicker {
             .justify_between()
             .w(px(IN_USE_PICKER_WIDTH))
             .h(px(PICKER_HEIGHT))
-            .px(px(12.0))
-            .rounded(px(9.0))
+            .pl(px(11.0))
+            .pr(px(9.0))
+            .rounded(px(PICKER_RADIUS))
             .bg(theme::color(active.bg_inset))
             .border_1()
             .border_color(theme::color(active.rule))
@@ -1180,7 +1178,7 @@ impl PartPicker {
                     .top_0()
                     .left_0()
                     .size_full()
-                    .rounded(px(9.0))
+                    .rounded(px(PICKER_RADIUS))
                     .border_2()
                     .border_color(theme::color(active.focus_ring)),
             )
@@ -1248,7 +1246,15 @@ impl Render for PartPicker {
         self.renders += 1;
         self.theme_observer.theme(cx);
         let bounds = self.bounds.clone();
-        let mut strip = ButtonGroup::new("toolbar-place-strip").aria_label("Place parts");
+        let mut strip = div()
+            .id("toolbar-place-strip")
+            .debug_selector(|| "toolbar-place-strip".to_owned())
+            .role(Role::Group)
+            .aria_label("Place parts")
+            .flex()
+            .flex_row()
+            .flex_none()
+            .items_center();
         for (index, category) in PLACE_CATEGORIES.iter().enumerate() {
             strip = strip.child(self.category_trigger(index, *category, window, cx));
         }
@@ -1260,7 +1266,7 @@ impl Render for PartPicker {
             .flex_none()
             .items_center()
             .w(px(PART_PICKER_WIDTH))
-            .h(px(PICKER_HEIGHT))
+            .h(px(PART_PICKER_HEIGHT))
             .relative()
             .child(
                 canvas(move |area, _, _| bounds.set(area), |_, _, _, _| {})
@@ -1268,7 +1274,7 @@ impl Render for PartPicker {
                     .size_full(),
             )
             .child(strip)
-            .child(div().w(px(TOOLBAR_GROUP_GAP)).flex_none())
+            .child(group_divider("toolbar-divider-in-use", cx))
             .child(self.in_use_trigger(window, cx))
     }
 }
@@ -1510,7 +1516,7 @@ mod tests {
                         StyleRefinement::default()
                             .flex_none()
                             .w(px(PART_PICKER_WIDTH))
-                            .h(px(PICKER_HEIGHT)),
+                            .h(px(PART_PICKER_HEIGHT)),
                     ),
                 )
                 .child(

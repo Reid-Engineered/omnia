@@ -28,11 +28,10 @@ use omnia_app::actions::{
     About, InstrumentKind, Preferences, SetTheme, ShowShortcuts, ToggleInstrument, ToggleResults,
     ToggleSpreadsheet, ToggleToolbox,
 };
-use omnia_app::chrome::dock::{DOCK_BOTTOM_GAP, DOCK_HEIGHT};
 use omnia_app::chrome::menu_bar::MenuBarMode;
 use omnia_app::chrome::tab_strip::TAB_ROW_HEIGHT;
 use omnia_app::chrome::title_bar::TITLE_BAR_HEIGHT;
-use omnia_app::chrome::toolbar::TOOLBAR_HEIGHT;
+use omnia_app::chrome::toolbar::{TOOLBAR_ROW_1_HEIGHT, TOOLBAR_ROW_2_HEIGHT};
 use omnia_app::document::{DocState, Document};
 use omnia_app::files;
 use omnia_app::home::preview::PreviewSummary;
@@ -2876,13 +2875,14 @@ fn resize_offset(step: u32) -> f32 {
     units as f32 * RESIZE_STEP_PX
 }
 
-/// The chrome-hover sweep (UB3): left to right along the title and menu row, the toolbar, the tab
-/// row and the status bar, `HOVER_STEP_PX` apart, never over the sheet. `sheet` is the sheet
+/// The chrome-hover sweep (UB3): left to right along the title and menu row, both toolbar rows, the
+/// tab row and the status bar, `HOVER_STEP_PX` apart, never over the sheet. `sheet` is the sheet
 /// area's bounds and `window` the window's logical size.
 fn chrome_hover_points(sheet: Bounds<Pixels>, window: (f32, f32)) -> Vec<gpui::Point<Pixels>> {
     let rows = [
         TITLE_BAR_HEIGHT * 0.5,
-        TITLE_BAR_HEIGHT + TOOLBAR_HEIGHT * 0.5,
+        TITLE_BAR_HEIGHT + TOOLBAR_ROW_1_HEIGHT * 0.5,
+        TITLE_BAR_HEIGHT + TOOLBAR_ROW_1_HEIGHT + TOOLBAR_ROW_2_HEIGHT * 0.5,
         f32::from(sheet.bottom()) + TAB_ROW_GAP + TAB_ROW_HEIGHT * 0.5,
         window.1 - STATUS_BAR_HEIGHT * 0.5,
     ];
@@ -3980,17 +3980,6 @@ const SHELL_PAN_LEG: u32 = 60;
 
 const INSTRUMENT_PAN_CLEARANCE_PX: f32 = 32.0;
 const INSTRUMENT_VIEWPORT_MARGIN_PX: f32 = 16.0;
-/// Clearance above `DraftingDock` so shell hover targets never land on the floating dock (`UK4`).
-const SHELL_HOVER_DOCK_CLEARANCE_PX: f32 = DOCK_HEIGHT + DOCK_BOTTOM_GAP + 14.0;
-
-fn shell_hover_viewport(viewport: Bounds<Pixels>) -> Bounds<Pixels> {
-    let height = (f32::from(viewport.size.height) - SHELL_HOVER_DOCK_CLEARANCE_PX).max(0.0);
-    Bounds {
-        origin: viewport.origin,
-        size: size(viewport.size.width, px(height)),
-    }
-}
-
 pub(crate) fn shell_pan_anchor_outside_frame(
     viewport: Bounds<Pixels>,
     frame_origin: Option<gpui::Point<Pixels>>,
@@ -4292,15 +4281,11 @@ impl ShellRunDriver {
             }
             if self.config.script == Script::Hover {
                 let camera = doc.read(cx).canvas().read(cx).camera().clone();
-                let safe_viewport = shell_hover_viewport(viewport);
-                let targets = match build_hover_targets(
-                    doc.read(cx).doc().read(cx),
-                    &camera,
-                    safe_viewport,
-                ) {
-                    Ok(targets) => targets,
-                    Err(err) => return self.fail(err, window),
-                };
+                let targets =
+                    match build_hover_targets(doc.read(cx).doc().read(cx), &camera, viewport) {
+                        Ok(targets) => targets,
+                        Err(err) => return self.fail(err, window),
+                    };
                 // Park on the last target so step 0 (targets[0]) always changes hover and draws.
                 let seed = targets.last().copied().unwrap_or(targets[0]).screen;
                 self.hover_targets = targets;
@@ -6182,7 +6167,7 @@ mod tests {
     #[test]
     fn u1_10_chrome_hover_points_never_land_on_the_sheet() {
         // UB3 chrome-hover: every point is on chrome, inside the window, at 1440x900.
-        let sheet = Bounds::new(point(px(8.0), px(92.0)), size(px(1424.0), px(718.0)));
+        let sheet = Bounds::new(point(px(8.0), px(115.0)), size(px(1424.0), px(695.0)));
         let points = chrome_hover_points(sheet, SHELL_WINDOW);
         assert!(points.len() > 300);
         for p in &points {
@@ -6192,7 +6177,11 @@ mod tests {
         }
         let rows: std::collections::BTreeSet<u32> =
             points.iter().map(|p| f32::from(p.y) as u32).collect();
-        assert_eq!(rows.len(), 4, "title, toolbar, tab row and status bar");
+        assert_eq!(
+            rows.len(),
+            5,
+            "title, two toolbar rows, tab row and status bar"
+        );
     }
 
     #[test]
