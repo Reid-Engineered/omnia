@@ -1783,6 +1783,11 @@ impl Workspace {
             let Some(sheet) = &mut self.sheet else {
                 return;
             };
+            // Releasing the document drops its Inspector fields. Focus on one of them waits on the
+            // workspace, from where `apply_active_index` hands it to the next sheet (UINV12).
+            if sheet.active == Some(index) && sheet.inspector.read(cx).holds_focus(window, cx) {
+                window.focus(&sheet.focus_handle, cx);
+            }
             sheet.documents.remove(index);
             let _ = sheet.doc_subscriptions.remove(index);
             sheet.inspector.update(cx, |inspector, _| {
@@ -5133,6 +5138,15 @@ impl Render for Workspace {
             f32::from(viewport.height) - inset,
         ));
         let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
+        // A dock the window became too small for takes its splitter along mid-drag (11.6.2).
+        let drawn = match sheet.splitter_drag {
+            Some(DraggedSplitter::Toolbox | DraggedSplitter::Inspector) => toolbox.is_some(),
+            Some(DraggedSplitter::Bottom) => bottom.is_some(),
+            None => false,
+        };
+        if !drawn {
+            sheet.splitter_drag = None;
+        }
 
         let loading_name = sheet.active.and_then(|idx| {
             let doc = sheet.documents.get(idx)?.read(cx);

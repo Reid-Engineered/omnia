@@ -19,6 +19,7 @@ use super::{
     reveal::Reveal,
     toolbox::{header_button, panel_header},
 };
+use crate::key_target::KeyTargetRouter;
 use crate::{
     document::{DocState, Document, SelectionTarget},
     theme::{self, ThemeObserver},
@@ -568,6 +569,10 @@ impl PartInspector {
         }
         self.stale = false;
         self.key = key;
+        let had_focus = self
+            .holds_focus(window, cx)
+            .then(|| window.focused(cx))
+            .flatten();
         match self.snapshot(cx) {
             Snapshot::Empty => {
                 self.flush_valid_drafts(Some(window), cx);
@@ -657,6 +662,18 @@ impl PartInspector {
             }
         }
         self.key = self.current_key(cx);
+        // The focused control went with its part (an undo, an agent's delete). Focus goes to the
+        // sheet, or every shortcut would be dead (UINV12). Deferred: `render` calls this, and a
+        // caller such as `focus_primary` may still pick a control of the new panel.
+        if let Some(lost) = had_focus
+            && !self.holds_focus(window, cx)
+        {
+            window.defer(cx, move |window, cx| {
+                if window.focused(cx).is_none_or(|now| now == lost) {
+                    KeyTargetRouter::focus_sheet(window, cx);
+                }
+            });
+        }
     }
 
     /// Syncs, then focuses the control a double-click on `part` should land in: the primary

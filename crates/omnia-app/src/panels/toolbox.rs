@@ -1291,6 +1291,117 @@ mod workspace_tests {
         assert_eq!(resistance(&fx, r1, cx), "10k");
     }
 
+    /// UINV12, UD12: closing the active tab while an Inspector field has focus moves focus to the
+    /// next sheet; activating another design commits a valid draft once, to its own document, and
+    /// never an invalid one.
+    #[gpui::test]
+    fn uinv12_leaving_a_design_with_a_draft(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let r1 = place_r1(&fx, cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)));
+        cx.run_until_parked();
+        click_on(cx, "tab-0");
+        toggle_toolbox(&h, cx);
+        let other = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            ws.documents()[1].read(cx).doc().clone()
+        });
+        for (draft, commits, value) in [("4.7k", 1, "4.7k"), ("nonsense", 0, "4.7k")] {
+            inspect_r1(&h, &fx, cx);
+            let before = (
+                revision(&fx, cx),
+                cx.update(|_, cx| other.read(cx).revision()),
+            );
+            keys(cx, "ctrl-a");
+            cx.simulate_input(draft);
+            click_on(cx, "hierarchy-design-2");
+            assert_eq!(revision(&fx, cx), before.0 + commits, "{draft}");
+            assert_eq!(resistance(&fx, r1, cx), value);
+            assert_eq!(cx.update(|_, cx| other.read(cx).revision()), before.1);
+            click_on(cx, "tab-0");
+        }
+        inspect_r1(&h, &fx, cx);
+        assert!(inspector_holds_focus(&fx, cx));
+        cx.update(|window, cx| {
+            h.workspace.update(cx, |ws, cx| {
+                ws.documents()[0]
+                    .clone()
+                    .update(cx, |document, cx| document.mark_saved(cx));
+                ws.close_tab(0, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        let (count, sheet) = cx.update(|_, cx| {
+            let ws = h.workspace.read(cx);
+            let sheet = ws.canvas().unwrap().read(cx).focus_handle().clone();
+            (ws.documents().len(), sheet)
+        });
+        assert_eq!(count, 1);
+        assert!(cx.update(|window, _| sheet.is_focused(window)), "close");
+    }
+
+    /// UINV12: when the inspected part goes away under a focused field, focus moves to the sheet.
+    #[gpui::test]
+    fn uinv12_undoing_the_inspected_part_focuses_the_sheet(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        place_r1(&fx, cx);
+        toggle_toolbox(&h, cx);
+        inspect_r1(&h, &fx, cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.undo(window, cx)));
+        cx.run_until_parked();
+        let sheet = cx.update(|_, cx| h.canvas.read(cx).focus_handle().clone());
+        assert!(cx.update(|window, _| sheet.is_focused(window)));
+        keys(cx, "ctrl-1");
+        assert!(cx.debug_bounds("dock-toolbox").is_none(), "Ctrl+1 works");
+    }
+
+    /// 11.6.2: a dock the window became too small for ends the drag of its splitter.
+    #[gpui::test]
+    fn resizing_a_dock_away_ends_its_splitter_drag(cx: &mut TestAppContext) {
+        for splitter in ["splitter-inspector", "splitter-toolbox"] {
+            let (h, cx) = open(cx);
+            toggle_toolbox(&h, cx);
+            let at = bounds(cx, splitter).center();
+            cx.simulate_mouse_down(at, gpui::MouseButton::Left, Modifiers::none());
+            assert!(cx.update(|_, cx| h.workspace.read(cx).splitter_dragging()));
+            cx.simulate_resize(gpui::size(px(500.0), px(600.0)));
+            cx.run_until_parked();
+            assert!(cx.debug_bounds("dock-toolbox").is_none(), "{splitter}");
+            assert!(
+                !cx.update(|_, cx| h.workspace.read(cx).splitter_dragging()),
+                "{splitter}"
+            );
+        }
+    }
+
+    /// UINV12: a search in use keeps focus and text when its pane becomes short, and the pane
+    /// settles.
+    #[gpui::test]
+    fn uinv12_search_survives_its_pane_becoming_short(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        toggle_toolbox(&h, cx);
+        let pane = cx.update(|_, cx| fx.toolbox.read(cx).hierarchy_pane().clone());
+        let search = cx.update(|_, cx| pane.read(cx).search_field().read(cx).focus_handle(cx));
+        focus(&search, cx);
+        cx.simulate_input("unt");
+        cx.simulate_resize(gpui::size(px(960.0), px(600.0)));
+        keys(cx, "ctrl-2");
+        assert!(
+            rect(bounds(cx, "toolbox-pane")).3 < 96.0,
+            "the pane is short"
+        );
+        assert!(cx.update(|window, _| search.is_focused(window)));
+        cx.simulate_input("i");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| pane.read(cx).query().to_owned()), "unti");
+        let renders = cx.update(|_, cx| pane.read(cx).render_count());
+        cx.run_until_parked();
+        assert_eq!(cx.update(|_, cx| pane.read(cx).render_count()), renders);
+    }
+
     /// UINV12, UK11, UK17: in the shortest docks every control of the upper panel can be reached
     /// and is in view when it has focus, and the Inspector gives way first.
     #[gpui::test]
