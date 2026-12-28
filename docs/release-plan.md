@@ -57,7 +57,7 @@ a platform's presence in this matrix says nothing about budgets.
 omnia-<version>-<os>-<arch>/
   omnia-app[.exe]            desktop application
   omnia[.exe]                command-line tool (`omnia help`, `omnia version`)
-  ngspice/                   the unmodified SD12 bundle from build-ngspice.{sh,ps1} --bundle:
+  ngspice/                   the audited SD12 bundle, copied as built, from build-ngspice.{sh,ps1} --bundle:
     omnia-ngspice-worker[.exe], libngspice.so | libngspice.dylib | libngspice-0.dll (+ exempt MinGW runtime DLLs),
     AUDIT.txt, BUILD-INFO.txt, MANIFEST.sha256, REPLACING-LIBNGSPICE.txt,
     licenses/, source/ngspice-47.tar.gz, source/ngspice-patches/, source/build-ngspice.{sh,ps1}

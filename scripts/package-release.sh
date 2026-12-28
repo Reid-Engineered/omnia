@@ -25,7 +25,7 @@
 # Output: <out>/omnia-<version>-<os>-<arch>/ and <out>/omnia-<version>-<os>-<arch>.tar.gz plus its
 # .sha256. Archive layout:
 #   omnia-app, omnia                 the desktop application and the command-line tool
-#   ngspice/                         the unmodified, audited SD12 bundle: omnia-ngspice-worker, the
+#   ngspice/                         the audited SD12 bundle, as built: omnia-ngspice-worker, the
 #                                    replaceable libngspice, AUDIT.txt, MANIFEST.sha256,
 #                                    REPLACING-LIBNGSPICE.txt (LGPLv2.1 s.6), licenses/, source/
 #   examples/                        curated example circuits (examples/circuits/)
