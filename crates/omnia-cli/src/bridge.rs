@@ -10,7 +10,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
@@ -28,6 +28,15 @@ const PROTOCOL_VERSION: u64 = 1;
 const TOKEN_HEX_LEN: usize = 64;
 const MAX_TOKEN_FILE_BYTES: u64 = 64 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The `welcome` feature that allows a `client_info` message (mcp-plan.md 11.6.7).
+const FEATURE_CLIENT_INFO: &str = "client_info";
+/// The most of a client's name worth sending. The app cleans it and cuts it to AK9.
+const CLIENT_NAME_SEND_CHARS: usize = 256;
+
+/// Why the channel closed, as told to the person running the client.
+const CLOSED_UNEXPECTEDLY: &str = "local app channel closed";
+const CLOSED_BY_APP: &str = "app shut down";
+const CLOSED_BY_USER: &str = "disconnected by the user in Omnia";
 
 /// Which CLI adapter is attaching to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,9 +68,16 @@ pub(crate) struct WelcomeDoc {
 /// Async event pushed from the app to an attached `mcp` server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BridgeEvent {
-    ResourceUpdated { uri: String },
-    ResourcesListChanged { docs: Vec<WelcomeDoc> },
-    Shutdown,
+    ResourceUpdated {
+        uri: String,
+    },
+    ResourcesListChanged {
+        docs: Vec<WelcomeDoc>,
+    },
+    Shutdown {
+        /// The person pressed Disconnect. The app is still running.
+        by_user: bool,
+    },
 }
 
 /// Parsed and validated `agent.token` descriptor. Never includes the token in errors.
@@ -82,12 +98,14 @@ impl std::fmt::Debug for TokenDescriptor {
 enum InFlightMsg {
     Progress(Progress),
     Response(Value),
-    Closed(String),
+    Closed(&'static str),
 }
 
 struct SharedState {
     next_id: AtomicU64,
     closed: AtomicBool,
+    /// Set by the reader before `closed`.
+    close_reason: OnceLock<&'static str>,
     in_flight: Mutex<BTreeMap<u64, mpsc::Sender<InFlightMsg>>>,
     pong_waiters: Mutex<VecDeque<mpsc::Sender<bool>>>,
     events: Mutex<Option<mpsc::Sender<BridgeEvent>>>,
@@ -96,6 +114,8 @@ struct SharedState {
 /// Connected, authenticated local-channel bridge to `omnia-app`.
 pub(crate) struct BridgeClient {
     welcome_docs: Vec<WelcomeDoc>,
+    /// Whether a `client_info` may still be sent: the app takes it, once.
+    may_send_name: AtomicBool,
     writer: Arc<Mutex<PlatformStream>>,
     shutdown: StreamShutdown,
     shared: Arc<SharedState>,
@@ -144,6 +164,7 @@ impl BridgeClient {
             io::Error::new(io::ErrorKind::InvalidData, format!("invalid welcome: {e}"))
         })?;
         let welcome_docs = parse_welcome(&welcome_val)?;
+        let may_send_name = AtomicBool::new(has_feature(&welcome_val, FEATURE_CLIENT_INFO));
 
         let mut reader_stream = stream
             .try_clone_reader()
@@ -153,6 +174,7 @@ impl BridgeClient {
         let shared = Arc::new(SharedState {
             next_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
+            close_reason: OnceLock::new(),
             in_flight: Mutex::new(BTreeMap::new()),
             pong_waiters: Mutex::new(VecDeque::new()),
             events: Mutex::new(events),
@@ -165,6 +187,7 @@ impl BridgeClient {
 
         Ok(Self {
             welcome_docs,
+            may_send_name,
             writer,
             shutdown,
             shared,
@@ -175,6 +198,19 @@ impl BridgeClient {
     /// Initial bound documents returned by the app in `welcome`.
     pub(crate) fn welcome_docs(&self) -> &[WelcomeDoc] {
         &self.welcome_docs
+    }
+
+    /// Tells the app what the client calls itself, once, if the app takes it. An older app closes
+    /// the connection over a message it does not know, so it is sent nothing. Best effort: the
+    /// name is only shown.
+    pub(crate) fn send_client_name(&self, name: &str) {
+        if name.trim().is_empty() || !self.may_send_name.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let name: String = name.chars().take(CLIENT_NAME_SEND_CHARS).collect();
+        let frame = serde_json::to_vec(&json!({ "type": "client_info", "name": name }))
+            .expect("client_info serializes");
+        let _ = self.send_bytes(&frame);
     }
 
     /// Installs or replaces the async event channel for `mcp`.
@@ -198,18 +234,26 @@ impl BridgeClient {
         cancel: &CancelToken,
         on_progress: &mut dyn FnMut(Progress),
     ) -> io::Result<Response> {
-        if self.shared.closed.load(Ordering::Acquire) {
-            return Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "local app channel is closed",
-            ));
-        }
         let (tx, rx) = mpsc::channel();
         self.shared
             .in_flight
             .lock()
             .expect("in_flight mutex")
             .insert(id, tx);
+        // After the insert: the reader sets `closed` and then answers every entry it finds, so a
+        // request is refused here or answered there, and never left waiting.
+        if self.shared.closed.load(Ordering::Acquire) {
+            self.shared
+                .in_flight
+                .lock()
+                .expect("in_flight mutex")
+                .remove(&id);
+            let reason = self.shared.close_reason.get();
+            return Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                *reason.unwrap_or(&CLOSED_UNEXPECTEDLY),
+            ));
+        }
 
         let form_str = match form {
             Form::Envelope => "envelope",
@@ -346,7 +390,7 @@ impl BridgeClient {
 }
 
 fn run_reader(stream: &mut PlatformStream, shared: &Arc<SharedState>) {
-    let mut saw_shutdown = false;
+    let mut reason = CLOSED_UNEXPECTEDLY;
     while !shared.closed.load(Ordering::Acquire) {
         let Ok(bytes) = read_frame(stream) else {
             break;
@@ -410,22 +454,21 @@ fn run_reader(stream: &mut PlatformStream, shared: &Arc<SharedState>) {
                 }
             }
             "shutdown" => {
-                saw_shutdown = true;
+                reason = match obj.get("reason").and_then(Value::as_str) {
+                    Some("disconnected_by_user") => CLOSED_BY_USER,
+                    _ => CLOSED_BY_APP,
+                };
                 break;
             }
             _ => break,
         }
     }
 
+    let _ = shared.close_reason.set(reason);
     shared.closed.store(true, Ordering::Release);
-    let reason = if saw_shutdown {
-        "app shut down".to_owned()
-    } else {
-        "local app channel closed".to_owned()
-    };
     let waiters = std::mem::take(&mut *shared.in_flight.lock().expect("in_flight mutex"));
     for (_, tx) in waiters {
-        let _ = tx.send(InFlightMsg::Closed(reason.clone()));
+        let _ = tx.send(InFlightMsg::Closed(reason));
     }
     let pongs: Vec<_> = shared
         .pong_waiters
@@ -437,8 +480,22 @@ fn run_reader(stream: &mut PlatformStream, shared: &Arc<SharedState>) {
         let _ = tx.send(false);
     }
     if let Some(tx) = shared.events.lock().expect("events mutex").as_ref() {
-        let _ = tx.send(BridgeEvent::Shutdown);
+        let _ = tx.send(BridgeEvent::Shutdown {
+            by_user: reason == CLOSED_BY_USER,
+        });
     }
+}
+
+/// Whether the app's `welcome` names `feature`. An older app has no list.
+fn has_feature(welcome: &Value, feature: &str) -> bool {
+    welcome["features"]
+        .as_array()
+        .is_some_and(|features| features.iter().any(|f| f == feature))
+}
+
+/// The error that ends a server whose client the person disconnected.
+pub(crate) fn disconnected_by_user() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, CLOSED_BY_USER)
 }
 
 fn parse_welcome(val: &Value) -> io::Result<Vec<WelcomeDoc>> {
@@ -1863,6 +1920,75 @@ mod tests {
         assert!(!err.to_string().contains(TEST_TOKEN));
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A6.2: only a well-formed feature list allows a `client_info` message.
+    #[test]
+    fn a6_2_features_are_read_only_from_a_list() {
+        for (welcome, expected) in [
+            (json!({ "features": ["client_info"] }), true),
+            (json!({ "features": ["later", 1, "client_info"] }), true),
+            (json!({ "features": ["later"] }), false),
+            (json!({ "features": [] }), false),
+            (json!({ "features": "client_info" }), false),
+            (json!({ "features": null }), false),
+            (json!({}), false),
+        ] {
+            assert_eq!(
+                has_feature(&welcome, FEATURE_CLIENT_INFO),
+                expected,
+                "{welcome}"
+            );
+        }
+    }
+
+    /// A6.2: a request after the channel closed says why it closed, so `serve --attach` does too.
+    #[cfg(unix)]
+    #[test]
+    fn a6_2_a_request_after_the_channel_closed_gets_the_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::net::UnixListener;
+
+        let cases: [(&[u8], &str); 4] = [
+            (
+                br#"{"type":"shutdown","reason":"disconnected_by_user"}"#,
+                CLOSED_BY_USER,
+            ),
+            (br#"{"type":"shutdown"}"#, CLOSED_BY_APP),
+            (br#"{"type":"shutdown","reason":"later"}"#, CLOSED_BY_APP),
+            (br#"{"type":"unknown"}"#, CLOSED_UNEXPECTEDLY),
+        ];
+        for (last_frame, reason) in cases {
+            let base = temp_dir("why");
+            write_owner_only_dir(&base);
+            let sock = base.join("agent.sock");
+            let token_path = base.join("agent.token");
+            write_token_file(&token_path, &sock.to_string_lossy(), 0o600);
+            let listener = UnixListener::bind(&sock).expect("bind");
+            fs::set_permissions(&sock, fs::Permissions::from_mode(0o600)).expect("chmod");
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().expect("accept");
+                read_frame(&mut stream).expect("hello");
+                let welcome = br#"{"type":"welcome","protocol":1,"session_id":1,"docs":[]}"#;
+                write_frame(&mut stream, welcome).expect("welcome");
+                write_frame(&mut stream, last_frame).expect("last frame");
+                stream
+            });
+            let (tx, rx) = mpsc::channel();
+            let client =
+                BridgeClient::connect(ClientKind::Serve, Some(&token_path), None).expect("connect");
+            let stream = server.join().expect("server");
+            client.set_event_sender(tx);
+            while !client.shared.closed.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            let req = Request::from_slice(br#"{"op":"new","params":{}}"#).expect("request");
+            let err = client.request(Form::Envelope, &req).expect_err("closed");
+            assert_eq!(err.to_string(), reason);
+            assert!(client.shared.in_flight.lock().unwrap().is_empty());
+            drop((client, stream, rx));
+            let _ = fs::remove_dir_all(&base);
+        }
     }
 
     #[cfg(unix)]

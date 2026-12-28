@@ -72,6 +72,7 @@ const HANDSHAKE_OLDEST: &str = "2025-06-18";
 /// `_meta` keys defined by MCP 2026-07-28.
 const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const META_CLIENT_INFO: &str = "io.modelcontextprotocol/clientInfo";
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const META_LOG_LEVEL: &str = "io.modelcontextprotocol/logLevel";
 const META_SUBSCRIPTION_ID: &str = "io.modelcontextprotocol/subscriptionId";
@@ -130,7 +131,7 @@ pub(crate) fn serve_attached(
         .name("mcp-bridge-events".into())
         .spawn(move || {
             while let Ok(ev) = bridge_rx.recv() {
-                let is_shutdown = matches!(ev, BridgeEvent::Shutdown);
+                let is_shutdown = matches!(ev, BridgeEvent::Shutdown { .. });
                 if event_tx.send(McpEvent::Bridge(ev)).is_err() || is_shutdown {
                     break;
                 }
@@ -544,6 +545,15 @@ impl Backend<'_> {
         }
     }
 
+    /// Passes on the name in a `clientInfo` object. Only the app shows it.
+    fn send_client_name(&self, client_info: Option<&Value>) {
+        if let Self::Attached { bridge, .. } = self
+            && let Some(name) = client_info.and_then(|info| info["name"].as_str())
+        {
+            bridge.send_client_name(name);
+        }
+    }
+
     fn subscribe(&self, uris: &[String]) {
         if let Self::Attached { bridge, .. } = self {
             let _ = bridge.subscribe(uris);
@@ -701,10 +711,13 @@ impl<'a> Server<'a> {
                 self.apply_welcome_docs(&docs);
                 self.emit_resources_list_changed(&mut notifications);
             }
-            BridgeEvent::Shutdown => {
+            BridgeEvent::Shutdown { by_user } => {
                 self.emit_tools_list_changed(&mut notifications);
                 for message in notifications {
                     write_message(out, &message)?;
+                }
+                if by_user {
+                    return Err(crate::bridge::disconnected_by_user());
                 }
                 return Ok(true);
             }
@@ -960,6 +973,7 @@ impl<'a> Server<'a> {
                                 version,
                                 initialized: false,
                             };
+                            self.backend.send_client_name(params.get("clientInfo"));
                             out.push(format_result(id, &result));
                         }
                         Err(e) => out.push(format_error(Some(id), &e)),
@@ -1071,6 +1085,12 @@ impl<'a> Server<'a> {
                 }
             }
         };
+
+        if stateless {
+            // There is no handshake: the first request that carries a name gives it.
+            self.backend
+                .send_client_name(meta.and_then(|m| m.get(META_CLIENT_INFO)));
+        }
 
         let mode = DispatchMode {
             stateless,
@@ -5301,6 +5321,193 @@ mod tests {
         assert_eq!(deep_replies.len(), 2);
         assert_eq!(deep_replies[1]["id"], json!(11));
         assert_eq!(deep_replies[1]["result"]["isError"], json!(true));
+    }
+
+    /// Runs `serve_attached` on `lines` against an app whose `welcome` lists `features` and whose
+    /// last frame, sent after the first tool call, is `last_frame`. Returns what the app was sent
+    /// after `hello`, and how the server ended.
+    #[cfg(unix)]
+    fn attach_and_call(
+        features: Option<Value>,
+        lines: &[Value],
+        last_frame: &'static [u8],
+    ) -> (Vec<Value>, io::Result<()>) {
+        use crate::bridge::{read_frame, write_frame};
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+
+        let dir = std::env::temp_dir().join(format!(
+            "omcp_name_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let mode = |path: &std::path::Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("chmod");
+        };
+        mode(&dir, 0o700);
+        let (sock, token_path) = (dir.join("agent.sock"), dir.join("agent.token"));
+        let token = json!({
+            "v": 1,
+            "pid": std::process::id(),
+            "endpoint": sock.to_string_lossy(),
+            "token": "0123456789abcdef".repeat(4),
+        });
+        std::fs::write(&token_path, token.to_string()).expect("write token");
+        mode(&token_path, 0o600);
+        let listener = UnixListener::bind(&sock).expect("bind");
+        mode(&sock, 0o600);
+
+        let app = thread::spawn(move || {
+            let mut service = AgentService::headless();
+            let session = service.open_session();
+            let (mut stream, _) = listener.accept().expect("accept");
+            read_frame(&mut stream).expect("hello");
+            let mut welcome = json!({
+                "type": "welcome", "protocol": 1, "session_id": session.as_u64(), "docs": []
+            });
+            if let Some(features) = features {
+                welcome["features"] = features;
+            }
+            write_frame(&mut stream, welcome.to_string().as_bytes()).expect("welcome");
+            let mut seen = Vec::new();
+            loop {
+                let msg: Value =
+                    serde_json::from_slice(&read_frame(&mut stream).expect("frame")).expect("json");
+                seen.push(msg.clone());
+                if msg["type"] == "request" {
+                    let request =
+                        Request::from_slice(msg["payload"].to_string().as_bytes()).expect("valid");
+                    let response = service.handle_in(session, &request, Form::Arguments);
+                    let frame = format!(
+                        r#"{{"type":"response","id":{},"response":{}}}"#,
+                        msg["id"],
+                        response.to_json()
+                    );
+                    write_frame(&mut stream, frame.as_bytes()).expect("response");
+                    write_frame(&mut stream, last_frame).expect("last frame");
+                    return seen;
+                }
+            }
+        });
+        let bridge = crate::bridge::BridgeClient::connect(
+            crate::bridge::ClientKind::Mcp,
+            Some(&token_path),
+            None,
+        )
+        .expect("connect");
+        let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        let ended = serve_attached(bridge, io::Cursor::new(input), &mut Vec::new());
+        let seen = app.join().expect("app thread");
+        let _ = std::fs::remove_dir_all(&dir);
+        (seen, ended)
+    }
+
+    const APP_QUIT: &[u8] = br#"{"type":"shutdown"}"#;
+
+    #[cfg(unix)]
+    fn names_sent(seen: &[Value]) -> Vec<&str> {
+        seen.iter()
+            .filter(|msg| msg["type"] == "client_info")
+            .map(|msg| msg["name"].as_str().expect("a string"))
+            .collect()
+    }
+
+    #[cfg(unix)]
+    fn new_doc_call(id: u64) -> Value {
+        json!({
+            "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": "omnia_new", "arguments": {} }
+        })
+    }
+
+    /// A6.2: `initialize` gives the name, once and before any request, and only to an app that
+    /// takes it. An older app sees nothing new.
+    #[cfg(unix)]
+    #[test]
+    fn a6_2_initialize_sends_the_client_name_only_to_an_app_that_takes_it() {
+        let lines = [
+            handshake_init("2025-11-25"),
+            initialized_notif(),
+            new_doc_call(2),
+        ];
+        let (seen, ended) = attach_and_call(Some(json!(["client_info"])), &lines, APP_QUIT);
+        assert_eq!(names_sent(&seen), ["omnia-test"]);
+        assert_eq!(seen[0]["type"], "client_info", "{seen:?}");
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        ended.expect("the app quitting is not an error");
+
+        for features in [None, Some(json!([])), Some(json!(["later"]))] {
+            let (seen, ended) = attach_and_call(features, &lines, APP_QUIT);
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0]["type"], "request");
+            ended.expect("an older app works without a name");
+        }
+    }
+
+    /// A6.2: without a handshake the name comes from the first request that carries one, and an
+    /// oversized one is cut before it is sent.
+    #[cfg(unix)]
+    #[test]
+    fn a6_2_the_first_stateless_request_with_a_name_gives_it() {
+        let features = || Some(json!(["client_info"]));
+        let with = |id: u64, method: &str, params: Value, info: Option<Value>| {
+            let mut req = stateless_req(id, method, params);
+            let meta = req["params"]["_meta"].as_object_mut().expect("meta");
+            meta.remove(META_CLIENT_INFO);
+            if let Some(info) = info {
+                meta.insert(META_CLIENT_INFO.into(), info);
+            }
+            req
+        };
+        let call = json!({ "name": "omnia_new", "arguments": {} });
+        let nameless = [
+            None,
+            Some(json!({})),
+            Some(json!("text")),
+            Some(json!({ "name": 7 })),
+            Some(json!({ "name": "" })),
+            Some(json!({ "name": "  " })),
+        ];
+        let mut lines: Vec<Value> = (1..)
+            .zip(nameless.clone())
+            .map(|(id, info)| with(id, "tools/list", json!({}), info))
+            .collect();
+        let long = "n".repeat(100_000);
+        lines.push(with(
+            20,
+            "tools/list",
+            json!({}),
+            Some(json!({ "name": long })),
+        ));
+        let second = Some(json!({ "name": "second" }));
+        lines.push(with(21, "tools/call", call.clone(), second));
+        let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
+        assert_eq!(names_sent(&seen), [&long[..256]]);
+        ended.expect("served");
+
+        for info in nameless {
+            let line = with(1, "tools/call", call.clone(), info.clone());
+            let (seen, ended) = attach_and_call(features(), &[line], APP_QUIT);
+            assert_eq!(seen.len(), 1, "{info:?} gives no name: {seen:?}");
+            ended.expect("served");
+        }
+    }
+
+    /// ATC-panel-06, the bridge's half: the server exits saying that the person disconnected it.
+    #[cfg(unix)]
+    #[test]
+    fn a6_2_the_server_exits_with_the_disconnect_reason() {
+        let lines = [
+            handshake_init("2025-11-25"),
+            initialized_notif(),
+            new_doc_call(2),
+        ];
+        let by_user = br#"{"type":"shutdown","reason":"disconnected_by_user"}"#;
+        let (_, ended) = attach_and_call(Some(json!(["client_info"])), &lines, by_user);
+        let error = ended.expect_err("the person ended the session");
+        assert_eq!(error.to_string(), "disconnected by the user in Omnia");
     }
 
     #[cfg(unix)]

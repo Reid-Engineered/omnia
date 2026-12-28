@@ -1377,7 +1377,8 @@ GPUI UI thread must remain responsive to paint ghosts and handle modal input:
 - **Channel messages:** Bridge → App: `request {id, form, payload, progress_token?}`,
   `cancel {id}`, `subscribe {uris}`, `unsubscribe {uris}`, `ping`. App → Bridge:
   `response {id, response}`, `progress {id, progress_token?, progress}`, `resource_updated {uri}`,
-  `resources_list_changed {docs}`, `pong`, `shutdown`.
+  `resources_list_changed {docs}`, `pong`, `shutdown {reason?}`. 11.6.7 adds `features` to
+  `welcome`, `client_info {name}` from the bridge, and the shutdown reason.
 - **Disconnect and shutdown cleanup:** On bridge EOF/error, `agent_ipc.rs` notifies `AgentHost` on
   the UI thread, which closes that `SessionId` (detaching tab handles without closing user tabs),
   cancels all active jobs for that session by system (`CancelReason::System`), dismisses any open
@@ -1447,11 +1448,19 @@ never used for a decision. Without one the panel says "MCP client", "Command-lin
 
 **Name message.** `welcome` gains `"features": ["client_info"]`. Only when it is present may the
 bridge send `{"type":"client_info","name":"…"}`, once, after `initialize`. An older app or bridge
-on either side keeps working without a name.
+on either side keeps working without a name. In the stateless era (10.5) the name is
+`_meta["io.modelcontextprotocol/clientInfo"].name` of the first request that carries one, sent
+before that request. A blank name is not sent, and the bridge sends at most 256 characters; the
+app does the cleaning and the cut to AK9. The app counts only the first message, even one whose
+name cannot be shown. `serve` and `call` send none.
 
 **Disconnect.** Sends `{"type":"shutdown","reason":"disconnected_by_user"}`, then runs 11.6.5's
 disconnect cleanup. The bridge reports that reason instead of "app shut down". It ends the
-session; it does not stop the client from attaching again (AQ17).
+session; it does not stop the client from attaching again (AQ17). `omnia mcp --attach` exits with
+code 1 and "disconnected by the user in Omnia" on standard error; `serve --attach` ends the same
+way at its next request. The shutdown is the last frame, so a call in flight ends in the bridge
+with that reason. A request the app had received but not started never runs. When the app quits
+the message has no reason, as before.
 
 **Activity.** One entry per finished request, attach and detach, newest first. An entry holds the
 local time, a fixed label for the operation, counts, and the outcome (approved by you, approved

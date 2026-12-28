@@ -38,6 +38,11 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const PROTOCOL_VERSION: u64 = 1;
 const TOKEN_BYTES: usize = 32;
 const TOKEN_HEX_LEN: usize = 64;
+/// Optional messages this app accepts, named in `welcome` so that a bridge never sends one to an
+/// app that would close the connection over it (mcp-plan.md 11.6.7).
+const FEATURES: [&str; 1] = ["client_info"];
+const SHUTDOWN_APP_QUIT: &[u8] = br#"{"type":"shutdown"}"#;
+const SHUTDOWN_BY_USER: &[u8] = br#"{"type":"shutdown","reason":"disconnected_by_user"}"#;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -79,7 +84,7 @@ impl AgentIpcHandle {
                 .collect::<Vec<_>>()
         };
         for tx in senders {
-            let _ = tx.send(WriterMsg::Shutdown);
+            let _ = tx.send(WriterMsg::Shutdown(SHUTDOWN_APP_QUIT));
         }
         self.state.queue.close();
         let conn_shutdowns: Vec<StreamShutdown> = {
@@ -249,6 +254,19 @@ fn handle_host_event(
                 }
             }
         }
+        AgentHostEvent::DisconnectedByUser { session } => {
+            // `active_sessions` first: a connection that is still registering checks it after
+            // adding itself to `clients`, so one side always sees the other.
+            state
+                .active_sessions
+                .lock()
+                .expect("active_sessions mutex")
+                .remove(session);
+            let clients = state.clients.lock().expect("clients mutex");
+            for client in clients.values().filter(|c| c.session == *session) {
+                let _ = client.writer_tx.send(WriterMsg::Shutdown(SHUTDOWN_BY_USER));
+            }
+        }
         AgentHostEvent::JobUpdated { session, job_id } => {
             let target_uri = format!("omnia://jobs/{job_id}");
             let clients = state.clients.lock().expect("clients mutex");
@@ -299,12 +317,16 @@ async fn run_ui_loop(
     while let Some(cmd) = next_ui_command(&queue, cx).await {
         match cmd {
             UiCommand::Attach { client, reply } => {
-                let res = host.update(cx, |host, cx| host.open_attached_session(client, cx));
-                state
-                    .active_sessions
-                    .lock()
-                    .expect("active_sessions mutex")
-                    .insert(res.0);
+                let res = host.update(cx, |host, cx| {
+                    let res = host.open_attached_session(client, cx);
+                    // Before the host's observers hear of the session: one may disconnect it.
+                    state
+                        .active_sessions
+                        .lock()
+                        .expect("active_sessions mutex")
+                        .insert(res.0);
+                    res
+                });
                 let _ = reply.send(Some(res));
             }
             UiCommand::Detach { session } => {
@@ -316,6 +338,9 @@ async fn run_ui_loop(
                 host.update(cx, |host, cx| {
                     host.detach_session(session, cx);
                 });
+            }
+            UiCommand::ClientInfo { session, name } => {
+                host.update(cx, |host, cx| host.set_client_name(session, &name, cx));
             }
             UiCommand::SweepCancelled => {
                 host.update(cx, |host, cx| {
@@ -407,6 +432,10 @@ enum UiCommand {
     Detach {
         session: SessionId,
     },
+    ClientInfo {
+        session: SessionId,
+        name: String,
+    },
     SweepCancelled,
     HandleRequest {
         session: SessionId,
@@ -422,7 +451,8 @@ enum UiCommand {
 
 enum WriterMsg {
     Frame(Vec<u8>),
-    Shutdown,
+    /// The last frame: the connection closes after it.
+    Shutdown(&'static [u8]),
 }
 
 struct ClientRecord {
@@ -445,6 +475,13 @@ struct ServerState {
 }
 
 impl ServerState {
+    fn is_active(&self, session: SessionId) -> bool {
+        self.active_sessions
+            .lock()
+            .expect("active_sessions mutex")
+            .contains(&session)
+    }
+
     fn wake_listener(&self) {
         self.wake.wake();
     }
@@ -680,6 +717,10 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
             .expect("conn_shutdowns mutex")
             .remove(&conn_id);
     }
+    // Disconnected by the person before `clients` had this connection to tell.
+    if !state.is_active(session) && !state.stopped.load(Ordering::Acquire) {
+        let _ = writer_tx.send(WriterMsg::Shutdown(SHUTDOWN_BY_USER));
+    }
 
     let writer_handle = thread::Builder::new()
         .name(format!("omnia-agent-ipc-write-{conn_id}"))
@@ -691,8 +732,8 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
                             break;
                         }
                     }
-                    WriterMsg::Shutdown => {
-                        let _ = write_frame(&mut writer_stream, br#"{"type":"shutdown"}"#);
+                    WriterMsg::Shutdown(frame) => {
+                        let _ = write_frame(&mut writer_stream, frame);
                         break;
                     }
                 }
@@ -702,6 +743,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
 
     let in_flight: Arc<Mutex<BTreeMap<u64, CancelToken>>> = Arc::new(Mutex::new(BTreeMap::new()));
 
+    let mut client_info_seen = false;
     while !state.stopped.load(Ordering::Acquire) {
         let Ok(frame) = read_frame(&mut stream) else {
             break;
@@ -718,6 +760,17 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
         match msg_type {
             "ping" => {
                 let _ = writer_tx.send(WriterMsg::Frame(br#"{"type":"pong"}"#.to_vec()));
+            }
+            // Only the first counts, whatever it holds. A name that cannot be shown is no name.
+            "client_info" => {
+                if !std::mem::replace(&mut client_info_seen, true)
+                    && let Some(name) = obj.get("name").and_then(Value::as_str)
+                {
+                    let _ = state.queue.push(UiCommand::ClientInfo {
+                        session,
+                        name: name.to_owned(),
+                    });
+                }
             }
             "subscribe" => {
                 if let Some(arr) = obj.get("uris").and_then(Value::as_array) {
@@ -773,7 +826,7 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
         .lock()
         .expect("clients mutex")
         .remove(&conn_id);
-    let _ = writer_tx.send(WriterMsg::Shutdown);
+    let _ = writer_tx.send(WriterMsg::Shutdown(SHUTDOWN_APP_QUIT));
     let _ = state.queue.push(UiCommand::Detach { session });
     if let Ok(handle) = writer_handle {
         let _ = handle.join();
@@ -878,6 +931,7 @@ fn format_welcome(session: SessionId, docs: &[AttachedDoc]) -> Vec<u8> {
         "protocol": PROTOCOL_VERSION,
         "session_id": session.as_u64(),
         "docs": docs,
+        "features": FEATURES,
     }))
     .expect("welcome serializes")
 }
@@ -2166,7 +2220,10 @@ mod tests {
     #[cfg(unix)]
     mod unix_tests {
         use super::*;
-        use crate::shell::test_support::open;
+        use crate::{
+            agent_activity::SessionView,
+            shell::test_support::{H, open},
+        };
         use gpui::{AppContext, TestAppContext, VisualTestContext};
         use omnia_agent::{Policy, Roots};
         use std::os::unix::fs::PermissionsExt;
@@ -2316,6 +2373,293 @@ mod tests {
             drop(streams);
             drop(ipc_handle);
             let _ = fs::remove_dir_all(&dir);
+        }
+
+        struct Served {
+            host: Entity<AgentHost>,
+            ipc: AgentIpcHandle,
+            dir: PathBuf,
+        }
+
+        impl Served {
+            fn start(h: &H, policy: Policy, tag: &str, cx: &mut VisualTestContext) -> Self {
+                let dir = short_runtime_dir(tag);
+                let (host, ipc) = cx.update(|window, cx| {
+                    let (win, ws) = (window.window_handle(), h.workspace.downgrade());
+                    let host = cx.new(|cx| {
+                        let mut host = AgentHost::new(win, ws, policy);
+                        host.set_shell(h.shell.downgrade(), cx);
+                        host
+                    });
+                    let ipc = start_in_dir(host.clone(), dir.clone(), cx).expect("start_in_dir");
+                    (host, ipc)
+                });
+                Self { host, ipc, dir }
+            }
+
+            /// Connects, then sends `frames` and a `ping`, and returns once the app answered it.
+            fn attach(&self, frames: Vec<Value>, cx: &mut VisualTestContext) -> UnixStream {
+                let endpoint = self.ipc.endpoint().to_owned();
+                let hello = json!({
+                    "type": "hello",
+                    "protocol": 1,
+                    "token": self.ipc.state.token,
+                    "client": "mcp"
+                });
+                let client = thread::spawn(move || {
+                    let mut s = UnixStream::connect(&endpoint).expect("connect");
+                    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                    write_frame(&mut s, hello.to_string().as_bytes()).expect("hello");
+                    let welcome = next(&mut s).expect("welcome");
+                    assert_eq!(welcome["features"], json!(["client_info"]));
+                    for frame in frames {
+                        write_frame(&mut s, frame.to_string().as_bytes()).expect("frame");
+                    }
+                    write_frame(&mut s, br#"{"type":"ping"}"#).expect("ping");
+                    assert_eq!(next(&mut s).expect("pong")["type"], "pong");
+                    s
+                });
+                let stream = pump_until_done(cx, client);
+                pump_until(cx, |_| self.ipc.state.queue.is_empty());
+                stream
+            }
+
+            fn sessions(&self, cx: &mut VisualTestContext) -> Vec<SessionView> {
+                self.host.read_with(cx, |host, _| host.session_views())
+            }
+
+            fn disconnect(&self, session: SessionId, cx: &mut VisualTestContext) -> bool {
+                self.host
+                    .update(cx, |host, cx| host.disconnect_session(session, cx))
+            }
+
+            fn lines(&self, cx: &mut VisualTestContext) -> Vec<String> {
+                self.host.read_with(cx, |host, _| {
+                    host.activity()
+                        .map(|e| format!("{} | {}", e.label, e.outcome))
+                        .collect()
+                })
+            }
+        }
+
+        impl Drop for Served {
+            fn drop(&mut self) {
+                self.ipc.shutdown();
+                let _ = fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        /// The next frame, or `None` at the end of the stream.
+        fn next(s: &mut UnixStream) -> Option<Value> {
+            match read_frame(s) {
+                Ok(bytes) => Some(serde_json::from_slice(&bytes).expect("frame json")),
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => None,
+                Err(e) => panic!("{e}"),
+            }
+        }
+
+        fn place(id: u64, op: &str, designator: &str) -> Value {
+            json!({
+                "type": "request",
+                "id": id,
+                "form": "envelope",
+                "payload": { "op": op, "params": {
+                    "doc_id": "d1",
+                    "expected_revision": 0,
+                    "operations": [{
+                        "op": "place_part",
+                        "symbol": "Resistor-IEEE-Standard",
+                        "at": [id * 10_000_000, 0],
+                        "orient": "identity",
+                        "designator": designator,
+                        "value": "10k"
+                    }]
+                }}
+            })
+        }
+
+        fn by_user() -> Value {
+            json!({ "type": "shutdown", "reason": "disconnected_by_user" })
+        }
+
+        /// A6.2: a client's name is shown as inert, bounded text, only the first one counts, and a
+        /// bridge that sends none or a bad one keeps working under its kind.
+        #[gpui::test]
+        fn a6_2_a_client_name_is_inert_bounded_and_taken_once(cx: &mut TestAppContext) {
+            let (h, cx) = open(cx);
+            let app = Served::start(&h, Policy::headless(Roots::empty()), "name", cx);
+            let info = |name: Value| json!({ "type": "client_info", "name": name });
+            let long = "n".repeat(100_000);
+            let cut = format!("{}…", "n".repeat(63));
+            let cases: [(Vec<Value>, Option<&str>); 9] = [
+                (vec![], None),
+                (vec![json!({ "type": "client_info" })], None),
+                (vec![info(json!(7))], None),
+                (vec![info(json!(""))], None),
+                (vec![info(json!(" \n\u{202e} "))], None),
+                (vec![info(json!("Test agent"))], Some("Test agent")),
+                (vec![info(json!(" A\u{7}\n\u{202e}B\r "))], Some("AB")),
+                (vec![info(json!(long))], Some(&cut)),
+                (
+                    vec![info(json!("first")), info(json!("second"))],
+                    Some("first"),
+                ),
+            ];
+            let mut streams = Vec::new();
+            for (frames, name) in cases {
+                streams.push(app.attach(frames.clone(), cx));
+                let view = app.sessions(cx).pop().expect("attached");
+                assert_eq!(view.name.as_deref(), name, "{frames:?}");
+                assert_eq!(view.title(), name.unwrap_or("MCP client"));
+            }
+            // The first frame decides, even one that gave no name.
+            let frames = vec![info(json!("")), info(json!("late"))];
+            streams.push(app.attach(frames, cx));
+            assert_eq!(app.sessions(cx).pop().expect("attached").name, None);
+        }
+
+        /// ATC-panel-06 through the host's call: a request and a job end cancelled, the client is
+        /// told that the person did it, the tab stays open unchanged, the other session is left
+        /// alone and the client may attach again (AQ17).
+        #[gpui::test]
+        fn a6_2_disconnect_cancels_everything_and_tells_the_client(cx: &mut TestAppContext) {
+            let (h, cx) = open(cx);
+            let policy = crate::approval::app_policy(Roots::empty());
+            let app = Served::start(&h, policy, "bye", cx);
+            let mut s = app.attach(vec![], cx);
+            for frame in [
+                json!({ "type": "client_info", "name": "Test agent" }),
+                place(1, "apply", "R1"),
+                place(2, "apply_job", "R2"),
+            ] {
+                write_frame(&mut s, frame.to_string().as_bytes()).expect("frame");
+            }
+            pump_until(cx, |cx| {
+                app.sessions(cx).first().is_some_and(|v| v.waiting == 2)
+            });
+            let mut other = app.attach(vec![], cx);
+            let views = app.sessions(cx);
+            assert_eq!(views[0].title(), "Test agent");
+            assert!(cx.update(|_, cx| h.shell.read(cx).has_open_modal(cx)));
+
+            assert!(app.disconnect(views[0].session, cx));
+            assert!(!app.disconnect(views[0].session, cx), "only once");
+            let client = thread::spawn(move || {
+                let mut seen = Vec::new();
+                while let Some(frame) = next(&mut s) {
+                    seen.push(frame);
+                }
+                seen
+            });
+            let seen = pump_until_done(cx, client);
+            assert_eq!(seen.last(), Some(&by_user()), "{seen:?}");
+            assert_eq!(seen.iter().filter(|f| f["type"] == "shutdown").count(), 1);
+            assert!(seen.iter().all(|f| f["id"] != 1), "{seen:?}");
+            pump_until(cx, |_| {
+                app.ipc.state.clients.lock().unwrap().len() == 1 && app.ipc.state.queue.is_empty()
+            });
+
+            assert_eq!(
+                app.lines(cx),
+                [
+                    "Disconnected | Done",
+                    "Added R2 | Cancelled",
+                    "Added R1 | Cancelled",
+                    "Connected | Done",
+                    "Connected | Done",
+                ]
+            );
+            cx.update(|_, cx| {
+                assert!(!h.shell.read(cx).has_open_modal(cx));
+                let documents = h.workspace.read(cx).documents();
+                assert_eq!(documents.len(), 1);
+                assert_eq!(documents[0].read(cx).doc().read(cx).revision(), 0);
+            });
+            let left: Vec<_> = app.sessions(cx).iter().map(|v| v.session).collect();
+            assert_eq!(left, [views[1].session]);
+            write_frame(&mut other, br#"{"type":"ping"}"#).expect("ping");
+            assert_eq!(next(&mut other).expect("pong")["type"], "pong");
+
+            let _again = app.attach(vec![], cx);
+            assert_eq!(app.sessions(cx).len(), 2);
+            assert_eq!(
+                app.sessions(cx)[1].name,
+                None,
+                "a name ends with its session"
+            );
+        }
+
+        /// A6.2: requests already queued when the person disconnects neither run nor are logged.
+        #[gpui::test]
+        fn a6_2_requests_queued_before_disconnect_do_not_run(cx: &mut TestAppContext) {
+            let new = json!({
+                "type": "request", "id": 2, "form": "envelope",
+                "payload": { "op": "new", "params": {} }
+            });
+            for policy in [
+                Policy::headless(Roots::empty()),
+                crate::approval::app_policy(Roots::empty()),
+            ] {
+                let mut cx = cx.clone();
+                let (h, cx) = open(&mut cx);
+                let app = Served::start(&h, policy, "queued", cx);
+                let mut s = app.attach(vec![], cx);
+                let session = app.sessions(cx)[0].session;
+                for frame in [&place(1, "apply", "R1"), &new] {
+                    write_frame(&mut s, frame.to_string().as_bytes()).expect("request");
+                }
+                let queued = || app.ipc.state.queue.inner.lock().unwrap().items.len();
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while queued() < 2 {
+                    assert!(Instant::now() < deadline, "the requests never arrived");
+                    thread::sleep(Duration::from_millis(1));
+                }
+                assert!(app.disconnect(session, cx));
+                let client = thread::spawn(move || (next(&mut s), next(&mut s)));
+                assert_eq!(pump_until_done(cx, client), (Some(by_user()), None));
+                pump_until(cx, |_| queued() == 0);
+                assert_eq!(app.lines(cx), ["Disconnected | Done", "Connected | Done"]);
+                cx.update(|_, cx| {
+                    let documents = h.workspace.read(cx).documents();
+                    assert_eq!(documents.len(), 1);
+                    assert_eq!(documents[0].read(cx).doc().read(cx).revision(), 0);
+                    assert!(!h.shell.read(cx).has_open_modal(cx));
+                });
+            }
+        }
+
+        /// A6.2: a disconnect that lands while the connection is still being set up is not lost.
+        #[gpui::test]
+        fn a6_2_disconnect_during_attach_still_closes_the_connection(cx: &mut TestAppContext) {
+            let (h, cx) = open(cx);
+            let app = Served::start(&h, Policy::headless(Roots::empty()), "race", cx);
+            for _ in 0..20 {
+                let endpoint = app.ipc.endpoint().to_owned();
+                let hello = json!({
+                    "type": "hello",
+                    "protocol": 1,
+                    "token": app.ipc.state.token,
+                    "client": "call"
+                });
+                let client = thread::spawn(move || {
+                    let mut s = UnixStream::connect(&endpoint).expect("connect");
+                    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                    write_frame(&mut s, hello.to_string().as_bytes()).expect("hello");
+                    assert_eq!(next(&mut s).expect("welcome")["type"], "welcome");
+                    (next(&mut s), next(&mut s))
+                });
+                let host = app.host.clone();
+                let subscription = cx.update(|_, cx| {
+                    cx.observe(&host, |host, cx| {
+                        let session = host.read(cx).session_views().first().map(|v| v.session);
+                        if let Some(session) = session {
+                            host.update(cx, |host, cx| host.disconnect_session(session, cx));
+                        }
+                    })
+                });
+                assert_eq!(pump_until_done(cx, client), (Some(by_user()), None));
+                drop(subscription);
+            }
         }
 
         #[gpui::test]
