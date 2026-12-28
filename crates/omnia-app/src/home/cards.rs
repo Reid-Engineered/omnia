@@ -19,7 +19,7 @@ use gpui::{
     PathBuilder, Pixels, Role, SharedString, Toggled, Window, canvas, div, point, prelude::*, px,
 };
 use omnia_theme::Theme;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
 
 pub(super) struct CachedChirp {
     bounds: Bounds<Pixels>,
@@ -559,13 +559,15 @@ fn render_designs(
     })
 }
 
-/// An opened saved project's sheet count, how many match a search, and the way back to every project (`UD26`).
+/// An opened saved project's sheet count, how many match a search, the way back to every
+/// project, and removing it (`UD26`).
 fn project_summary_row(
     project: &SavedProject,
     matching: Option<usize>,
     active: &Theme,
     cx: &mut Context<HomeScreen>,
 ) -> impl IntoElement {
+    let path = project.path.clone();
     let label = project.contents.label();
     let summary = match matching {
         Some(count) => format!("{count} matching \u{b7} {label}").into(),
@@ -590,6 +592,15 @@ fn project_summary_row(
                 .padding_x(px(8.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.set_section(HomeSection::Projects, cx);
+                })),
+        )
+        .child(
+            TextButton::new("home-remove-project", "Remove from projects")
+                .variant(ButtonVariant::Plain)
+                .height(px(24.0))
+                .padding_x(px(8.0))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(HomeEvent::RemoveProject(path.clone()));
                 })),
         )
 }
@@ -660,16 +671,30 @@ fn render_projects(
     } else {
         "Folders of .omnia sheets you have opened."
     };
-    let column = div().flex().flex_col().gap(px(22.0)).child(section_header(
-        "Projects".into(),
-        Some(subtitle.into()),
-        active,
-    ));
+    let header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.0))
+        .child(div().flex_1().min_w_0().child(section_header(
+            "Projects".into(),
+            Some(subtitle.into()),
+            active,
+        )))
+        .child(
+            TextButton::new("home-add-folder", "Add folder\u{2026}")
+                .variant(ButtonVariant::Plain)
+                .height(px(36.0))
+                .padding_x(px(14.0))
+                .radius(px(9.0))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::AddFolder))),
+        );
+    let column = div().flex().flex_col().gap(px(22.0)).child(header);
     if !any_saved && home.projects.is_empty() {
         return column.child(dashed_band(
             "home-projects-empty",
             "No project folders yet",
-            "Save a design into a folder and it shows up here.",
+            "Add a folder of .omnia designs, or save a design into one.",
             active,
         ));
     }
@@ -685,6 +710,7 @@ fn render_projects(
                 idx,
                 name: project.name.clone(),
                 detail: project.contents.label(),
+                add: None,
             };
             folder_card(
                 card,
@@ -714,6 +740,7 @@ fn render_projects(
                 } else {
                     format!("{} sheets", project.count).into()
                 },
+                add: Some(project.path.clone()),
             };
             folder_card(
                 card,
@@ -759,6 +786,8 @@ struct FolderCard {
     name: SharedString,
     /// Its sheet count, or why there is none.
     detail: SharedString,
+    /// The folder its "Add to projects" button saves; `None` for a saved project.
+    add: Option<PathBuf>,
 }
 
 fn folder_card(
@@ -773,7 +802,23 @@ fn folder_card(
         idx,
         name,
         detail,
+        add,
     } = card;
+    let add = add.map(|path| {
+        stop_card_click_propagation(div().id(("home-project-actions", idx))).child(
+            TextButton::new(
+                SharedString::from(format!("home-project-add-{idx}")),
+                "Add to projects",
+            )
+            .variant(ButtonVariant::Plain)
+            .height(px(24.0))
+            .padding_x(px(8.0))
+            .aria_label(format!("Add {name} to projects"))
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(HomeEvent::AddProject(path.clone()));
+            })),
+        )
+    });
     interactive_surface(
         (id, idx),
         format!("{id}-{idx}"),
@@ -795,9 +840,17 @@ fn folder_card(
     .flex_col()
     .justify_between()
     .child(
-        Icon::new("folder")
-            .size(px(22.0))
-            .color(active.text_primary),
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .justify_between()
+            .child(
+                Icon::new("folder")
+                    .size(px(22.0))
+                    .color(active.text_primary),
+            )
+            .children(add),
     )
     .child(
         div()

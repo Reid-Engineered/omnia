@@ -885,6 +885,15 @@ pub struct ProjectList {
 
 impl Global for ProjectList {}
 
+/// Keeps a `projects.ron` that could not be read as `projects.ron.bad`, replacing an earlier one,
+/// so that saving over it loses nothing (`UD26`).
+pub fn set_aside_projects(path: &Path) -> io::Result<()> {
+    match fs::rename(path, path.with_extension("ron.bad")) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 /// Optional disk path for persisting [`ProjectList`] outside isolated tests (`UD10`, `UD26`).
 #[derive(Clone, Debug)]
 pub struct ProjectsPath(pub PathBuf);

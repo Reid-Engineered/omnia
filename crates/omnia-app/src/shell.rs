@@ -27,12 +27,12 @@ use crate::{
         PreferencesDialogEvent, ShortcutsDialog, ShortcutsDialogEvent, UnsavedChoice,
         UnsavedDialog, UnsavedDialogEvent,
     },
-    files::{ErrorAction, FileErrorReport},
+    files::{ErrorAction, FileError, FileErrorReport},
     first_boot::{FirstBootEvent, FirstBootScreen},
-    home::{HomeEvent, HomeScreen},
+    home::{HomeEvent, HomeScreen, project_list},
     key_target::KeyTargetRouter,
     keymap::NavCancel,
-    persist::{PersistError, Prefs},
+    persist::{PersistError, Prefs, ProjectList},
     recovery::{RecoveryAction, RecoveryDialog, RecoveryDialogEvent, RecoveryEntry},
     theme::{self, ActiveTheme, ThemeChoice, ThemeObserver},
     toast::ToastKind,
@@ -40,13 +40,13 @@ use crate::{
 };
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable as _, Global, InteractiveElement as _,
-    IntoElement, MouseButton, Render, Role, StyleRefinement, Subscription, Task, WeakEntity,
-    Window, deferred, div, prelude::*, px,
+    IntoElement, MouseButton, PathPromptOptions, Render, Role, StyleRefinement, Subscription, Task,
+    WeakEntity, Window, deferred, div, prelude::*, px,
 };
 use omnia_canvas::tool::ToolState;
 use std::{
     num::NonZeroU64,
-    path::Path,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -249,6 +249,7 @@ enum StartScreen {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ModalKind {
     Error(u64),
+    FolderPickerError,
     CloseDirty,
     QuitDirty,
     RecoveryOffer { restored: bool },
@@ -803,6 +804,49 @@ impl Shell {
         });
     }
 
+    /// Reports that no folder picker is available (`UD11`, `UG4`). The report belongs to Home, not
+    /// to the workspace's queue of file errors.
+    fn open_picker_error_dialog(
+        &mut self,
+        report: FileErrorReport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal.read(cx).is_open() {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        let dialog = cx.new(|cx| ErrorDialog::new(report, cx));
+        let focus = dialog.read(cx).default_focus().clone();
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, _: &ErrorDialogEvent, window, cx| {
+                shell.close_modal(window, cx);
+                shell.drain_next_modal(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        self.modal_kind = Some(ModalKind::FolderPickerError);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                        shell.drain_next_modal(&ws, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
     fn drain_next_modal(
         &mut self,
         ws: &Entity<Workspace>,
@@ -845,6 +889,7 @@ impl Shell {
             ModalKind::CloseDirty => ws.resolve_close_dirty(choice, window, cx),
             ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
             ModalKind::Error(_)
+            | ModalKind::FolderPickerError
             | ModalKind::RecoveryOffer { .. }
             | ModalKind::ComponentWizard
             | ModalKind::Preferences
@@ -1386,6 +1431,106 @@ impl Shell {
         }
     }
 
+    /// Asks for a folder with the native picker and saves it as a project (`UD26`, `UG4`).
+    fn prompt_for_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Add Folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(picked) = picked.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |shell, window, cx| {
+                shell.on_project_folder_picked(picked, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn on_project_folder_picked(
+        &mut self,
+        picked: gpui::Result<Option<Vec<PathBuf>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match picked {
+            Ok(folders) => {
+                for folder in folders.into_iter().flatten() {
+                    self.add_project(folder, cx);
+                }
+            }
+            Err(err) => {
+                let error = FileError::PickerUnavailable(err.to_string());
+                self.open_picker_error_dialog(FileErrorReport::for_picker(error), window, cx);
+            }
+        }
+    }
+
+    /// Saves `folder` as a project unless it is one already, perhaps under another name. That is
+    /// decided in the background, since any of the folders may be on a slow drive (`UB1`).
+    fn add_project(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(list) = this.update(cx, |_, cx| cx.default_global::<ProjectList>().clone())
+                else {
+                    return;
+                };
+                let (checked, wanted) = (list.clone(), folder.clone());
+                let saved = cx
+                    .background_executor()
+                    .spawn(async move { project_list::find_saved(&checked, &wanted) })
+                    .await;
+                let done = this.update(cx, |shell, cx| {
+                    // Another folder was added or removed meanwhile, so the answer may be wrong.
+                    if *cx.default_global::<ProjectList>() != list {
+                        return false;
+                    }
+                    shell.finish_adding_project(folder.clone(), saved, cx);
+                    true
+                });
+                if !matches!(done, Ok(false)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn finish_adding_project(
+        &mut self,
+        folder: PathBuf,
+        saved: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let (kind, title, detail) = if let Some(saved) = saved {
+            let detail = saved.display().to_string();
+            (ToastKind::Info, "Already a project.", detail)
+        } else {
+            match cx.default_global::<ProjectList>().add(folder) {
+                Ok(_) => return self.projects_changed(cx),
+                Err(err) => (
+                    ToastKind::Warning,
+                    "Could not add the folder.",
+                    err.to_string(),
+                ),
+            }
+        };
+        self.workspace.update(cx, |ws, cx| {
+            ws.push_toast(kind, title, Some(detail.into()), cx);
+        });
+    }
+
+    /// Saves the changed [`ProjectList`] and shows it. Home reads it again whenever it is shown.
+    fn projects_changed(&mut self, cx: &mut Context<Self>) {
+        project_list::save_projects(self.workspace.downgrade(), cx);
+        if matches!(self.screen, Screen::Home(_)) {
+            self.home.update(cx, |home, cx| home.refresh(cx));
+        }
+    }
+
     fn on_home_event(&mut self, event: &HomeEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ws = self.workspace.clone();
         match event {
@@ -1422,6 +1567,18 @@ impl Shell {
             HomeEvent::RemoveRecent(path) => {
                 ws.update(cx, |ws, cx| ws.remove_recent_path(path, cx));
                 self.home.update(cx, |home, cx| home.refresh(cx));
+            }
+            HomeEvent::AddFolder => self.prompt_for_project_folder(window, cx),
+            HomeEvent::AddProject(path) => {
+                // The folder's button goes away once it is saved.
+                self.home.focus_handle(cx).focus(window, cx);
+                self.add_project(path.clone(), cx);
+            }
+            HomeEvent::RemoveProject(path) => {
+                self.home.focus_handle(cx).focus(window, cx);
+                if cx.default_global::<ProjectList>().remove(path) {
+                    self.projects_changed(cx);
+                }
             }
             HomeEvent::OpenTemplate(tpl) => {
                 ws.update(cx, |ws, cx| {
