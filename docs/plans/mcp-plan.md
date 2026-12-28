@@ -1461,7 +1461,15 @@ automatically, rejected, sheet changed, cancelled, or the error code).
   counts ("Added 6 parts and 4 wires"). Names and values come from the document and stay inert
   (AD14).
 - Repeats of the same read are joined into one entry with a count, so polling does not push edits
-  out of the log.
+  out of the log. A read joins an earlier one with the same operation, design and outcome when its
+  session has done nothing but read since; the joined entry moves to the top. (A6.1)
+- A started job has no entry of its own until it ends; the entry then says how the job ended.
+  Asking to cancel a job is a separate request with its own entry. A keyed request answered from
+  the cache says "Already answered", whatever the first answer was. An accepted edit that changed
+  nothing says so. Input that is not a valid request never reaches `AgentHost` and is not logged.
+  (A6.1)
+- Names and values are stripped of control, line-break and bidirectional formatting characters and
+  cut to 64 characters each. (A6.1)
 - Undo can appear only on an entry whose own commit pushed a new history entry. A validated no-op,
   a replayed response, and an agent's undo or redo never get one: they leave or revisit a cursor
   that another edit made. It shows while the document's lineage matches and its `history_cursor`
@@ -1812,7 +1820,9 @@ standard error. `help` prints the usage. `omnia mcp` is A1.8's.
 
 No new dependency for A1 to A3. `serde`, `serde_json` and `rustc-hash` are already in
 `Cargo.lock` and in canvas plan section 10, which A0.1 updated with the agent crates' use. A
-dependency not listed there needs its licence logged before it is added (AGENTS.md).
+dependency not listed there needs its licence logged before it is added (AGENTS.md). A6.1 names
+`chrono` (MIT or Apache-2.0) in `omnia-app` for local clock times; GPUI already brought it in, so
+`Cargo.lock` gains no crate.
 
 | Risk | Mitigation | Early test |
 | --- | --- | --- |
