@@ -319,7 +319,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/omnia-ngspice-artifact
-          key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh', 'scripts/ngspice-patches/*') }}
 
       - name: Build and audit SD12 libngspice (cache miss only)
         if: steps.ngspice-cache.outputs.cache-hit != 'true'
@@ -356,7 +356,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/omnia-ngspice-artifact
-          key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ngspice-47-${{ hashFiles('scripts/build-ngspice.sh', 'scripts/ngspice-patches/*') }}
 
       # Headless limitation: this runs on a hosted runner with no
       # interactive desktop, where GPUI refuses to open windows. Only
