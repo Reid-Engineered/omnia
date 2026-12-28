@@ -41,8 +41,9 @@ In scope:
 - **Workspace shell.** Window chrome and layout, the menu bar, the toolbar, the instruments
   strip, sheet tabs, and the Toolbox, Spreadsheet and Results panels as layout and toggles.
   Their contents are stubs except where a stage 2 workflow needs them: the part picker that
-  starts placement, and the Toolbox's Inspector, Project and Visibility tabs (UD22). Floating
-  instrument windows: frame, drag, stacking and focus only.
+  starts placement, and the Toolbox's Hierarchy, Visibility and Project tabs with the
+  Inspector below them (UD22, UD24). Floating instrument windows: frame, drag, stacking and
+  focus only.
 - **Other screens.** The status bar beyond T1.5, the Home screen (recent files, the sidebar),
   First boot.
 - **Action system.** One registry behind menus, toolbar, shortcuts and tooltips, consistent with
@@ -1112,9 +1113,10 @@ agent's edit in it are illustrative.
   - Categories are the toolbar's (`PLACE_CATEGORIES`, in that order), so a part is listed where
     it is placed from. A symbol outside them goes under "Other", last. Empty categories are not
     shown. The mockup's "Passives" and "Op-Amps" are illustrative.
-  - Parts sort by designator in natural order (R2 before R10), then by value, then by lowest
-    id. (The value was added in U8.3: parts that share a designator, such as grounds and
-    supply rails, would otherwise read in the order they were placed; UINV18.)
+  - Parts sort by designator in natural order (R2 before R10), then by the value shown, then by
+    symbol name, then by lowest id. (Value and symbol were added in U8.3: parts that share a
+    designator, such as grounds and supply rails, would otherwise read in the order they were
+    placed; UINV18.)
   - Activating a part selects it through `Workspace::jump_to_part`. The sheet view does not move.
     A selection made on the sheet highlights its row and does not scroll or expand the tree.
   - Search matches design names, designators and values.

@@ -1,0 +1,20 @@
+2026-12-28T06:10:24Z
+ 1:10  up 3 days,  6:02, 1 user, load averages: 7.09 8.67 9.13
+Apple M1 Max
+ProductName:		macOS
+ProductVersion:		27.2.1
+BuildVersion:		26B131
+Now drawing from 'AC Power'
+ powermode            0
+ %CPU COMM
+ 90.7 rustc
+ 36.4 mediaanalysisd
+ 26.6 textunderstandingd
+ 10.9 Dock
+  9.7 Clawd
+  8.1 backgroundtaskmanagementd
+  6.7 WindowServer
+  2.9 trustd
+  2.8 syspolicyd
+  2.6 launchservicesd
+  2.6 tccd

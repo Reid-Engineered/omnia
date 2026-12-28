@@ -221,9 +221,16 @@ impl Sheet {
         self.docks.toolbox && self.toolbox.read(cx).inspector_expanded()
     }
 
-    /// The tab the open Toolbox shows, the only one that is fed (UD22, UD24).
+    /// The open Toolbox's tab, whether or not the dock is on screen now.
     fn toolbox_tab(&self, cx: &App) -> Option<ToolboxTab> {
         self.docks.toolbox.then(|| self.toolbox.read(cx).tab())
+    }
+
+    /// Whether the open Toolbox is on screen: Home covers it, and a small window hides the dock.
+    /// Its room is unknown, 0, until the first frame.
+    fn toolbox_on_screen(&self, cx: &App) -> bool {
+        self.state.read(cx).screen == ScreenKind::Workspace
+            && (self.area.1 <= 0.0 || self.docks.resolve(self.area).toolbox.is_some())
     }
 
     /// Whether anything on screen follows the selected part: the expanded Inspector, or the
@@ -375,6 +382,8 @@ struct Sheet {
     last_scope_result_version: u64,
     /// Last `SimController::result_version()` mirrored into `multimeter_view` / `bode_view`.
     last_instrument_result_version: u64,
+    /// The shown tree missed a change while its dock was off screen.
+    tree_stale: bool,
     _instruments_subscription: Subscription,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
@@ -689,6 +698,7 @@ impl Workspace {
             scope_has_data: false,
             last_scope_result_version: 0,
             last_instrument_result_version: 0,
+            tree_stale: false,
             _instruments_subscription: instruments_subscription,
             readouts,
             toast_layer,
@@ -2772,11 +2782,22 @@ impl Workspace {
     /// Hands the tree on the Toolbox's active tab a fresh cached view. Does nothing unless the
     /// Toolbox is open on Hierarchy or Project, so a hidden tree adds no work to a tab or document
     /// change (UD22, UD24); opening it or switching to a tree syncs, and the tree repaints only if
-    /// the view changed.
+    /// the view changed. A tree that is only off screen catches up when it returns.
     fn sync_project(&mut self, cx: &mut Context<Self>) {
-        let Some(sheet) = &self.sheet else {
+        let Some(sheet) = &mut self.sheet else {
             return;
         };
+        sheet.tree_stale = !sheet.toolbox_on_screen(cx);
+        if !sheet.tree_stale {
+            self.feed_tree(cx);
+        }
+    }
+
+    fn feed_tree(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        sheet.tree_stale = false;
         match sheet.toolbox_tab(cx) {
             Some(ToolboxTab::Hierarchy) => {
                 let view = sheet.hierarchy_view(cx);
@@ -5210,6 +5231,11 @@ impl Render for Workspace {
             f32::from(viewport.height) - inset,
         ));
         let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
+        // The dock is back on screen: its tree catches up before it is drawn.
+        if sheet.tree_stale && toolbox.is_some() {
+            self.feed_tree(cx);
+        }
+        let sheet = self.sheet.as_mut().expect("checked above");
         // A dock the window became too small for takes its splitter along mid-drag (11.6.2).
         let drawn = match sheet.splitter_drag {
             Some(DraggedSplitter::Toolbox | DraggedSplitter::Inspector) => toolbox.is_some(),

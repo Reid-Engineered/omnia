@@ -5,7 +5,10 @@
 //! rebuilds the row list). Every category is expanded, the longest list there is. Drawing is not
 //! timed: only the rows in view are drawn. Runs without a window and ends by itself:
 //!
-//! `cargo bench -p omnia-bench --bench hierarchy [-- <samples.csv>]`
+//! `cargo bench -p omnia-bench --bench hierarchy [-- <case> <samples.csv>]`
+//!
+//! `<case>` is `rename` or `label`; without it both run in that order.
+//! `docs/measurements/U8.3/run.sh` runs the campaign: one case per process, interleaved.
 
 use std::{fmt::Write as _, time::Instant};
 
@@ -23,12 +26,12 @@ const DESIGN: u64 = 1;
 type Edit = fn(PartId, Pt, usize) -> Command;
 
 const CASES: [(&str, Edit); 2] = [
-    ("rename one part", |part, _, n| Command::SetText {
+    ("rename", |part, _, n| Command::SetText {
         item: ItemId::Part(part),
         field: TextField::Designator,
         text: format!("Z{}", n % 2).into(),
     }),
-    ("add a net label", |_, at, n| {
+    ("label", |_, at, n| {
         Command::AddLabel(Label {
             at,
             text: format!("net{n}").into(),
@@ -51,10 +54,19 @@ fn feed(
     pane.set_view(view, cx);
 }
 
-fn run(csv: Option<&str>, cx: &mut App) {
+fn run(only: Option<&str>, csv: Option<&str>, cx: &mut App) {
     let library = SymbolLibrary::builtin();
     let mut samples = String::from("case,sample,ms\n");
+    if let Some(only) = only {
+        assert!(
+            CASES.iter().any(|(name, _)| *name == only),
+            "unknown case {only}"
+        );
+    }
     for (name, edit) in CASES {
+        if only.is_some_and(|only| only != name) {
+            continue;
+        }
         let mut doc = generate(StressSheet::Parts10k, 1);
         let part = doc.parts().nth(5_000).expect("a 10k sheet").0;
         let at = doc.wires().next().expect("a wired sheet").1.a;
@@ -97,9 +109,11 @@ fn run(csv: Option<&str>, cx: &mut App) {
 }
 
 fn main() {
-    let csv = std::env::args().skip(1).find(|arg| !arg.starts_with('-'));
+    // `cargo bench` adds `--bench` of its own.
+    let mut args = std::env::args().skip(1).filter(|arg| !arg.starts_with('-'));
+    let (only, csv) = (args.next(), args.next());
     gpui_platform::application().run(move |cx: &mut App| {
-        run(csv.as_deref(), cx);
+        run(only.as_deref(), csv.as_deref(), cx);
         cx.quit();
     });
 }

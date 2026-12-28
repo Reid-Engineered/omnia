@@ -3,8 +3,9 @@
 //!
 //! Categories are the place strip's, in its order, so a part is listed where it is placed from;
 //! a part whose symbol no category places goes under "Other", last. Categories start collapsed
-//! (chosen). Parts read in natural designator order (R2 before R10), then by value, then by
-//! lowest id, so the order never depends on how the document was built (UINV18).
+//! (chosen). Parts read in natural designator order (R2 before R10), then by the value shown, then
+//! by symbol name, then by lowest id, so the order never depends on how the document was built
+//! (UINV18).
 //!
 //! The workspace feeds the pane only while it is on screen. [`PartTree`] is the sorted part
 //! list; it is rebuilt when the document's parts changed and reused otherwise, and no paint reads
@@ -22,7 +23,8 @@
 use super::{
     project::{
         ACTIVE_DOT, CHEVRON_SIZE, ROW_HEIGHT, ROW_ICON_SIZE, ROW_INDENT, SHEET_LABEL, SHORT_PANE,
-        TREE_INSET, guides, matches, normalize, render_empty, render_search, row_fill,
+        TREE_INSET, guides, leave_empty_tree, matches, normalize, render_empty, render_search,
+        row_fill,
     },
     reveal::Reveal,
 };
@@ -47,6 +49,7 @@ use omnia_doc::{Doc, DocLineage, Part, PartDefId, PartId, SymbolId};
 use omnia_symbols::SymbolLibrary;
 use omnia_theme::Theme;
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
@@ -167,27 +170,48 @@ impl PartTree {
             .map(|(id, part)| PartSource::new(doc, id, part))
             .collect();
         let mut symbols: BTreeMap<SymbolId, (usize, &'static str)> = BTreeMap::new();
-        let mut order: Vec<(usize, &'static str, &PartSource)> = source
+        struct Sorted<'a> {
+            category: usize,
+            designator: &'a Arc<str>,
+            /// The value as drawn: two parts with the same stored text can show different units.
+            value: Cow<'a, str>,
+            symbol: &'static str,
+            id: PartId,
+        }
+        let mut order: Vec<Sorted> = source
             .iter()
             .map(|part| {
-                let (category, name) = *symbols.entry(part.symbol).or_insert_with(|| {
+                let (category, symbol) = *symbols.entry(part.symbol).or_insert_with(|| {
                     library.try_get(part.symbol).map_or((OTHER, "Part"), |def| {
                         (place_category(def).unwrap_or(OTHER), symbol_category(def).1)
                     })
                 });
-                (category, name, part)
+                Sorted {
+                    category,
+                    designator: &part.designator,
+                    value: doc.part_value_display(part.id).unwrap_or_default(),
+                    symbol,
+                    id: part.id,
+                }
             })
             .collect();
-        order.sort_by(|(a_category, a_name, a), (b_category, b_name, b)| {
-            a_category
-                .cmp(b_category)
-                .then_with(|| natural_cmp(&a.designator, &b.designator))
+        // Everything a row shows comes before the id, so parts that tie read the same.
+        order.sort_by(|a, b| {
+            a.category
+                .cmp(&b.category)
+                .then_with(|| natural_cmp(a.designator, b.designator))
                 .then_with(|| natural_cmp(&a.value, &b.value))
-                .then_with(|| a_name.cmp(b_name))
+                .then_with(|| a.symbol.cmp(b.symbol))
                 .then_with(|| a.id.cmp(&b.id))
         });
         let mut categories: Vec<CategoryEntry> = Vec::new();
-        for (at, &(index, _, _)) in order.iter().enumerate() {
+        for (
+            at,
+            &Sorted {
+                category: index, ..
+            },
+        ) in order.iter().enumerate()
+        {
             match categories.last_mut() {
                 Some(category) if category.index == index => category.range.end = at + 1,
                 _ => categories.push(CategoryEntry {
@@ -206,21 +230,18 @@ impl PartTree {
         }
         let parts = order
             .into_iter()
-            .map(|(_, name, part)| {
-                let value = doc
-                    .part_value_display(part.id)
-                    .filter(|value| !value.is_empty())
-                    .map(SharedString::from);
+            .map(|part| {
+                let value = (!part.value.is_empty()).then(|| SharedString::from(part.value));
                 if part.designator.is_empty() {
                     PartEntry {
                         id: part.id,
-                        label: value.unwrap_or_else(|| name.into()),
+                        label: value.unwrap_or_else(|| part.symbol.into()),
                         value: None,
                     }
                 } else {
                     PartEntry {
                         id: part.id,
-                        label: (&part.designator).into(),
+                        label: part.designator.into(),
                         value,
                     }
                 }
@@ -297,7 +318,14 @@ impl HierarchyView {
             revision: doc.revision(),
         });
         let parts = match doc {
-            Some(doc) if self.key == key || self.parts.is_current(doc) => self.parts.clone(),
+            // Definition ids are local to a document, so only the same lineage can be compared.
+            Some(doc)
+                if self.key == key
+                    || (self.key.is_some_and(|key| key.lineage == doc.lineage())
+                        && self.parts.is_current(doc)) =>
+            {
+                self.parts.clone()
+            }
             Some(doc) => Rc::new(PartTree::build(doc, library)),
             None => Rc::default(),
         };
@@ -342,6 +370,7 @@ impl HierarchyView {
                 key,
                 at,
                 expanded: active.then(|| searched || chevrons.expanded(key)),
+                place: (0, 0),
             });
             if out.last().and_then(|row| row.expanded) != Some(true) {
                 continue;
@@ -352,6 +381,7 @@ impl HierarchyView {
                 key,
                 at,
                 expanded: (!self.parts.categories.is_empty()).then_some(expanded),
+                place: (0, 0),
             });
             if !expanded {
                 continue;
@@ -367,6 +397,7 @@ impl HierarchyView {
                     key,
                     at,
                     expanded: Some(expanded),
+                    place: (0, 0),
                 });
                 if expanded {
                     out.extend(
@@ -379,11 +410,13 @@ impl HierarchyView {
                                 key: RowKey::Part(design.id, part.id),
                                 at,
                                 expanded: None,
+                                place: (0, 0),
                             }),
                     );
                 }
             }
         }
+        number_siblings(out);
     }
 }
 
@@ -399,6 +432,17 @@ pub enum RowKey {
 }
 
 impl RowKey {
+    const MAX_DEPTH: usize = 3;
+
+    const fn depth(self) -> usize {
+        match self {
+            Self::Design(_) => 0,
+            Self::Sheet(_) => 1,
+            Self::Category(..) => 2,
+            Self::Part(..) => 3,
+        }
+    }
+
     const fn design(self) -> u64 {
         match self {
             Self::Design(id) | Self::Sheet(id) | Self::Category(id, _) | Self::Part(id, _) => id,
@@ -448,6 +492,25 @@ struct RowRef {
     /// Index of the design, category or part.
     at: usize,
     expanded: Option<bool>,
+    /// Its 1-based place among its siblings and their number: assistive technology sees only
+    /// the rows in view.
+    place: (usize, usize),
+}
+
+/// Numbers every row among its siblings.
+fn number_siblings(rows: &mut [RowRef]) {
+    for depth in 0..=RowKey::MAX_DEPTH {
+        for siblings in rows.split_mut(|row| row.key.depth() < depth) {
+            let size = siblings
+                .iter()
+                .filter(|row| row.key.depth() == depth)
+                .count();
+            let level = siblings.iter_mut().filter(|row| row.key.depth() == depth);
+            for (n, row) in level.enumerate() {
+                row.place = (n + 1, size);
+            }
+        }
+    }
 }
 
 /// What one row shows. Made from the cached view without allocating.
@@ -458,6 +521,8 @@ pub struct Row {
     /// A sheet's or category's part count, or a part's value, drawn at the right.
     pub detail: Option<SharedString>,
     pub depth: usize,
+    /// Its 1-based place among its siblings and their number.
+    pub place: (usize, usize),
     /// `Some(expanded)` when the row has a chevron.
     pub expanded: Option<bool>,
     /// The active design's row (marked with the mint dot).
@@ -473,6 +538,22 @@ pub enum HierarchyEvent {
     Activate(u64),
     /// Select a part of the design with this document id (`Workspace::jump_to_part`).
     SelectPart { design: u64, part: PartId },
+}
+
+/// Marks our own work on the scrolling path for the allocation test (Q5's scope).
+fn ours<T>(body: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    return tests::counted(body);
+    #[cfg(not(test))]
+    body()
+}
+
+/// Excludes building GPUI elements from [`ours`].
+fn gpui_elements<T>(body: impl FnOnce() -> T) -> T {
+    #[cfg(test)]
+    return crate::widgets::text_field::tests::without_paint_scope(body);
+    #[cfg(not(test))]
+    body()
 }
 
 /// A press waiting for its release: the row, and whether it was on the chevron.
@@ -491,9 +572,9 @@ pub struct HierarchyPane {
     scroll: UniformListScrollHandle,
     /// The focused cursor row last brought into view: its key, index and the list's height.
     shown: Rc<RefCell<Option<(RowKey, usize, Pixels)>>>,
-    /// Scrolls a pane too short for a fixed search field to the search (`false`) or the rows
-    /// (`true`), whichever has focus.
-    reveal: Reveal<bool>,
+    /// Scrolls a pane too short for a fixed search field to the search (`None`) or to the rows,
+    /// when their cursor moves, whichever has focus.
+    reveal: Reveal<Option<(RowKey, usize)>>,
     short: Rc<Cell<bool>>,
     pressed: Press,
     renders: u64,
@@ -593,12 +674,18 @@ impl HierarchyPane {
 
     /// The row at display index `n`.
     pub fn row(&self, n: usize) -> Option<Row> {
-        let RowRef { key, at, expanded } = *self.rows.get(n)?;
+        let RowRef {
+            key,
+            at,
+            expanded,
+            place,
+        } = *self.rows.get(n)?;
         let mut row = Row {
             key,
             label: SharedString::default(),
             detail: None,
-            depth: 0,
+            depth: key.depth(),
+            place,
             expanded,
             active: false,
             selected: false,
@@ -611,20 +698,17 @@ impl HierarchyPane {
             RowKey::Sheet(_) => {
                 row.label = SharedString::new_static(SHEET_LABEL);
                 row.detail = self.view.designs[at].count.clone();
-                row.depth = 1;
                 row.selected = self.view.selected.is_none();
             }
             RowKey::Category(..) => {
                 let category = &self.view.parts.categories[at];
                 row.label = category.label.clone();
                 row.detail = Some(category.count.clone());
-                row.depth = 2;
             }
             RowKey::Part(_, id) => {
                 let part = &self.view.parts.parts[at];
                 row.label = part.label.clone();
                 row.detail = part.value.clone();
-                row.depth = 3;
                 row.selected = self.view.selected == Some(id);
             }
         }
@@ -637,18 +721,28 @@ impl HierarchyPane {
     }
 
     /// The display index of the row the keyboard acts on: the cursor's row while it is listed,
-    /// else the selected row, else the first.
+    /// else the selected row or the nearest row above it that is, else the first.
     pub fn cursor_index(&self) -> Option<usize> {
         let find = |key: RowKey| self.rows.iter().position(|row| row.key == key);
         self.cursor
             .and_then(find)
             .or_else(|| {
                 let design = self.view.active_id()?;
-                find(
-                    self.view
-                        .selected
-                        .map_or(RowKey::Sheet(design), |part| RowKey::Part(design, part)),
-                )
+                self.view
+                    .selected
+                    .and_then(|part| {
+                        find(RowKey::Part(design, part)).or_else(|| {
+                            let parts = &self.view.parts;
+                            let at = parts.parts.iter().position(|entry| entry.id == part)?;
+                            let category = parts
+                                .categories
+                                .iter()
+                                .find(|category| category.range.contains(&at))?;
+                            find(RowKey::Category(design, category.index))
+                        })
+                    })
+                    .or_else(|| find(RowKey::Sheet(design)))
+                    .or_else(|| find(RowKey::Design(design)))
             })
             .or((!self.rows.is_empty()).then_some(0))
     }
@@ -755,6 +849,10 @@ impl HierarchyPane {
             "enter" | "space" if !event.is_held => self.activate_row(row, cx),
             _ => return false,
         }
+        // The cursor is brought back into view even when the key left it where it was.
+        self.shown.replace(None);
+        self.reveal.reset();
+        cx.notify();
         true
     }
 
@@ -768,13 +866,21 @@ impl HierarchyPane {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         self.rows_built += range.len();
-        range
-            .filter_map(|n| {
-                let row = self.row(n)?;
-                let at_cursor = cursor == Some(n);
-                Some(self.render_row(n, row, (at_cursor, at_cursor && ring), active, cx))
-            })
-            .collect()
+        ours(|| {
+            // One allocation of the exact size: `uniform_list` takes the rows as a `Vec`.
+            range
+                .map(|n| match self.row(n) {
+                    Some(row) => {
+                        let at_cursor = cursor == Some(n);
+                        gpui_elements(|| {
+                            self.render_row(n, row, (at_cursor, at_cursor && ring), active, cx)
+                        })
+                    }
+                    // Not reached: the range ends at the row count this frame was built for.
+                    None => gpui_elements(|| div().into_any_element()),
+                })
+                .collect()
+        })
     }
 
     fn render_row(
@@ -787,6 +893,7 @@ impl HierarchyPane {
     ) -> AnyElement {
         const GROUP: SharedString = SharedString::new_static("hierarchy-row");
         let key = row.key;
+        let detail = row.detail.clone();
         let selector = move || match key {
             RowKey::Design(_) => format!("hierarchy-design-{n}"),
             RowKey::Sheet(_) => "hierarchy-sheet".to_owned(),
@@ -911,6 +1018,8 @@ impl HierarchyPane {
             .role(Role::TreeItem)
             .aria_label(row.label)
             .aria_level(row.depth + 1)
+            .aria_position_in_set(row.place.0)
+            .aria_size_of_set(row.place.1)
             .aria_selected(row.selected)
             .relative()
             .w_full()
@@ -920,6 +1029,9 @@ impl HierarchyPane {
             .items_center();
         if let Some(expanded) = row.expanded {
             element = element.aria_expanded(expanded);
+        }
+        if let Some(detail) = detail {
+            element = element.aria_description(detail);
         }
         if cursor {
             element = element.aria_active_descendant();
@@ -950,6 +1062,10 @@ impl Render for HierarchyPane {
             self.reveal.reset();
         }
         let view = cx.entity_id();
+        if empty && tree_focused {
+            let search = self.search.read(cx).focus_handle(cx);
+            leave_empty_tree(self.tree_focus.clone(), search, window, cx);
+        }
 
         // Laid out before the rows, so the cursor is in view in the frame that moved it or that
         // changed the list's height.
@@ -993,6 +1109,15 @@ impl Render for HierarchyPane {
                         cx.stop_propagation();
                     }
                 }))
+                // A new press forgets one whose release never came, before its row records it.
+                .capture_any_mouse_down({
+                    let pressed = self.pressed.clone();
+                    move |_, _, _| pressed.set(None)
+                })
+                .on_mouse_down_out({
+                    let pressed = self.pressed.clone();
+                    move |_, _, _| pressed.set(None)
+                })
                 // A release anywhere else ends the press; the rows' own handlers run first.
                 .on_mouse_up(MouseButton::Left, {
                     let pressed = self.pressed.clone();
@@ -1042,17 +1167,18 @@ impl Render for HierarchyPane {
             // The search field scrolls away above a list as high as the pane.
             let search_focus = self.search.read(cx).focus_handle(cx);
             let tree_focus = self.tree_focus.clone();
+            let at_cursor = cursor.map(|at| (self.rows[at].key, at));
             pane.child(
                 self.reveal
                     .area("hierarchy-scroll")
                     .debug_selector(|| "hierarchy-scroll".to_owned())
                     .child(self.reveal.row(search, view, move |window| {
-                        search_focus.is_focused(window).then_some(false)
+                        search_focus.is_focused(window).then_some(None)
                     }))
                     .child(
                         self.reveal
                             .row(tree, view, move |window| {
-                                tree_focus.is_focused(window).then_some(true)
+                                tree_focus.is_focused(window).then_some(at_cursor)
                             })
                             .h_full(),
                     ),
@@ -1088,6 +1214,19 @@ mod tests {
     use omnia_doc::{Command, GRID_NM, ItemId, Orient, Pt};
     use proptest::prelude::*;
 
+    thread_local! {
+        static LIST_ALLOCS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts the allocations of [`ours`] apart from other widgets' paint scopes in the same
+    /// frame, such as the search field's.
+    pub(super) fn counted<T>(body: impl FnOnce() -> T) -> T {
+        let before = alloc_count();
+        let result = with_paint_scope(body);
+        LIST_ALLOCS.set(LIST_ALLOCS.get() + alloc_count() - before);
+        result
+    }
+
     /// The `n`-th of 14,400 places on the sheet, 6 grid steps apart (K1's limits).
     fn at(n: usize) -> Pt {
         let place = |n: usize| (n as i32 - 60) * 6 * GRID_NM;
@@ -1109,6 +1248,23 @@ mod tests {
     }
 
     const RESISTOR: &str = "Resistor-IEEE-Standard";
+
+    /// A generated part: its place, then symbol index, designator, value and whether it is
+    /// modelled.
+    type Placed = (usize, (usize, String, String, bool));
+
+    /// A resistor with the built-in definition, which gives its value a unit.
+    fn modelled(designator: &str, value: &str, n: usize) -> Command {
+        omnia_parts::Catalog::builtin()
+            .place_command_with_value(
+                "omnia:resistor",
+                at(n),
+                Orient::IDENTITY,
+                designator.into(),
+                Some(value),
+            )
+            .expect("part places")
+    }
 
     /// One symbol of each category, and one instrument, with a designator prefix each.
     fn symbols() -> Vec<&'static str> {
@@ -1210,7 +1366,7 @@ mod tests {
         #[test]
         fn uinv18_rows_do_not_depend_on_insertion_order(
             (parts, shuffled) in proptest::collection::vec(
-                (0usize..64, "[A-Cr]{0,2}[0-9]{0,3}", "(|1k|10k|2n)"),
+                (0usize..64, "([A-Cr]{0,2}[0-9]{0,3}|R1)", "(|1k|10k|2n)", any::<bool>()),
                 0..40,
             )
             .prop_map(|parts| parts.into_iter().enumerate().collect::<Vec<_>>())
@@ -1218,11 +1374,16 @@ mod tests {
         ) {
             let library = SymbolLibrary::builtin();
             let symbols = symbols();
-            let build = |parts: &[(usize, (usize, String, String))]| {
+            let build = |parts: &[Placed]| {
                 let mut doc = Doc::new();
-                for (n, (symbol, designator, value)) in parts {
-                    doc.apply(command(symbols[symbol % symbols.len()], designator, value, *n))
-                        .expect("part applies");
+                for (n, (symbol, designator, value, model)) in parts {
+                    // The same stored text shows a unit on a modelled part and none otherwise.
+                    let command = if *model && value.ends_with('k') {
+                        modelled(designator, value, *n)
+                    } else {
+                        command(symbols[symbol % symbols.len()], designator, value, *n)
+                    };
+                    doc.apply(command).expect("part applies");
                 }
                 (PartTree::build(&doc, &library), doc)
             };
@@ -1301,6 +1462,53 @@ mod tests {
         assert_eq!(
             labels(&view, "r10", &chevrons),
             ["Filter", "Sheet 1", "Basic", "R10"]
+        );
+    }
+
+    /// UD24: two documents can hold the same part under the same local ids and show it
+    /// differently, so one's list never stands in for the other's.
+    #[test]
+    fn ud24_another_document_is_always_read() {
+        let library = SymbolLibrary::builtin();
+        let (mut plain, mut model) = (Doc::new(), Doc::new());
+        plain.apply(command(RESISTOR, "R1", "10k", 0)).unwrap();
+        model.apply(modelled("R1", "10k", 0)).unwrap();
+        let next = |view: &HierarchyView, doc: &Doc| {
+            view.next(vec![design(1, "x")], Some(0), Some(doc), None, &library)
+        };
+        let first = next(&HierarchyView::default(), &plain);
+        let second = next(&first, &model);
+        assert_eq!(*second.parts(), PartTree::build(&model, &library));
+        assert_ne!(texts(first.parts()), texts(second.parts()));
+        assert_eq!(*next(&second, &plain).parts(), *first.parts());
+    }
+
+    /// UD24: assistive technology sees only the rows in view, so each says where it stands.
+    #[test]
+    fn ud24_rows_are_numbered_among_their_siblings() {
+        let library = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        for (n, name) in ["R1", "R2"].into_iter().enumerate() {
+            doc.apply(command(RESISTOR, name, "1k", n)).unwrap();
+        }
+        let ground = category_entries(&library, "sources")[0].name;
+        doc.apply(command(ground, "", "", 2)).unwrap();
+        let view = HierarchyView::default().next(
+            vec![design(1, "x"), design(2, "y")],
+            Some(0),
+            Some(&doc),
+            None,
+            &library,
+        );
+        let mut chevrons = Chevrons::default();
+        let basic = view.parts.categories[1].index;
+        chevrons.set(RowKey::Category(1, basic), true);
+        let mut rows = Vec::new();
+        view.rows("", &chevrons, &mut rows);
+        assert_eq!(
+            rows.iter().map(|row| row.place).collect::<Vec<_>>(),
+            // x, Sheet 1, Sources, Basic, R1, R2, y
+            [(1, 2), (1, 1), (1, 2), (2, 2), (1, 2), (2, 2), (2, 2)]
         );
     }
 
@@ -1662,12 +1870,27 @@ mod tests {
         });
         assert_eq!(h.sheet_paints(cx) - paints, 0, "UB3");
 
-        // Q5's scope, our own code: every row's content, its element id included.
+        // Q5's scope: our own code on the scrolling path, without GPUI's elements. What is left is
+        // the `Vec` that `uniform_list` takes each time it asks for rows: twice to measure one and
+        // once for those in view.
+        LIST_ALLOCS.set(0);
+        ours(|| std::hint::black_box(Box::new(1)));
+        ours(|| gpui_elements(|| std::hint::black_box(Box::new(1))));
+        assert_eq!(LIST_ALLOCS.get(), 1, "the counter works");
+        for _ in 0..5 {
+            LIST_ALLOCS.set(0);
+            let renders = cx.update(|_, cx| fx.pane.read(cx).render_count());
+            cx.simulate_event(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(-100.0))),
+                ..Default::default()
+            });
+            let frames = cx.update(|_, cx| fx.pane.read(cx).render_count()) - renders;
+            assert!(frames > 0, "the list scrolled");
+            assert_eq!(LIST_ALLOCS.get() as u64, 3 * frames, "UB5");
+        }
         cx.update(|_, cx| {
             let pane = fx.pane.read(cx);
-            reset_alloc_count();
-            with_paint_scope(|| std::hint::black_box(Box::new(1)));
-            assert_eq!(alloc_count(), 1, "the counter works");
             reset_alloc_count();
             with_paint_scope(|| {
                 for n in 0..pane.row_count() {
@@ -1675,7 +1898,7 @@ mod tests {
                     std::hint::black_box((row.key.element_id(), row));
                 }
             });
-            assert_eq!(alloc_count(), 0, "UB5");
+            assert_eq!(alloc_count(), 0, "UB5: every row's content");
         });
 
         // From the keyboard the cursor's row is drawn, and in view.
@@ -1716,6 +1939,19 @@ mod tests {
             let area = rect(bounds(cx, &hovered));
             let fill = rect(bounds(cx, &format!("{hovered}-fill")));
             assert_eq!((area.3, fill.3), (ROW_HEIGHT, ROW_FILL_HEIGHT));
+            let theme = cx.update(|_, cx| crate::theme::theme(cx));
+            for row in 3..=5 {
+                let quad = format!("hierarchy-part-{row}-fill");
+                let (hover, selected) = (
+                    paints(&quad, theme.bg_card, cx),
+                    paints(&quad, theme.bg_raised, cx),
+                );
+                assert_eq!(
+                    (hover, selected),
+                    (row == n, row == 4),
+                    "row {row}, over {n}"
+                );
+            }
             if above {
                 assert_eq!(area.1 + area.3, selected.1);
                 assert_eq!(selected_fill.1 - (fill.1 + fill.3), 2.0);
@@ -1769,5 +2005,238 @@ mod tests {
         let view = HierarchyView::default().next(vec![loading], Some(0), None, None, &library);
         cx.update(|_, cx| fx.pane.update(cx, |pane, cx| pane.set_view(view, cx)));
         assert_eq!(rows(&fx, cx)[1].detail, None);
+    }
+
+    /// Whether the last frame painted a quad of `colour` over exactly `selector`'s bounds.
+    fn paints(selector: &str, colour: omnia_theme::Rgba, cx: &mut VisualTestContext) -> bool {
+        let want = rect(bounds(cx, selector));
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window.rendered_scene().quads.iter().any(|quad| {
+                let near = |a: f32, b: f32| (a - b * scale).abs() <= 1.0;
+                near(quad.bounds.origin.x.as_f32(), want.0)
+                    && near(quad.bounds.origin.y.as_f32(), want.1)
+                    && near(quad.bounds.size.width.as_f32(), want.2)
+                    && near(quad.bounds.size.height.as_f32(), want.3)
+                    && quad.background == theme::color(colour).into()
+            })
+        })
+    }
+
+    fn focus_tree(fx: &Fx, cx: &mut VisualTestContext) -> FocusHandle {
+        let tree = cx.update(|_, cx| fx.pane.read(cx).tree_focus().clone());
+        cx.update(|window, cx| window.focus(&tree, cx));
+        cx.run_until_parked();
+        tree
+    }
+
+    fn cursor(fx: &Fx, cx: &mut VisualTestContext) -> usize {
+        cx.update(|_, cx| fx.pane.read(cx).cursor_index().expect("a cursor"))
+    }
+
+    fn wheel(cx: &mut VisualTestContext, by: f32) {
+        let position = bounds(cx, "hierarchy-scroll").center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(0.0), px(by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    /// UINV12: in the shortest pane, where the search field scrolls too, a key brings the cursor
+    /// back after the wheel moved it out of view, even when the cursor is already at the end.
+    #[gpui::test]
+    fn uinv12_a_key_returns_to_the_cursor_after_the_wheel(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        apply(&fx, many(60), cx);
+        toggle_toolbox(&h, cx);
+        click_on(cx, "hierarchy-chevron-2");
+        for short in [false, true] {
+            if short {
+                cx.update(|_, cx| {
+                    h.workspace
+                        .update(cx, |ws, cx| ws.toggle_panel(Panel::Spreadsheet, cx))
+                });
+                cx.simulate_resize(gpui::size(px(960.0), px(600.0)));
+                cx.run_until_parked();
+            }
+            assert_eq!(
+                rect(bounds(cx, "toolbox-pane")).3 < SHORT_PANE,
+                short,
+                "the pane's height"
+            );
+            focus_tree(&fx, cx);
+            for _ in 0..20 {
+                keys(cx, "down");
+            }
+            for (keystroke, steps) in [("down", 1), ("down", 60), ("up", 1)] {
+                for _ in 1..steps {
+                    keys(cx, keystroke);
+                }
+                wheel(cx, 5000.0);
+                keys(cx, keystroke);
+                let n = cursor(&fx, cx);
+                let row = bounds(cx, &format!("hierarchy-part-{n}"));
+                let pane = bounds(cx, "toolbox-pane");
+                assert!(
+                    row.top() >= pane.top() && row.bottom() <= pane.bottom(),
+                    "short {short}, row {n}: {row:?} in {pane:?}"
+                );
+            }
+            for _ in 0..70 {
+                keys(cx, "up");
+            }
+        }
+    }
+
+    /// UD24: a selected part in a collapsed category puts the cursor on the category, never on
+    /// another design.
+    #[gpui::test]
+    fn ud24_a_hidden_selection_leaves_the_cursor_in_its_design(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        apply(&fx, many(2), cx);
+        let r1 = part(&fx, "R1", cx);
+        select(&h, vec![ItemId::Part(r1)], cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)));
+        cx.run_until_parked();
+        toggle_toolbox(&h, cx);
+        focus_tree(&fx, cx);
+        click_on(cx, "tab-0");
+        assert_eq!(cursor(&fx, cx), index(&fx, "Basic", cx));
+        cx.update(|_, cx| {
+            fx.pane.update(cx, |pane, cx| {
+                pane.cursor = None;
+                let sheet = pane.row(1).unwrap().key;
+                pane.set_expanded(sheet, false, cx);
+                pane.cursor = None;
+            })
+        });
+        assert_eq!(cursor(&fx, cx), index(&fx, "Sheet 1", cx));
+    }
+
+    /// UD24, UB5: an open Toolbox that is off screen, behind Home or in too small a window, does
+    /// no work on an edit, and catches up when it returns.
+    #[gpui::test]
+    fn ud24_an_off_screen_hierarchy_waits(cx: &mut TestAppContext) {
+        use crate::actions::ScreenKind;
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        toggle_toolbox(&h, cx);
+        let rebuilds =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| fx.pane.read(cx).part_rebuilds());
+        let screen = |kind: ScreenKind, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                h.shell.update(cx, |shell, cx| match kind {
+                    ScreenKind::Home => shell.show_home(window, cx),
+                    _ => shell.show_workspace(window, cx),
+                })
+            });
+            cx.run_until_parked();
+        };
+        let mut placed = 0;
+        for home in [true, false] {
+            if home {
+                screen(ScreenKind::Home, cx);
+            } else {
+                cx.simulate_resize(gpui::size(px(500.0), px(600.0)));
+                cx.run_until_parked();
+            }
+            assert!(cx.debug_bounds("dock-toolbox").is_none(), "home {home}");
+            let before = rebuilds(cx);
+            for _ in 0..2 {
+                placed += 1;
+                apply(
+                    &fx,
+                    vec![command(RESISTOR, &format!("R{placed}"), "1k", placed)],
+                    cx,
+                );
+            }
+            assert_eq!(rebuilds(cx), before, "home {home}: off screen");
+            if home {
+                screen(ScreenKind::Workspace, cx);
+            } else {
+                cx.simulate_resize(gpui::size(px(1440.0), px(900.0)));
+                cx.run_until_parked();
+            }
+            assert!(cx.debug_bounds("dock-toolbox").is_some(), "home {home}");
+            assert_eq!(rebuilds(cx), before + 1, "home {home}: caught up once");
+            assert_eq!(
+                detail(&fx, "Sheet 1", cx),
+                Some(placed.to_string()),
+                "home {home}"
+            );
+        }
+    }
+
+    /// UINV12: a focused tree that loses its last row hands focus to the search field.
+    #[gpui::test]
+    fn uinv12_an_emptied_tree_hands_focus_to_the_search(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        apply(&fx, many(1), cx);
+        toggle_toolbox(&h, cx);
+        let search = cx.update(|_, cx| fx.pane.read(cx).search_field().read(cx).focus_handle(cx));
+        cx.update(|window, cx| window.focus(&search, cx));
+        cx.simulate_input("r1");
+        cx.run_until_parked();
+        let tree = focus_tree(&fx, cx);
+        assert!(cx.update(|window, _| tree.is_focused(window)));
+        let r1 = part(&fx, "R1", cx);
+        apply(
+            &fx,
+            vec![Command::Delete {
+                items: vec![ItemId::Part(r1)],
+                with_wires: false,
+            }],
+            cx,
+        );
+        assert!(rows(&fx, cx).is_empty());
+        assert!(cx.update(|window, _| search.is_focused(window)));
+    }
+
+    /// A press counts only when it is released on the same row, and one whose release was missed
+    /// is forgotten at the next press.
+    #[gpui::test]
+    fn ud24_a_press_needs_its_own_release(cx: &mut TestAppContext) {
+        use gpui::Modifiers;
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        apply(&fx, many(2), cx);
+        toggle_toolbox(&h, cx);
+        to_mouse(&h, cx);
+        click_on(cx, "hierarchy-chevron-2");
+        let (r1, r2) = (
+            bounds(cx, "hierarchy-part-3").center(),
+            bounds(cx, "hierarchy-part-4").center(),
+        );
+        let down = |at, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(at, None, Modifiers::none());
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        };
+        let up = |at, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        };
+        down(r1, cx);
+        up(r2, cx);
+        assert!(selection(&h, cx).is_empty(), "released on another row");
+
+        // The release happens while the Toolbox is closed.
+        down(r1, cx);
+        toggle_toolbox(&h, cx);
+        cx.simulate_mouse_up(r1, MouseButton::Left, Modifiers::none());
+        toggle_toolbox(&h, cx);
+        // The guide lines beside R2 are no target of their own.
+        let row = bounds(cx, "hierarchy-part-4");
+        down(point(row.left() + px(4.0), row.center().y), cx);
+        up(r1, cx);
+        assert!(selection(&h, cx).is_empty(), "a stale press");
+        down(r1, cx);
+        up(r1, cx);
+        assert_eq!(selection(&h, cx).len(), 1);
     }
 }

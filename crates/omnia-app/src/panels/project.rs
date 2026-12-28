@@ -770,6 +770,21 @@ pub(super) fn render_search(
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 
+/// Moves focus from a tree that has just lost its last row to its `search` field, since an empty
+/// tree is no focus stop (UINV12). Deferred, and only if the tree still has focus by then.
+pub(super) fn leave_empty_tree(
+    tree: FocusHandle,
+    search: FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    window.defer(cx, move |window, cx| {
+        if tree.is_focused(window) {
+            window.focus(&search, cx);
+        }
+    });
+}
+
 /// The line shown in place of a tree's rows.
 pub(super) fn render_empty(
     prefix: &'static str,
@@ -856,6 +871,10 @@ impl Render for ProjectPane {
         let cursor = self.cursor_in(&rows);
         let tree_focused = self.tree_focus.is_focused(window);
         let ring = tree_focused && window.last_input_was_keyboard();
+        if empty && tree_focused {
+            let search = self.search.read(cx).focus_handle(cx);
+            leave_empty_tree(self.tree_focus.clone(), search, window, cx);
+        }
         let short = self.short.get();
         if !tree_focused && !(short && self.holds_focus(window, cx)) {
             self.reveal.reset();
