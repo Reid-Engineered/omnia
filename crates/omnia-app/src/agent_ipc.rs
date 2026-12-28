@@ -5,7 +5,10 @@
 //! owner-only `agent.token` descriptor file. Frames are `u32` big-endian length-prefixed compact
 //! UTF-8 JSON capped at `AK2` (8 MiB), with oversized headers rejected before allocation.
 
-use crate::agent_host::{AgentHost, AgentHostEvent, AttachedDoc};
+use crate::{
+    agent_activity::ClientKind,
+    agent_host::{AgentHost, AgentHostEvent, AttachedDoc},
+};
 use gpui::{App, AsyncApp, Entity, Subscription, Task};
 use omnia_agent::{
     CallContext, CancelToken, Form, MAX_REQUEST_BYTES, Progress, ProgressSink, Request, Response,
@@ -295,8 +298,8 @@ async fn run_ui_loop(
 ) {
     while let Some(cmd) = next_ui_command(&queue, cx).await {
         match cmd {
-            UiCommand::Attach { reply } => {
-                let res = host.update(cx, |host, cx| host.open_attached_session(cx));
+            UiCommand::Attach { client, reply } => {
+                let res = host.update(cx, |host, cx| host.open_attached_session(client, cx));
                 state
                     .active_sessions
                     .lock()
@@ -398,6 +401,7 @@ impl ProgressSink for IpcProgressSink {
 
 enum UiCommand {
     Attach {
+        client: ClientKind,
         reply: mpsc::SyncSender<Option<(SessionId, Vec<AttachedDoc>)>>,
     },
     Detach {
@@ -630,13 +634,16 @@ fn handle_connection(conn_id: u64, mut stream: PlatformStream, state: Arc<Server
     let Ok(hello_val) = parse_strict(&hello_bytes) else {
         return;
     };
-    if !verify_hello(&hello_val, &state.token) {
+    let Some(client) = verify_hello(&hello_val, &state.token) else {
         return;
-    }
+    };
     let _ = stream.set_read_timeout(None);
 
     let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-    if !state.queue.push(UiCommand::Attach { reply: reply_tx }) {
+    if !state.queue.push(UiCommand::Attach {
+        client,
+        reply: reply_tx,
+    }) {
         return;
     }
     let Ok(Some((session, docs))) = reply_rx.recv() else {
@@ -829,37 +836,28 @@ fn handle_incoming_request(
     }
 }
 
-fn verify_hello(val: &Value, expected_token: &str) -> bool {
-    let Some(obj) = val.as_object() else {
-        return false;
-    };
+/// The client kind of a valid `hello`, or `None` to refuse the connection.
+fn verify_hello(val: &Value, expected_token: &str) -> Option<ClientKind> {
+    let obj = val.as_object()?;
     if obj.len() != 4 {
-        return false;
+        return None;
     }
     if obj.get("type").and_then(Value::as_str) != Some("hello") {
-        return false;
+        return None;
     }
     if obj.get("protocol").and_then(Value::as_u64) != Some(PROTOCOL_VERSION) {
-        return false;
+        return None;
     }
-    let client_ok = matches!(
-        obj.get("client").and_then(Value::as_str),
-        Some("mcp" | "serve" | "call")
-    );
-    if !client_ok {
-        return false;
-    }
-    let Some(token) = obj.get("token").and_then(Value::as_str) else {
-        return false;
-    };
+    let client = ClientKind::from_wire(obj.get("client").and_then(Value::as_str)?)?;
+    let token = obj.get("token").and_then(Value::as_str)?;
     if token.len() != TOKEN_HEX_LEN
         || !token
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
     {
-        return false;
+        return None;
     }
-    constant_time_eq(token.as_bytes(), expected_token.as_bytes())
+    constant_time_eq(token.as_bytes(), expected_token.as_bytes()).then_some(client)
 }
 
 /// Constant-time comparison of two byte slices.
@@ -2274,6 +2272,49 @@ mod tests {
             drop(ipc_handle);
             assert!(!dir.join("agent.token").exists());
             assert!(!dir.join("agent.sock").exists());
+            let _ = fs::remove_dir_all(&dir);
+        }
+
+        /// A6.1: the kind a `hello` declares reaches the session view and the activity log.
+        #[gpui::test]
+        fn a6_1_the_handshake_passes_the_client_kind_on(cx: &mut TestAppContext) {
+            let (h, cx) = open(cx);
+            let dir = short_runtime_dir("kind");
+            let (host, ipc_handle) = cx.update(|window, cx| {
+                let win = window.window_handle();
+                let ws = h.workspace.downgrade();
+                let host = cx.new(|_| AgentHost::new(win, ws, Policy::headless(Roots::empty())));
+                let handle = start_in_dir(host.clone(), dir.clone(), cx).expect("start_in_dir");
+                (host, handle)
+            });
+            let token: Value =
+                serde_json::from_slice(&fs::read(ipc_handle.token_path()).expect("read token"))
+                    .expect("token json");
+            let endpoint = ipc_handle.endpoint().to_owned();
+            let client = thread::spawn(move || {
+                ["mcp", "serve", "call"].map(|kind| {
+                    let mut s = UnixStream::connect(&endpoint).expect("connect");
+                    let hello = json!({
+                        "type": "hello",
+                        "protocol": 1,
+                        "token": token["token"],
+                        "client": kind
+                    });
+                    write_frame(&mut s, &serde_json::to_vec(&hello).unwrap()).expect("hello");
+                    read_frame(&mut s).expect("welcome");
+                    s
+                })
+            });
+            let streams = pump_until_done(cx, client);
+            let kinds = [ClientKind::Mcp, ClientKind::Serve, ClientKind::Call];
+            host.read_with(cx, |host, _| {
+                let views: Vec<_> = host.session_views().iter().map(|v| v.client).collect();
+                assert_eq!(views, kinds);
+                let logged: Vec<_> = host.activity().map(|e| e.client).collect();
+                assert_eq!(logged, [Some(kinds[2]), Some(kinds[1]), Some(kinds[0])]);
+            });
+            drop(streams);
+            drop(ipc_handle);
             let _ = fs::remove_dir_all(&dir);
         }
 

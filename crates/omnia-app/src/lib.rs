@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod agent_activity;
 pub mod agent_host;
 pub mod agent_ipc;
 pub mod approval;

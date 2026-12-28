@@ -26,7 +26,9 @@ use omnia_agent::{
     schema::{ApplyArgs, DocId, EditOp, ItemRef, Point as WirePoint, TextFieldName},
 };
 use omnia_app::{
-    AgentHost, PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace, approval,
+    AgentHost, PrefsPath, RecentFilesPath, Shell, WindowStatePath, Workspace,
+    agent_activity::ClientKind,
+    approval,
     document::Document,
     persist::{Prefs, RecentFiles},
     recovery::RecoveryDir,
@@ -729,8 +731,9 @@ pub fn run_agent_load(config: RunConfig) -> Result<Value, String> {
             host.update(cx, |host, cx| {
                 host.set_shell(shell.downgrade(), cx);
             });
-            let (session, attached_docs) =
-                host.update(cx, |host, cx| host.open_attached_session(cx));
+            let (session, attached_docs) = host.update(cx, |host, cx| {
+                host.open_attached_session(ClientKind::Mcp, cx)
+            });
             let doc_id = attached_docs
                 .first()
                 .map(|d| d.doc_id)

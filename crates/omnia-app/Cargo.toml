@@ -7,6 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+# Local wall-clock times in the agent activity log (A6.1); GPUI already brings this crate in.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 gpui.workspace = true
 gpui_platform.workspace = true
 omnia-agent = { path = "../omnia-agent" }

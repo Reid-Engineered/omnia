@@ -23,6 +23,10 @@
 
 use crate::{
     Workspace,
+    agent_activity::{
+        ActivityEntry, ActivityLog, ActivityOutcome, Approval, ClientKind, Commit, SessionState,
+        SessionView, Ticket, op_doc_id,
+    },
     document::{DocState, Document, DocumentEvent},
 };
 use gpui::{
@@ -31,8 +35,8 @@ use gpui::{
 };
 use omnia_agent::{
     AgentError, AgentService, CallContext, CancelToken, DocHandle, DocHost, ErrorKind, Form, JobId,
-    JobState, NoopProgress, Policy, Request, Response, SessionId,
-    schema::{DocId, Operation, Output},
+    JobPhase, JobState, NoopProgress, Policy, Request, Response, SessionId,
+    schema::{DocId, KeyArgs, Operation, Output, RequestStatus},
 };
 use omnia_doc::{Change, Command, CommandError, Doc};
 use std::{
@@ -166,6 +170,9 @@ pub struct AppDocHost {
     pub(crate) keep_on_detach: BTreeSet<DocHandle>,
     /// Handles whose tab disappeared since the last turn, for job cancellation.
     gone: Vec<DocHandle>,
+    /// The history entry an `apply` pushed this turn, for the activity log. A validated no-op,
+    /// `undo` and `redo` push none (mcp-plan.md 11.6.7).
+    pushed: Option<Commit>,
 }
 
 impl AppDocHost {
@@ -203,6 +210,7 @@ impl AppDocHost {
 
     /// Takes each bound tab's `Doc` and gesture state for one turn.
     fn check_out(&mut self, workspace: Option<&Entity<Workspace>>, cx: &mut App) {
+        self.pushed = None;
         for (&h, slot) in &mut self.slots {
             debug_assert!(slot.doc.is_none() && slot.changes.is_empty());
             slot.gesture = None;
@@ -379,7 +387,22 @@ impl DocHost for AppDocHost {
         c: Command,
     ) -> Result<Result<Change, CommandError>, AgentError> {
         let mut refused = None;
-        let change = self.commit(h, |doc| doc.apply(c).map_err(|e| refused = Some(e)).ok())?;
+        let mut pushed = None;
+        let change = self.commit(h, |doc| {
+            let before = doc.history_cursor();
+            let change = doc.apply(c).map_err(|e| refused = Some(e)).ok();
+            let cursor = doc.history_cursor();
+            if cursor != before {
+                pushed = Some(Commit {
+                    lineage: doc.lineage(),
+                    cursor,
+                });
+            }
+            change
+        })?;
+        if pushed.is_some() {
+            self.pushed = pushed;
+        }
         Ok(match (change, refused) {
             (Some(change), _) => Ok(change),
             (None, Some(e)) => Err(e),
@@ -476,6 +499,7 @@ pub struct AgentHost {
     tab_subs: BTreeMap<EntityId, Subscription>,
     pub(crate) names: NewTabNames,
     pub(crate) approval: crate::approval::ApprovalCoordinator,
+    pub(crate) activity: ActivityLog,
 }
 
 impl EventEmitter<AgentHostEvent> for AgentHost {}
@@ -493,6 +517,7 @@ impl AgentHost {
             tab_subs: BTreeMap::new(),
             names: NewTabNames::default(),
             approval: crate::approval::ApprovalCoordinator::default(),
+            activity: ActivityLog::default(),
         }
     }
 
@@ -531,10 +556,13 @@ impl AgentHost {
     /// `Workspace` in tab order (`AK6`, monotonic non-reused `DocId`s, mcp-plan.md 11.6.1).
     pub fn open_attached_session(
         &mut self,
+        client: ClientKind,
         cx: &mut Context<Self>,
     ) -> (SessionId, Vec<AttachedDoc>) {
         let session = self.open_session();
         self.attached_sessions.insert(session);
+        self.activity.attached(session, client);
+        cx.notify();
         self.ensure_workspace_observers(cx);
         self.bind_open_tabs_into(session, cx);
         let docs = self.session_docs_snapshot(session, cx);
@@ -569,6 +597,7 @@ impl AgentHost {
     /// cancelled. False if there was no such session.
     pub fn close_session(&mut self, session: SessionId) -> bool {
         self.approval.mark_session_closed_async(session);
+        self.activity.detached(session);
         self.sessions.retain(|s| *s != session);
         self.attached_sessions.remove(&session);
         let keep: BTreeSet<DocHandle> = self
@@ -649,20 +678,20 @@ impl AgentHost {
                 _ => false,
             };
         if gated_mutation {
-            return omnia_agent::in_form(
-                Response::new(
-                    None,
-                    None,
-                    Err(AgentError::with_message(
-                        ErrorKind::UnsupportedInMode,
-                        "synchronous handle() cannot approve mutations in app mode; use submit()",
-                    )),
-                )
-                .expect("valid error response"),
-                form,
-            );
+            let response = Response::new(
+                None,
+                None,
+                Err(AgentError::with_message(
+                    ErrorKind::UnsupportedInMode,
+                    "synchronous handle() cannot approve mutations in app mode; use submit()",
+                )),
+            )
+            .expect("valid error response");
+            let ticket = self.begin_request(session, req, cx);
+            self.finish_request(ticket, session, &response, cx);
+            return omnia_agent::in_form(response, form);
         }
-        self.handle_internal_with_cx(session, req, form, call, cx)
+        self.handle_logged(session, req, form, call, cx)
     }
 
     /// Executes an already-authorized or non-gated request synchronously on the UI thread (D8).
@@ -759,12 +788,18 @@ impl AgentHost {
             return self.submit_app_request(session, req, cancel, cx);
         }
         cx.spawn(async move |this, cx| {
-            if cancel.is_cancelled() {
-                return Response::new(None, None, Err(AgentError::new(ErrorKind::Cancelled)))
-                    .expect("valid cancel response");
-            }
-            this.update(cx, |host, cx| host.handle_internal(session, &req, cx))
-                .unwrap_or_else(|_| closed_window())
+            this.update(cx, |host, cx| {
+                if cancel.is_cancelled() {
+                    let response =
+                        Response::new(None, None, Err(AgentError::new(ErrorKind::Cancelled)))
+                            .expect("valid cancel response");
+                    let ticket = host.begin_request(session, &req, cx);
+                    host.finish_request(ticket, session, &response, cx);
+                    return response;
+                }
+                host.handle_ungated(session, &req, cx)
+            })
+            .unwrap_or_else(|_| closed_window())
         })
     }
 
@@ -831,7 +866,197 @@ impl AgentHost {
         for session in changed {
             cx.emit(AgentHostEvent::DocsListChanged { session });
         }
+        self.settle_logged_jobs(cx);
         result
+    }
+
+    /// The attached sessions, in attach order (mcp-plan.md 11.6.7).
+    pub fn session_views(&self) -> Vec<SessionView> {
+        self.sessions
+            .iter()
+            .filter_map(|&session| {
+                let client = self.activity.client(session)?;
+                let waiting = self.pending_approval_count(session);
+                Some(SessionView {
+                    session,
+                    client,
+                    state: if waiting > 0 {
+                        SessionState::WaitingForApproval
+                    } else if self.activity.is_working(session) {
+                        SessionState::Working
+                    } else {
+                        SessionState::Idle
+                    },
+                    auto_approve: self.is_session_tier1_auto_approve(session),
+                    waiting,
+                })
+            })
+            .collect()
+    }
+
+    /// What agents did, newest first (AK9, AINV15).
+    pub fn activity(&self) -> impl ExactSizeIterator<Item = &ActivityEntry> {
+        self.activity.entries()
+    }
+
+    /// The open design whose next Undo undoes exactly the edit of log entry `id`, or `None` when
+    /// Undo must not be offered. It reads the live document, so ask again just before undoing:
+    /// showing the design's tab can commit an Inspector draft (mcp-plan.md 11.6.7).
+    pub fn activity_undo_target(&self, id: u64, cx: &App) -> Option<Entity<Document>> {
+        let (document, commit) = self.activity.entry(id)?.undo_target()?;
+        let document = document.upgrade()?;
+        let workspace = self.workspace.upgrade()?;
+        let open = workspace.read(cx).documents().contains(&document);
+        let state = document.read(cx);
+        let doc = state.doc().read(cx);
+        (open
+            && state.state() == DocState::Ready
+            && doc.lineage() == commit.lineage
+            && doc.history_cursor() == commit.cursor)
+            .then_some(document)
+    }
+
+    /// Opens a log item for `req`. Every request that gets one is closed by
+    /// [`Self::finish_request`], by its job, or by its session ending.
+    pub(crate) fn begin_request(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        cx: &mut Context<Self>,
+    ) -> Ticket {
+        if !self.sessions.contains(&session) {
+            return Ticket::default();
+        }
+        let document = op_doc_id(req.op()).and_then(|id| self.document(session, id));
+        let state = document.as_ref().map(|document| document.read(cx));
+        let ticket = self.activity.begin(
+            session,
+            req.op(),
+            document.as_ref().map(Entity::downgrade),
+            state.map(|state| state.name().as_ref()),
+            state.map(|state| state.doc().read(cx)),
+        );
+        cx.notify();
+        ticket
+    }
+
+    /// Closes the log item `ticket` with `response`, or leaves it waiting for the job that
+    /// `response` started. Call it straight after the turn that ran the request.
+    pub(crate) fn finish_request(
+        &mut self,
+        ticket: Ticket,
+        session: SessionId,
+        response: &Response,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.activity.is_open(ticket) {
+            return;
+        }
+        let repeat = self.activity.is_repeat(ticket);
+        match response.outcome() {
+            Err(error) => self.activity.fail(ticket, error),
+            Ok(Output::JobStarted(job) | Output::SimRun(job)) if !repeat => {
+                self.activity.wait_for_job(ticket, job.job_id);
+                self.settle_logged_jobs(cx);
+            }
+            Ok(_) => {
+                if let Some(document) = response.doc_id().and_then(|d| self.document(session, d)) {
+                    self.activity
+                        .name_design(ticket, document.read(cx).name().as_ref());
+                }
+                let commit = (!repeat)
+                    .then(|| self.service.host_mut().pushed.take())
+                    .flatten();
+                self.activity.succeed(ticket, commit);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Closes the log item of every job that has ended.
+    pub(crate) fn settle_logged_jobs(&mut self, cx: &mut Context<Self>) {
+        for (ticket, session, job) in self.activity.open_jobs() {
+            let state = match self.service.jobs_mut(session).map(|jobs| jobs.status(job)) {
+                Some(Ok(state)) => state,
+                Some(Err(error)) => {
+                    self.activity.fail(ticket, &error);
+                    cx.notify();
+                    continue;
+                }
+                None => continue,
+            };
+            match state.state {
+                JobPhase::Queued | JobPhase::Running => continue,
+                JobPhase::Succeeded => {
+                    let commit = self.service.host_mut().pushed.take();
+                    self.activity.succeed(ticket, commit);
+                }
+                JobPhase::Failed => {
+                    let error = state
+                        .error
+                        .unwrap_or_else(|| AgentError::new(ErrorKind::Internal));
+                    self.activity.fail(ticket, &error);
+                }
+                JobPhase::CancelledByClient | JobPhase::CancelledBySystem => {
+                    self.activity
+                        .close(ticket, ActivityOutcome::Cancelled, None);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// Whether the service already holds an answer for `req`'s idempotency key.
+    fn answered_before(&mut self, session: SessionId, req: &Request) -> bool {
+        let Some(key) = req.idempotency_key() else {
+            return false;
+        };
+        let status = Request::new(
+            Operation::RequestStatus(KeyArgs {
+                idempotency_key: key.to_owned(),
+            }),
+            None,
+        )
+        .expect("valid request_status");
+        // Reads the session's cache only, so it needs no turn.
+        !matches!(
+            self.service.handle(session, &status).outcome(),
+            Ok(Output::RequestStatus(RequestStatus::NotRun)) | Err(_)
+        )
+    }
+
+    /// [`Self::handle_internal_with_cx`] for a request that needs no approval, with its log entry.
+    fn handle_logged(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        form: Form,
+        call: &mut CallContext<'_>,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        let ticket = self.begin_request(session, req, cx);
+        if self.activity.is_open(ticket)
+            && !call.is_cancelled()
+            && self.answered_before(session, req)
+        {
+            self.activity.set_approval(ticket, Approval::Repeated);
+        }
+        let response = self.handle_internal_with_cx(session, req, form, call, cx);
+        self.finish_request(ticket, session, &response, cx);
+        response
+    }
+
+    /// [`Self::handle_logged`] with no caller context.
+    pub(crate) fn handle_ungated(
+        &mut self,
+        session: SessionId,
+        req: &Request,
+        cx: &mut Context<Self>,
+    ) -> Response {
+        let cancel = CancelToken::new();
+        let mut sink = NoopProgress;
+        let mut call = CallContext::new(&cancel, &mut sink);
+        self.handle_logged(session, req, Form::Envelope, &mut call, cx)
     }
 
     /// Keeps the tab's path and modified mark in step with a successful `save` (11.6.1).
@@ -979,6 +1204,8 @@ impl AgentHost {
             self.service.host_mut().slots.remove(&h);
         }
 
+        self.settle_logged_jobs(cx);
+
         for session in changed_sessions {
             cx.emit(AgentHostEvent::DocsListChanged { session });
         }
@@ -997,6 +1224,14 @@ impl AgentHost {
                 }
             }
             DocumentEvent::Changed => {
+                let doc = document.read(cx).doc().read(cx);
+                let now = Commit {
+                    lineage: doc.lineage(),
+                    cursor: doc.history_cursor(),
+                };
+                if self.activity.observe(now) {
+                    cx.notify();
+                }
                 let Some(h) = self.service.host().handle_of(&document) else {
                     return;
                 };

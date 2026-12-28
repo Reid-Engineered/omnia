@@ -4,6 +4,7 @@
 
 use crate::{
     Shell, Workspace,
+    agent_activity::{ActivityOutcome, Approval, Ticket},
     agent_host::{AppDocHost, GestureGate, NewTabNames, checked_out, closed_window},
     chrome::{menu_bar::MENU_ROW_HEIGHT, tab_strip::TAB_ROW_HEIGHT, toolbar::TOOLBAR_HEIGHT},
     dialogs::{DIALOG_WIDTH, attach_dialog_nav, dialog_card},
@@ -1196,10 +1197,42 @@ fn oneshot<T>() -> (OneshotSender<T>, OneshotReceiver<T>) {
 
 struct DropCancelGuard {
     pending_id: u64,
+    ticket: Ticket,
     completed: bool,
     cancel: CancelToken,
     host: WeakEntity<crate::AgentHost>,
     app: AsyncApp,
+}
+
+/// Closes a log item whose task is dropped before its first poll, when no [`DropCancelGuard`]
+/// exists yet. It touches only the log: the request itself never started (AINV15).
+struct UnstartedTicket(Option<(Ticket, WeakEntity<crate::AgentHost>, AsyncApp)>);
+
+impl UnstartedTicket {
+    fn new(ticket: Ticket, cx: &Context<crate::AgentHost>) -> Self {
+        Self(Some((ticket, cx.weak_entity(), cx.to_async())))
+    }
+
+    /// The task runs now and closes the item itself.
+    fn start(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for UnstartedTicket {
+    fn drop(&mut self) {
+        let Some((ticket, host, app)) = self.0.take() else {
+            return;
+        };
+        app.spawn(async move |cx| {
+            let _ = host.update(cx, |host, cx| {
+                host.activity
+                    .close(ticket, ActivityOutcome::Cancelled, None);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }
 
 impl Drop for DropCancelGuard {
@@ -1207,11 +1240,16 @@ impl Drop for DropCancelGuard {
         if !self.completed {
             self.cancel.cancel(CancelReason::Client);
             let pending_id = self.pending_id;
+            let ticket = self.ticket;
             let host = self.host.clone();
             self.app
                 .spawn(async move |cx| {
                     let _ = host.update(cx, |host, cx| {
                         host.cancel_pending_approval(pending_id, CancelReason::Client, cx);
+                        // Still open when the request was dropped before it reached the queue.
+                        host.activity
+                            .fail(ticket, &AgentError::new(ErrorKind::Cancelled));
+                        cx.notify();
                     });
                 })
                 .detach();
@@ -1348,6 +1386,8 @@ enum PendingWork {
 
 struct QueuedApproval {
     pending_id: u64,
+    /// The activity log item this request closes (A6.1).
+    ticket: Ticket,
     session: SessionId,
     doc_id: DocId,
     target_document: WeakEntity<Document>,
@@ -1793,6 +1833,19 @@ fn sanitize_without_key(op: Operation) -> Request {
     Request::new(op, None).expect("unkeyed request remains valid")
 }
 
+/// Whether app mode sends `op` through the approval pipeline.
+const fn needs_approval_gate(op: &Operation) -> bool {
+    matches!(
+        op,
+        Operation::Apply(_)
+            | Operation::ApplyJob(_)
+            | Operation::Undo(_)
+            | Operation::Redo(_)
+            | Operation::Save(_)
+            | Operation::Close(_)
+    )
+}
+
 fn workspace_has_active_gesture(ws: &Workspace, cx: &App) -> bool {
     if ws.splitter_dragging()
         || ws
@@ -1806,7 +1859,15 @@ fn workspace_has_active_gesture(ws: &Workspace, cx: &App) -> bool {
         .any(|doc| GestureGate::is_active(ws, doc, cx))
 }
 
+/// The session a gated request came from and the log item it closes.
+#[derive(Clone, Copy)]
+struct Caller {
+    session: SessionId,
+    ticket: Ticket,
+}
+
 struct HistoryApprovalReq {
+    ticket: Ticket,
     session: SessionId,
     req: Request,
     doc_id: DocId,
@@ -1862,8 +1923,12 @@ impl crate::AgentHost {
         item: QueuedApproval,
         error: AgentError,
         cancel_reason: CancelReason,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) {
+        if item.job_id().is_none() {
+            self.activity.fail(item.ticket, &error);
+            cx.notify();
+        }
         if item.is_tier1() {
             self.approval
                 .drop_tier1_challenge(item.session, &item.approval_id);
@@ -1883,6 +1948,7 @@ impl crate::AgentHost {
             window,
         };
         settle_item_error(item, error, cancel_reason, &mut ctx, cx);
+        self.settle_logged_jobs(cx);
     }
 
     /// True if `session` currently has Tier-1 auto-approve enabled in memory (`AQ7`).
@@ -1981,6 +2047,7 @@ impl crate::AgentHost {
             service.host_mut().detaching = false;
             closed
         };
+        self.activity.detached(session);
         cx.notify();
         self.pump_approvals(cx);
         closed
@@ -2153,9 +2220,31 @@ impl crate::AgentHost {
         cancel: CancelToken,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
+        if !needs_approval_gate(req.op()) {
+            return self.submit_ungated_request(session, req, cx);
+        }
+        let ticket = self.begin_request(session, &req, cx);
+        let mut task = self.submit_gated_request(session, req, cancel, ticket, cx);
+        // An answer given at once never reaches the queue, so its log entry is closed here.
+        if task.is_ready()
+            && let Poll::Ready(response) =
+                Pin::new(&mut task).poll(&mut TaskContext::from_waker(Waker::noop()))
+        {
+            self.finish_request(ticket, session, &response, cx);
+            return Task::ready(response);
+        }
+        task
+    }
+
+    fn submit_ungated_request(
+        &mut self,
+        session: SessionId,
+        req: Request,
+        cx: &mut Context<Self>,
+    ) -> Task<Response> {
         let op_name = req.op().name();
         if let Operation::RequestStatus(args) = req.op().clone() {
-            let mut resp = self.handle_internal(session, &req, cx);
+            let mut resp = self.handle_ungated(session, &req, cx);
             if let Ok(Output::RequestStatus(RequestStatus::NotRun)) = resp.outcome()
                 && let Some(cached) = self
                     .approval
@@ -2169,26 +2258,25 @@ impl crate::AgentHost {
             && let Operation::JobCancel(args) = req.op().clone()
         {
             self.cancel_job_approval(session, args.job_id, CancelReason::Client, cx);
-            let resp = self.handle_internal(session, &req, cx);
+            let resp = self.handle_ungated(session, &req, cx);
             return Task::ready(resp);
         }
 
-        let requires_approval_gate = matches!(
-            req.op(),
-            Operation::Apply(_)
-                | Operation::ApplyJob(_)
-                | Operation::Undo(_)
-                | Operation::Redo(_)
-                | Operation::Save(_)
-                | Operation::Close(_)
-        );
-        if !requires_approval_gate {
-            return cx.spawn(async move |this, cx| {
-                this.update(cx, |host, cx| host.handle_internal(session, &req, cx))
-                    .unwrap_or_else(|_| closed_window())
-            });
-        }
+        cx.spawn(async move |this, cx| {
+            this.update(cx, |host, cx| host.handle_ungated(session, &req, cx))
+                .unwrap_or_else(|_| closed_window())
+        })
+    }
 
+    fn submit_gated_request(
+        &mut self,
+        session: SessionId,
+        req: Request,
+        cancel: CancelToken,
+        ticket: Ticket,
+        cx: &mut Context<Self>,
+    ) -> Task<Response> {
+        let op_name = req.op().name();
         if cancel.is_cancelled() {
             return Task::ready(err_response(
                 None,
@@ -2206,6 +2294,7 @@ impl crate::AgentHost {
         // Check app-side terminal key cache first, then AgentService's idempotency cache.
         if let Some((key, canonical, _)) = &wire_key {
             if let Some(cached) = self.approval.lookup_terminal_cache(session, key, canonical) {
+                self.activity.set_approval(ticket, Approval::Repeated);
                 return Task::ready(cached);
             }
             let status_req = Request::new(
@@ -2219,9 +2308,14 @@ impl crate::AgentHost {
             if let Ok(Output::RequestStatus(status)) = status_resp.outcome()
                 && !matches!(status, RequestStatus::NotRun)
             {
+                self.activity.set_approval(ticket, Approval::Repeated);
+                let unstarted = UnstartedTicket::new(ticket, cx);
                 return cx.spawn(async move |this, cx| {
+                    unstarted.start();
                     this.update(cx, |host, cx| {
-                        host.handle_internal(session, &sanitized_req, cx)
+                        let response = host.handle_internal(session, &sanitized_req, cx);
+                        host.finish_request(ticket, session, &response, cx);
+                        response
                     })
                     .unwrap_or_else(|_| closed_window())
                 });
@@ -2242,15 +2336,17 @@ impl crate::AgentHost {
             ));
         }
 
+        let caller = Caller { session, ticket };
         match sanitized_req.op().clone() {
             Operation::Apply(args) => {
-                self.spawn_apply_approval(session, sanitized_req, args, wire_key, cancel, cx)
+                self.spawn_apply_approval(caller, sanitized_req, args, wire_key, cancel, cx)
             }
             Operation::ApplyJob(args) => {
-                self.spawn_apply_job_approval(session, args, wire_key, cancel, cx)
+                self.spawn_apply_job_approval(caller, args, wire_key, cancel, cx)
             }
             Operation::Undo(args) => self.spawn_history_approval(
                 HistoryApprovalReq {
+                    ticket,
                     session,
                     req: sanitized_req,
                     doc_id: args.doc_id,
@@ -2263,6 +2359,7 @@ impl crate::AgentHost {
             ),
             Operation::Redo(args) => self.spawn_history_approval(
                 HistoryApprovalReq {
+                    ticket,
                     session,
                     req: sanitized_req,
                     doc_id: args.doc_id,
@@ -2274,10 +2371,10 @@ impl crate::AgentHost {
                 cx,
             ),
             Operation::Save(args) => {
-                self.spawn_save_approval(session, sanitized_req, args, wire_key, cancel, cx)
+                self.spawn_save_approval(caller, sanitized_req, args, wire_key, cancel, cx)
             }
             Operation::Close(args) => {
-                self.spawn_close_approval(session, sanitized_req, args, wire_key, cancel, cx)
+                self.spawn_close_approval(caller, sanitized_req, args, wire_key, cancel, cx)
             }
             _ => unreachable!("guarded by requires_approval_gate"),
         }
@@ -2285,13 +2382,14 @@ impl crate::AgentHost {
 
     fn spawn_apply_approval(
         &mut self,
-        session: SessionId,
+        caller: Caller,
         req: Request,
         args: omnia_agent::schema::ApplyArgs,
         wire_key: Option<(String, String, OpName)>,
         cancel: CancelToken,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
+        let Caller { session, ticket } = caller;
         let prefs = WiringPrefs::default();
         let symbols = Arc::clone(self.service.symbols());
         let prep = self.turn(cx, |service, _| {
@@ -2370,10 +2468,13 @@ impl crate::AgentHost {
         let pending_id = self.approval.alloc_pending_id();
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
+        let unstarted = UnstartedTicket::new(ticket, cx);
 
         cx.spawn(async move |this, cx| {
+            unstarted.start();
             let mut guard = DropCancelGuard {
                 pending_id,
+                ticket,
                 completed: false,
                 cancel: cancel.clone(),
                 host: host_weak,
@@ -2403,9 +2504,10 @@ impl crate::AgentHost {
                 Err(e) => {
                     guard.completed = true;
                     let resp = err_response(Some(doc_id), Some(live_rev), e);
-                    let _ = this.update(cx, |host, _| {
+                    let _ = this.update(cx, |host, cx| {
                         host.approval
                             .record_terminal_response(session, wire_key.as_ref(), &resp);
+                        host.finish_request(ticket, session, &resp, cx);
                     });
                     return resp;
                 }
@@ -2418,9 +2520,10 @@ impl crate::AgentHost {
                     Some(live_rev),
                     AgentError::new(ErrorKind::Cancelled),
                 );
-                let _ = this.update(cx, |host, _| {
+                let _ = this.update(cx, |host, cx| {
                     host.approval
                         .record_terminal_response(session, wire_key.as_ref(), &resp);
+                    host.finish_request(ticket, session, &resp, cx);
                 });
                 return resp;
             }
@@ -2474,6 +2577,7 @@ impl crate::AgentHost {
                 };
                 let item = QueuedApproval {
                     pending_id,
+                    ticket,
                     session,
                     doc_id,
                     target_document: doc_entity.downgrade(),
@@ -2496,8 +2600,7 @@ impl crate::AgentHost {
                         reply: tx,
                     },
                 };
-                host.approval.queue.push_back(item);
-                host.pump_approvals(cx);
+                host.enqueue_approval(item, cx);
             });
 
             if enqueue_ok.is_err() {
@@ -2507,18 +2610,23 @@ impl crate::AgentHost {
 
             let resp = rx.await.unwrap_or_else(closed_window);
             guard.completed = true;
+            // Closes the log item only when the request was refused before it was queued.
+            let _ = this.update(cx, |host, cx| {
+                host.finish_request(ticket, session, &resp, cx);
+            });
             resp
         })
     }
 
     fn spawn_apply_job_approval(
         &mut self,
-        session: SessionId,
+        caller: Caller,
         args: EditArgs,
         wire_key: Option<(String, String, OpName)>,
         call_cancel: CancelToken,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
+        let Caller { session, ticket } = caller;
         let total_steps = args.operations.len() as u64 + 1;
         let symbols = Arc::clone(self.service.symbols());
         let prefs = WiringPrefs::default();
@@ -2783,6 +2891,7 @@ impl crate::AgentHost {
                         let op_breakdown = summarize_edit_ops(&operations);
                         let item = QueuedApproval {
                             pending_id,
+                            ticket,
                             session,
                             doc_id,
                             target_document: doc_entity.downgrade(),
@@ -2806,8 +2915,7 @@ impl crate::AgentHost {
                                 total_steps,
                             },
                         };
-                        host.approval.queue.push_back(item);
-                        host.pump_approvals(cx);
+                        host.enqueue_approval(item, cx);
                     });
                 }
             }
@@ -2826,6 +2934,7 @@ impl crate::AgentHost {
         cx: &mut Context<Self>,
     ) -> Task<Response> {
         let HistoryApprovalReq {
+            ticket,
             session,
             req,
             doc_id,
@@ -2937,6 +3046,7 @@ impl crate::AgentHost {
         let pending_id = self.approval.alloc_pending_id();
         let item = QueuedApproval {
             pending_id,
+            ticket,
             session,
             doc_id,
             target_document: doc_entity.downgrade(),
@@ -2966,14 +3076,14 @@ impl crate::AgentHost {
                 }
             },
         };
-        self.approval.queue.push_back(item);
-        self.pump_approvals(cx);
+        self.enqueue_approval(item, cx);
 
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
         cx.spawn(async move |_, _| {
             let mut guard = DropCancelGuard {
                 pending_id,
+                ticket,
                 completed: false,
                 cancel,
                 host: host_weak,
@@ -2987,13 +3097,14 @@ impl crate::AgentHost {
 
     fn spawn_save_approval(
         &mut self,
-        session: SessionId,
+        caller: Caller,
         _sanitized_req: Request,
         args: SaveArgs,
         wire_key: Option<(String, String, OpName)>,
         cancel: CancelToken,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
+        let Caller { session, ticket } = caller;
         // Issue the deterministic Tier 2/3 challenge via AgentService (without committing to disk).
         let unkeyed_probe = sanitize_without_key(Operation::Save(SaveArgs {
             approval: None,
@@ -3072,6 +3183,7 @@ impl crate::AgentHost {
         let pending_id = self.approval.alloc_pending_id();
         let item = QueuedApproval {
             pending_id,
+            ticket,
             session,
             doc_id: args.doc_id,
             target_document: doc_entity.downgrade(),
@@ -3096,14 +3208,14 @@ impl crate::AgentHost {
                 reply: tx,
             },
         };
-        self.approval.queue.push_back(item);
-        self.pump_approvals(cx);
+        self.enqueue_approval(item, cx);
 
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
         cx.spawn(async move |_, _| {
             let mut guard = DropCancelGuard {
                 pending_id,
+                ticket,
                 completed: false,
                 cancel,
                 host: host_weak,
@@ -3117,13 +3229,14 @@ impl crate::AgentHost {
 
     fn spawn_close_approval(
         &mut self,
-        session: SessionId,
+        caller: Caller,
         sanitized_req: Request,
         args: CloseArgs,
         wire_key: Option<(String, String, OpName)>,
         cancel: CancelToken,
         cx: &mut Context<Self>,
     ) -> Task<Response> {
+        let Caller { session, ticket } = caller;
         let probe_req = if !args.discard_unsaved {
             sanitized_req.clone()
         } else {
@@ -3194,6 +3307,7 @@ impl crate::AgentHost {
         let pending_id = self.approval.alloc_pending_id();
         let item = QueuedApproval {
             pending_id,
+            ticket,
             session,
             doc_id: args.doc_id,
             target_document: doc_entity.downgrade(),
@@ -3209,14 +3323,14 @@ impl crate::AgentHost {
             wire_key,
             work: PendingWork::Close { args, reply: tx },
         };
-        self.approval.queue.push_back(item);
-        self.pump_approvals(cx);
+        self.enqueue_approval(item, cx);
 
         let host_weak = cx.weak_entity();
         let app = cx.to_async();
         cx.spawn(async move |_, _| {
             let mut guard = DropCancelGuard {
                 pending_id,
+                ticket,
                 completed: false,
                 cancel,
                 host: host_weak,
@@ -3226,6 +3340,14 @@ impl crate::AgentHost {
             guard.completed = true;
             resp
         })
+    }
+
+    /// Queues `item`. The session is now waiting, even while another request holds the dialog, so
+    /// whoever shows its state is told.
+    fn enqueue_approval(&mut self, item: QueuedApproval, cx: &mut Context<Self>) {
+        self.approval.queue.push_back(item);
+        cx.notify();
+        self.pump_approvals(cx);
     }
 
     /// Advances the approval queue: presents the head item when the window is idle and modal-free,
@@ -3273,7 +3395,7 @@ impl crate::AgentHost {
 
             // Session Tier-1 auto-approve (`AQ7`): runs full pre-commit checks without dialog.
             if item.is_tier1() && self.approval.is_session_tier1_auto_approve(item.session) {
-                self.execute_approved_item(item, &ws, cx);
+                self.execute_approved_item(item, Approval::Automatic, &ws, cx);
                 continue;
             }
 
@@ -3538,7 +3660,7 @@ impl crate::AgentHost {
         }
 
         if let Some(ws) = workspace {
-            self.execute_approved_item(item, &ws, cx);
+            self.execute_approved_item(item, Approval::ByYou, &ws, cx);
         } else {
             self.settle_error_item(
                 item,
@@ -3553,9 +3675,11 @@ impl crate::AgentHost {
     fn execute_approved_item(
         &mut self,
         item: QueuedApproval,
+        approval: Approval,
         ws: &Entity<Workspace>,
         cx: &mut Context<Self>,
     ) {
+        self.activity.set_approval(item.ticket, approval);
         // Pre-commit re-check: cancellation, tab presence, DocState::Ready, revision + lineage,
         // and !GestureGate::is_active.
         if let Some(reason) = item.cancel.reason() {
@@ -3589,6 +3713,7 @@ impl crate::AgentHost {
         }
 
         let session = item.session;
+        let ticket = item.ticket;
         let doc_id = item.doc_id;
         let approval_id = item.approval_id.clone();
         let effect_digest = item.effect_digest.clone();
@@ -3604,6 +3729,7 @@ impl crate::AgentHost {
                 ..
             } => {
                 let response = self.handle_internal(session, &request, cx);
+                self.finish_request(ticket, session, &response, cx);
                 if response.outcome().is_ok() {
                     let effect = GuardedEffect::Edit {
                         doc_id,
@@ -3660,6 +3786,7 @@ impl crate::AgentHost {
             PendingWork::Undo { request, reply, .. } | PendingWork::Redo { request, reply, .. } => {
                 let is_undo = matches!(request.op(), Operation::Undo(_));
                 let response = self.handle_internal(session, &request, cx);
+                self.finish_request(ticket, session, &response, cx);
                 if response.outcome().is_ok() {
                     let effect = GuardedEffect::Edit {
                         doc_id,
@@ -3705,6 +3832,7 @@ impl crate::AgentHost {
                         let resp = err_response(Some(doc_id), Some(base_revision), err);
                         self.approval
                             .record_terminal_response(session, wire_key.as_ref(), &resp);
+                        self.finish_request(ticket, session, &resp, cx);
                         reply.send(resp);
                     }
                     Ok(target) if !overwrite && target.exists => {
@@ -3715,6 +3843,7 @@ impl crate::AgentHost {
                         );
                         self.approval
                             .record_terminal_response(session, wire_key.as_ref(), &resp);
+                        self.finish_request(ticket, session, &resp, cx);
                         reply.send(resp);
                     }
                     Ok(_) => {
@@ -3726,6 +3855,7 @@ impl crate::AgentHost {
                         let resp = self.handle_internal(session, &internal_req, cx);
                         self.approval
                             .record_terminal_response(session, wire_key.as_ref(), &resp);
+                        self.finish_request(ticket, session, &resp, cx);
                         reply.send(resp);
                     }
                 }
@@ -3739,6 +3869,7 @@ impl crate::AgentHost {
                 });
                 let internal_req = sanitize_without_key(Operation::Close(args));
                 let resp = self.handle_internal(session, &internal_req, cx);
+                self.finish_request(ticket, session, &resp, cx);
                 self.approval
                     .record_terminal_response(session, wire_key.as_ref(), &resp);
                 reply.send(resp);
@@ -3874,19 +4005,21 @@ impl crate::AgentHost {
         job_id: JobId,
         stop: ExecutionStop,
         progress: Option<Progress>,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> Option<Result<JobState, AgentError>> {
         let workspace = self.workspace().upgrade();
         let window = self.window();
         let (service, names, _) = self.split_approval_parts();
-        window
+        let result = window
             .update(cx, |_, window, cx| {
                 checked_out(service, names, workspace.as_ref(), window, cx, |svc, _| {
                     finish_detached_in_service(svc, session, job_id, stop, progress)
                 })
             })
             .ok()
-            .map(|r| r.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+            .map(|r| r.unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        self.settle_logged_jobs(cx);
+        result
     }
 }
 
@@ -5736,6 +5869,7 @@ mod tests {
         );
         let dead_req = apply_req(doc1, 0, vec![place("DEAD", Pt::ZERO)], None);
         let dead_item = QueuedApproval {
+            ticket: Ticket::default(),
             pending_id: 9_999,
             session: agent.session,
             doc_id: doc1,
