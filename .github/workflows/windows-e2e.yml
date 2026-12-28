@@ -17,6 +17,11 @@ on:
         description: "build (default until an RC exists), latest, a release tag, or a Release workflow run id"
         required: false
         default: build
+      golden_suites:
+        description: "Also run the workspace tests and the Windows golden suites (red until RC3 closes)"
+        type: boolean
+        required: false
+        default: false
   pull_request:
     paths:
       - ".github/workflows/windows-e2e.yml"
@@ -117,6 +122,7 @@ jobs:
             bison
             flex
             diffutils
+            patch
 
       - name: Build Windows packages from this checkout
         if: steps.package.outputs.mode == 'build'
@@ -137,7 +143,6 @@ jobs:
           Get-ChildItem dist\omnia-*-windows-*.sha256 | Copy-Item -Destination e2e-package\
           $commit = (git rev-parse HEAD).Trim()
           "built_from_commit=$commit" | Tee-Object e2e-out/package-build.txt
-          "checkout_commit=$commit" | Tee-Object -Append e2e-out/package-build.txt
           Write-Host "Windows packages built from commit $commit"
 
       - name: Download checks (size, hash, Authenticode)
@@ -148,6 +153,7 @@ jobs:
           $zip = Get-ChildItem e2e-package\omnia-*-windows-*.zip | Select-Object -First 1
           if (-not $msi -or -not $zip) { throw "Windows .msi or .zip missing after resolve/build" }
           $report = @()
+          $problems = @()
           foreach ($pkg in @($msi, $zip)) {
             $hash = (Get-FileHash $pkg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             $sig = Get-AuthenticodeSignature $pkg.FullName
@@ -158,14 +164,15 @@ jobs:
               $sidecarOk = ($expected -eq $hash)
             }
             $sumsOk = $null
-            $sums = Join-Path "e2e-package" "SHA256SUMS.txt"
-            if (-not (Test-Path $sums)) { $sums = "e2e-package\SHA256SUMS.txt" }
-            if (Test-Path "e2e-package\SHA256SUMS.txt") {
-              $line = Get-Content "e2e-package\SHA256SUMS.txt" | Where-Object { ($_ -split '  ', 2)[1] -eq $pkg.Name }
-              if ($line) {
-                $sumsOk = ((($line -split '  ', 2)[0]) -eq $hash)
-              }
+            $sums = "e2e-package\SHA256SUMS.txt"
+            if (Test-Path $sums) {
+              $line = @(Get-Content $sums | Where-Object { ($_ -split '  ', 2)[1] -eq $pkg.Name })
+              # A list that does not name the package is a failure, not a skipped check.
+              $sumsOk = ($line.Count -eq 1) -and ((($line[0] -split '  ', 2)[0]).ToLowerInvariant() -eq $hash)
             }
+            if ($sidecarOk -eq $false) { $problems += "$($pkg.Name) does not match its .sha256 file" }
+            if ($sumsOk -eq $false) { $problems += "$($pkg.Name) does not match SHA256SUMS.txt" }
+            if ($null -eq $sidecarOk -and $null -eq $sumsOk) { $problems += "$($pkg.Name) has no checksum to compare with" }
             # Mark as a downloaded-from-internet file so SmartScreen relevance can be reported.
             Set-Content -Path $pkg.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3`r`n"
             $report += [pscustomobject]@{
@@ -182,6 +189,7 @@ jobs:
           }
           $report | ConvertTo-Json -Depth 4 | Tee-Object e2e-out/download.json
           $report | Format-List | Out-String | Write-Host
+          if ($problems.Count -gt 0) { throw "package checksum check failed: $($problems -join '; ')" }
           "msi=$($msi.FullName)" | Out-File -Append $env:GITHUB_OUTPUT
           "zip=$($zip.FullName)" | Out-File -Append $env:GITHUB_OUTPUT
 
@@ -252,15 +260,22 @@ jobs:
           if ($help -notmatch "usage: omnia") { throw "omnia help did not print usage" }
           if ($appVer -notmatch "omnia-app") { throw "omnia-app --version printed '$appVer'" }
           if ($appHelp -notmatch "usage: omnia-app") { throw "omnia-app --help did not print usage" }
+          # The package says which commit it was built from; a downloaded package is usually
+          # not built from the commit this workflow checked out.
+          $checkout = (git rev-parse HEAD).Trim()
           $buildInfo = Join-Path $root "BUILD-INFO.txt"
-          if (Test-Path $buildInfo) {
-            Copy-Item $buildInfo e2e-out/BUILD-INFO.txt
-            $lines += "BUILD-INFO.txt:"
-            $lines += Get-Content $buildInfo
-          } else {
-            $lines += "BUILD-INFO.txt missing from the installed package"
+          if (-not (Test-Path $buildInfo)) { throw "missing installed file BUILD-INFO.txt" }
+          Copy-Item $buildInfo e2e-out/BUILD-INFO.txt
+          $source = Select-String -Path $buildInfo -Pattern '^source commit\s*:\s*(.+?)\s*$' | Select-Object -First 1
+          if (-not $source) { throw "BUILD-INFO.txt names no source commit" }
+          $packageCommit = $source.Matches[0].Groups[1].Value
+          if ("${{ steps.package.outputs.mode }}" -eq "build" -and $packageCommit -ne $checkout) {
+            throw "package built from this checkout names commit '$packageCommit', expected $checkout"
           }
-          $lines += "workflow checkout commit: $((git rev-parse HEAD).Trim())"
+          $lines += "package commit: $packageCommit"
+          $lines += "workflow checkout commit: $checkout"
+          $lines += "BUILD-INFO.txt:"
+          $lines += Get-Content $buildInfo
           $lines | Tee-Object e2e-out/install-verify.txt
 
       - name: Install GUI automation Python packages
@@ -272,24 +287,19 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $commit = (git rev-parse HEAD).Trim()
           Write-Host "=== package identity before first screenshot ==="
-          Write-Host "workflow checkout commit: $commit"
-          if (Test-Path e2e-out\package-build.txt) { Get-Content e2e-out\package-build.txt | Write-Host }
-          if (Test-Path e2e-out\BUILD-INFO.txt) { Get-Content e2e-out\BUILD-INFO.txt | Write-Host }
-          if (Test-Path e2e-out\install-verify.txt) {
-            Select-String -Path e2e-out\install-verify.txt -Pattern "omnia version:|omnia-app --version:|source commit" | ForEach-Object { $_.Line }
-          }
+          Get-Content e2e-out\install-verify.txt | Write-Host
           Write-Host "=== first launch screenshot follows ==="
           Remove-Item -Recurse -Force "$env:APPDATA\Omnia" -ErrorAction SilentlyContinue
           Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Omnia" -ErrorAction SilentlyContinue
+          $checkout = (git rev-parse HEAD).Trim()
           python scripts/windows-e2e/gui_e2e.py `
             --app "C:\Program Files\Omnia\omnia-app.exe" `
             --cwd "C:\Program Files\Omnia" `
             --examples "C:\Program Files\Omnia\examples" `
             --out e2e-out\gui `
             --save-dir e2e-out\saved `
-            --commit $commit `
+            --checkout-commit $checkout `
             --build-info "C:\Program Files\Omnia\BUILD-INFO.txt"
           if ($LASTEXITCODE -ne 0) { throw "GUI E2E reported failures" }
 
@@ -381,8 +391,12 @@ jobs:
           elseif (((Get-Content -Raw e2e-out\extra\extra-checks.json) | ConvertFrom-Json).git_plugin_ok -ne $true) { $failed += "git-plugin" }
           if ($failed.Count -gt 0) { throw "E2E failures: $($failed -join ', ')" }
 
+  # Manual only until RC3 (docs/release-plan.md) commits the Windows reference images: several
+  # suites have none yet, so on a pull request this job could only be red. ci.yml runs the
+  # workspace tests on every pull request.
   windows-tests:
     name: cargo test --workspace including goldens
+    if: github.event_name == 'workflow_dispatch' && inputs.golden_suites
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
@@ -407,7 +421,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}\omnia-ngspice-artifact
-          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-ucrt64-ngspice-47-${{ hashFiles('scripts/build-ngspice.ps1', 'scripts/ngspice-patches/*') }}
 
       - name: Set up MSYS2 UCRT64 for libngspice build (cache miss only)
         id: msys2
@@ -424,6 +438,7 @@ jobs:
             bison
             flex
             diffutils
+            patch
 
       - name: Build and audit SD12 libngspice-0.dll (cache miss only)
         if: steps.ngspice-cache.outputs.cache-hit != 'true'
@@ -466,11 +481,11 @@ jobs:
           --test sim_workspace_golden --test small_sizes_golden --test theme_golden
           --test sheet --test overlay
 
-      - name: Upload test logs
+      - name: Upload golden actual and difference images
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-e2e-tests
           path: |
-            target/nextest/**
+            target/tmp/golden-*/**
           if-no-files-found: warn

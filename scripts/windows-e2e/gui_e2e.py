@@ -24,12 +24,9 @@ gdi32 = ctypes.windll.gdi32
 kernel32 = ctypes.windll.kernel32
 
 SW_RESTORE = 9
-SW_MINIMIZE = 6
-SW_MAXIMIZE = 3
 SW_SHOW = 5
 HWND_TOP = 0
 SWP_SHOWWINDOW = 0x0040
-WM_CLOSE = 0x0010
 SRCCOPY = 0x00CC0020
 DIB_RGB_COLORS = 0
 BI_RGB = 0
@@ -103,6 +100,64 @@ def window_rect(hwnd: int) -> tuple[int, int, int, int]:
     r = RECT()
     user32.GetWindowRect(hwnd, ctypes.byref(r))
     return r.left, r.top, r.right, r.bottom
+
+
+def wait_until(check, timeout: float = 10.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if check():
+            return True
+        time.sleep(0.2)
+    return bool(check())
+
+
+def wait_for_document(name: str, timeout: float = 15.0) -> tuple[int | None, str]:
+    """Wait until an Omnia window's title names this document (`<name> \u2014 Omnia`, UD1)."""
+    title = ""
+    deadline = time.time() + timeout
+    while True:
+        hwnd = find_window("Omnia")
+        title = window_title(hwnd) if hwnd else ""
+        if title.startswith(name) and title.endswith("\u2014 Omnia"):
+            return hwnd, title
+        if time.time() >= deadline:
+            return None, title
+        time.sleep(0.3)
+
+
+# Title-bar geometry from crates/omnia-app/src/chrome/title_bar.rs, in logical pixels.
+TITLE_BAR_HEIGHT = 36
+CONTROL_PITCH = 30
+CONTROL_MARGIN = 8
+CONTROLS_FROM_RIGHT = {"close": 0, "maximize": 1, "minimize": 2}
+
+
+def title_control_point(hwnd: int, control: str) -> tuple[int, int]:
+    """Screen position of the centre of a drawn title-bar button."""
+    client = RECT()
+    user32.GetClientRect(hwnd, ctypes.byref(client))
+    origin = wintypes.POINT(client.right, client.top)
+    user32.ClientToScreen(hwnd, ctypes.byref(origin))
+    scale = (user32.GetDpiForWindow(hwnd) or 96) / 96
+    from_right = CONTROL_MARGIN + CONTROL_PITCH * (CONTROLS_FROM_RIGHT[control] + 0.5)
+    return int(origin.x - from_right * scale), int(origin.y + TITLE_BAR_HEIGHT / 2 * scale)
+
+
+def click_title_control(hwnd: int, control: str) -> str:
+    """Press a drawn title-bar button with the mouse. Returns a description for the report."""
+    x, y = title_control_point(hwnd, control)
+    width, height = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    if not (0 <= x < width and 0 <= y < height):
+        return f"{control} button at ({x},{y}) is outside the {width}x{height} display; not clicked"
+    # Arrive with a move, so the app sees the pointer over the button before the press.
+    user32.SetCursorPos(x - 4, y + 2)
+    time.sleep(0.15)
+    user32.SetCursorPos(x, y)
+    time.sleep(0.25)
+    user32.mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0)
+    time.sleep(0.1)
+    user32.mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0)
+    return f"clicked the {control} button at ({x},{y})"
 
 
 def focus(hwnd: int) -> None:
@@ -505,11 +560,16 @@ def inspect_saved_connectivity(omnia: Path, save_path: Path) -> dict:
 
 def package_identity(args: argparse.Namespace) -> str:
     lines = []
-    if args.commit:
-        lines.append(f"package commit: {args.commit}")
     build_info = Path(args.build_info) if args.build_info else None
+    info = ""
     if build_info and build_info.exists():
-        lines.append(build_info.read_text(encoding="utf-8", errors="replace").strip())
+        info = build_info.read_text(encoding="utf-8", errors="replace").strip()
+    source = re.search(r"^source commit\s*:\s*(.+?)\s*$", info, re.M)
+    lines.append(f"package commit: {source.group(1) if source else 'unknown'}")
+    if args.checkout_commit:
+        lines.append(f"workflow checkout commit: {args.checkout_commit}")
+    if info:
+        lines.append(info)
     app = Path(args.app)
     cli = app.with_name("omnia.exe")
     for exe, flag in ((cli, "version"), (app, "--version")):
@@ -612,23 +672,16 @@ def run_gui(args: argparse.Namespace) -> int:
         send_keys("^o")
         time.sleep(1)
         opened = dialog_open_path(path)
-        if not opened:
-            # Fallback: launch a second process with the documented CLI path.
-            launch(exe, [str(path)], cwd)
-            time.sleep(3)
-        time.sleep(2)
-        hwnd = find_window("Omnia") or hwnd
+        found, title = wait_for_document(path.stem)
+        hwnd = found or find_window("Omnia") or hwnd
         shot = report.shots / f"04-open-{path.stem}.png"
         screenshot(shot, hwnd)
-        title = window_title(hwnd) if hwnd else ""
-        status = "pass" if opened or path.stem.replace("-", " ")[:4] in title.lower() or "omnia" in title.lower() else "fail"
         report.add(
             f"open-{path.stem}",
-            "pass" if hwnd else "fail",
-            f"opened {name} (dialog={'yes' if opened else 'fallback-cli'}); title={title!r}",
+            "pass" if opened and found else "fail",
+            f"File > Open {name}: dialog handled={opened}; title={title!r}",
             shot.name,
         )
-        _ = status
 
     # Simulate resistor-bridge: select DC OP, Run, fit the sheet, open Results, then read V(vdiv).
     path = examples / "resistor-bridge.omnia"
@@ -708,11 +761,11 @@ def run_gui(args: argparse.Namespace) -> int:
     # Ctrl+N new sheet
     focus(hwnd)
     send_keys("^n")
-    time.sleep(1.5)
-    hwnd = find_window("Omnia") or hwnd
+    found, title = wait_for_document("Untitled")
+    hwnd = found or find_window("Omnia") or hwnd
     shot = report.shots / "07-ctrl-n-new-sheet.png"
     screenshot(shot, hwnd)
-    report.add("ctrl-n", "pass" if hwnd else "fail", f"title={window_title(hwnd)!r}", shot.name)
+    report.add("ctrl-n", "pass" if found else "fail", f"title={title!r}", shot.name)
 
     # Place two resistors above the floating dock, then wire facing pins and
     # require the net count / ERC floating-pin count to show a real connection.
@@ -900,84 +953,93 @@ def run_gui(args: argparse.Namespace) -> int:
         shot.name,
     )
 
-    user32.ShowWindow(hwnd, SW_MINIMIZE)
-    time.sleep(0.6)
-    iconic = bool(user32.IsIconic(hwnd))
-    shot = report.shots / "12-minimized.png"
-    screenshot(shot, hwnd)
-    report.add("minimize", "pass" if iconic else "fail", f"IsIconic={iconic}", shot.name)
-
-    user32.ShowWindow(hwnd, SW_RESTORE)
-    time.sleep(0.5)
-    user32.ShowWindow(hwnd, SW_MAXIMIZE)
-    time.sleep(0.6)
-    zoomed = bool(user32.IsZoomed(hwnd))
-    shot = report.shots / "13-maximized.png"
-    screenshot(shot, hwnd)
-    report.add("maximize", "pass" if zoomed else "fail", f"IsZoomed={zoomed}", shot.name)
-
-    user32.ShowWindow(hwnd, SW_RESTORE)
-    time.sleep(0.4)
-    user32.SetWindowPos(hwnd, HWND_TOP, 40, 40, 1100, 720, SWP_SHOWWINDOW)
+    # Put the whole window on the display: the runner's is 1024x768, and a button that is off
+    # screen cannot be clicked. The size stays above the 960x600 minimum.
+    wanted = (12, 12, 992, 652)
+    user32.SetWindowPos(
+        hwnd,
+        HWND_TOP,
+        wanted[0],
+        wanted[1],
+        wanted[2] - wanted[0],
+        wanted[3] - wanted[1],
+        SWP_SHOWWINDOW,
+    )
     time.sleep(0.5)
     resized = window_rect(hwnd)
-    shot = report.shots / "14-resized.png"
+    shot = report.shots / "12-resized.png"
     screenshot(shot, hwnd)
-    width = resized[2] - resized[0]
-    height = resized[3] - resized[1]
     report.add(
         "resize",
-        "pass" if width >= 960 and height >= 600 else "note",
-        f"rect={resized} size={width}x{height} (min window is 960x600)",
+        "pass" if resized == wanted else "fail",
+        f"asked Windows for {wanted}; window is {resized}",
         shot.name,
     )
 
-    # Click the custom close control at the right of the 36 px title row.
+    # Minimize, maximize, restore and close with the app's own title-bar buttons. Each check
+    # passes only through the button; anything else here is clean-up after a failure.
     dismiss_dialogs()
-    hwnd = find_window("Omnia") or hwnd
-    left, top, right, bottom = window_rect(hwnd)
-    click(right - 18, top + 18)
-    time.sleep(1.5)
-    still = find_window("Omnia")
-    close_via = "title-bar close click"
-    if still:
-        dismiss_dialogs()
-        still = find_window("Omnia")
-    if still:
-        user32.PostMessageW(still, WM_CLOSE, 0, 0)
-        time.sleep(1)
-        still = find_window("Omnia")
-        close_via = "WM_CLOSE"
-    if still:
-        focus(still)
-        send_keys("^q")
-        time.sleep(1)
-        still = find_window("Omnia")
-        close_via = "Ctrl+Q"
+    focus(hwnd)
+    action = click_title_control(hwnd, "minimize")
+    iconic = wait_until(lambda: bool(user32.IsIconic(hwnd)), 5)
+    shot = report.shots / "13-minimized.png"
+    screenshot(shot, hwnd)
+    report.add("minimize", "pass" if iconic else "fail", f"{action}; IsIconic={iconic}", shot.name)
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    time.sleep(0.5)
+
+    focus(hwnd)
+    action = click_title_control(hwnd, "maximize")
+    zoomed = wait_until(lambda: bool(user32.IsZoomed(hwnd)), 5)
+    time.sleep(0.5)
+    shot = report.shots / "14-maximized.png"
+    screenshot(shot, hwnd)
+    report.add("maximize", "pass" if zoomed else "fail", f"{action}; IsZoomed={zoomed}", shot.name)
+
+    if zoomed:
+        action = click_title_control(hwnd, "maximize")
+        restored = wait_until(lambda: not user32.IsZoomed(hwnd), 5)
+        time.sleep(0.5)
+        shot = report.shots / "14b-restored.png"
+        screenshot(shot, hwnd)
+        report.add(
+            "restore",
+            "pass" if restored else "fail",
+            f"{action}; IsZoomed={not restored}; rect={window_rect(hwnd)}",
+            shot.name,
+        )
+    else:
+        report.add("restore", "fail", "not checked: the window did not maximize")
+
+    user32.ShowWindow(hwnd, SW_RESTORE)
+    focus(hwnd)
+    action = click_title_control(hwnd, "close")
+    closed = wait_until(lambda: not user32.IsWindow(hwnd), 10)
     shot = report.shots / "15-after-close.png"
-    screenshot(shot, still)
+    screenshot(shot, hwnd)
     report.add(
         "close",
-        "pass" if not still else "fail",
-        f"window closed via {close_via}" if not still else "window still present after close click, WM_CLOSE and Ctrl+Q",
+        "pass" if closed else "fail",
+        f"{action}; window {'closed' if closed else 'still open after 10 s'}",
         shot.name,
     )
+    if not closed:
+        kill_omnia()
 
     # Reopen saved file if it exists
     if save_path.exists():
-        proc2 = launch(exe, [str(save_path)], cwd)
-        hwnd = wait_for_omnia(45)
+        launch(exe, [str(save_path)], cwd)
+        hwnd, title = wait_for_document(save_path.stem, 45)
         time.sleep(2)
         shot = report.shots / "16-reopen-saved.png"
         screenshot(shot, hwnd)
         report.add(
             "reopen-saved",
             "pass" if hwnd else "fail",
-            f"relaunched with {save_path.name}; title={window_title(hwnd) if hwnd else None!r}",
+            f"relaunched with {save_path.name}; title={title!r}",
             shot.name,
         )
         kill_omnia()
-        _ = proc2
     else:
         report.add("reopen-saved", "fail", "saved file was not created, so reopen was skipped")
 
@@ -995,7 +1057,7 @@ def main() -> int:
     parser.add_argument("--examples", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--save-dir", required=True)
-    parser.add_argument("--commit", default="")
+    parser.add_argument("--checkout-commit", default="")
     parser.add_argument("--build-info", default="")
     args = parser.parse_args()
     if os.name != "nt":
