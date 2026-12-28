@@ -39,6 +39,7 @@ use crate::{
         hierarchy::{DesignLine, HierarchyEvent, HierarchyView},
         inspector::PartInspector,
         project::{DesignEntry, ProjectEvent, ProjectView},
+        project_files::{self, ProjectFiles},
         toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
         visibility::VisibilityEvent,
     },
@@ -212,6 +213,7 @@ pub struct Workspace {
     sheet: Option<Sheet>,
     theme_observer: ThemeObserver,
     renders: u64,
+    draws_unseen: bool,
 }
 
 impl Sheet {
@@ -232,6 +234,13 @@ impl Sheet {
         self.window_visible
             && self.state.read(cx).screen == ScreenKind::Workspace
             && self.docks.resolve(self.area).toolbox.is_some()
+    }
+
+    /// The Toolbox left the screen: its tree catches up when it returns, and the Project tree
+    /// reads its folders again then (UQ30).
+    fn tree_left_screen(&mut self) {
+        self.tree_stale = true;
+        self.project_files.hide();
     }
 
     /// Whether anything on screen follows the selected part: the expanded Inspector, or the
@@ -314,6 +323,7 @@ impl Sheet {
             designs,
             active: self.active,
             instruments,
+            closed: self.project_files.closed().clone(),
         }
     }
 }
@@ -385,6 +395,8 @@ struct Sheet {
     last_instrument_result_version: u64,
     /// The shown tree missed a change while its dock was off screen.
     tree_stale: bool,
+    /// The closed designs the Project tree lists (UQ30).
+    project_files: ProjectFiles,
     _instruments_subscription: Subscription,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
@@ -417,7 +429,8 @@ struct Sheet {
     visibility_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
-    /// Whether frames drawn for the window are shown (GPUI's `Window::is_visible`).
+    /// Whether frames drawn for the window are shown (GPUI's `Window::is_visible`), or are to be
+    /// complete all the same; see [`Workspace::draw_unseen`].
     window_visible: bool,
     _window_visibility: Option<Subscription>,
 }
@@ -430,6 +443,7 @@ impl Workspace {
             sheet: None,
             theme_observer: ThemeObserver::default(),
             renders: 0,
+            draws_unseen: false,
         }
     }
 
@@ -703,6 +717,7 @@ impl Workspace {
             last_scope_result_version: 0,
             last_instrument_result_version: 0,
             tree_stale: false,
+            project_files: ProjectFiles::default(),
             _instruments_subscription: instruments_subscription,
             readouts,
             toast_layer,
@@ -893,6 +908,12 @@ impl Workspace {
         }
     }
 
+    /// Draws the Toolbox's trees although the window is never shown, for one that is only
+    /// rendered to an image, as the golden suites do. Call it before the first frame.
+    pub fn draw_unseen(&mut self) {
+        self.draws_unseen = true;
+    }
+
     fn bind_window_subscriptions(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
@@ -900,7 +921,8 @@ impl Workspace {
         if sheet.window_subscriptions_bound {
             return;
         }
-        sheet.window_visible = window.is_visible();
+        let unseen = self.draws_unseen;
+        sheet.window_visible = unseen || window.is_visible();
         let workspace = cx.entity().downgrade();
         sheet._window_visibility =
             Some(window.observe_window_visibility(move |visibility, _, cx| {
@@ -908,9 +930,11 @@ impl Workspace {
                     let Some(sheet) = &mut this.sheet else {
                         return;
                     };
-                    sheet.window_visible = visibility.is_visible();
-                    // The next frame feeds the tree what it missed.
-                    if sheet.window_visible && sheet.tree_stale {
+                    sheet.window_visible = unseen || visibility.is_visible();
+                    if !sheet.window_visible {
+                        sheet.tree_left_screen();
+                    } else if sheet.tree_stale {
+                        // The next frame feeds the tree what it missed.
                         cx.notify();
                     }
                 });
@@ -962,8 +986,11 @@ impl Workspace {
             Some(cx.subscribe_in(
                 &project,
                 window,
-                |this, _, event: &ProjectEvent, window, cx| match *event {
-                    ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
+                |this, _, event: &ProjectEvent, window, cx| match event {
+                    ProjectEvent::Activate(id) => this.activate_design_by_id(*id, window, cx),
+                    ProjectEvent::Open(path) => {
+                        this.open_paths(vec![path.to_path_buf()], window, cx)
+                    }
                 },
             )),
         ];
@@ -2455,9 +2482,12 @@ impl Workspace {
 
     /// Updates the shared [`CommandState::screen`] when `Shell` switches screens (`U3.4`).
     pub fn set_screen_kind(&mut self, screen: ScreenKind, cx: &mut Context<Self>) {
-        let Some(sheet) = &self.sheet else {
+        let Some(sheet) = &mut self.sheet else {
             return;
         };
+        if screen != ScreenKind::Workspace {
+            sheet.tree_left_screen();
+        }
         sheet.state.update(cx, |state, cx| {
             if state.screen != screen {
                 state.screen = screen;
@@ -2600,6 +2630,9 @@ impl Workspace {
         if matches!(event, DocumentEvent::Modified(_) | DocumentEvent::Changed) {
             let docs = sheet.documents.clone();
             sheet.recovery.on_doc_changed(emitter, &docs, cx);
+        }
+        if matches!(event, DocumentEvent::Saved) {
+            sheet.project_files.saved();
         }
         // A rename, Save As (folder), load or count change reaches the Project tree whichever
         // tab it happened in (UD22).
@@ -2809,9 +2842,45 @@ impl Workspace {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
-        sheet.tree_stale = !sheet.toolbox_on_screen(cx);
-        if !sheet.tree_stale {
-            self.feed_tree(cx);
+        if !sheet.toolbox_on_screen(cx) {
+            sheet.tree_left_screen();
+            return;
+        }
+        if sheet.toolbox_tab(cx) != Some(ToolboxTab::Project) {
+            sheet.project_files.hide();
+        }
+        self.feed_tree(cx);
+    }
+
+    /// How many folder reads the Project tree has started (UQ30).
+    pub fn project_folder_reads(&self) -> u64 {
+        self.sheet
+            .as_ref()
+            .map_or(0, |sheet| sheet.project_files.reads())
+    }
+
+    /// Reads the folders that wait for it in the background (UQ30, UB10).
+    fn read_project_folders(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        while let Some(folder) = sheet.project_files.start_next() {
+            let open = sheet.project_files.open().to_vec();
+            let read = cx.background_executor().spawn({
+                let folder = folder.clone();
+                async move { project_files::read_folder(&folder, &open) }
+            });
+            cx.spawn(async move |this, cx| {
+                let contents = read.await;
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(sheet) = &mut this.sheet {
+                        sheet.project_files.finish(folder, contents);
+                    }
+                    this.sync_project(cx);
+                    this.read_project_folders(cx);
+                });
+            })
+            .detach();
         }
     }
 
@@ -2827,10 +2896,21 @@ impl Workspace {
                 pane.update(cx, |pane, cx| pane.set_view(view, cx));
             }
             Some(ToolboxTab::Project) => {
+                let paths = sheet
+                    .documents
+                    .iter()
+                    .filter_map(|document| document.read(cx).path().map(PathBuf::from))
+                    .collect();
+                sheet.project_files.show(paths);
                 let view = sheet.project_view(cx);
                 sheet
                     .toolbox
                     .update(cx, |toolbox, cx| toolbox.set_project_view(view, cx));
+                // Deferred, so the events of one Save As start one read.
+                let workspace = cx.entity().downgrade();
+                cx.defer(move |cx| {
+                    let _ = workspace.update(cx, |this, cx| this.read_project_folders(cx));
+                });
             }
             Some(ToolboxTab::Visibility) | None => {}
         }
@@ -5258,6 +5338,9 @@ impl Render for Workspace {
             self.feed_tree(cx);
         }
         let sheet = self.sheet.as_mut().expect("checked above");
+        if toolbox.is_none() {
+            sheet.tree_left_screen();
+        }
         // A dock the window became too small for takes its splitter along mid-drag (11.6.2).
         let drawn = match sheet.splitter_drag {
             Some(DraggedSplitter::Toolbox | DraggedSplitter::Inspector) => toolbox.is_some(),

@@ -38,6 +38,11 @@ impl<K: Clone + PartialEq + 'static> Reveal<K> {
         self.shown.replace(None);
     }
 
+    /// How far the area is scrolled: 0 at its top, negative below.
+    pub fn offset(&self) -> Pixels {
+        self.scroll.offset().y
+    }
+
     /// A vertical scrolling column for the rows.
     pub fn area(&self, id: impl Into<ElementId>) -> Stateful<Div> {
         div()

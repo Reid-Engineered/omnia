@@ -1,17 +1,19 @@
 //! The Toolbox's Project tree (UD22, UD24, UK17): the open designs grouped by folder, in order of
 //! first appearance in the tab list, with untitled designs sharing one `Unsaved` group (chosen),
-//! above the Sheet summary card. The Hierarchy tree (`panels::hierarchy`) draws its rows with
+//! above the Sheet summary card. Under a folder's open designs come its closed ones (UQ30). The Hierarchy tree (`panels::hierarchy`) draws its rows with
 //! this module's sizes and helpers.
 //!
-//! The tree is derived UI, not a project file (UQ3, UQ22). [`ProjectView`] is the cached input,
-//! built by the workspace from the open documents on tab-list changes and the relevant
-//! `DocumentEvent`s (the pane never reads a `Doc` itself, and nothing scans a directory).
+//! The tree is derived UI, not a project file (UQ3). [`ProjectView`] is the cached input, built
+//! by the workspace from the open documents on tab-list changes and the relevant
+//! `DocumentEvent`s, and from the folder listings of [`super::project_files`] (the pane itself
+//! reads neither a `Doc` nor a directory).
 //! [`ProjectView::rows`] turns it, the search text and the collapsed rows into the rows drawn. A
 //! count the document does not supply is hidden, never shown as a placeholder.
 //!
 //! Pointer activation uses the chrome button path (no GPUI focus move, no mouse-down refresh;
 //! UG15, UG16, UQ14). A design row asks the workspace to activate that design, which is the tab
-//! strip's `Workspace::activate` path; chevrons only expand or collapse.
+//! strip's `Workspace::activate` path, and a closed design's row asks it to open the file;
+//! chevrons only expand or collapse. Only the rows near the ones in view are built.
 //!
 //! A tree is one UINV12 stop after its search field (UD24). Up and Down move a cursor row, which
 //! carries the focus ring and stays in view; Enter or Space activates it, Left and Right
@@ -22,7 +24,7 @@
 //! the chevrons say (chosen: a collapsed group must not hide a match); the chevrons' own state is
 //! kept and returns when the search is cleared.
 
-use super::{reveal::Reveal, toolbox::focus_ring};
+use super::{project_files::ClosedDesigns, reveal::Reveal, toolbox::focus_ring};
 use crate::{
     fonts,
     theme::{self, ThemeObserver},
@@ -33,12 +35,19 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, App, Context, ElementId, Entity, EventEmitter, FocusHandle, Focusable as _,
-    FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString, Subscription, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, ElementId, Entity, EventEmitter, FocusHandle,
+    Focusable as _, FontWeight, IntoElement, KeyDownEvent, Render, Role, SharedString,
+    Subscription, Window, canvas, div, prelude::*, px,
 };
 use omnia_theme::Theme;
-use std::{cell::Cell, collections::BTreeSet, path::PathBuf, rc::Rc};
+use std::{
+    cell::Cell,
+    collections::BTreeSet,
+    ops::Range,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 /// Tree row height, all of it clickable (UK17).
 pub const ROW_HEIGHT: f32 = 24.0;
@@ -60,6 +69,9 @@ pub(super) const TREE_INSET: f32 = 6.0;
 /// Below this pane height the search field scrolls with the rows, so that a row still fits
 /// (chosen: the search field and two rows).
 pub(super) const SHORT_PANE: f32 = 96.0;
+/// Rows built above the first in view: what the search field, the tree's padding and a partly
+/// shown row can take.
+const ROWS_BEFORE: usize = 3;
 /// Search field corner radius (UK15).
 pub const SEARCH_RADIUS: f32 = 7.0;
 /// Summary card corner radius (UK15).
@@ -103,6 +115,8 @@ pub struct ProjectView {
     pub active: Option<usize>,
     /// Instrument-class placed parts of the active design (UQ27); `None` when unavailable.
     pub instruments: Option<usize>,
+    /// The closed designs in the open designs' folders (UQ30).
+    pub closed: Arc<ClosedDesigns>,
 }
 
 /// What a group is keyed by.
@@ -127,6 +141,8 @@ pub enum RowKey {
     Group(GroupKey),
     /// A design, by its document id.
     Design(u64),
+    /// A design that is not open, by its file.
+    Closed(Arc<Path>),
 }
 
 /// One drawn row, in display order.
@@ -135,7 +151,9 @@ pub struct Row {
     pub key: RowKey,
     pub label: SharedString,
     pub depth: usize,
-    /// A folder row's open-design count; `None` hides it.
+    /// Its 1-based place among its siblings and their number.
+    pub place: (usize, usize),
+    /// A folder row's design count, open and closed; `None` hides it.
     pub count: Option<usize>,
     /// `Some(expanded)` when the row has a chevron.
     pub expanded: Option<bool>,
@@ -167,11 +185,13 @@ impl ProjectView {
         groups
     }
 
-    /// The folder groups and their designs. The search filters folder and design names; a folder
-    /// whose own name matches keeps all its designs.
+    /// The folder groups and their designs: the open ones in tab order, then the closed ones by
+    /// name. The search filters folder and design names; a folder whose own name matches keeps
+    /// all its designs.
     pub fn rows(&self, query: &str, collapsed: &BTreeSet<RowKey>) -> Vec<Row> {
         let searching = !query.is_empty();
         let mut rows = Vec::new();
+        let mut groups = 0;
         for group in self.groups() {
             let group_match = matches(query, &group.name);
             let designs: Vec<usize> = group
@@ -180,16 +200,27 @@ impl ProjectView {
                 .copied()
                 .filter(|&index| group_match || matches(query, &self.designs[index].name))
                 .collect();
-            if designs.is_empty() {
+            let listed = match &group.key {
+                GroupKey::Folder(folder) => self.closed.get(folder).map_or(&[][..], Vec::as_slice),
+                GroupKey::Unsaved => &[],
+            };
+            let closed: Vec<_> = listed
+                .iter()
+                .filter(|design| group_match || matches(query, &design.name))
+                .collect();
+            let siblings = designs.len() + closed.len();
+            if siblings == 0 {
                 continue;
             }
             let key = RowKey::Group(group.key.clone());
+            groups += 1;
             let expanded = searching || !collapsed.contains(&key);
             rows.push(Row {
                 key,
                 label: group.name.clone(),
                 depth: 0,
-                count: Some(group.designs.len()),
+                place: (groups, 0),
+                count: Some(group.designs.len() + listed.len()),
                 expanded: Some(expanded),
                 active: false,
                 selected: false,
@@ -197,19 +228,35 @@ impl ProjectView {
             if !expanded {
                 continue;
             }
-            for index in designs {
+            for (n, index) in designs.iter().copied().enumerate() {
                 let design = &self.designs[index];
                 let active = self.active == Some(index);
                 rows.push(Row {
                     key: RowKey::Design(design.id),
                     label: design.name.clone(),
                     depth: 1,
+                    place: (n + 1, siblings),
                     count: None,
                     expanded: None,
                     active,
                     selected: active,
                 });
             }
+            for (n, design) in closed.into_iter().enumerate() {
+                rows.push(Row {
+                    key: RowKey::Closed(design.path.clone()),
+                    label: design.name.clone(),
+                    depth: 1,
+                    place: (designs.len() + n + 1, siblings),
+                    count: None,
+                    expanded: None,
+                    active: false,
+                    selected: false,
+                });
+            }
+        }
+        for row in rows.iter_mut().filter(|row| row.depth == 0) {
+            row.place.1 = groups;
         }
         rows
     }
@@ -218,6 +265,34 @@ impl ProjectView {
     pub fn active_design(&self) -> Option<&DesignEntry> {
         self.active.and_then(|index| self.designs.get(index))
     }
+}
+
+/// The rows to build of `len`: those in view with the pane scrolled by `offset`, for a pane as
+/// high as the window at most, and the `cursor`'s, which the keyboard may bring into view. What
+/// lies between is a gap of the same height, so a folder of thousands costs what a small one does.
+fn built_rows(len: usize, cursor: Option<usize>, offset: f32, height: f32) -> Vec<Range<usize>> {
+    let shown = (height / ROW_HEIGHT).ceil() as usize + 1;
+    // A list that just got shorter is scrolled back only after this frame is built. The search
+    // field may scroll above the rows, so they can start later than `offset` says, never earlier.
+    let start = ((offset / ROW_HEIGHT) as usize)
+        .saturating_sub(ROWS_BEFORE)
+        .min(len.saturating_sub(shown + ROWS_BEFORE));
+    let view = start..(start + shown + ROWS_BEFORE).min(len);
+    match cursor {
+        Some(at) if at < view.start => vec![at..at + 1, view],
+        Some(at) if at >= view.end && at < len => vec![view, at..at + 1],
+        _ => vec![view],
+    }
+}
+
+/// The space rows that are not built would take.
+fn gap(rows: Range<usize>) -> Option<AnyElement> {
+    (!rows.is_empty()).then(|| {
+        div()
+            .flex_none()
+            .h(px(ROW_HEIGHT * rows.len() as f32))
+            .into_any_element()
+    })
 }
 
 /// A folder group's name: the folder's own name, or its whole path when it has none (a root).
@@ -248,11 +323,13 @@ pub(super) fn matches(query: &str, text: &str) -> bool {
 }
 
 /// What the tree tells the workspace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProjectEvent {
     /// The design with this document id was activated by its row (UD22): the workspace calls
     /// `Workspace::activate`, the tab strip's path.
     Activate(u64),
+    /// A closed design's row was activated: the workspace opens the file as `Open…` does.
+    Open(Arc<Path>),
 }
 
 /// The Project pane view (UD22, UD24).
@@ -262,6 +339,13 @@ pub struct ProjectPane {
     /// The search text, trimmed and lower-cased.
     query: String,
     collapsed: BTreeSet<RowKey>,
+    /// The rows drawn now, in display order; rebuilt when the view, the search or a chevron
+    /// changes.
+    rows: Rc<Vec<Row>>,
+    /// The rows as they were when the last single click or first click of a double click ended.
+    clicked_rows: Rc<Vec<Row>>,
+    row_rebuilds: u64,
+    rows_built: usize,
     tree_focus: FocusHandle,
     /// The row the arrow keys last reached or a click last hit; see [`Self::cursor_index`].
     cursor: Option<RowKey>,
@@ -288,6 +372,7 @@ impl ProjectPane {
                         let next = normalize(field.read(cx).text());
                         if this.query != next {
                             this.query = next;
+                            this.rebuild_rows();
                             cx.notify();
                         }
                     }
@@ -296,6 +381,7 @@ impl ProjectPane {
                             field.update(cx, |field, cx| field.set_text_in("", None, cx));
                             if !this.query.is_empty() {
                                 this.query.clear();
+                                this.rebuild_rows();
                                 cx.notify();
                             }
                         }
@@ -308,6 +394,10 @@ impl ProjectPane {
             search,
             query: String::new(),
             collapsed: BTreeSet::new(),
+            rows: Rc::default(),
+            clicked_rows: Rc::default(),
+            row_rebuilds: 0,
+            rows_built: 0,
             // The search field has index 0, so the tree follows it.
             tree_focus: cx.focus_handle().tab_index(1),
             cursor: None,
@@ -347,8 +437,23 @@ impl ProjectPane {
     }
 
     /// The rows drawn now, in display order.
-    pub fn visible_rows(&self) -> Vec<Row> {
-        self.view.rows(&self.query, &self.collapsed)
+    pub fn visible_rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    /// How many times the list of rows was rebuilt.
+    pub fn row_rebuilds(&self) -> u64 {
+        self.row_rebuilds
+    }
+
+    /// How many rows the last render built.
+    pub fn rows_built(&self) -> usize {
+        self.rows_built
+    }
+
+    fn rebuild_rows(&mut self) {
+        self.row_rebuilds += 1;
+        self.rows = Rc::new(self.view.rows(&self.query, &self.collapsed));
     }
 
     /// The tree's one focus handle (a UINV12 stop while it has rows, UD24).
@@ -359,10 +464,7 @@ impl ProjectPane {
     /// The display index of the row the keyboard acts on: the cursor's row while it is drawn,
     /// else the selected row, else the first.
     pub fn cursor_index(&self) -> Option<usize> {
-        self.cursor_in(&self.visible_rows())
-    }
-
-    fn cursor_in(&self, rows: &[Row]) -> Option<usize> {
+        let rows = &self.rows;
         self.cursor
             .as_ref()
             .and_then(|key| rows.iter().position(|row| row.key == *key))
@@ -379,16 +481,15 @@ impl ProjectPane {
 
     /// Moves the cursor one row up or down, stopping at the ends.
     fn move_cursor(&mut self, down: bool, cx: &mut Context<Self>) {
-        let rows = self.visible_rows();
-        let Some(at) = self.cursor_in(&rows) else {
+        let Some(at) = self.cursor_index() else {
             return;
         };
         let next = if down {
-            (at + 1).min(rows.len() - 1)
+            (at + 1).min(self.rows.len() - 1)
         } else {
             at.saturating_sub(1)
         };
-        self.set_cursor(rows[next].key.clone(), cx);
+        self.set_cursor(self.rows[next].key.clone(), cx);
     }
 
     /// Replaces the cached view; notifies only when it changed. The design that just became
@@ -397,7 +498,17 @@ impl ProjectPane {
         if self.view == view {
             return;
         }
+        // Counts change with every placed part, and the rows of a large folder do not.
+        let same_rows = self.view.active == view.active
+            && self.view.closed == view.closed
+            && self.view.designs.len() == view.designs.len()
+            && std::iter::zip(&self.view.designs, &view.designs)
+                .all(|(a, b)| (a.id, &a.name, &a.folder) == (b.id, &b.name, &b.folder));
         self.view = view;
+        if same_rows {
+            cx.notify();
+            return;
+        }
         let active = self.view.active_design().map(|design| design.id);
         if active != self.last_active {
             self.last_active = active;
@@ -423,28 +534,30 @@ impl ProjectPane {
             .map(|group| RowKey::Group(group.key))
             .collect();
         self.collapsed.retain(|key| live.contains(key));
+        self.rebuild_rows();
         cx.notify();
     }
 
     /// Expands or collapses a row; only rows with a chevron change. A cursor on a row that a
     /// collapse hides moves to the collapsed row.
     pub fn set_expanded(&mut self, key: &RowKey, expanded: bool, cx: &mut Context<Self>) {
-        let rows = self.visible_rows();
-        if !rows
+        if !self
+            .rows
             .iter()
             .any(|row| row.key == *key && row.expanded.is_some())
         {
             return;
         }
-        let cursor = self.cursor_in(&rows).map(|at| rows[at].key.clone());
+        let cursor = self.cursor_index().map(|at| self.rows[at].key.clone());
         let changed = if expanded {
             self.collapsed.remove(key)
         } else {
             self.collapsed.insert(key.clone())
         };
         if changed {
+            self.rebuild_rows();
             if let Some(cursor) = cursor
-                && !self.visible_rows().iter().any(|row| row.key == cursor)
+                && !self.rows.iter().any(|row| row.key == cursor)
             {
                 self.cursor = Some(key.clone());
             }
@@ -457,8 +570,19 @@ impl ProjectPane {
     pub fn activate_row(&mut self, key: &RowKey, cx: &mut Context<Self>) {
         match key {
             RowKey::Design(id) => cx.emit(ProjectEvent::Activate(*id)),
+            RowKey::Closed(path) => cx.emit(ProjectEvent::Open(path.clone())),
             RowKey::Group(_) => self.toggle(key, cx),
         }
+    }
+
+    /// Whether a click on `key`'s row, drawn at `n`, was meant for it. The first click of a double
+    /// click may have moved another row under the pointer, which the second must leave alone.
+    fn accepts_click(&mut self, event: &ClickEvent, n: usize, key: &RowKey) -> bool {
+        if event.click_count() <= 1 {
+            self.clicked_rows = self.rows.clone();
+            return true;
+        }
+        self.clicked_rows.get(n).is_some_and(|row| row.key == *key)
     }
 
     fn toggle(&mut self, key: &RowKey, cx: &mut Context<Self>) {
@@ -474,11 +598,10 @@ impl ProjectPane {
             "up" => self.move_cursor(false, cx),
             "down" => self.move_cursor(true, cx),
             key @ ("enter" | "space" | "left" | "right") if !event.is_held => {
-                let rows = self.visible_rows();
-                let Some(at) = self.cursor_in(&rows) else {
+                let Some(at) = self.cursor_index() else {
                     return false;
                 };
-                let row = &rows[at].key;
+                let row = &self.rows[at].key.clone();
                 match key {
                     "left" => self.set_expanded(row, false, cx),
                     "right" => self.set_expanded(row, true, cx),
@@ -507,19 +630,32 @@ impl ProjectPane {
         let (selector, icon) = match row.key {
             RowKey::Group(_) => (format!("{prefix}-group-{n}"), "folder-open"),
             RowKey::Design(_) => (format!("{prefix}-design-{n}"), "file"),
+            RowKey::Closed(_) => (format!("{prefix}-closed-{n}"), "file"),
         };
+        let closed = matches!(row.key, RowKey::Closed(_));
         let group = SharedString::from(format!("{prefix}-row-{n}"));
+        // Keyed by what the row is, not where: a press must not carry over to another file when
+        // a folder read moves the rows.
+        let row_id = match &row.key {
+            RowKey::Group(key) => format!("{prefix}-group-{key:?}"),
+            RowKey::Design(id) => format!("{prefix}-design-{id}"),
+            RowKey::Closed(path) => format!("{prefix}-closed-{path:?}"),
+        };
 
         // The chevron is its own button beside the label, so a press on it never reaches the
         // row's activation.
         let chevron = row.expanded.map(|expanded| {
             let handler: ClickHandler = {
                 let (pane, key) = (pane.clone(), row.key.clone());
-                Rc::new(move |_, _, cx| {
-                    let _ = pane.update(cx, |pane, cx| pane.toggle(&key, cx));
+                Rc::new(move |event, _, cx| {
+                    let _ = pane.update(cx, |pane, cx| {
+                        if pane.accepts_click(event, n, &key) {
+                            pane.toggle(&key, cx);
+                        }
+                    });
                 })
             };
-            let chevron_id: ElementId = format!("{prefix}-chevron-{n}").into();
+            let chevron_id: ElementId = format!("{row_id}-chevron").into();
             let element = div()
                 .id(chevron_id.clone())
                 .debug_selector(move || format!("{prefix}-chevron-{n}"))
@@ -554,11 +690,14 @@ impl ProjectPane {
                 .h_full()
                 .into_any_element()
         };
-        let label_id: ElementId = format!("{prefix}-label-{n}").into();
+        let label_id: ElementId = format!("{row_id}-label").into();
         let label_handler: ClickHandler = {
             let (pane, key) = (pane, row.key.clone());
-            Rc::new(move |_, _, cx| {
+            Rc::new(move |event, _, cx| {
                 let _ = pane.update(cx, |pane, cx| {
+                    if !pane.accepts_click(event, n, &key) {
+                        return;
+                    }
                     pane.set_cursor(key.clone(), cx);
                     pane.activate_row(&key, cx);
                 });
@@ -589,7 +728,11 @@ impl ProjectPane {
                         FontWeight::NORMAL
                     })
                     .text_size(px(12.5))
-                    .text_color(theme::color(active.text_primary))
+                    .text_color(theme::color(if closed {
+                        active.text_secondary
+                    } else {
+                        active.text_primary
+                    }))
                     .child(row.label.clone()),
             )
             .when_some(row.count, |label, count| {
@@ -620,12 +763,15 @@ impl ProjectPane {
             .debug_selector(move || fill_selector.clone());
 
         let mut element = div()
-            .id(ElementId::Name(group.clone()))
+            .id(ElementId::Name(row_id.into()))
             .debug_selector(move || selector.clone())
             .group(group)
             .role(Role::TreeItem)
             .aria_label(row.label.clone())
             .aria_level(row.depth + 1)
+            .aria_position_in_set(row.place.0)
+            .aria_size_of_set(row.place.1)
+            .when(closed, |row| row.aria_description("not open"))
             .aria_selected(row.selected)
             .relative()
             .flex_none()
@@ -866,9 +1012,8 @@ impl Render for ProjectPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
-        let rows = self.visible_rows();
-        let empty = rows.is_empty();
-        let cursor = self.cursor_in(&rows);
+        let empty = self.rows.is_empty();
+        let cursor = self.cursor_index();
         let tree_focused = self.tree_focus.is_focused(window);
         let ring = tree_focused && window.last_input_was_keyboard();
         if empty && tree_focused {
@@ -880,10 +1025,20 @@ impl Render for ProjectPane {
             self.reveal.reset();
         }
         let view = cx.entity_id();
-        let rows: Vec<AnyElement> = rows
-            .iter()
-            .enumerate()
-            .map(|(n, row)| {
+        let built = built_rows(
+            self.rows.len(),
+            cursor,
+            -f32::from(self.reveal.offset()),
+            f32::from(window.viewport_size().height),
+        );
+        self.rows_built = built.iter().map(Range::len).sum();
+        let mut next = 0;
+        let mut rows: Vec<AnyElement> = Vec::with_capacity(self.rows_built + built.len() + 1);
+        for range in built {
+            rows.extend(gap(next..range.start));
+            next = range.end;
+            rows.extend(range.map(|n| {
+                let row = &self.rows[n];
                 if cursor != Some(n) {
                     return self.render_row(n, row, (false, false), active, window, cx);
                 }
@@ -894,15 +1049,16 @@ impl Render for ProjectPane {
                         focus.is_focused(window).then(|| Some(key.clone()))
                     })
                     .into_any_element()
-            })
-            .collect();
+            }));
+        }
+        rows.extend(gap(next..self.rows.len()));
         let card = self.render_card(active);
         let prefix = "project";
         let tree = div()
             .id(ElementId::Name(format!("{prefix}-tree").into()))
             .debug_selector(move || format!("{prefix}-tree"))
             .role(Role::Tree)
-            .aria_label("Open designs")
+            .aria_label("Designs")
             // An empty tree is not a stop.
             .track_focus(&self.tree_focus.clone().tab_stop(!empty))
             .on_key_down(cx.listener(|pane, event: &KeyDownEvent, _, cx| {
@@ -1006,6 +1162,7 @@ mod tests {
             designs,
             active,
             instruments: Some(1),
+            closed: Arc::default(),
         }
     }
 
@@ -1075,6 +1232,7 @@ mod tests {
             designs: vec![loading],
             active: Some(0),
             instruments: None,
+            closed: Arc::default(),
         };
         assert_eq!(
             project(&v, "", &BTreeSet::new())[0].count,
@@ -1127,6 +1285,84 @@ mod tests {
         assert_eq!(labels(&project(&v, "x", &collapsed)), ["a", "x"]);
     }
 
+    /// UQ30: closed designs follow the open ones of their folder, in the search and the folder's
+    /// count too, and every row knows its place.
+    #[test]
+    fn uq30_closed_designs_follow_the_open_ones() {
+        use crate::panels::project_files::ClosedDesign;
+        let closed = |folder: &str, names: &[&str]| {
+            let design = |name: &&str| ClosedDesign {
+                path: Path::new(folder).join(format!("{name}.omnia")).into(),
+                name: name.to_string().into(),
+            };
+            (folder.into(), names.iter().map(design).collect())
+        };
+        let v = ProjectView {
+            closed: Arc::new(ClosedDesigns::from([
+                closed("/w/a", &["amp", "bias"]),
+                closed("/w/b", &[]),
+            ])),
+            ..view(
+                vec![
+                    design(1, "x", Some("/w/a/x.omnia")),
+                    design(2, "y", Some("/w/b/y.omnia")),
+                    design(3, "Untitled 1", None),
+                ],
+                Some(0),
+            )
+        };
+        let none = BTreeSet::new();
+        let rows = project(&v, "", &none);
+        let all = ["a", "x", "amp", "bias", "b", "y", "Unsaved", "Untitled 1"];
+        assert_eq!(labels(&rows), all);
+        let places: Vec<_> = rows.iter().map(|row| row.place).collect();
+        let (one, only) = ((1, 3), (1, 1));
+        assert_eq!(
+            places,
+            [one, one, (2, 3), (3, 3), (2, 3), only, (3, 3), only]
+        );
+        assert_eq!(rows[0].count, Some(3), "open and closed");
+        assert_eq!(
+            rows[2].key,
+            RowKey::Closed(Path::new("/w/a/amp.omnia").into())
+        );
+        assert!(!rows[2].active && !rows[2].selected);
+        assert_eq!(labels(&project(&v, "bia", &none)), ["a", "bias"]);
+        let collapsed = BTreeSet::from([RowKey::Group(GroupKey::Folder("/w/a".into()))]);
+        assert_eq!(labels(&project(&v, "", &collapsed))[..2], ["a", "b"]);
+    }
+
+    /// Every row that can be in view is built, at any scroll offset, and so is the cursor's.
+    #[test]
+    fn ud24_built_rows_cover_the_view_and_the_cursor() {
+        let height = 300.0;
+        for len in [0usize, 1, 5, 40, 5_000] {
+            // The rows start up to 50 below the top of what scrolls.
+            for top in [6.0, 50.0] {
+                let end = (len as f32 * ROW_HEIGHT + top - height).max(0.0);
+                for offset in [0.0, 10.0, 77.0, end / 2.0, end] {
+                    let offset = offset.min(end);
+                    for cursor in [None, Some(0), Some(len / 2), Some(len.saturating_sub(1))] {
+                        let cursor = cursor.filter(|&at| at < len);
+                        let built = built_rows(len, cursor, offset, height);
+                        let has = |n: usize| built.iter().any(|range| range.contains(&n));
+                        for n in 0..len {
+                            let y = top + n as f32 * ROW_HEIGHT - offset;
+                            if y + ROW_HEIGHT > 0.0 && y < height {
+                                assert!(has(n), "row {n} of {len} at {offset}");
+                            }
+                        }
+                        assert!(cursor.is_none_or(has));
+                        assert!(built.iter().map(Range::len).sum::<usize>() <= 20);
+                        assert!(built.windows(2).all(|pair| pair[0].end <= pair[1].start));
+                    }
+                }
+            }
+            // Scrolled past a list that has just got shorter: its last rows are built.
+            assert!(len == 0 || built_rows(len, None, 1.0e6, height)[0].contains(&(len - 1)));
+        }
+    }
+
     /// Two folders that share a name stay two groups, in tab order.
     #[test]
     fn ud22_same_named_folders_are_distinct_groups() {
@@ -1154,9 +1390,17 @@ mod tests {
             for (pair, fg, bg) in [
                 ("name on panel", t.text_primary, t.bg_panel),
                 ("name on hover", t.text_primary, t.bg_card),
-                ("count on hover", t.text_secondary, t.bg_card),
+                (
+                    "count and closed name on hover",
+                    t.text_secondary,
+                    t.bg_card,
+                ),
                 ("name on selected", t.text_primary, t.bg_raised),
-                ("count on panel", t.text_secondary, t.bg_panel),
+                (
+                    "count and closed name on panel",
+                    t.text_secondary,
+                    t.bg_panel,
+                ),
                 ("count on selected", t.text_secondary, t.bg_raised),
                 ("card label and kind on inset", t.text_primary, t.bg_inset),
                 ("card value on inset", t.text_primary, t.bg_inset),
@@ -1175,7 +1419,7 @@ mod workspace_tests {
     use super::*;
     use crate::{
         document::Document,
-        panels::toolbox::ToolboxTab,
+        panels::{project_files::tests::TestDir, toolbox::ToolboxTab},
         shell::test_support::*,
         theme::{ThemeChoice, set_choice},
         workspace::Workspace,
@@ -1254,7 +1498,7 @@ mod workspace_tests {
     }
 
     fn rows(fx: &Fx, cx: &mut VisualTestContext) -> Vec<Row> {
-        cx.update(|_, cx| fx.pane.read(cx).visible_rows())
+        cx.update(|_, cx| fx.pane.read(cx).visible_rows().to_vec())
     }
 
     fn labels(fx: &Fx, cx: &mut VisualTestContext) -> Vec<String> {
@@ -1276,6 +1520,7 @@ mod workspace_tests {
         match rows(fx, cx)[n].key {
             RowKey::Group(_) => format!("project-group-{n}"),
             RowKey::Design(_) => format!("project-design-{n}"),
+            RowKey::Closed(_) => format!("project-closed-{n}"),
         }
     }
 
@@ -1846,5 +2091,442 @@ mod workspace_tests {
             assert_eq!(rect(bounds(cx, "project-design-1-fill")).3, ROW_FILL_HEIGHT);
             assert_eq!(rect(bounds(cx, "project-search")).3, SEARCH_HEIGHT);
         }
+    }
+
+    /// Opens `path` as `Open…` does, reading the file.
+    fn open_path(fx: &Fx, path: PathBuf, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            fx.workspace
+                .update(cx, |ws, cx| ws.open_paths(vec![path], window, cx))
+        });
+        cx.run_until_parked();
+    }
+
+    fn reads(fx: &Fx, cx: &mut VisualTestContext) -> u64 {
+        cx.update(|_, cx| fx.workspace.read(cx).project_folder_reads())
+    }
+
+    /// UQ30, UD24: the folder of an open design lists its closed designs; activating one opens
+    /// it, by pointer or key, and closing it brings it back. One deleted since the folder was
+    /// read gives the missing-file dialog (UTC-open-bad) and leaves the list.
+    #[gpui::test]
+    fn uq30_closed_designs_open_and_return(cx: &mut TestAppContext) {
+        let dir = TestDir::new("open");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for name in ["x", "amp10", "amp2", "sub/deep"] {
+            dir.design(&format!("{name}.omnia"));
+        }
+        open_path(&fx, dir.0.join("x.omnia"), cx);
+        close_tab(&fx, 0, cx);
+        assert_eq!(
+            reads(&fx, cx),
+            0,
+            "no folder is read before Project is shown"
+        );
+        open_project(&h, cx);
+        assert_eq!(reads(&fx, cx), 1);
+        let folder = labels(&fx, cx)[0].clone();
+        let folder = folder.as_str();
+        assert_eq!(labels(&fx, cx), [folder, "x", "amp2", "amp10"]);
+        assert_eq!(rows(&fx, cx)[0].count, Some(3));
+
+        click_row(&fx, "amp10", cx);
+        assert_eq!(active_name(&fx, cx), "amp10");
+        assert_eq!(labels(&fx, cx), [folder, "x", "amp10", "amp2"]);
+        let documents =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| fx.workspace.read(cx).documents().len());
+        assert_eq!(documents(cx), 2);
+
+        to_keyboard(&h, cx);
+        let tree = cx.update(|_, cx| fx.pane.read(cx).tree_focus().clone());
+        focus(&tree, cx);
+        arrow_to(&fx, "amp2", cx);
+        keys(cx, "enter");
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("amp2", 3));
+        assert_eq!(cursor(&fx, cx), "amp2");
+        close_tab(&fx, 1, cx);
+        assert_eq!(labels(&fx, cx), [folder, "x", "amp2", "amp10"]);
+
+        // Deleted since: the dialog names the file, no tab stays and the row goes.
+        std::fs::remove_file(dir.0.join("amp10.omnia")).unwrap();
+        click_row(&fx, "amp10", cx);
+        cx.update(|_, cx| {
+            let (_, report) = fx.workspace.read(cx).front_file_error().expect("an error");
+            assert!(report.error.is_missing());
+            assert_eq!(report.path.as_deref(), Some(&*dir.0.join("amp10.omnia")));
+        });
+        assert_eq!(documents(cx), 2);
+        assert_eq!(labels(&fx, cx), [folder, "x", "amp2"]);
+    }
+
+    /// UQ30, UB4: folders are read when the tab is shown and when a design is opened, saved or
+    /// closed while it is, and at no other time.
+    #[gpui::test]
+    fn uq30_a_hidden_tab_reads_no_folder(cx: &mut TestAppContext) {
+        let dir = TestDir::new("hidden");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for name in ["x", "y"] {
+            dir.design(&format!("{name}.omnia"));
+        }
+        open_path(&fx, dir.0.join("x.omnia"), cx);
+        open_project(&h, cx);
+        let shown = reads(&fx, cx);
+        assert_eq!(shown, 1);
+
+        // An edit, a tab switch and an untitled design read nothing.
+        place(&fx, "omnia:resistor", "R1", cx);
+        click_on(cx, "tab-0");
+        new_untitled(&fx, cx);
+        assert_eq!(reads(&fx, cx), shown);
+
+        // A save does, and finds what another program added.
+        dir.design("z.omnia");
+        let document = cx.update(|_, cx| fx.workspace.read(cx).documents()[1].clone());
+        cx.update(|_, cx| document.update(cx, |document, cx| document.mark_saved(cx)));
+        cx.run_until_parked();
+        assert_eq!(reads(&fx, cx), shown + 1);
+        assert!(labels(&fx, cx).contains(&"z".to_owned()));
+
+        // Shown again without any other change: another program may have added a file.
+        click_on(cx, "toolbox-tab-visibility");
+        click_on(cx, "toolbox-tab-project");
+        assert_eq!(reads(&fx, cx), shown + 2);
+
+        for hide in ["toolbox-tab-visibility", "toolbox-tab-hierarchy"] {
+            click_on(cx, hide);
+            let before = reads(&fx, cx);
+            open_path(&fx, dir.0.join("y.omnia"), cx);
+            cx.update(|_, cx| document.update(cx, |document, cx| document.mark_saved(cx)));
+            let last = cx.update(|_, cx| fx.workspace.read(cx).documents().len() - 1);
+            close_tab(&fx, last, cx);
+            assert_eq!(reads(&fx, cx), before, "{hide}");
+            click_on(cx, "toolbox-tab-project");
+            assert_eq!(reads(&fx, cx), before + 1, "{hide}: shown again");
+        }
+    }
+
+    /// An unreadable folder keeps its open design and lists nothing else.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn uq30_an_unreadable_folder_lists_only_its_open_design(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = TestDir::new("locked");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for name in ["x", "y"] {
+            dir.design(&format!("{name}.omnia"));
+        }
+        open_path(&fx, dir.0.join("x.omnia"), cx);
+        close_tab(&fx, 0, cx);
+        let set =
+            |mode| std::fs::set_permissions(&dir.0, std::fs::Permissions::from_mode(mode)).unwrap();
+        // Without the right to list it; root may list anything, so there is nothing to test.
+        set(0o300);
+        let locked = std::fs::read_dir(&dir.0).is_err();
+        open_project(&h, cx);
+        let listed = labels(&fx, cx);
+        let error = cx.update(|_, cx| fx.workspace.read(cx).front_file_error().is_some());
+        set(0o700);
+        if locked {
+            assert_eq!(listed[1..], ["x"]);
+            assert!(!error, "no dialog");
+        }
+    }
+
+    /// UB10, UD24: of a folder with 5,000 designs only the rows near those in view are built,
+    /// and the last one is reached by scrolling and by key.
+    #[gpui::test]
+    fn uq30_five_thousand_files_build_only_the_rows_in_view(cx: &mut TestAppContext) {
+        use gpui::{ScrollDelta, ScrollEvent, point};
+        const FILES: usize = 5_000;
+        let dir = TestDir::new("many");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let first = dir.design("d0.omnia");
+        for n in 1..FILES {
+            std::fs::write(dir.0.join(format!("d{n}.omnia")), "").unwrap();
+        }
+        open_path(&fx, first, cx);
+        close_tab(&fx, 0, cx);
+        open_project(&h, cx);
+        let all = rows(&fx, cx);
+        assert_eq!(all.len(), FILES + 1);
+        assert_eq!(all[0].count, Some(FILES));
+        assert_eq!(all[FILES].label, format!("d{}", FILES - 1));
+        let built = |cx: &mut VisualTestContext| cx.update(|_, cx| fx.pane.read(cx).rows_built());
+        // A window of 900 has room for 38 rows.
+        assert!(built(cx) <= 45, "{} rows built", built(cx));
+        let last = format!("project-closed-{FILES}");
+        let last: &'static str = last.leak();
+        assert!(cx.debug_bounds(last).is_none());
+
+        let area = bounds(cx, "project-scroll");
+        let scroll = |by: f32, cx: &mut VisualTestContext| {
+            cx.simulate_event(ScrollEvent {
+                position: area.center(),
+                delta: ScrollDelta::Pixels(point(px(0.0), px(by))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        scroll(-60_000.0, cx);
+        assert!(built(cx) <= 45);
+        // The rows across the middle of the pane are drawn where the scroll put them.
+        let middle = (60_000.0 / ROW_HEIGHT) as usize + 5;
+        let row = bounds(cx, format!("project-closed-{middle}").leak());
+        assert!(area.contains(&row.center()), "row {middle} at {row:?}");
+        scroll(-1.0e6, cx);
+        assert!(built(cx) <= 45);
+        assert!(area.contains(&bounds(cx, last).center()), "the last row");
+        scroll(1.0e6, cx);
+
+        // The search narrows a scrolled list, and the cursor is brought back into view.
+        to_keyboard(&h, cx);
+        let tree = cx.update(|_, cx| fx.pane.read(cx).tree_focus().clone());
+        focus(&tree, cx);
+        scroll(-1.0e6, cx);
+        assert_eq!(cursor(&fx, cx), "d0");
+        keys(cx, "down");
+        let row = bounds(cx, "project-closed-2");
+        assert!(area.contains(&row.center()), "the cursor's row at {row:?}");
+        scroll(-1.0e6, cx);
+        focus(&search_focus(&fx, cx), cx);
+        cx.simulate_input("d4999");
+        cx.run_until_parked();
+        assert_eq!(labels(&fx, cx)[1..], ["d4999"]);
+        assert!(area.contains(&bounds(cx, "project-closed-1").center()));
+    }
+
+    /// Rows move when a design opens or a folder is read again: the second click of a double
+    /// click, and the release of a press, must not act on the file now under the pointer.
+    #[gpui::test]
+    fn uq30_a_click_acts_on_the_file_it_began_on(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+        let dir = TestDir::new("clicks");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for name in ["x", "b", "c"] {
+            dir.design(&format!("{name}.omnia"));
+        }
+        open_path(&fx, dir.0.join("x.omnia"), cx);
+        close_tab(&fx, 0, cx);
+        open_project(&h, cx);
+        assert_eq!(labels(&fx, cx)[1..], ["x", "b", "c"]);
+        let press = |position, click_count, cx: &mut VisualTestContext| {
+            cx.simulate_mouse_move(position, None, Modifiers::none());
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+        };
+        let release = |position, click_count, cx: &mut VisualTestContext| {
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let documents =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| fx.workspace.read(cx).documents().len());
+
+        // `c` moves above `b`, which is then under the second click.
+        let at = bounds(cx, "project-closed-3").center();
+        for click in [1, 2] {
+            press(at, click, cx);
+            release(at, click, cx);
+        }
+        assert_eq!(labels(&fx, cx)[1..], ["x", "c", "b"]);
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("c", 2));
+
+        // Two quick clicks either side of the line between two rows are one double click to some
+        // platforms; the second row did not move, so it takes its click.
+        let line = bounds(cx, "project-design-2").top();
+        for (y, click, name) in [(line - px(2.0), 1, "x"), (line + px(2.0), 2, "c")] {
+            let at = gpui::point(at.x, y);
+            press(at, click, cx);
+            release(at, click, cx);
+            assert_eq!(active_name(&fx, cx), name);
+        }
+
+        // `a` appears at the pressed place, and `b` moves down.
+        let at = bounds(cx, "project-closed-3").center();
+        press(at, 1, cx);
+        dir.design("a.omnia");
+        let document = cx.update(|_, cx| fx.workspace.read(cx).active_document().unwrap().clone());
+        cx.update(|_, cx| document.update(cx, |document, cx| document.mark_saved(cx)));
+        cx.run_until_parked();
+        assert_eq!(labels(&fx, cx)[1..], ["x", "c", "a", "b"]);
+        release(at, 1, cx);
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("c", 2));
+        // The next whole click works.
+        press(at, 1, cx);
+        release(at, 1, cx);
+        assert_eq!((active_name(&fx, cx).as_str(), documents(cx)), ("a", 3));
+    }
+
+    /// The same for a folder row that an opening design moves under the pointer.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn uq30_a_double_click_does_not_collapse_the_next_folder(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent};
+        let dir = TestDir::new("double");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        for path in ["a/x.omnia", "b/y.omnia"] {
+            open_path(&fx, dir.design(path), cx);
+        }
+        close_tab(&fx, 0, cx);
+        dir.design("a/z.omnia");
+        std::os::unix::fs::symlink("z.omnia", dir.0.join("a/link.omnia")).unwrap();
+        open_project(&h, cx);
+        assert_eq!(labels(&fx, cx), ["a", "x", "link", "z", "b", "y"]);
+        let position = bounds(cx, "project-closed-3").center();
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position,
+                click_count,
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        assert_eq!(labels(&fx, cx), ["a", "x", "z", "b", "y"], "b stays open");
+        assert_eq!(active_name(&fx, cx), "z");
+    }
+
+    /// UD24, UB4: a workspace whose window was hidden before its first frame does no tree work
+    /// until the window is shown, unless it is only ever rendered to an image.
+    #[gpui::test]
+    fn ud24_a_window_hidden_from_the_start_waits(cx: &mut TestAppContext) {
+        use crate::{keymap, shell::Shell, theme::ActiveTheme};
+        use gpui::WindowVisibility;
+        cx.update(|cx| {
+            ActiveTheme::install(cx);
+            cx.bind_keys(keymap::default_bindings());
+        });
+        for unseen in [false, true] {
+            let dir = TestDir::new("unseen");
+            let path = dir.design("x.omnia");
+            let mut created = None;
+            let (shell, cx) = cx.add_window_view(|window, cx| {
+                let workspace = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
+                if unseen {
+                    workspace.update(cx, |workspace, _| workspace.draw_unseen());
+                }
+                created = Some(workspace.clone());
+                Shell::new_on_home(workspace, None, window, cx)
+            });
+            let window = cx.update(|window, _| window.window_handle());
+            cx.simulate_resize(gpui::size(px(1440.0), px(900.0)));
+            cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
+            let workspace = created.expect("a workspace");
+            cx.update(|window, cx| {
+                shell.update(cx, |shell, cx| shell.show_workspace(window, cx));
+                workspace.update(cx, |ws, cx| {
+                    ws.open_paths(vec![path], window, cx);
+                    ws.toggle_panel(crate::panels::Panel::Toolbox, cx);
+                    let toolbox = ws.toolbox().unwrap().clone();
+                    toolbox.update(cx, |toolbox, cx| {
+                        toolbox.set_tab(ToolboxTab::Project, None, cx)
+                    });
+                });
+            });
+            cx.run_until_parked();
+            let state = |cx: &mut VisualTestContext| {
+                cx.update(|_, cx| {
+                    let ws = workspace.read(cx);
+                    let pane = ws.toolbox().unwrap().read(cx).project_pane().read(cx);
+                    (ws.project_folder_reads(), pane.visible_rows().len())
+                })
+            };
+            assert_eq!(state(cx), if unseen { (1, 2) } else { (0, 0) });
+            dir.design("new.omnia");
+            cx.simulate_window_visibility_change(window, WindowVisibility::Visible);
+            cx.run_until_parked();
+            if !unseen {
+                assert_eq!(state(cx), (1, 3), "read when shown");
+            }
+        }
+    }
+
+    /// UQ30: the tab is shown again when Home, a hidden window or a small one gives it back, and
+    /// its folders are read then. One Save As is one read, and a placed part none and no new rows.
+    #[gpui::test]
+    fn uq30_returning_to_the_screen_reads_again(cx: &mut TestAppContext) {
+        use gpui::{WindowVisibility, size};
+        let dir = TestDir::new("return");
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        open_path(&fx, dir.design("x.omnia"), cx);
+        close_tab(&fx, 0, cx);
+        open_project(&h, cx);
+        let window = cx.update(|window, _| window.window_handle());
+        for (n, case) in ["home", "hidden", "narrow"].into_iter().enumerate() {
+            let before = reads(&fx, cx);
+            for away in [true, false] {
+                match case {
+                    "home" => cx.update(|window, cx| {
+                        h.shell.update(cx, |shell, cx| {
+                            if away {
+                                shell.show_home(window, cx)
+                            } else {
+                                shell.show_workspace(window, cx)
+                            }
+                        })
+                    }),
+                    "hidden" => cx.simulate_window_visibility_change(
+                        window,
+                        if away {
+                            WindowVisibility::Hidden
+                        } else {
+                            WindowVisibility::Visible
+                        },
+                    ),
+                    _ => cx.simulate_resize(size(px(if away { 500.0 } else { 1440.0 }), px(900.0))),
+                }
+                cx.run_until_parked();
+                if away {
+                    dir.design(&format!("new{n}.omnia"));
+                    assert_eq!(reads(&fx, cx), before, "{case}: away");
+                }
+            }
+            assert_eq!(reads(&fx, cx), before + 1, "{case}: back");
+            assert_eq!(labels(&fx, cx).len(), n + 3, "{case}");
+        }
+
+        let before = reads(&fx, cx);
+        let document = cx.update(|_, cx| fx.workspace.read(cx).active_document().unwrap().clone());
+        let path = dir.design("z.omnia");
+        cx.update(|_, cx| {
+            document.update(cx, |document, cx| {
+                document.set_path(path, cx);
+                document.mark_saved(cx);
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(reads(&fx, cx), before + 1, "Save As");
+        assert_eq!(labels(&fx, cx)[1..], ["z", "new0", "new1", "new2", "x"]);
+
+        let rebuilds = cx.update(|_, cx| fx.pane.read(cx).row_rebuilds());
+        place(&fx, "omnia:resistor", "R1", cx);
+        cx.update(|_, cx| {
+            let pane = fx.pane.read(cx);
+            assert_eq!(pane.view().active_design().unwrap().parts, Some(1));
+            assert_eq!(pane.row_rebuilds(), rebuilds);
+        });
+        assert_eq!(reads(&fx, cx), before + 1);
     }
 }

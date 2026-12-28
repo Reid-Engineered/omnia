@@ -998,13 +998,13 @@ place, the Inspector tab and the row-by-row focus stops. Below, only what still 
   active document's count of placed parts whose symbol class is
   `omnia_symbols::SymbolClass::Instrument`, the classification the sheet's instrument drawing
   uses, not the open floating instrument frames (UQ27). The workspace refreshes a cached project
-  view on tab-list changes and the relevant `DocumentEvent`s; nothing reads `Doc` per paint or
-  scans a directory.
+  view on tab-list changes and the relevant `DocumentEvent`s; nothing reads `Doc` per paint.
+  Closed designs come from folder reads in the background (UD24, UQ30, U8.4).
   - Groups: one per parent folder, named after the folder, in order of first appearance in the
-    tab list; untitled designs share one synthetic group named `Unsaved` (chosen). Only open
-    designs are shown; the tree never shows or opens a closed file.
-  - Rows: a folder row with its count of open designs; design rows, the active one marked with
-    the `accent/mint` dot and selected. Its sheet and parts are Hierarchy's (UD24). The Sheet
+    tab list; untitled designs share one synthetic group named `Unsaved` (chosen). A folder's
+    closed designs follow its open ones (UD24, since U8.4).
+  - Rows: a folder row with its count of designs, open and closed; design rows, the active one marked
+    with the `accent/mint` dot and selected. Its sheet and parts are Hierarchy's (UD24). The Sheet
     summary card shows "Sheet 1", "schematic", the part, net and instrument
     counts and the file name. "Sheet 1" and "schematic" are UI labels until sheets have names.
     A count that is unavailable is hidden, never shown as a placeholder.
@@ -1123,8 +1123,8 @@ agent's edit in it are illustrative.
   - Search matches design names, designators and values.
 - **Visibility** is UD22's pane, unchanged.
 - **Project** is UD22's tree without the "Sheet 1" and Instruments rows, which Hierarchy now
-  covers. Folder groups, activation, search and the summary card stay. Whether it also lists
-  closed designs: yes, in the folders of open designs (UQ30, U8.4).
+  covers. Folder groups, activation, search and the summary card stay. It also lists the closed
+  designs in the folders of open designs (UQ30, U8.4).
 - **Large sheets.** The Hierarchy is a cached list, rebuilt only when the document's parts
   change and only while it is visible; no paint reads `Doc`. Only visible rows are built (GPUI's
   `uniform_list`, to be read at the pinned revision). A `10k` sheet must stay inside UB2 and UB5.
@@ -1164,6 +1164,21 @@ agent's edit in it are illustrative.
   - The part list is rebuilt when a part, designator, value, symbol or definition changes, not
     on a move, a wire or a save. It is built on the UI thread: on `10k` it takes a fraction of a
     refresh interval (`docs/measurements/U8.3.md`).
+
+- **Project's closed designs, built by U8.4** (`panels::project_files`). Chosen:
+  - Under a folder's open designs, in tab order, come its closed ones in natural name order, in
+    `text/secondary`. The folder's count and the search cover both.
+  - Listed: `.omnia` files directly inside the folder. Not listed: hidden files (as on Home),
+    links that lead out of the folder, and an open design under any other of its names.
+  - A folder is read when the tab is shown (also when Home, a hidden window or a too small one
+    gives it back) and, while it is, when a design is opened, saved or closed; at most two
+    folders at a time. A file added by another program appears at the next
+    of these. A folder that cannot be read lists only its open designs, without a message.
+  - Activating a closed design opens it as `Open…` does, so a file deleted meanwhile gives that
+    dialog (UTC-open-bad), and its row goes. The second click of a double click is
+    ignored when the first one moved another row under the pointer.
+  - Only the rows near those in view are built, so a folder of thousands of designs scrolls like
+    a small one. There is no limit on how many are listed.
 
 ### UD25 Agent dock. DECIDED (UH6 and HA6, 2026-12-26)
 
