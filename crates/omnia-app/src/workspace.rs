@@ -1280,9 +1280,10 @@ impl Workspace {
                 }
                 continue;
             }
-            // On Home, report a missing recent file directly without adding a loading tab or
-            // switching/flashing to the workspace (even when other tabs are open).
-            if from_recent && on_home && !path.is_file() {
+            // On Home, report a missing file directly without adding a loading tab or
+            // switching/flashing to the workspace (even when other tabs are open). Only a
+            // recent file offers to leave Recent.
+            if on_home && !path.is_file() {
                 self.surface_file_error(
                     FileErrorReport::for_open(
                         &path,
@@ -1290,7 +1291,7 @@ impl Workspace {
                             kind: std::io::ErrorKind::NotFound,
                             message: "No such file or directory".to_owned(),
                         },
-                        true,
+                        from_recent,
                     ),
                     None,
                     cx,
