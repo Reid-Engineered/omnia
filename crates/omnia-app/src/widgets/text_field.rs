@@ -1191,6 +1191,12 @@ pub(crate) mod tests {
         body()
     }
 
+    /// Runs `body` outside the counting scope it is nested in.
+    pub(crate) fn without_paint_scope<T>(body: impl FnOnce() -> T) -> T {
+        let _scope = PaintScope(IN_PAINT.with(|active| active.replace(false)));
+        body()
+    }
+
     pub(crate) fn alloc_count() -> usize {
         ALLOCS.with(|n| n.get())
     }

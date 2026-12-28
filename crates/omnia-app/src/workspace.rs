@@ -36,9 +36,10 @@ use crate::{
     key_target::KeyTargetRouter,
     panels::{
         BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel,
+        hierarchy::{DesignLine, HierarchyEvent, HierarchyView},
         inspector::PartInspector,
         project::{DesignEntry, ProjectEvent, ProjectView},
-        toolbox::{ToolboxEvent, ToolboxPanel},
+        toolbox::{ToolboxEvent, ToolboxPanel, ToolboxTab},
         visibility::VisibilityEvent,
     },
     persist::{PersistError, Prefs, RecentEntry, RecentFiles, VisibilityPrefsFile, WindowState},
@@ -220,10 +221,55 @@ impl Sheet {
         self.docks.toolbox && self.toolbox.read(cx).inspector_expanded()
     }
 
-    /// Whether the Toolbox is open on Hierarchy or Project, the only states in which the project
-    /// view is built and a tree rendered (UD22, UD24).
-    fn project_live(&self, cx: &App) -> bool {
-        self.docks.toolbox && self.toolbox.read(cx).shows_designs()
+    /// The open Toolbox's tab, whether or not the dock is on screen now.
+    fn toolbox_tab(&self, cx: &App) -> Option<ToolboxTab> {
+        self.docks.toolbox.then(|| self.toolbox.read(cx).tab())
+    }
+
+    /// Whether the open Toolbox is on screen: Home covers it, a small window hides the dock, and
+    /// the window itself may be covered or minimized. Before the first frame it is not.
+    fn toolbox_on_screen(&self, cx: &App) -> bool {
+        self.window_visible
+            && self.state.read(cx).screen == ScreenKind::Workspace
+            && self.docks.resolve(self.area).toolbox.is_some()
+    }
+
+    /// Whether anything on screen follows the selected part: the expanded Inspector, or the
+    /// Hierarchy's highlight.
+    fn selection_live(&self, cx: &App) -> bool {
+        self.inspector_live(cx) || self.toolbox_tab(cx) == Some(ToolboxTab::Hierarchy)
+    }
+
+    /// The Hierarchy's next view: the open designs, and the active one's parts and selection
+    /// once it is ready. The part list is rebuilt only when its parts changed (UD24).
+    fn hierarchy_view(&self, cx: &App) -> HierarchyView {
+        let ready =
+            |document: &Document| matches!(document.state(), DocState::Ready | DocState::Saving);
+        let designs = self
+            .documents
+            .iter()
+            .map(|entity| {
+                let document = entity.read(cx);
+                DesignLine {
+                    id: entity.entity_id().as_u64(),
+                    name: document.name().clone(),
+                    count: ready(document)
+                        .then(|| document.doc().read(cx).part_count().to_string().into()),
+                }
+            })
+            .collect();
+        let document = self
+            .active
+            .and_then(|index| self.documents.get(index))
+            .map(|entity| entity.read(cx))
+            .filter(|document| ready(document));
+        self.toolbox.read(cx).hierarchy_pane().read(cx).view().next(
+            designs,
+            self.active,
+            document.map(|document| document.doc().read(cx)),
+            document.and_then(|document| document.selection_target(cx).part),
+            &self.library,
+        )
     }
 
     /// The cached project view of the open documents (UD22): names, folders and counts as the
@@ -337,6 +383,8 @@ struct Sheet {
     last_scope_result_version: u64,
     /// Last `SimController::result_version()` mirrored into `multimeter_view` / `bode_view`.
     last_instrument_result_version: u64,
+    /// The shown tree missed a change while its dock was off screen.
+    tree_stale: bool,
     _instruments_subscription: Subscription,
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
@@ -369,6 +417,9 @@ struct Sheet {
     visibility_subscription: Option<Subscription>,
     input_subscription: Option<Subscription>,
     window_subscriptions_bound: bool,
+    /// Whether frames drawn for the window are shown (GPUI's `Window::is_visible`).
+    window_visible: bool,
+    _window_visibility: Option<Subscription>,
 }
 
 impl Workspace {
@@ -502,7 +553,10 @@ impl Workspace {
             cx.subscribe(&toolbox, |this, _toolbox, event: &ToolboxEvent, cx| {
                 match *event {
                     // The Inspector stays as it is on every tab (UD24).
-                    ToolboxEvent::TabChanged(_) => this.sync_project(cx),
+                    ToolboxEvent::TabChanged(_) => {
+                        this.track_selection(cx);
+                        this.sync_project(cx);
+                    }
                     ToolboxEvent::InspectorToggled(expanded) => {
                         if !expanded {
                             // A splitter that leaves never reports its drag end (11.6.2).
@@ -648,6 +702,7 @@ impl Workspace {
             scope_has_data: false,
             last_scope_result_version: 0,
             last_instrument_result_version: 0,
+            tree_stale: false,
             _instruments_subscription: instruments_subscription,
             readouts,
             toast_layer,
@@ -672,6 +727,8 @@ impl Workspace {
             visibility_subscription: None,
             input_subscription: None,
             window_subscriptions_bound: false,
+            window_visible: true,
+            _window_visibility: None,
             splitter_drag: None,
         });
         // S3.1: the controller makes sim available (Idle) and starts debounced ERC
@@ -843,6 +900,21 @@ impl Workspace {
         if sheet.window_subscriptions_bound {
             return;
         }
+        sheet.window_visible = window.is_visible();
+        let workspace = cx.entity().downgrade();
+        sheet._window_visibility =
+            Some(window.observe_window_visibility(move |visibility, _, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    let Some(sheet) = &mut this.sheet else {
+                        return;
+                    };
+                    sheet.window_visible = visibility.is_visible();
+                    // The next frame feeds the tree what it missed.
+                    if sheet.window_visible && sheet.tree_stale {
+                        cx.notify();
+                    }
+                });
+            }));
         let docs = sheet.documents.clone();
         sheet.doc_subscriptions = docs
             .iter()
@@ -864,22 +936,37 @@ impl Workspace {
                 TabStripEvent::Close(index) => this.close_tab(index, window, cx),
             },
         ));
-        let trees = {
+        let (hierarchy, project) = {
             let toolbox = sheet.toolbox.read(cx);
-            [
+            (
                 toolbox.hierarchy_pane().clone(),
                 toolbox.project_pane().clone(),
-            ]
+            )
         };
-        sheet.project_subscriptions = trees.map(|tree| {
+        sheet.project_subscriptions = [
             Some(cx.subscribe_in(
-                &tree,
+                &hierarchy,
+                window,
+                |this, _, event: &HierarchyEvent, window, cx| match *event {
+                    HierarchyEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
+                    HierarchyEvent::SelectPart { design, part } => {
+                        let active = this
+                            .active_document()
+                            .map(|document| document.entity_id().as_u64());
+                        if active == Some(design) {
+                            this.jump_to_part(part, cx);
+                        }
+                    }
+                },
+            )),
+            Some(cx.subscribe_in(
+                &project,
                 window,
                 |this, _, event: &ProjectEvent, window, cx| match *event {
                     ProjectEvent::Activate(id) => this.activate_design_by_id(id, window, cx),
                 },
-            ))
-        });
+            )),
+        ];
         let visibility = sheet.toolbox.read(cx).visibility_pane().clone();
         sheet.visibility_subscription = Some(cx.subscribe(
             &visibility,
@@ -1008,7 +1095,7 @@ impl Workspace {
                 this.on_document_event(emitter, event, Some(window), cx);
             },
         );
-        let track = sheet.inspector_live(cx);
+        let track = sheet.selection_live(cx);
         document.update(cx, |document, cx| {
             document.set_track_selection_target(track, cx)
         });
@@ -2465,8 +2552,12 @@ impl Workspace {
         };
         let is_active = sheet.active == Some(index);
         if let DocumentEvent::SelectionTargetChanged(_) = event {
+            let sheet_shows_hierarchy = sheet.toolbox_tab(cx) == Some(ToolboxTab::Hierarchy);
             if is_active {
                 self.sync_inspector(cx);
+                if sheet_shows_hierarchy {
+                    self.sync_project(cx);
+                }
             }
             return;
         }
@@ -2710,36 +2801,59 @@ impl Workspace {
             .update(cx, |inspector, cx| inspector.set_document(document, cx));
     }
 
-    /// Hands the tree on the Toolbox's active tab a fresh cached project view. Does nothing
-    /// unless the Toolbox is open on Hierarchy or Project, so a hidden tree adds no work to a tab
-    /// or document change (UD22, UD24); opening it or switching to a tree syncs, and the tree
-    /// repaints only if the view changed.
+    /// Hands the tree on the Toolbox's active tab a fresh cached view. Does nothing unless the
+    /// Toolbox is open on Hierarchy or Project, so a hidden tree adds no work to a tab or document
+    /// change (UD22, UD24); opening it or switching to a tree syncs, and the tree repaints only if
+    /// the view changed. A tree that is only off screen catches up when it returns.
     fn sync_project(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        sheet.tree_stale = !sheet.toolbox_on_screen(cx);
+        if !sheet.tree_stale {
+            self.feed_tree(cx);
+        }
+    }
+
+    fn feed_tree(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        sheet.tree_stale = false;
+        match sheet.toolbox_tab(cx) {
+            Some(ToolboxTab::Hierarchy) => {
+                let view = sheet.hierarchy_view(cx);
+                let pane = sheet.toolbox.read(cx).hierarchy_pane().clone();
+                pane.update(cx, |pane, cx| pane.set_view(view, cx));
+            }
+            Some(ToolboxTab::Project) => {
+                let view = sheet.project_view(cx);
+                sheet
+                    .toolbox
+                    .update(cx, |toolbox, cx| toolbox.set_project_view(view, cx));
+            }
+            Some(ToolboxTab::Visibility) | None => {}
+        }
+    }
+
+    /// Selection-target events flow only while something on screen shows them (UB5).
+    fn track_selection(&mut self, cx: &mut Context<Self>) {
         let Some(sheet) = &self.sheet else {
             return;
         };
-        if !sheet.project_live(cx) {
-            return;
+        let live = sheet.selection_live(cx);
+        for document in sheet.documents.clone() {
+            document.update(cx, |document, cx| {
+                document.set_track_selection_target(live, cx);
+            });
         }
-        let view = sheet.project_view(cx);
-        sheet
-            .toolbox
-            .update(cx, |toolbox, cx| toolbox.set_project_view(view, cx));
     }
 
     /// Turns the Inspector feed on or off to match the Toolbox: selection-target events flow
     /// and the inspector is synced only while the Toolbox is open and the panel expanded (UB5,
     /// UD24). The shown tree is synced with it.
     fn apply_inspector_feed(&mut self, cx: &mut Context<Self>) {
-        let Some(sheet) = &self.sheet else {
-            return;
-        };
-        let live = sheet.inspector_live(cx);
-        for document in sheet.documents.clone() {
-            document.update(cx, |document, cx| {
-                document.set_track_selection_target(live, cx);
-            });
-        }
+        self.track_selection(cx);
         self.sync_inspector(cx);
         self.sync_project(cx);
     }
@@ -5139,6 +5253,11 @@ impl Render for Workspace {
             f32::from(viewport.height) - inset,
         ));
         let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
+        // The dock is back on screen: its tree catches up before it is drawn.
+        if sheet.tree_stale && sheet.window_visible && toolbox.is_some() {
+            self.feed_tree(cx);
+        }
+        let sheet = self.sheet.as_mut().expect("checked above");
         // A dock the window became too small for takes its splitter along mid-drag (11.6.2).
         let drawn = match sheet.splitter_drag {
             Some(DraggedSplitter::Toolbox | DraggedSplitter::Inspector) => toolbox.is_some(),
