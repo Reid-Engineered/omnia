@@ -235,6 +235,12 @@ impl BridgeClient {
         *events = Some(sender);
     }
 
+    /// Hangs up. The reader then ends, and its last event is `Shutdown`, after every event the app
+    /// sent before the last answer.
+    pub(crate) fn hang_up(&self) {
+        self.shutdown.shutdown();
+    }
+
     /// Allocates the next monotonic request id on this channel.
     pub(crate) fn next_request_id(&self) -> u64 {
         self.shared.next_id.fetch_add(1, Ordering::Relaxed)
