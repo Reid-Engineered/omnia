@@ -1385,9 +1385,11 @@ GPUI UI thread must remain responsive to paint ghosts and handle modal input:
   or queued approvals for that session, clears active ghosts from `OverlayView`, and drops the
   session's Tier-1 auto-approve flag. `mcp --attach` and `serve --attach` exit when their client
   closes standard input, once every request already sent is answered (one that waits for approval
-  keeps the session until then). `mcp` first passes on what the app sent before the last answer.
-  On app quit, `AgentHost` sends `shutdown`, cancels active jobs, stops the listener, and removes
-  `agent.sock` and `agent.token`.
+  keeps the session until then). `mcp` first passes on what the app sent before the last answer. A
+  Disconnect that cuts off a request still ends `mcp` with its reason; one that arrives after the
+  last answer finds the session already ending, and `mcp` may exit normally. On app quit,
+  `AgentHost` sends `shutdown`, cancels active jobs, stops the listener, and removes `agent.sock`
+  and `agent.token`.
 - **Security alignment (§12.2):** File `open`/`save` remain bounded to configured app roots
   (`Roots::empty()` by default if none are configured, refusing arbitrary disk paths per `AINV12`
   while keeping already-open tabs addressable by `doc_id`); no GUI input injection (`AD9`), no

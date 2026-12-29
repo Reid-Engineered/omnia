@@ -700,8 +700,8 @@ impl<'a> Server<'a> {
                     self.process(incoming, pending, out)?;
                 }
                 McpEvent::StdinClosed => {
-                    // Not the end yet: events that came with the last answer, or the reason the app
-                    // closed the channel, may be behind this. `Shutdown` is always the last one.
+                    // Not the end yet: events that came before the last answer, or the reason it was
+                    // cut off, may be behind this. `Shutdown` is always the last one.
                     client_left = true;
                     if let Backend::Attached { bridge, .. } = &self.backend {
                         bridge.hang_up();
@@ -5412,8 +5412,9 @@ mod tests {
                     Ok(frame) => frame,
                     Err(error) => {
                         assert!(ending == Ending::ClientLeaves, "hung up first: {error}");
-                        let timed_out = [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut];
-                        assert!(!timed_out.contains(&error.kind()), "still attached");
+                        // Not a time-out, which means still attached, and not a bad frame.
+                        let closed = [io::ErrorKind::UnexpectedEof, io::ErrorKind::ConnectionReset];
+                        assert!(closed.contains(&error.kind()), "not a hang-up: {error}");
                         return seen;
                     }
                 };
