@@ -483,9 +483,21 @@ pub struct AttachedDoc {
 /// Notifications emitted by [`AgentHost`] for attached local-channel bridges (A4.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentHostEvent {
-    DocsListChanged { session: SessionId },
-    DocUpdated { session: SessionId, doc_id: DocId },
-    JobUpdated { session: SessionId, job_id: JobId },
+    DocsListChanged {
+        session: SessionId,
+    },
+    DocUpdated {
+        session: SessionId,
+        doc_id: DocId,
+    },
+    JobUpdated {
+        session: SessionId,
+        job_id: JobId,
+    },
+    /// The person disconnected `session`; its client is told so (mcp-plan.md 11.6.7).
+    DisconnectedByUser {
+        session: SessionId,
+    },
 }
 
 /// The agent service hosted by one app window (mcp-plan.md 11.6.1).
@@ -567,6 +579,30 @@ impl AgentHost {
         self.bind_open_tabs_into(session, cx);
         let docs = self.session_docs_snapshot(session, cx);
         (session, docs)
+    }
+
+    /// Records the name `session`'s client gave itself. It is shown and never used for a decision
+    /// (AD14, mcp-plan.md 11.6.7).
+    pub(crate) fn set_client_name(
+        &mut self,
+        session: SessionId,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.activity.set_name(session, name) {
+            cx.notify();
+        }
+    }
+
+    /// The person ends an attached session: its client is told why, then everything it had in
+    /// flight is cancelled and its tabs stay open. The client may attach again (AQ17). False if
+    /// `session` is not attached.
+    pub fn disconnect_session(&mut self, session: SessionId, cx: &mut Context<Self>) -> bool {
+        if !self.attached_sessions.contains(&session) {
+            return false;
+        }
+        cx.emit(AgentHostEvent::DisconnectedByUser { session });
+        self.detach_session(session, cx)
     }
 
     /// Current metadata snapshot of every document bound in `session` (`omnia://docs` shape).
@@ -880,6 +916,7 @@ impl AgentHost {
                 Some(SessionView {
                     session,
                     client,
+                    name: self.activity.name(session),
                     state: if waiting > 0 {
                         SessionState::WaitingForApproval
                     } else if self.activity.is_working(session) {

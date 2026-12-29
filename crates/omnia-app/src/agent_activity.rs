@@ -75,15 +75,26 @@ impl SessionState {
 }
 
 /// One attached session, as the Agent dock shows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionView {
     pub session: SessionId,
     pub client: ClientKind,
+    /// What the client calls itself. Self-reported, so it is only ever shown (AD14).
+    pub name: Option<SharedString>,
     pub state: SessionState,
     /// "Approve undoable edits for this session" is on (AQ7).
     pub auto_approve: bool,
     /// Requests waiting for the person.
     pub waiting: usize,
+}
+
+impl SessionView {
+    /// The client's own name, or what its kind is called without one.
+    pub fn title(&self) -> SharedString {
+        self.name
+            .clone()
+            .unwrap_or_else(|| self.client.label().into())
+    }
 }
 
 /// How a request, job or session step ended.
@@ -258,7 +269,7 @@ struct OpenItem {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Ticket(u64);
 
-/// The attached sessions' client kinds, the items in flight and the finished entries.
+/// The attached sessions' client kinds and names, the items in flight and the finished entries.
 #[derive(Default)]
 pub(crate) struct ActivityLog {
     /// Newest first.
@@ -266,6 +277,7 @@ pub(crate) struct ActivityLog {
     last_id: u64,
     open: BTreeMap<Ticket, OpenItem>,
     clients: BTreeMap<SessionId, ClientKind>,
+    names: BTreeMap<SessionId, SharedString>,
     /// Stops recording, so a test can compare responses with the log on and off (AINV15).
     #[cfg(test)]
     pub(crate) off: bool,
@@ -282,6 +294,22 @@ impl ActivityLog {
 
     pub(crate) fn client(&self, session: SessionId) -> Option<ClientKind> {
         self.clients.get(&session).copied()
+    }
+
+    pub(crate) fn name(&self, session: SessionId) -> Option<SharedString> {
+        self.names.get(&session).cloned()
+    }
+
+    /// Records what `session`'s client calls itself, as inert text. False if nothing is left to
+    /// show or the session is not attached.
+    pub(crate) fn set_name(&mut self, session: SessionId, name: &str) -> bool {
+        let name = inert(name.trim_start());
+        let name = name.trim();
+        if name.is_empty() || !self.clients.contains_key(&session) {
+            return false;
+        }
+        self.names.insert(session, name.to_owned().into());
+        true
     }
 
     pub(crate) fn is_working(&self, session: SessionId) -> bool {
@@ -312,6 +340,7 @@ impl ActivityLog {
         if self.clients.contains_key(&session) {
             self.session_entry(session, "Disconnected");
             self.clients.remove(&session);
+            self.names.remove(&session);
         }
     }
 
@@ -1137,11 +1166,11 @@ mod tests {
         let seen = last.clone();
         let _sub = cx.update(|_, cx| {
             cx.observe(&a.host, move |host, cx| {
-                *seen.borrow_mut() = Some(host.read(cx).session_views()[1]);
+                *seen.borrow_mut() = host.read(cx).session_views().pop();
             })
         });
         b.start(apply(b.doc_id, 0, vec![place("R2", 1)]), cx);
-        let view = last.borrow().expect("observers were told");
+        let view = last.take().expect("observers were told");
         assert_eq!(
             (view.state, view.waiting),
             (SessionState::WaitingForApproval, 1)
@@ -1243,6 +1272,7 @@ mod tests {
                 SessionView {
                     session: a.session,
                     client: ClientKind::Mcp,
+                    name: None,
                     state: SessionState::WaitingForApproval,
                     auto_approve: false,
                     waiting: 1,
@@ -1250,6 +1280,7 @@ mod tests {
                 SessionView {
                     session: b.session,
                     client: ClientKind::Call,
+                    name: None,
                     state: SessionState::Idle,
                     auto_approve: true,
                     waiting: 0,
