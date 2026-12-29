@@ -1383,7 +1383,8 @@ GPUI UI thread must remain responsive to paint ghosts and handle modal input:
   the UI thread, which closes that `SessionId` (detaching tab handles without closing user tabs),
   cancels all active jobs for that session by system (`CancelReason::System`), dismisses any open
   or queued approvals for that session, clears active ghosts from `OverlayView`, and drops the
-  session's Tier-1 auto-approve flag. On app quit, `AgentHost` sends `shutdown`, cancels active
+  session's Tier-1 auto-approve flag. An attached command exits when its client closes standard
+  input, after answering the requests already sent, which is what gives the app that EOF. On app quit, `AgentHost` sends `shutdown`, cancels active
   jobs, stops the listener, and removes `agent.sock` and `agent.token`.
 - **Security alignment (§12.2):** File `open`/`save` remain bounded to configured app roots
   (`Roots::empty()` by default if none are configured, refusing arbitrary disk paths per `AINV12`

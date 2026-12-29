@@ -106,7 +106,8 @@ pub(crate) fn serve(
     result
 }
 
-/// Runs the MCP stdio server attached to a running `omnia-app` instance via `bridge`.
+/// Runs the MCP stdio server attached to a running `omnia-app` instance via `bridge`, until
+/// standard input reaches EOF or the app closes the channel.
 pub(crate) fn serve_attached(
     bridge: BridgeClient,
     input: impl BufRead + Send + 'static,
@@ -360,6 +361,8 @@ type PendingCalls = Mutex<BTreeMap<RequestId, VecDeque<PendingCall>>>;
 
 enum McpEvent {
     Stdin(io::Result<Incoming>),
+    /// The client closed standard input. Queued after its last line, so that line is answered.
+    StdinClosed,
     Bridge(BridgeEvent),
 }
 
@@ -464,7 +467,11 @@ fn read_input_attached(
                     break;
                 }
             }
-            Ok(None) => break,
+            Ok(None) => {
+                // The app-event thread also holds a sender, so ending this thread is not enough.
+                let _ = sender.send(McpEvent::StdinClosed);
+                break;
+            }
             Err(error) => {
                 let _ = sender.send(McpEvent::Stdin(Err(error)));
                 break;
@@ -691,6 +698,7 @@ impl<'a> Server<'a> {
                     let incoming = incoming?;
                     self.process(incoming, pending, out)?;
                 }
+                McpEvent::StdinClosed => return Ok(()),
                 McpEvent::Bridge(ev) => {
                     if self.process_bridge_event(ev, out)? {
                         return Ok(());
@@ -5324,14 +5332,16 @@ mod tests {
     }
 
     /// Runs `serve_attached` on `lines` against an app whose `welcome` lists `features` and whose
-    /// last frame, sent after the first tool call, is `last_frame`. Returns what the app was sent
-    /// after `hello`, and how the server ended.
+    /// last frame, sent after the first tool call, is `last_frame`. The client keeps its end open, so
+    /// the app ends the session. With no `last_frame` the client closes its end after `lines`, and
+    /// the app waits for the bridge to hang up. Returns what the app was sent after `hello`, what
+    /// the client was sent, and how the server ended.
     #[cfg(unix)]
     fn attach_and_call(
         features: Option<Value>,
         lines: &[Value],
-        last_frame: &'static [u8],
-    ) -> (Vec<Value>, io::Result<()>) {
+        last_frame: Option<&'static [u8]>,
+    ) -> (Vec<Value>, String, io::Result<()>) {
         use crate::bridge::{read_frame, write_frame};
         use std::os::unix::{fs::PermissionsExt, net::UnixListener};
         static SEQ: AtomicU64 = AtomicU64::new(0);
@@ -5373,8 +5383,12 @@ mod tests {
             write_frame(&mut stream, welcome.to_string().as_bytes()).expect("welcome");
             let mut seen = Vec::new();
             loop {
-                let msg: Value =
-                    serde_json::from_slice(&read_frame(&mut stream).expect("frame")).expect("json");
+                let frame = match read_frame(&mut stream) {
+                    Ok(frame) => frame,
+                    Err(_) if last_frame.is_none() => return seen,
+                    Err(error) => panic!("the bridge hung up first: {error}"),
+                };
+                let msg: Value = serde_json::from_slice(&frame).expect("json");
                 seen.push(msg.clone());
                 if msg["type"] == "request" {
                     let request =
@@ -5386,8 +5400,10 @@ mod tests {
                         response.to_json()
                     );
                     write_frame(&mut stream, frame.as_bytes()).expect("response");
-                    write_frame(&mut stream, last_frame).expect("last frame");
-                    return seen;
+                    if let Some(last_frame) = last_frame {
+                        write_frame(&mut stream, last_frame).expect("last frame");
+                        return seen;
+                    }
                 }
             }
         });
@@ -5398,14 +5414,26 @@ mod tests {
         )
         .expect("connect");
         let input: String = lines.iter().map(|line| format!("{line}\n")).collect();
-        let ended = serve_attached(bridge, io::Cursor::new(input), &mut Vec::new());
+        let (open_end, client_end) = io::pipe().expect("pipe");
+        let client_end = last_frame.is_some().then_some(client_end);
+        let input = io::BufReader::new(io::Read::chain(io::Cursor::new(input), open_end));
+        let (done_tx, done_rx) = mpsc::channel();
+        thread::spawn(move || {
+            let mut out = Vec::new();
+            let ended = serve_attached(bridge, input, &mut out);
+            let _ = done_tx.send((out, ended));
+        });
+        let (out, ended) = done_rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("the server ends");
+        drop(client_end);
         let seen = app.join().expect("app thread");
         let _ = std::fs::remove_dir_all(&dir);
-        (seen, ended)
+        (seen, String::from_utf8(out).expect("UTF-8"), ended)
     }
 
     #[cfg(unix)]
-    const APP_QUIT: &[u8] = br#"{"type":"shutdown"}"#;
+    const APP_QUIT: Option<&[u8]> = Some(br#"{"type":"shutdown"}"#);
 
     #[cfg(unix)]
     fn names_sent(seen: &[Value]) -> Vec<&str> {
@@ -5433,14 +5461,14 @@ mod tests {
             initialized_notif(),
             new_doc_call(2),
         ];
-        let (seen, ended) = attach_and_call(Some(json!(["client_info"])), &lines, APP_QUIT);
+        let (seen, _, ended) = attach_and_call(Some(json!(["client_info"])), &lines, APP_QUIT);
         assert_eq!(names_sent(&seen), ["omnia-test"]);
         assert_eq!(seen[0]["type"], "client_info", "{seen:?}");
         assert_eq!(seen.len(), 2, "{seen:?}");
         ended.expect("the app quitting is not an error");
 
         for features in [None, Some(json!([])), Some(json!(["later"]))] {
-            let (seen, ended) = attach_and_call(features, &lines, APP_QUIT);
+            let (seen, _, ended) = attach_and_call(features, &lines, APP_QUIT);
             assert_eq!(seen.len(), 1, "{seen:?}");
             assert_eq!(seen[0]["type"], "request");
             ended.expect("an older app works without a name");
@@ -5484,14 +5512,14 @@ mod tests {
         ));
         let second = Some(json!({ "name": "second" }));
         lines.push(with(21, "tools/call", call.clone(), second));
-        let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
+        let (seen, _, ended) = attach_and_call(features(), &lines, APP_QUIT);
         assert_eq!(names_sent(&seen), [&long[..256]]);
         ended.expect("served");
 
         // The opening request can be the tool call itself. Its name still arrives before it.
         let info = Some(json!({ "name": "opening" }));
         let line = with(1, "tools/call", call.clone(), info);
-        let (seen, ended) = attach_and_call(features(), &[line], APP_QUIT);
+        let (seen, _, ended) = attach_and_call(features(), &[line], APP_QUIT);
         assert_eq!(names_sent(&seen), ["opening"]);
         assert_eq!(seen[0]["type"], "client_info");
         ended.expect("served");
@@ -5514,7 +5542,7 @@ mod tests {
                 Some(json!({ "name": "taken" })),
             ),
         ];
-        let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
+        let (seen, _, ended) = attach_and_call(features(), &lines, APP_QUIT);
         assert_eq!(names_sent(&seen), ["taken"]);
         ended.expect("served");
 
@@ -5526,13 +5554,13 @@ mod tests {
             initialized_notif(),
             new_doc_call(2),
         ];
-        let (seen, ended) = attach_and_call(features(), &lines, APP_QUIT);
+        let (seen, _, ended) = attach_and_call(features(), &lines, APP_QUIT);
         assert_eq!(names_sent(&seen), ["omnia-test"]);
         ended.expect("served");
 
         for info in nameless {
             let line = with(1, "tools/call", call.clone(), info.clone());
-            let (seen, ended) = attach_and_call(features(), &[line], APP_QUIT);
+            let (seen, _, ended) = attach_and_call(features(), &[line], APP_QUIT);
             assert_eq!(seen.len(), 1, "{info:?} gives no name: {seen:?}");
             ended.expect("served");
         }
@@ -5548,9 +5576,36 @@ mod tests {
             new_doc_call(2),
         ];
         let by_user = br#"{"type":"shutdown","reason":"disconnected_by_user"}"#;
-        let (_, ended) = attach_and_call(Some(json!(["client_info"])), &lines, by_user);
+        let (_, _, ended) = attach_and_call(Some(json!(["client_info"])), &lines, Some(by_user));
         let error = ended.expect_err("the person ended the session");
         assert_eq!(error.to_string(), "disconnected by the user in Omnia");
+    }
+
+    /// 11.6.5: a client that closes standard input ends the server, as it does headless, once its
+    /// last request is answered. The app then sees the channel close and drops the session.
+    #[cfg(unix)]
+    #[test]
+    fn attached_server_exits_when_its_client_closes_stdin() {
+        let lines = [
+            handshake_init("2025-11-25"),
+            initialized_notif(),
+            new_doc_call(2),
+        ];
+        let (seen, out, ended) = attach_and_call(None, &lines, None);
+        ended.expect("a client leaving is not an error");
+        assert_eq!(seen.len(), 1, "{seen:?}");
+        let last: Value = serde_json::from_str(out.lines().last().expect("output")).expect("json");
+        assert_eq!(last["id"], json!(2), "{out}");
+        assert_eq!(
+            last["result"]["structuredContent"]["doc_id"],
+            json!("d1"),
+            "{out}"
+        );
+
+        // The same for a client that leaves without having said anything.
+        let (seen, out, ended) = attach_and_call(None, &[], None);
+        ended.expect("a client leaving is not an error");
+        assert!(seen.is_empty() && out.is_empty(), "{seen:?} {out}");
     }
 
     #[cfg(unix)]
