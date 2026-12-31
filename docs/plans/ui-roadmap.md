@@ -952,7 +952,7 @@ the `0.1.0` tag (UQ35). The tasks share the Home files and run one at a time.
 - Done when: tests cover an existing name, names the system refuses, a read-only location, Esc
   returning focus, and the Save As folder.
 
-### U9.5 Goldens, timing and sign-off · needs-human → UH8
+### U9.5 Goldens, timing and sign-off · done → UH8 (signed 2026-12-31; Orion run waived 2026-12-31)
 - Lane: bench · Depends: U9.4 · Read: UD21, UB1, UB8, UK19
 - Owns: the Home cases in `crates/omnia-app/tests/home_firstboot_golden.rs`, their goldens,
   `docs/measurements/U9.5.md`, the Home options in `crates/omnia-bench`
@@ -1462,3 +1462,5 @@ Pre-existing failure on `main`, not touched: `shell::tests::utc_toast_unreadable
 2026-12-31 U9.5 owner decision (#427) — The owner waived the Orion run of UB1 with saved projects as not needed. It was not measured on the reference machine, so no budget is claimed for it; `run.sh` stays ready but has never run on Orion. The task stays `needs-human` for UH8.
 
 2026-12-31 U9.5 UH8 approved (#427) — The owner approved the five new Home screens, the New project dialog's layout included, and UK20. Looking through all 96 Windows images before committing them showed three defects, fixed in the same pull request and described in U9.5.md: the Keyboard Shortcuts dialog showed one shortcut for all of the same length (a bug in the app since #321, test added); First boot was laid out for the larger capture window; and cards showed the path of the checkout. The images are captured again after that. Outside Owns: `dialogs/mod.rs`, `first_boot.rs`, `lib.rs`. The dialogs' `UB2` was not measured again. GPT-6.2 Sol reviewed these fixes: one P2, fixed: the suite changed `HOME` while system threads already ran; it now starts itself again with the new `HOME`.
+
+2026-12-31 U9.5 done (#427) — The 96 Windows images of the Home suite are committed, the first ever, taken on GitHub's Windows runner after the three fixes above and looked through at all three scales. The new scenes match the capture the owner approved, within 12 pixels an image. No later run has compared the suite with the committed files yet, and no Windows desktop has. UB1 with saved projects stays unmeasured on Orion (waived). This closes Milestone U9.
