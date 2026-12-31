@@ -1209,7 +1209,8 @@ Cy y 0 50p
 .model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)
 .model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)
 .model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)
-.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)
+.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=6 LAMBDA=0.01)
+.model OM_555_DARL D(IS=1e-11 N=2.5 RS=4)
 .model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)
 .subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc
 * 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.
@@ -1227,6 +1228,8 @@ V1 v1 gndp 1.0
 * cannot flip it and it cannot rest half switched.
 Cq q gndp 0.2p
 Rz q out 1e9
+* Rzc keeps CTRL's equation from being all zeros, which RIS-C rejects as rounding error.
+Rzc ctrl q 1e11
 Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
 Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
 * THR above the upper threshold clears it. Once the latch moves, this threshold follows it by
@@ -1256,13 +1259,19 @@ Mr q cr gndp gndp OM_555_RST W=1u L=1u
 * that state.
 Vpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)
 Mpor q por gndp gndp OM_POR W=300u L=1u
-* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.
+* Output stage: the high-side gate drive rides on OUT. Dh is the drop of the Darlington that pulls
+* OUT up: 1.1 V at 0.4 mA and 2.3 V at 200 mA. The low side sinks 200 mA at 2.4 V.
 Gh out gh q gndp 1m
 Rh gh out 1k
 Gl gndp qb v1 q 1m
 Rl qb gndp 1k
-Mhi vcc gh out out OM_555_OUT W=1u L=1u
-Mlo out qb gndp gndp OM_555_OUT W=1u L=1u
+Dh vcc hx OM_555_DARL
+Rhx vcc hx 1meg
+Mhi hx gh out out OM_555_OUT W=1u L=1u
+Rlo out lo 12
+* Without its own capacitance OUT stops ngspice when it drives a coupling capacitor.
+Cout out gndp 100p
+Mlo lo qb gndp gndp OM_555_OUT W=1u L=1u
 * The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
 Rdg qb dg 10k
 Cdg dg gndp 25p
@@ -1286,6 +1295,8 @@ V1 v1 gndp 1.0
 * cannot flip it and it cannot rest half switched.
 Cq q gndp 0.2p
 Rz q out 1e9
+* Rzc keeps CTRL's equation from being all zeros, which RIS-C rejects as rounding error.
+Rzc ctrl q 1e11
 Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
 Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
 * THR above the upper threshold clears it. Once the latch moves, this threshold follows it by
@@ -1315,13 +1326,18 @@ Mr q cr gndp gndp OM_555_RST W=1u L=1u
 * that state.
 Vpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)
 Mpor q por gndp gndp OM_POR W=300u L=1u
-* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.
+* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC. It sources through
+* 100 Ohm and sinks through 13 Ohm.
 Gh out gh q gndp 1m
 Rh gh out 1k
 Gl gndp qb v1 q 1m
 Rl qb gndp 1k
-Mhi vcc gh out out OM_555_OUT W=1u L=1u
-Mlo out qb gndp gndp OM_555_OUT W=1u L=1u
+Rhi vcc hx 100
+Mhi hx gh out out OM_555_OUT W=1u L=1u
+Rlo out lo 13
+* Without its own capacitance OUT stops ngspice when it drives a coupling capacitor.
+Cout out gndp 100p
+Mlo lo qb gndp gndp OM_555_OUT W=1u L=1u
 * The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
 Rdg qb dg 10k
 Cdg dg gndp 25p

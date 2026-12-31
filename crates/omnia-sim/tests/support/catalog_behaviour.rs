@@ -1407,6 +1407,11 @@ fn supply_cycle(c: &mut Vec<Case>, ids: &str, volts: f64, supply: &'static str, 
 
 fn timers(c: &mut Vec<Case>) {
     let all = "ne555 lm555 sa555 se555 tlc555 lmc555 icm7555 ne556";
+    // A bipolar 555 pulls its output up through a Darlington, about 1.2 V below the supply.
+    let families = [
+        ("ne555 lm555 sa555 se555 ne556", 3.3),
+        ("tlc555 lmc555 icm7555", 4.5),
+    ];
     // f = 1.44 / ((1k + 2 x 10k) x 10n) = 6.9 kHz: 34 periods in 5 ms after the first charge.
     case(
         c,
@@ -1456,23 +1461,25 @@ fn timers(c: &mut Vec<Case>) {
     );
     // THR ends the pulse although TRIG waits only a little above its own threshold of 1.667 V.
     for bias in [1.7, 1.75, 1.9] {
-        case(
-            c,
-            "monostable with a low trigger bias",
-            all,
-            Some(4.0 * MS),
-            &format!(
-                "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\n\
-                 P tr 0 {bias} 0 1m 1u 1u 50u 10m\n\
-                 U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc"
-            ),
-            &[
-                V("o", 0.9 * MS, -0.001, 0.2),
-                V("o", 2.0 * MS, 4.5, 5.001),
-                V("o", 2.25 * MS, -0.001, 0.2),
-                V("o", 4.0 * MS, -0.001, 0.2),
-            ],
-        );
+        for (ids, high) in families {
+            case(
+                c,
+                "monostable with a low trigger bias",
+                ids,
+                Some(4.0 * MS),
+                &format!(
+                    "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\n\
+                     P tr 0 {bias} 0 1m 1u 1u 50u 10m\n\
+                     U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc"
+                ),
+                &[
+                    V("o", 0.9 * MS, -0.001, 0.2),
+                    V("o", 2.0 * MS, high, 5.001),
+                    V("o", 2.25 * MS, -0.001, 0.2),
+                    V("o", 4.0 * MS, -0.001, 0.2),
+                ],
+            );
+        }
     }
     // The LMC555 is rated down to 1.5 V. 0.693 x 210k x 100n = 14.6 ms a cycle.
     case(
@@ -1509,37 +1516,106 @@ fn timers(c: &mut Vec<Case>) {
         );
     }
     // 1.1 x 10k x 100n = 1.1 ms after a trigger at 1 ms.
-    case(
-        c,
-        "monostable",
-        all,
-        Some(4.0 * MS),
-        "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\nP tr 0 5 0 1m 1u 1u 50u 10m\n\
-         U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc",
-        &[
-            V("o", 0.9 * MS, -0.001, 0.2),
-            V("o", 1.5 * MS, 4.5, 5.001),
-            V("o", 2.0 * MS, 4.5, 5.001),
-            V("o", 2.25 * MS, -0.001, 0.2),
-            V("o", 4.0 * MS, -0.001, 0.2),
-        ],
-    );
+    for (ids, high) in families {
+        case(
+            c,
+            "monostable",
+            ids,
+            Some(4.0 * MS),
+            "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\nP tr 0 5 0 1m 1u 1u 50u 10m\n\
+             U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc",
+            &[
+                V("o", 0.9 * MS, -0.001, 0.2),
+                V("o", 1.5 * MS, high, 5.001),
+                V("o", 2.0 * MS, high, 5.001),
+                V("o", 2.25 * MS, -0.001, 0.2),
+                V("o", 4.0 * MS, -0.001, 0.2),
+            ],
+        );
+    }
     // Reset overrides a trigger that is still low, in both directions.
-    case(
-        c,
-        "reset overrides trigger",
-        all,
-        Some(3.0 * MS),
-        "V vcc 0 5\nP r 0 5 0 1m 1u 1u 1m 10m\nC ct 0 10n\nR vcc d 1k\nR o 0 10k\n\
-         U gnd=0 trig=0 out=o rst=r ctrl=ct thr=0 dis=d vcc=vcc",
-        &[
-            V("o", 0.5 * MS, 4.5, 5.001),
-            V("o", 1.5 * MS, -0.001, 0.2),
-            V("d", 1.5 * MS, 0.0, 0.3),
-            V("o", 3.0 * MS, 4.5, 5.001),
-            V("d", 3.0 * MS, 4.9, 5.001),
-        ],
-    );
+    for (ids, high) in families {
+        case(
+            c,
+            "reset overrides trigger",
+            ids,
+            Some(3.0 * MS),
+            "V vcc 0 5\nP r 0 5 0 1m 1u 1u 1m 10m\nC ct 0 10n\nR vcc d 1k\nR o 0 10k\n\
+             U gnd=0 trig=0 out=o rst=r ctrl=ct thr=0 dis=d vcc=vcc",
+            &[
+                V("o", 0.5 * MS, high, 5.001),
+                V("o", 1.5 * MS, -0.001, 0.2),
+                V("d", 1.5 * MS, 0.0, 0.3),
+                V("o", 3.0 * MS, high, 5.001),
+                V("d", 3.0 * MS, 4.9, 5.001),
+            ],
+        );
+    }
+    // Output levels against the data sheets' limits: sinking from and sourcing into a resistor. TRIG
+    // and THR low hold the output high, and both high hold it low.
+    for (ids, supply, sink, low, source, high) in [
+        (
+            "ne555 lm555 sa555 se555 ne556",
+            15.0,
+            10e-3,
+            0.25,
+            0.1,
+            12.75,
+        ),
+        ("ne555 lm555 sa555 se555 ne556", 15.0, 0.1, 2.5, 0.2, 12.0),
+        ("ne555 lm555 sa555 se555 ne556", 5.0, 5e-3, 0.35, 0.1, 2.75),
+        ("tlc555 lmc555", 12.0, 50e-3, 2.0, 10e-3, 10.0),
+        ("tlc555 lmc555 icm7555", 5.0, 3.2e-3, 0.4, 1e-3, 4.1),
+    ] {
+        let unit = "ctrl=ct rst=vcc dis=- vcc=vcc";
+        case(
+            c,
+            "output low while sinking",
+            ids,
+            Some(MS),
+            &format!(
+                "V vcc 0 {supply}\nC ct 0 10n\nR vcc o {}\nU gnd=0 trig=vcc out=o thr=vcc {unit}",
+                supply / sink
+            ),
+            &[V("o", MS, 0.0, low)],
+        );
+        case(
+            c,
+            "output high while sourcing",
+            ids,
+            Some(MS),
+            &format!(
+                "V vcc 0 {supply}\nC ct 0 10n\nR o 0 {}\nU gnd=0 trig=0 out=o thr=0 {unit}",
+                high / source
+            ),
+            &[V("o", MS, high, supply)],
+        );
+    }
+    // Astables with ordinary loads: a resistor to the supply, and a speaker or its like behind a
+    // coupling capacitor. Each runs 12 periods.
+    for (ids, rb, cap, load) in [
+        ("ne555 lm555 sa555 se555 ne556", 10e3, 10e-9, "R vcc o 82"),
+        ("tlc555 lmc555 icm7555", 10e3, 10e-9, "R vcc o 1k"),
+        (
+            "ne555 lm555 sa555 se555 ne556",
+            100e3,
+            1e-6,
+            "C o k 10u\nR k 0 50",
+        ),
+        ("tlc555 lmc555 icm7555", 100e3, 1e-6, "C o k 10u\nR k 0 500"),
+    ] {
+        case(
+            c,
+            "astable with a load",
+            ids,
+            Some(12.0 * 0.693 * (1e3 + 2.0 * rb) * cap),
+            &format!(
+                "V vcc 0 12\nR vcc d 1k\nR d t {rb}\nC t 0 {cap}\nC ct 0 10n\n{load}\n\
+                 U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc"
+            ),
+            &[Rises("o", 6.0, 0.0, 11, 13)],
+        );
+    }
 }
 
 /// Input levels a family must accept, and the output levels it must reach.
