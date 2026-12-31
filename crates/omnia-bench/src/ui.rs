@@ -4872,6 +4872,10 @@ fn report_ready_after_first_frame(window: &Window, cx: &App, outcome: Outcome) {
 fn report_ready(window: &Window, mut collector: ForegroundJournalCollector, outcome: Outcome) {
     window.on_next_frame(move |window, cx| {
         let handle = window.window_handle();
+        // GPUI presents this frame straight after this callback, so these are the frame's own:
+        // a configure that arrives later must not vouch for it.
+        let (scale, viewport) = (window.scale_factor(), window.viewport_size());
+        let fullscreen = window.is_fullscreen();
         cx.spawn(async move |cx| {
             let drawn = cx
                 .update_window(handle, |_, window, _| {
@@ -4906,6 +4910,12 @@ fn report_ready(window: &Window, mut collector: ForegroundJournalCollector, outc
                     } else {
                         let mut facts = environment(window, cx);
                         facts["present_confirmed"] = json!(confirmed);
+                        facts["first_frame"] = json!({
+                            "scale_factor": scale,
+                            "viewport_logical":
+                                [f32::from(viewport.width), f32::from(viewport.height)],
+                            "fullscreen": fullscreen,
+                        });
                         println!("{WINDOW_LINE}{facts}");
                         Ok(Value::Null)
                     });

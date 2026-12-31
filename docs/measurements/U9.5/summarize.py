@@ -2,6 +2,7 @@
 """Summarise a U9.5 campaign (UB1, Home with saved projects) and print one verdict per check.
 
 Usage: python3 -B summarize.py ATTEMPT_DIR
+       python3 -B summarize.py --probe s100|s125 REPORT   # only the window of an untimed run
 
 Reads ATTEMPT_DIR/s{100,125}/repNN-<case>.json written by run.sh and applies ui-plan.md's UB1 rule
 for Home under canvas-plan.md section 2.1 (the gate reads the median over the ten repetitions of
@@ -24,10 +25,16 @@ RUNS = 5
 RECENT = 20
 DESIGNS, ENTRIES = 2_000, 20_000  # UK19, in each saved project
 UB1_HOME_MS = 400.0
+# Canvas plan section 2.1: the Intel HD 620 through Mesa's Vulkan driver.
+GPU, DRIVER = "HD Graphics 620", "Intel open-source Mesa driver"
 
 
 class Incomplete(Exception):
     pass
+
+
+# What reading a report of another shape than expected can raise.
+MALFORMED = (Incomplete, TypeError, ValueError, KeyError, AttributeError, OSError)
 
 
 def planned_order():
@@ -60,7 +67,7 @@ def load(attempt: Path):
                     raise Incomplete(f"missing report {path.relative_to(attempt)}")
                 try:
                     runs.append(json.loads(path.read_text()))
-                except json.JSONDecodeError as error:
+                except ValueError as error:
                     raise Incomplete(f"{path.relative_to(attempt)}: {error}") from error
             reports[(scale, case)] = runs
     return reports
@@ -81,7 +88,7 @@ def close(value, expected, tolerance):
 
 def check_run(report, scale, projects):
     """Raises unless the report is a run of this case under the reference conditions."""
-    factor, logical = SCALES[scale]
+    _, logical = SCALES[scale]
     config = metric(report, "config")
     expected = {"home": True, "recent": RECENT, "projects": projects, "runs": RUNS,
                 "designs_per_project": DESIGNS, "entries_per_project": ENTRIES,
@@ -93,18 +100,31 @@ def check_run(report, scale, projects):
         raise Incomplete("the recent designs have no previews")
     if metric(report, "environment", "os") != "linux":
         raise Incomplete("not run on Linux")
+    check_windows(report, scale, RUNS)
+
+
+def check_windows(report, scale, runs):
+    """Raises unless every run drew its first frame, and the next, as the reference setup does."""
+    factor, logical = SCALES[scale]
     windows = metric(report, "windows")
-    if len(windows) != RUNS:
-        raise Incomplete(f"{len(windows)} windows described, expected {RUNS}")
+    if len(windows) != runs:
+        raise Incomplete(f"{len(windows)} windows described, expected {runs}")
     for window in windows:
-        viewport = metric(window, "viewport_logical")
-        if not (metric(window, "fullscreen") is True
-                and metric(window, "present_confirmed") is True
-                and close(metric(window, "scale_factor"), factor, 1e-3)
-                and len(viewport) == 2
-                and all(close(a, b, 0.5) for a, b in zip(viewport, logical))
-                and metric(window, "gpu", "is_software_emulated") is False):
+        frames = (metric(window, "first_frame"), window)
+        if not (metric(window, "present_confirmed") is True
+                and all(drawn_as_planned(frame, factor, logical) for frame in frames)
+                and metric(window, "gpu", "is_software_emulated") is False
+                and GPU in metric(window, "gpu", "device_name")
+                and DRIVER in metric(window, "gpu", "driver_name")):
             raise Incomplete(f"a window ran under other conditions: {json.dumps(window)}")
+
+
+def drawn_as_planned(frame, factor, logical):
+    viewport = metric(frame, "viewport_logical")
+    return (metric(frame, "fullscreen") is True
+            and close(metric(frame, "scale_factor"), factor, 1e-3)
+            and len(viewport) == 2
+            and all(close(a, b, 0.5) for a, b in zip(viewport, logical)))
 
 
 def run_median(report):
@@ -130,7 +150,7 @@ def evaluate(reports):
                 try:
                     check_run(report, scale, projects)
                     run_median(report)
-                except Incomplete as error:
+                except MALFORMED as error:
                     raise Incomplete(f"{scale}/rep{rep:02d}-{case}: {error}") from error
             values = [run_median(r) for r in runs]
             medians[case] = statistics.median(values)
@@ -145,6 +165,13 @@ def evaluate(reports):
 
 
 def main(argv):
+    if len(argv) == 4 and argv[1] == "--probe" and argv[2] in SCALES:
+        try:
+            check_windows(json.loads(Path(argv[3]).read_text()), argv[2], 1)
+        except MALFORMED as error:
+            print(f"INCOMPLETE  {error}")
+            return 2
+        return 0
     if len(argv) != 2:
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2

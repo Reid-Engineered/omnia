@@ -288,9 +288,8 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     }
 }
 
-export OMNIA_BENCH_FULLSCREEN=1
-for scale in 100 125; do
-    if [[ $scale == 100 ]]; then
+use_scale() { # $1 = 100 or 125; sets factor and size
+    if [[ $1 == 100 ]]; then
         factor=1
         size=1920x1080
     else
@@ -300,6 +299,24 @@ for scale in 100 125; do
     kscreen-doctor "output.eDP-1.scale.$factor"
     sleep 3
     check_panel "$factor"
+}
+
+export OMNIA_BENCH_FULLSCREEN=1
+# One run per scale that no result uses, only to see that the window comes up as planned. If it
+# does not, stop now rather than after the whole campaign.
+phase=Probe
+for scale in 100 125; do
+    use_scale "$scale"
+    probe=$attempt/probe-s$scale
+    timeout --kill-after=5s 60s "$bench_bin" start --home --recent 20 --runs 1 --size "$size" \
+        --json "$probe.json" > "$probe.txt" 2>&1 || fail "the probe at $scale% failed, see $probe.txt"
+    PYTHONDONTWRITEBYTECODE=1 python3 -B "$base/summarize.py" --probe "s$scale" "$probe.json" \
+        >> "$probe.txt" || fail "the window at $scale% is not as planned: $(tail -n 1 "$probe.txt")"
+done
+phase=Campaign
+
+for scale in 100 125; do
+    use_scale "$scale"
     mkdir -p "$attempt/s$scale"
     for rep in $(seq 1 10); do
         for slot in "${!cases[@]}"; do
@@ -341,6 +358,8 @@ with open(out, "wb") as raw_out, gzip.GzipFile(filename="", mode="wb", fileobj=r
 
 if (( summary_exit == 0 )); then
     printf 'PASS\n' > "$attempt/status.txt"
+elif (( summary_exit != 1 )); then
+    printf 'INCOMPLETE\n' > "$attempt/status.txt"
 else
     printf 'FAIL\n' > "$attempt/status.txt"
 fi
