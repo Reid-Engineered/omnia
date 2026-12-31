@@ -12,7 +12,7 @@ use crate::{
     files,
     persist::{ProjectList, RecentFiles},
 };
-use gpui::{Context, SharedString};
+use gpui::{Context, SharedString, Window};
 use omnia_symbols::SymbolLibrary;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -323,10 +323,26 @@ impl HomeScreen {
         cx.notify();
     }
 
-    pub(super) fn show_more_designs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_more_designs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_project.shown += PROJECT_PAGE;
+        let last_page = self.filtered_cards().1.len() <= self.open_project.shown;
+        if last_page && self.show_more_focus.is_focused(window) {
+            // `Show more` goes away with the last page, and focus must not go with it (`UINV12`).
+            self.focus_handle.focus(window, cx);
+        }
         self.load_project_previews(cx);
         cx.notify();
+    }
+
+    /// Whether Home waits for nothing it reads in the background: scans, where folders lead, and
+    /// previews. The golden harness captures only then (U9.5).
+    pub fn is_settled(&self) -> bool {
+        let scanned = self.scans.waiting.is_empty() && self.scans.running.is_empty();
+        let read = self.recent_preview_task.as_ref();
+        scanned
+            && !self.real_paths.resolving
+            && !self.open_project.loading
+            && read.is_none_or(gpui::Task::is_ready)
     }
 
     /// Forgets the opened project's cards and previews; a reader still running for it stops at its
@@ -1138,14 +1154,49 @@ mod tests {
         assert!(cx.debug_bounds("home-recent-card-0").is_some());
         assert!(cx.debug_bounds("home-recent-card-1").is_none());
 
-        cx.update(|_, cx| {
+        // A click on Show more leaves the keyboard in the search field.
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(20_000.0)));
+        cx.simulate_keystrokes("backspace backspace");
+        cx.run_until_parked();
+        let search_is_focused = |home: &Entity<HomeScreen>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let field = home.read(cx).search_field.read(cx);
+                gpui::Focusable::focus_handle(field, cx).is_focused(window)
+            })
+        };
+        assert!(search_is_focused(&home, cx));
+        click_on(cx, "home-show-more");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-show-more").is_none());
+        assert!(search_is_focused(&home, cx));
+
+        // With the button itself focused, the keyboard stays on Home when it goes (UINV12).
+        cx.simulate_keystrokes("backspace backspace");
+        cx.update(|window, cx| {
             home.update(cx, |home, cx| {
-                home.search_query.clear();
-                home.show_more_designs(cx);
+                home.open_project.shown = PROJECT_PAGE;
+                home.show_more_focus.focus(window, cx);
+                cx.notify();
             })
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("home-show-more").is_some());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         assert_eq!(read(&home, cx), PROJECT_PAGE + 6);
+        assert!(cx.update(|_, cx| home.read(cx).is_settled()));
+        assert!(cx.debug_bounds("home-show-more").is_none());
+        cx.update(|window, cx| assert!(home.read(cx).focus_handle.is_focused(window)));
+
+        let refreshed = cx.update(|_, cx| {
+            home.update(cx, |home, cx| {
+                home.refresh(cx);
+                home.is_settled()
+            })
+        });
+        assert!(!refreshed, "the folder is being scanned again");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| home.read(cx).is_settled()));
 
         // Leaving the project drops what was read for it.
         click_on(cx, "home-nav-projects");

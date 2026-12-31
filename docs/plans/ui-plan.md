@@ -101,7 +101,7 @@ the bare sheet. `bench ui` is the shell script runner (`U2.8` creates `ui.rs` wi
 
 | ID | Budget | Measured by |
 | --- | --- | --- |
-| UB1 | Cold start. With the full shell, B1 still holds (< 400 ms to an interactive empty sheet), and the shell's own share is ≤ 80 ms: `start --shell` median minus `start` median. Home with 20 recent entries is interactive in < 400 ms. | `bench start --shell`, `bench start`, `bench start --home --recent 20` |
+| UB1 | Cold start. With the full shell, B1 still holds (< 400 ms to an interactive empty sheet), and the shell's own share is ≤ 80 ms: `start --shell` median minus `start` median. Home with 20 recent entries is interactive in < 400 ms, also with three saved projects at the UK19 limits. | `bench start --shell`, `bench start`, `bench start --home --recent 20`, `bench start --home --recent 20 --projects 3` |
 | UB2 | Responsiveness. Opening a menu, a popover or a dialog, toggling a panel, and switching between two `1k` tabs are drawn in the next frame: dirty-to-present p99 ≤ one refresh interval, and frame p99 within B3 while the `1k` sheet is open. | `bench ui --sheet 1k --script menus\|popovers\|dialogs\|panels\|tabs` |
 | UB3 | Isolation. Hover over chrome, menus, toolbar state changes, status updates, toasts, tab-strip hover and instrument-frame moves leave `SheetView`'s paint count at 0 (INV11, UINV2), apart from GPUI's input-modality refresh (UG17, UQ15): at most one sheet paint per switch between mouse and keyboard input, counted separately as `modality_paints`, and 0 for scripts with no switch. A panel or splitter resize paints the sheet at most once per frame. | `bench ui --script chrome-hover\|instrument-drag\|resize`: `sheet_paints` |
 | UB4 | Idle. 0 frames drawn and 0 view renders over 10 s with the shell, two open documents (one modified), the simulation-time readout showing a fixed value, and no toast. | `bench idle --shell --docs 2 --modified --seconds 10` |
@@ -154,7 +154,7 @@ the task that builds them, which also edits the constants they replace (roadmap 
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK19 | Project scan (UD26) | Per project: 8 folder levels below it, 2,000 designs, 20,000 directory entries examined. |
-| UK20 | Project view (UD26, chosen in U9.2, not yet reviewed by the owner) | At most 2 projects are scanned at a time. An opened project draws 60 designs, and `Show more` adds 60. |
+| UK20 | Project view (UD26, chosen in U9.2, approved by the owner 2026-12-31) | At most 2 projects are scanned at a time. An opened project draws 60 designs, and `Show more` adds 60. |
 
 ## 4. GPUI facts
 
@@ -952,7 +952,8 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
 - **Golden images**, Windows development machine (Linux has no `render_to_image`, T0.8): each
   screen (workspace, Home, First boot, each dialog, an open menu) in both themes at 1.0, 1.25 and
   1.5, compared with committed PNGs using T3.2's rule (at most 0.1% of pixels differ by more
-  than 2/255). U1.9 builds this harness so T3.2 can extend it (section 14). Window tests skip
+  than 2/255). U1.9 builds this harness so T3.2 can extend it (section 14). A suite
+  whose view reads in the background waits until it has (U9.5). Window tests skip
   themselves when `OMNIA_HEADLESS_CI` is set, as `crates/omnia-app/tests/fonts.rs` does today.
 - **Visual sign-off** against the mockups at human checkpoints UH2 and UH3: a side-by-side
   image and a list of every visible difference, as T3.3 does for the sheet.

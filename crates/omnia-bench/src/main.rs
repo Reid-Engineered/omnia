@@ -25,7 +25,7 @@ usage: bench <command> [options]
           [--size 1280x800] [--instrument [--instrument-hz 60|30]] [--agent-load] [--wired] [--headless] [--json FILE]
   run     --shell [--sheet empty|1k|...] [--script pan|zoom|hover] [--frames 600] [--warmup 60]
           [--size 1440x900] [--instrument [--instrument-hz 60|30]] [--json FILE]
-  spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--shell | --home [--recent 20]] [--runs 10] [--size 960x640] [--json FILE]
+  spike   s1..s6|s8 [--count N] [--mode fixed|sweep|square|rounded|sprite|direct|direct-sweep|cached|repaint|quality|monitors|displays]\n          [--frames 600] [--warmup 60] [--size 3072x1728] [--json FILE]\n  start   [--sheet empty|t01|placeholder] [--shell | --home [--recent 20] [--projects 0]] [--runs 10] [--size 960x640] [--json FILE]
 
   idle    [--sheet empty|t01|placeholder|100|1k|10k|embedded-10k|dense|text] [--shell]
           [--docs N] [--modified] [--sim-idle [--engine ngspice|risc]] [--seconds 10] [--settle-ms 1000] [--size 960x640] [--json FILE]
@@ -319,7 +319,7 @@ fn cmd_run(args: impl Iterator<Item = String>) -> Result<(), Failure> {
 fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let args = usage(Args::parse_with_flags(
         args,
-        &["sheet", "runs", "size", "json", "recent"],
+        &["sheet", "runs", "size", "json", "recent", "projects"],
         &["shell", "home"],
     ))?;
     usage(args.no_positionals())?;
@@ -327,6 +327,9 @@ fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let home = args.flag("home");
     if args.get("recent").is_some() && !home {
         return Err(Failure::Usage("--recent requires --home".into()));
+    }
+    if args.get("projects").is_some() && !home {
+        return Err(Failure::Usage("--projects requires --home".into()));
     }
     if home && shell {
         return Err(Failure::Usage(
@@ -354,6 +357,7 @@ fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
         } else {
             None
         },
+        home_projects: usage(args.number("projects", 0))?,
     };
     let report = start::start(config).map_err(Failure::Run)?;
     finish(&report, args.get("json"))
@@ -362,7 +366,7 @@ fn cmd_start(args: impl Iterator<Item = String>) -> Result<(), Failure> {
 fn cmd_start_child(args: impl Iterator<Item = String>) -> Result<(), Failure> {
     let args = usage(Args::parse_with_flags(
         args,
-        &["sheet", "size", "recent", "state"],
+        &["sheet", "size", "recent", "projects", "state"],
         &["shell", "home"],
     ))?;
     usage(args.no_positionals())?;
@@ -374,6 +378,7 @@ fn cmd_start_child(args: impl Iterator<Item = String>) -> Result<(), Failure> {
             usage(parse_size(args.get("size").unwrap_or("960x640")))?,
             state.into(),
             usage(args.number("recent", 20))?,
+            usage(args.number("projects", 0))?,
         )
         .map_err(Failure::Run);
     }

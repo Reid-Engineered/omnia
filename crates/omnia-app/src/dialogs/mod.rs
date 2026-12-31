@@ -182,10 +182,23 @@ pub(crate) fn attach_scroll_keys(
     })
 }
 
+/// Compares the whole text, but hashes only its length and start, because the licences are long.
+/// Its address would not do: a `SharedString` keeps a short text inline, so two shortcuts of one
+/// length could share an address and draw the same.
+#[derive(Clone, PartialEq, Eq)]
+struct DialogText(SharedString);
+
+impl std::hash::Hash for DialogText {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        let bytes = self.0.as_bytes();
+        state.write_usize(bytes.len());
+        state.write(&bytes[..bytes.len().min(64)]);
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct DialogTextCacheKey {
-    text_ptr: usize,
-    text_len: usize,
+    text: DialogText,
     font_family: SharedString,
     font_weight_bits: u32,
     font_style: u8,
@@ -201,7 +214,6 @@ struct DialogTextCacheKey {
 
 #[derive(Clone)]
 pub(crate) struct CachedDialogTextLayout {
-    _text: SharedString,
     lines: Rc<Vec<WrappedLine>>,
     line_heights: Rc<Vec<Pixels>>,
     size: Size<Pixels>,
@@ -278,8 +290,6 @@ impl Element for CachedStaticText {
             TextAlign::Right => 2,
         };
         let text = self.text.clone();
-        let text_ptr = text.as_ptr() as usize;
-        let text_len = text.len();
         let white_space_normal = text_style.white_space == WhiteSpace::Normal;
         let line_clamp = text_style.line_clamp;
         let state: Self::RequestLayoutState = Rc::default();
@@ -304,8 +314,7 @@ impl Element for CachedStaticText {
                 }
 
                 let key = DialogTextCacheKey {
-                    text_ptr,
-                    text_len,
+                    text: DialogText(text.clone()),
                     font_family: font_family.clone(),
                     font_weight_bits,
                     font_style,
@@ -345,7 +354,6 @@ impl Element for CachedStaticText {
                 }
 
                 let cached = CachedDialogTextLayout {
-                    _text: text.clone(),
                     lines: Rc::new(lines),
                     line_heights: Rc::new(line_heights),
                     size,
@@ -452,6 +460,28 @@ mod tests {
             }
             div().size_full().child(inner)
         }
+    }
+
+    /// Short strings live inside `SharedString`, so their addresses say nothing about them.
+    #[gpui::test]
+    fn cached_static_text_tells_short_texts_of_one_length_apart(cx: &mut TestAppContext) {
+        struct Rows(Vec<SharedString>);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().children(self.0.iter().cloned().map(CachedStaticText::new))
+            }
+        }
+        let rows = ["Ctrl+N", "Ctrl+O", "Ctrl+S"].map(|text| SharedString::from(text.to_owned()));
+        let (_, cx) = cx.add_window_view(|_, _| Rows(rows.to_vec()));
+        cx.run_until_parked();
+        let mut drawn: Vec<String> = cx.update(|_, cx| {
+            let entries = &cx.global::<DialogTextCache>().entries;
+            let lines = entries.values().flat_map(|layout| layout.lines.iter());
+            lines.map(|line| line.text.to_string()).collect()
+        });
+        drawn.sort();
+        drawn.dedup();
+        assert_eq!(drawn, ["Ctrl+N", "Ctrl+O", "Ctrl+S"]);
     }
 
     #[gpui::test]

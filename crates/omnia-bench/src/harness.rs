@@ -954,6 +954,9 @@ async fn measure_idle(
 
 /// The line a `start` child prints once its first frame has been drawn and presented.
 pub const READY_LINE: &str = "omnia-bench-ready";
+/// Starts the line with the window's facts as JSON (`environment`), which `--shell` and `--home`
+/// children print after [`READY_LINE`], outside the timed span.
+pub const WINDOW_LINE: &str = "omnia-bench-window ";
 
 struct StartView {
     sheet: Sheet,

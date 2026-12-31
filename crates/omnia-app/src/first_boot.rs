@@ -885,14 +885,7 @@ impl Render for FirstBootScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
-        let viewport = window.viewport_size();
-        let inset = if cfg!(target_os = "linux") {
-            f32::from(window.client_inset().unwrap_or_default()) * 2.0
-        } else {
-            0.0
-        };
-        let total_width = (f32::from(viewport.width) - inset).max(0.0);
-        let total_height = (f32::from(viewport.height) - inset).max(0.0);
+        let (total_width, total_height) = crate::screen_size(window, cx);
         let (hero_width, gap, setup_width) = layout_widths(total_width);
         let compact_h = total_height < 760.0;
 
