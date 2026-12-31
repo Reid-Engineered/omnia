@@ -237,3 +237,569 @@ pins = [
   { number = "3", at = [150.0, 125.0] },
   { number = "4", at = [150.0, 25.0] },
 ]
+
+[symbols.Diode-COM-Shottky]
+id = 23
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-Zener]
+id = 24
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-LED]
+id = 25
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-Photodiode]
+id = 26
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-Varicap]
+id = 27
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Capacitor-IEEE-Polarized]
+id = 28
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Fuse-IEC]
+id = 29
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Miscellaneous-COM-Crystal_Oscillator]
+id = 30
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Resistor-IEEE-Thermistor]
+id = 31
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Resistor-IEEE-Photoresistor]
+id = 32
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Resistor-IEEE-Varistor]
+id = 33
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Inductor-COM-Ferrite-Bead]
+id = 34
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Transistor-Omnia-JFET-N]
+id = 35
+class = "component"
+svg = "crates/omnia-symbols/svg/Transistor-Omnia-JFET-N.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-Omnia-JFET-P]
+id = 36
+class = "component"
+svg = "crates/omnia-symbols/svg/Transistor-Omnia-JFET-P.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 150.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-Darlington-NPN]
+id = 37
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-Darlington-PNP]
+id = 38
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 150.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-Phototransitor]
+id = 39
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.IC-COM-Comparator]
+id = 40
+class = "component"
+size_px = 120
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-AND]
+id = 41
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-OR]
+id = 42
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-NAND]
+id = 43
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-NOR]
+id = 44
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-XOR]
+id = 45
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-XNOR]
+id = 46
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-Inverter]
+id = 47
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-Buffer]
+id = 48
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Schmitt-Inverted]
+id = 49
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-FlipFlop-ClockedD]
+id = 50
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 50.0] },
+  { number = "4", at = [150.0, 100.0] },
+]
+
+[symbols.Switch-COM-SPST]
+id = 51
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Switch-COM-SPDT]
+id = 52
+class = "component"
+size_px = 160
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 37.5] },
+  { number = "3", at = [150.0, 112.5] },
+]
+
+[symbols.Switch-COM-Pushbutton-NO]
+id = 53
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Relay-IEEE-SPST-NO]
+id = 54
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [150.0, 25.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 100.0] },
+]
+
+[symbols.Relay-IEEE-SPDT]
+id = 55
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [150.0, 25.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 75.0] },
+  { number = "5", at = [150.0, 125.0] },
+]
+
+[symbols.Transformer-COM-Standard]
+id = 56
+class = "component"
+size_px = 240
+pins = [
+  { number = "1", at = [0.0, 12.5] },
+  { number = "2", at = [0.0, 137.5] },
+  { number = "3", at = [150.0, 12.5] },
+  { number = "4", at = [150.0, 137.5] },
+]
+
+[symbols.Transformer-COM-Center]
+id = 57
+class = "component"
+size_px = 240
+pins = [
+  { number = "1", at = [0.0, 12.5] },
+  { number = "2", at = [0.0, 137.5] },
+  { number = "3", at = [150.0, 12.5] },
+  { number = "4", at = [150.0, 75.0] },
+  { number = "5", at = [150.0, 137.5] },
+]
+
+[symbols.Source-COM-Battery-Single]
+id = 58
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Source-COM-Battery-Multiple]
+id = 59
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Source-COM-Photovoltaic]
+id = 60
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Audio-COM-Buzzer]
+id = 61
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Audio-COM-Loudspeaker]
+id = 62
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+]
+
+[symbols.Audio-IEEE-Microphone]
+id = 63
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+]
+
+[symbols.Miscellaneous-COM-Lamp-Indicator]
+id = 64
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Regulator-Omnia-3Pin]
+id = 65
+class = "component"
+svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [75.0, 150.0] },
+  { number = "3", at = [150.0, 50.0] },
+]
+
+[symbols.IC-Omnia-Switcher]
+id = 66
+class = "component"
+svg = "crates/omnia-symbols/svg/IC-Omnia-Switcher.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [75.0, 150.0] },
+  { number = "3", at = [150.0, 50.0] },
+  { number = "4", at = [150.0, 100.0] },
+]
+
+[symbols.IC-Omnia-Timer555]
+id = 67
+class = "component"
+svg = "crates/omnia-symbols/svg/IC-Omnia-Timer555.svg"
+size_px = 180
+pins = [
+  { number = "8", at = [0.0, 25.0] },
+  { number = "4", at = [0.0, 50.0] },
+  { number = "6", at = [0.0, 100.0] },
+  { number = "2", at = [0.0, 125.0] },
+  { number = "7", at = [150.0, 25.0] },
+  { number = "3", at = [150.0, 50.0] },
+  { number = "5", at = [150.0, 100.0] },
+  { number = "1", at = [150.0, 125.0] },
+]
+
+[symbols.Thyristor-Omnia-SCR]
+id = 68
+class = "component"
+svg = "crates/omnia-symbols/svg/Thyristor-Omnia-SCR.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Thyristor-Omnia-TRIAC]
+id = 69
+class = "component"
+svg = "crates/omnia-symbols/svg/Thyristor-Omnia-TRIAC.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Sensor-Omnia-3Pin]
+id = 70
+class = "component"
+svg = "crates/omnia-symbols/svg/Sensor-Omnia-3Pin.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [150.0, 50.0] },
+  { number = "3", at = [75.0, 150.0] },
+]
+
+[symbols.IC-Omnia-Driver]
+id = 71
+class = "component"
+svg = "crates/omnia-symbols/svg/IC-Omnia-Driver.svg"
+size_px = 180
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [75.0, 0.0] },
+  { number = "4", at = [75.0, 150.0] },
+  { number = "5", at = [150.0, 50.0] },
+  { number = "6", at = [150.0, 100.0] },
+]
+
+[symbols.IC-Omnia-Digital]
+id = 72
+class = "component"
+svg = "crates/omnia-symbols/svg/IC-Omnia-Digital.svg"
+size_px = 180
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [0.0, 125.0] },
+  { number = "5", at = [150.0, 25.0] },
+  { number = "6", at = [150.0, 50.0] },
+  { number = "7", at = [150.0, 100.0] },
+  { number = "8", at = [150.0, 125.0] },
+]
+
+[symbols.IC-Omnia-MCU]
+id = 73
+class = "component"
+svg = "crates/omnia-symbols/svg/IC-Omnia-MCU.svg"
+size_px = 180
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [0.0, 125.0] },
+  { number = "5", at = [150.0, 25.0] },
+  { number = "6", at = [150.0, 50.0] },
+  { number = "7", at = [150.0, 100.0] },
+  { number = "8", at = [150.0, 125.0] },
+]
+
+[symbols.Display-Omnia-Module]
+id = 74
+class = "component"
+svg = "crates/omnia-symbols/svg/Display-Omnia-Module.svg"
+size_px = 180
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [0.0, 125.0] },
+]
+
+[symbols.Connector-Omnia-2Pin]
+id = 75
+class = "component"
+svg = "crates/omnia-symbols/svg/Connector-Omnia-2Pin.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+]
+
+[symbols.Connector-Omnia-4Pin]
+id = 76
+class = "component"
+svg = "crates/omnia-symbols/svg/Connector-Omnia-4Pin.svg"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [0.0, 125.0] },
+]
+
+[symbols.Capacitor-IEC-NonPolarized]
+id = 77
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]

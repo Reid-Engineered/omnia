@@ -1663,19 +1663,41 @@ fn binding_summary(sim: &EmbeddedSimBinding) -> SharedString {
     }
 }
 
-/// The built-in catalog entries placed with `symbol`, by `(name, source_id)`; empty when there
-/// is at most one, so the switcher shows only when there is a choice.
+/// The built-in catalog entries placed with `symbol`, with core generic/default definitions
+/// first followed by concrete named parts in alphabetical order; empty when there is at most one.
 fn catalog_variants(symbol: SymbolId) -> Vec<Variant> {
-    let mut found = Catalog::builtin().search(&PartQuery {
+    let catalog = Catalog::builtin();
+    let default_source = catalog
+        .default_for_symbol(symbol)
+        .map(|d| d.source_id.clone());
+    let mut found = catalog.search(&PartQuery {
         symbol: Some(symbol),
         ..PartQuery::default()
     });
     if found.len() < 2 {
         return Vec::new();
     }
+    let priority = |s: &omnia_parts::PartSummary| -> u8 {
+        if default_source.as_deref() == Some(s.source_id.as_ref()) {
+            0
+        } else if !s.tags.iter().any(|t| {
+            matches!(
+                t.as_ref(),
+                "approximate-model"
+                    | "behavioural-model"
+                    | "schematic-only"
+                    | "generic approximation"
+            )
+        }) {
+            1
+        } else {
+            2
+        }
+    };
     found.sort_by(|a, b| {
-        a.name
-            .cmp(&b.name)
+        priority(a)
+            .cmp(&priority(b))
+            .then_with(|| a.name.cmp(&b.name))
             .then_with(|| a.source_id.cmp(&b.source_id))
     });
     found
@@ -2630,24 +2652,32 @@ mod tests {
         }
     }
 
-    /// Variants sort by `(name, source_id)` and only symbols with a choice get a switcher.
+    /// Variants keep the symbol default and core built-ins first, then concrete catalog parts
+    /// sorted by `(name, source_id)`, and only symbols with a choice get a switcher.
     #[test]
     fn catalog_variants_are_sorted_and_hidden_without_a_choice() {
         let catalog = Catalog::builtin();
         let opamp = catalog.resolve("omnia:opamp-gp").unwrap().embedded.symbol;
-        let names: Vec<_> = catalog_variants(opamp)
-            .into_iter()
-            .map(|v| v.source_id.to_string())
-            .collect();
-        assert!(names.len() >= 3, "{names:?}");
-        let mut sorted = catalog_variants(opamp);
-        sorted.sort_by(|a, b| a.name.cmp(&b.name).then(a.source_id.cmp(&b.source_id)));
+        let variants = catalog_variants(opamp);
+        let ids: Vec<_> = variants.iter().map(|v| v.source_id.as_ref()).collect();
+        assert!(ids.len() >= 35, "{ids:?}");
+        assert_eq!(ids[0], "omnia:opamp-generic", "default variant comes first");
         assert_eq!(
-            names,
-            sorted
-                .into_iter()
-                .map(|v| v.source_id.to_string())
-                .collect::<Vec<_>>()
+            &ids[1..3],
+            ["omnia:opamp-jfet", "omnia:opamp-gp"],
+            "core built-in variants precede named catalog parts"
+        );
+        let rest = &variants[3..];
+        let mut sorted_rest = rest
+            .iter()
+            .map(|v| (&v.name, &v.source_id))
+            .collect::<Vec<_>>();
+        sorted_rest.sort();
+        assert_eq!(
+            rest.iter()
+                .map(|v| (&v.name, &v.source_id))
+                .collect::<Vec<_>>(),
+            sorted_rest
         );
         let resistor = catalog.resolve("omnia:resistor").unwrap().embedded.symbol;
         assert!(catalog_variants(resistor).is_empty());

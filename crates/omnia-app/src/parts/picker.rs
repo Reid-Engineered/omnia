@@ -197,11 +197,81 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Stores energy in a magnetic field",
     ),
     part(
+        "Capacitor-IEEE-Polarized",
+        "basic",
+        "Electrolytic capacitor",
+        Some("Specialized"),
+        "Polarized bulk capacitance with ESR",
+    ),
+    part(
+        "Capacitor-IEC-NonPolarized",
+        "basic",
+        "Ceramic MLCC capacitor",
+        Some("Specialized"),
+        "Non-polarized decoupling cap with ESR",
+    ),
+    part(
+        "Inductor-COM-Ferrite-Bead",
+        "basic",
+        "Ferrite bead",
+        Some("Specialized"),
+        "Suppresses high-frequency EMI noise",
+    ),
+    part(
+        "Fuse-IEC",
+        "basic",
+        "Fuse",
+        Some("Protection"),
+        "Protects against overcurrent",
+    ),
+    part(
+        "Resistor-IEEE-Varistor",
+        "basic",
+        "Varistor (MOV)",
+        Some("Protection"),
+        "Clamps high-voltage transients",
+    ),
+    part(
+        "Miscellaneous-COM-Crystal_Oscillator",
+        "basic",
+        "Quartz crystal",
+        Some("Timing"),
+        "Precision resonant frequency reference",
+    ),
+    part(
         "Diode-COM-Standard",
         "diodes",
         "Diode",
         None,
         "Conducts in one direction",
+    ),
+    part(
+        "Diode-COM-Shottky",
+        "diodes",
+        "Schottky diode",
+        None,
+        "Low forward-voltage fast diode",
+    ),
+    part(
+        "Diode-COM-Zener",
+        "diodes",
+        "Zener / TVS diode",
+        None,
+        "Regulates or clamps reverse voltage",
+    ),
+    part(
+        "Diode-COM-Photodiode",
+        "diodes",
+        "Photodiode",
+        Some("Opto & Tuning"),
+        "Senses optical power as photocurrent",
+    ),
+    part(
+        "Diode-COM-Varicap",
+        "diodes",
+        "Varactor diode",
+        Some("Opto & Tuning"),
+        "Voltage-controlled tuning capacitance",
     ),
     part(
         "Transistor-COM-BJT-NPN",
@@ -218,6 +288,27 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Current-controlled switch or amplifier",
     ),
     part(
+        "Transistor-COM-Darlington-NPN",
+        "transistors",
+        "Darlington (NPN)",
+        Some("Bipolar"),
+        "High-gain cascaded NPN pair",
+    ),
+    part(
+        "Transistor-COM-Darlington-PNP",
+        "transistors",
+        "Darlington (PNP)",
+        Some("Bipolar"),
+        "High-gain cascaded PNP pair",
+    ),
+    part(
+        "Transistor-COM-Phototransitor",
+        "transistors",
+        "Phototransistor",
+        Some("Bipolar"),
+        "Light-sensitive NPN transistor",
+    ),
+    part(
         "Transistor-COM-MOSFET-N-Enhancement",
         "transistors",
         "MOSFET (N-channel)",
@@ -232,6 +323,34 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Voltage-controlled switch or amplifier",
     ),
     part(
+        "Transistor-Omnia-JFET-N",
+        "transistors",
+        "JFET (N-channel)",
+        Some("JFET"),
+        "Depletion-mode low-noise FET",
+    ),
+    part(
+        "Transistor-Omnia-JFET-P",
+        "transistors",
+        "JFET (P-channel)",
+        Some("JFET"),
+        "Depletion-mode P-channel FET",
+    ),
+    part(
+        "Thyristor-Omnia-SCR",
+        "transistors",
+        "SCR thyristor",
+        Some("Thyristors"),
+        "Latching silicon-controlled rectifier",
+    ),
+    part(
+        "Thyristor-Omnia-TRIAC",
+        "transistors",
+        "TRIAC",
+        Some("Thyristors"),
+        "Bidirectional AC power switch",
+    ),
+    part(
         "IC-COM-OpAmp",
         "analog",
         "Op-amp",
@@ -239,11 +358,151 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Amplifies the difference of its inputs",
     ),
     part(
+        "IC-COM-Comparator",
+        "analog",
+        "Comparator",
+        None,
+        "Compares two analog input voltages",
+    ),
+    part(
+        "IC-Omnia-Timer555",
+        "analog",
+        "555 timer",
+        None,
+        "Astable or monostable timer IC",
+    ),
+    part(
         "Optocoupler-Omnia-NPN",
         "analog",
         "Optocoupler (NPN)",
         None,
         "Uses light to isolate input and output",
+    ),
+    part(
+        "IC-COM-Logic-AND",
+        "logic",
+        "AND gate",
+        Some("Gates"),
+        "Outputs high when all inputs are high",
+    ),
+    part(
+        "IC-COM-Logic-OR",
+        "logic",
+        "OR gate",
+        Some("Gates"),
+        "Outputs high when any input is high",
+    ),
+    part(
+        "IC-COM-Logic-NAND",
+        "logic",
+        "NAND gate",
+        Some("Gates"),
+        "Inverted AND logic gate",
+    ),
+    part(
+        "IC-COM-Logic-NOR",
+        "logic",
+        "NOR gate",
+        Some("Gates"),
+        "Inverted OR logic gate",
+    ),
+    part(
+        "IC-COM-Logic-XOR",
+        "logic",
+        "XOR gate",
+        Some("Gates"),
+        "Outputs high when inputs differ",
+    ),
+    part(
+        "IC-COM-Logic-XNOR",
+        "logic",
+        "XNOR gate",
+        Some("Gates"),
+        "Outputs high when inputs match",
+    ),
+    part(
+        "IC-COM-Logic-Inverter",
+        "logic",
+        "Inverter (NOT)",
+        Some("Single-input"),
+        "Inverts a digital logic level",
+    ),
+    part(
+        "IC-COM-Logic-Buffer",
+        "logic",
+        "Buffer",
+        Some("Single-input"),
+        "Strengthens a digital logic drive",
+    ),
+    part(
+        "IC-COM-Schmitt-Inverted",
+        "logic",
+        "Schmitt inverter",
+        Some("Single-input"),
+        "Inverting gate with input hysteresis",
+    ),
+    part(
+        "IC-COM-FlipFlop-ClockedD",
+        "logic",
+        "D flip-flop",
+        Some("Sequential"),
+        "Edge-triggered 1-bit storage latch",
+    ),
+    part(
+        "IC-Omnia-Digital",
+        "logic",
+        "Digital IC",
+        Some("Sequential"),
+        "Counters, registers and multiplexers",
+    ),
+    part(
+        "IC-Omnia-MCU",
+        "mcu",
+        "Microcontroller",
+        None,
+        "Programmable MCU (schematic-only)",
+    ),
+    part(
+        "Diode-COM-LED",
+        "indicators",
+        "LED",
+        Some("Light"),
+        "Emits light when forward-biased",
+    ),
+    part(
+        "Miscellaneous-COM-Lamp-Indicator",
+        "indicators",
+        "Indicator lamp",
+        Some("Light"),
+        "Incandescent panel indicator lamp",
+    ),
+    part(
+        "Display-Omnia-Module",
+        "indicators",
+        "Display module",
+        Some("Light"),
+        "OLED, LCD or 7-segment display",
+    ),
+    part(
+        "Audio-COM-Buzzer",
+        "indicators",
+        "Buzzer",
+        Some("Audio"),
+        "Piezo or magnetic sounder",
+    ),
+    part(
+        "Audio-COM-Loudspeaker",
+        "indicators",
+        "Loudspeaker",
+        Some("Audio"),
+        "Dynamic electro-acoustic speaker",
+    ),
+    part(
+        "Audio-IEEE-Microphone",
+        "indicators",
+        "Microphone",
+        Some("Audio"),
+        "Electret acoustic transducer",
     ),
     part(
         "Power-Omnia-RailPos",
@@ -258,6 +517,132 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Supply rail (-)",
         None,
         "Labels a negative supply net",
+    ),
+    part(
+        "Regulator-Omnia-3Pin",
+        "power",
+        "Linear regulator",
+        Some("Regulators"),
+        "Fixed or adjustable voltage regulator",
+    ),
+    part(
+        "IC-Omnia-Switcher",
+        "power",
+        "Switching regulator",
+        Some("Regulators"),
+        "Buck or boost DC-DC converter",
+    ),
+    part(
+        "IC-Omnia-Driver",
+        "power",
+        "Motor / gate driver",
+        Some("Drivers"),
+        "H-bridge, sink or MOSFET gate driver",
+    ),
+    part(
+        "Source-COM-Battery-Single",
+        "power",
+        "Battery cell",
+        Some("Batteries"),
+        "Single electrochemical cell with Rint",
+    ),
+    part(
+        "Source-COM-Battery-Multiple",
+        "power",
+        "Battery pack",
+        Some("Batteries"),
+        "Multi-cell battery pack with Rint",
+    ),
+    part(
+        "Source-COM-Photovoltaic",
+        "power",
+        "Solar cell",
+        Some("Batteries"),
+        "Photovoltaic energy source",
+    ),
+    part(
+        "Resistor-IEEE-Thermistor",
+        "misc",
+        "Thermistor / RTD",
+        Some("Sensors"),
+        "Temperature-sensitive resistance",
+    ),
+    part(
+        "Resistor-IEEE-Photoresistor",
+        "misc",
+        "Photoresistor (LDR)",
+        Some("Sensors"),
+        "Light-dependent resistance",
+    ),
+    part(
+        "Sensor-Omnia-3Pin",
+        "misc",
+        "Active sensor (3-pin)",
+        Some("Sensors"),
+        "Temperature, Hall or current sensor",
+    ),
+    part(
+        "Connector-Omnia-2Pin",
+        "misc",
+        "2-pin connector",
+        Some("Connectors"),
+        "2-pin header, terminal or power jack",
+    ),
+    part(
+        "Connector-Omnia-4Pin",
+        "misc",
+        "4-pin connector",
+        Some("Connectors"),
+        "Multi-pin header, USB or bus jack",
+    ),
+    part(
+        "Relay-IEEE-SPST-NO",
+        "electromech",
+        "Relay (SPST-NO)",
+        Some("Relays"),
+        "Coil-actuated single-pole relay",
+    ),
+    part(
+        "Relay-IEEE-SPDT",
+        "electromech",
+        "Relay (SPDT)",
+        Some("Relays"),
+        "Coil-actuated changeover relay",
+    ),
+    part(
+        "Transformer-COM-Standard",
+        "electromech",
+        "Transformer",
+        Some("Magnetics"),
+        "Magnetically coupled dual winding",
+    ),
+    part(
+        "Transformer-COM-Center",
+        "electromech",
+        "Center-tap transformer",
+        Some("Magnetics"),
+        "Split-secondary coupled transformer",
+    ),
+    part(
+        "Switch-COM-SPST",
+        "switches",
+        "SPST switch",
+        None,
+        "Single-pole single-throw switch",
+    ),
+    part(
+        "Switch-COM-SPDT",
+        "switches",
+        "SPDT switch",
+        None,
+        "Single-pole changeover switch",
+    ),
+    part(
+        "Switch-COM-Pushbutton-NO",
+        "switches",
+        "Pushbutton",
+        None,
+        "Momentary tactile switch",
     ),
 ];
 
@@ -1409,24 +1794,25 @@ mod tests {
         let labels: Vec<_> = basic.entries.iter().map(|e| e.label).collect();
         assert_eq!(
             labels,
-            ["Resistor", "Potentiometer", "Capacitor", "Inductor"]
+            [
+                "Resistor",
+                "Potentiometer",
+                "Capacitor",
+                "Inductor",
+                "Electrolytic capacitor",
+                "Ceramic MLCC capacitor",
+                "Ferrite bead",
+                "Fuse",
+                "Varistor (MOV)",
+                "Quartz crystal",
+            ]
         );
         let empty: Vec<_> = menu
             .iter()
             .filter(|group| group.entries.is_empty())
             .map(|group| group.category.id)
             .collect();
-        assert_eq!(
-            empty,
-            [
-                "logic",
-                "mcu",
-                "indicators",
-                "misc",
-                "electromech",
-                "switches"
-            ]
-        );
+        assert!(empty.is_empty(), "all 12 categories populated: {empty:?}");
     }
 
     #[test]
@@ -1676,32 +2062,15 @@ mod tests {
 
     /// Debug selector of a symbol row in a category popover.
     fn row_selector(symbol: SymbolId) -> &'static str {
-        const ROWS: [&str; 23] = [
-            "picker-place-0",
-            "picker-place-1",
-            "picker-place-2",
-            "picker-place-3",
-            "picker-place-4",
-            "picker-place-5",
-            "picker-place-6",
-            "picker-place-7",
-            "picker-place-8",
-            "picker-place-9",
-            "picker-place-10",
-            "picker-place-11",
-            "picker-place-12",
-            "picker-place-13",
-            "picker-place-14",
-            "picker-place-15",
-            "picker-place-16",
-            "picker-place-17",
-            "picker-place-18",
-            "picker-place-19",
-            "picker-place-20",
-            "picker-place-21",
-            "picker-place-22",
-        ];
-        ROWS[symbol.index()]
+        static ROWS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        let rows = ROWS.get_or_init(|| {
+            (0..SymbolLibrary::builtin().len())
+                .map(|i| -> &'static str {
+                    Box::leak(format!("picker-place-{i}").into_boxed_str())
+                })
+                .collect()
+        });
+        rows[symbol.index()]
     }
 
     #[gpui::test]

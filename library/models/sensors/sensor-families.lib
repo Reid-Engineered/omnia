@@ -1,0 +1,99 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural sensor and audio transducer models (authored for Omnia).
+* Nominal 25 C / room-light / zero-field operating point models for schematic simulation.
+
+* Resistive sensors (nominal 25 C / ambient operating point)
+.subckt OM_NTC_4K7 a b
+R1 a b 4.7k
+.ends OM_NTC_4K7
+
+.subckt OM_NTC_10K a b
+R1 a b 10k
+.ends OM_NTC_10K
+
+.subckt OM_NTC_100K a b
+R1 a b 100k
+.ends OM_NTC_100K
+
+.subckt OM_PTC_1K a b
+R1 a b 1k
+.ends OM_PTC_1K
+
+.subckt OM_RTD_PT100 a b
+R1 a b 109.73
+.ends OM_RTD_PT100
+
+.subckt OM_RTD_PT1000 a b
+R1 a b 1097.3
+.ends OM_RTD_PT1000
+
+.subckt OM_LDR_10K a b
+R1 a b 10k
+.ends OM_LDR_10K
+
+.subckt OM_LDR_50K a b
+R1 a b 50k
+.ends OM_LDR_50K
+
+* 3-pin active analog sensors: pins (vcc, out, gnd)
+* LM35: 10 mV/C -> 250 mV at 25 C
+.subckt OM_SENS_LM35 vcc out gnd
+Rq vcc gnd 80k
+Vout out_i gnd 0.25
+Rout out_i out 10
+.ends OM_SENS_LM35
+
+* TMP36 / MCP9700: 500 mV + 10 mV/C -> 750 mV at 25 C
+.subckt OM_SENS_TMP36 vcc out gnd
+Rq vcc gnd 100k
+Vout out_i gnd 0.75
+Rout out_i out 50
+.ends OM_SENS_TMP36
+
+* Linear ratiometric Hall / current sensor (SS49E / ACS712): Vout = 0.5 * Vcc quiescent
+.subckt OM_SENS_HALF_VCC vcc out gnd
+Rq vcc gnd 1k
+Eout out_i gnd vcc gnd 0.5
+Rout out_i out 100
+.ends OM_SENS_HALF_VCC
+
+* Digital open-collector Hall switch (A3144): off-state high-Z output
+.subckt OM_SENS_HALL_DIG vcc out gnd
+Rq vcc gnd 1k
+Roff out gnd 1e7
+Cout out gnd 10p
+.ends OM_SENS_HALL_DIG
+
+* Audio transducers
+.subckt OM_SPEAKER_8R p n
+Rvc p n1 7.2
+Lvc n1 n 0.6m
+.ends OM_SPEAKER_8R
+
+.subckt OM_SPEAKER_4R p n
+Rvc p n1 3.6
+Lvc n1 n 0.4m
+.ends OM_SPEAKER_4R
+
+.subckt OM_BUZZER_PIEZO p n
+Cp p n 20n
+Rp p n 100k
+.ends OM_BUZZER_PIEZO
+
+.subckt OM_BUZZER_ACTIVE p n
+Rcoil p n 160
+Lcoil p n 2m
+.ends OM_BUZZER_ACTIVE
+
+.subckt OM_MIC_ELECTRET p n
+Rbias p n 2.2k
+Cmic p n 100p
+.ends OM_MIC_ELECTRET
+
+.subckt OM_LAMP_5V a b
+Rfil a b 50
+.ends OM_LAMP_5V
+
+.subckt OM_LAMP_12V a b
+Rfil a b 120
+.ends OM_LAMP_12V

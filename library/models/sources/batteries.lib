@@ -1,0 +1,86 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural battery and photovoltaic cell models (authored for Omnia).
+* Nominal open-circuit EMF with typical internal series resistance.
+
+* Alkaline AA 1.5 V cell (Rint ~150 mOhm)
+.subckt OM_BATT_AA pos neg
+Vemf n1 neg 1.5
+Rint pos n1 0.15
+.ends OM_BATT_AA
+
+* Alkaline AAA 1.5 V cell (Rint ~250 mOhm)
+.subckt OM_BATT_AAA pos neg
+Vemf n1 neg 1.5
+Rint pos n1 0.25
+.ends OM_BATT_AAA
+
+* Alkaline 9 V PP3 battery (Rint ~1.5 Ohm)
+.subckt OM_BATT_9V pos neg
+Vemf n1 neg 9.0
+Rint pos n1 1.5
+.ends OM_BATT_9V
+
+* Lithium coin cell CR2032 3.0 V (Rint ~15 Ohm)
+.subckt OM_BATT_CR2032 pos neg
+Vemf n1 neg 3.0
+Rint pos n1 15.0
+.ends OM_BATT_CR2032
+
+* Lithium coin cell CR2025 3.0 V (Rint ~20 Ohm)
+.subckt OM_BATT_CR2025 pos neg
+Vemf n1 neg 3.0
+Rint pos n1 20.0
+.ends OM_BATT_CR2025
+
+* NiMH rechargeable AA 1.2 V cell (Rint ~30 mOhm)
+.subckt OM_BATT_NIMH pos neg
+Vemf n1 neg 1.2
+Rint pos n1 0.03
+.ends OM_BATT_NIMH
+
+* LiFePO4 3.2 V cell (Rint ~40 mOhm)
+.subckt OM_BATT_LIFEPO4 pos neg
+Vemf n1 neg 3.2
+Rint pos n1 0.04
+.ends OM_BATT_LIFEPO4
+
+* Li-Ion 18650 / 1S LiPo 3.7 V nominal cell (Rint ~50 mOhm)
+.subckt OM_BATT_LIION_1S pos neg
+Vemf n1 neg 3.7
+Rint pos n1 0.05
+.ends OM_BATT_LIION_1S
+
+* 2S LiPo 7.4 V pack (Rint ~90 mOhm)
+.subckt OM_BATT_LIPO_2S pos neg
+Vemf n1 neg 7.4
+Rint pos n1 0.09
+.ends OM_BATT_LIPO_2S
+
+* 3S LiPo 11.1 V pack (Rint ~120 mOhm)
+.subckt OM_BATT_LIPO_3S pos neg
+Vemf n1 neg 11.1
+Rint pos n1 0.12
+.ends OM_BATT_LIPO_3S
+
+* Sealed Lead-Acid 12 V battery (Rint ~20 mOhm)
+.subckt OM_BATT_SLA_12V pos neg
+Vemf n1 neg 12.6
+Rint pos n1 0.02
+.ends OM_BATT_SLA_12V
+
+* Photovoltaic solar cell (nominal sunlight: Isc + diode knee + series R)
+.model OM_PV_DIODE D(IS=1e-9 N=10 RS=0.5)
+
+.subckt OM_SOLAR_5V pos neg
+Iph neg n1 0.10
+D1 n1 neg OM_PV_DIODE
+Rsh n1 neg 1k
+Rs n1 pos 2.0
+.ends OM_SOLAR_5V
+
+.subckt OM_SOLAR_6V pos neg
+Iph neg n1 0.20
+D1 n1 neg OM_PV_DIODE
+Rsh n1 neg 1k
+Rs n1 pos 1.2
+.ends OM_SOLAR_6V

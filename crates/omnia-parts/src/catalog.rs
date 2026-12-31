@@ -55,6 +55,82 @@ pub struct PartQuery {
     pub symbol: Option<SymbolId>,
 }
 
+/// Simulation fidelity classification for a catalog part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SimClassification {
+    /// Ideal built-in primitive or model validated against documented electrical specifications.
+    Verified,
+    /// Original behavioural macromodel reproducing core device functionality.
+    Behavioural,
+    /// Generic electrical approximation with documented limitations.
+    Approximate,
+    /// Symbol and pinout only; skipped by simulation.
+    SchematicOnly,
+}
+
+impl SimClassification {
+    pub const ALL: [Self; 4] = [
+        Self::Verified,
+        Self::Behavioural,
+        Self::Approximate,
+        Self::SchematicOnly,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Verified => "Verified",
+            Self::Behavioural => "Behavioural",
+            Self::Approximate => "Approximate",
+            Self::SchematicOnly => "Schematic only",
+        }
+    }
+
+    pub const fn is_simulatable(self) -> bool {
+        !matches!(self, Self::SchematicOnly)
+    }
+
+    pub(crate) fn from_builtin(sim: BuiltinSimBinding, tags: &[&str]) -> Self {
+        match sim {
+            BuiltinSimBinding::None => Self::SchematicOnly,
+            BuiltinSimBinding::Primitive { .. } => Self::Verified,
+            BuiltinSimBinding::Model { .. } | BuiltinSimBinding::Subckt { .. } => {
+                classify_by_tags(tags.iter().copied())
+            }
+        }
+    }
+
+    pub(crate) fn from_toml(sim: &SimToml, tags: &[Arc<str>]) -> Self {
+        match sim {
+            SimToml::None => Self::SchematicOnly,
+            SimToml::Primitive { .. } => Self::Verified,
+            SimToml::Model { .. } | SimToml::Subckt { .. } => {
+                classify_by_tags(tags.iter().map(Arc::as_ref))
+            }
+        }
+    }
+}
+
+fn classify_by_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> SimClassification {
+    let mut behavioural = false;
+    let mut verified = false;
+    for tag in tags {
+        if tag.eq_ignore_ascii_case("verified-model") {
+            verified = true;
+        } else if tag.eq_ignore_ascii_case("behavioural-model")
+            || tag.eq_ignore_ascii_case("behavioral-model")
+        {
+            behavioural = true;
+        }
+    }
+    if verified {
+        SimClassification::Verified
+    } else if behavioural {
+        SimClassification::Behavioural
+    } else {
+        SimClassification::Approximate
+    }
+}
+
 /// Lightweight metadata summary returned by [`Catalog::search`] without reading model files or
 /// computing `PK5` hashes (`PB3`, `PD9`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +143,8 @@ pub struct PartSummary {
     pub tags: Vec<Arc<str>>,
     pub symbol: Option<SymbolId>,
     pub symbol_name: Arc<str>,
+    /// Simulation fidelity classification for UI badges and filtering.
+    pub sim_classification: SimClassification,
     /// `true` for compiled built-ins, mounted `.opart` archives, and mounted pack entries whose
     /// first [`Catalog::resolve`] has completed and verified `PK5` (`PD9`).
     pub verified: bool,
@@ -388,6 +466,7 @@ impl MountedEntry {
             tags: self.tags.clone(),
             symbol: self.symbol,
             symbol_name: Arc::clone(&self.symbol_name),
+            sim_classification: SimClassification::from_toml(&self.part.sim, &self.tags),
             verified: self.is_verified(),
         }
     }
@@ -647,6 +726,7 @@ impl Catalog {
                     tags: builtin.tags.iter().copied().map(Arc::from).collect(),
                     symbol: Some(builtin.symbol),
                     symbol_name: Arc::from(symbol_name),
+                    sim_classification: SimClassification::from_builtin(builtin.sim, builtin.tags),
                     verified: true,
                 };
                 matches.push((rank, builtin.name.to_lowercase(), summary));
@@ -1351,8 +1431,8 @@ mod tests {
         let catalog = STATIC_BUILTIN;
         assert_eq!(
             catalog.len(),
-            56,
-            "8 starters, 19 analog/rail definitions, 3 instruments and 26 CC0 variants"
+            631,
+            "30 originals, 26 LibrePCB variants, and 575 expanded CC0 parts"
         );
         let symbols = SymbolLibrary::builtin();
 
@@ -1473,6 +1553,61 @@ mod tests {
             ("Instrument-Omnia-XSC", "oscilloscope"),
             ("Instrument-Omnia-XMM", "multimeter"),
             ("Instrument-Omnia-XBP", "bode-plotter"),
+            ("Diode-COM-Shottky", "1n5819"),
+            ("Diode-COM-Zener", "bzx55c5v1"),
+            ("Diode-COM-LED", "led-red-5mm"),
+            ("Diode-COM-Photodiode", "bpw34"),
+            ("Diode-COM-Varicap", "bb910"),
+            ("Capacitor-IEEE-Polarized", "cap-elec-10u"),
+            ("Fuse-IEC", "fuse-1a"),
+            ("Miscellaneous-COM-Crystal_Oscillator", "xtal-16mhz"),
+            ("Resistor-IEEE-Thermistor", "ntc-10k-b3950"),
+            ("Resistor-IEEE-Photoresistor", "ldr-gl5528"),
+            ("Resistor-IEEE-Varistor", "mov-14d471k"),
+            ("Inductor-COM-Ferrite-Bead", "ferrite-120r"),
+            ("Transistor-Omnia-JFET-N", "j201"),
+            ("Transistor-Omnia-JFET-P", "j174"),
+            ("Transistor-COM-Darlington-NPN", "tip120"),
+            ("Transistor-COM-Darlington-PNP", "tip125"),
+            ("Transistor-COM-Phototransitor", "temt6000"),
+            ("IC-COM-Comparator", "lm393"),
+            ("IC-COM-Logic-AND", "74hc08"),
+            ("IC-COM-Logic-OR", "74hc32"),
+            ("IC-COM-Logic-NAND", "74hc00"),
+            ("IC-COM-Logic-NOR", "74hc02"),
+            ("IC-COM-Logic-XOR", "74hc86"),
+            ("IC-COM-Logic-XNOR", "74hc266"),
+            ("IC-COM-Logic-Inverter", "74hc04"),
+            ("IC-COM-Logic-Buffer", "74hc34"),
+            ("IC-COM-Schmitt-Inverted", "74hc14"),
+            ("IC-COM-FlipFlop-ClockedD", "74hc74"),
+            ("Switch-COM-SPST", "sw-spst-closed"),
+            ("Switch-COM-SPDT", "sw-spdt-a"),
+            ("Switch-COM-Pushbutton-NO", "sw-tact-no"),
+            ("Relay-IEEE-SPST-NO", "relay-spst-5v"),
+            ("Relay-IEEE-SPDT", "srd-05vdc-sl-c"),
+            ("Transformer-COM-Standard", "xfmr-1-1"),
+            ("Transformer-COM-Center", "xfmr-ct-10-1"),
+            ("Source-COM-Battery-Single", "batt-aa-1v5"),
+            ("Source-COM-Battery-Multiple", "batt-9v-pp3"),
+            ("Source-COM-Photovoltaic", "solar-5v-100ma"),
+            ("Audio-COM-Buzzer", "buzzer-piezo"),
+            ("Audio-COM-Loudspeaker", "speaker-8r"),
+            ("Audio-IEEE-Microphone", "mic-electret"),
+            ("Miscellaneous-COM-Lamp-Indicator", "lamp-5v"),
+            ("Regulator-Omnia-3Pin", "lm7805"),
+            ("IC-Omnia-Switcher", "lm2596-5.0"),
+            ("IC-Omnia-Timer555", "ne555"),
+            ("Thyristor-Omnia-SCR", "2n5060"),
+            ("Thyristor-Omnia-TRIAC", "bt136-600"),
+            ("Sensor-Omnia-3Pin", "lm35"),
+            ("IC-Omnia-Driver", "l293d"),
+            ("IC-Omnia-Digital", "74hc595"),
+            ("IC-Omnia-MCU", "atmega328p"),
+            ("Display-Omnia-Module", "oled-ssd1306"),
+            ("Connector-Omnia-2Pin", "hdr-1x2"),
+            ("Connector-Omnia-4Pin", "hdr-1x4"),
+            ("Capacitor-IEC-NonPolarized", "cap-mlcc-100n"),
         ];
         assert_eq!(defaults_by_symbol.len(), expected_defaults.len());
         for (sym_name, expected_part_id) in expected_defaults {

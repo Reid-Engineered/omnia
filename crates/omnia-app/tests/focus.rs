@@ -10,13 +10,13 @@ use gpui::{
 use omnia_app::{
     Shell, Workspace,
     actions::{
-        ACTIONS, About, AcSweepAnalysis, AskBeforeAgentEdits, CanvasEdits, CloseTab, CommandState,
-        Copy, CreateComponent, Cut, CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete,
-        InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical, NewDocument, NextTab, Open,
-        OpenRecent, Paste, PauseSimulation, PlaceGround, PlaceNetLabel, PlacePart, PlaceWire,
-        Preferences, PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation,
-        Save, SaveAs, ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome, ShowShortcuts,
-        SimState, StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults,
+        ACTIONS, About, AcSweepAnalysis, AskBeforeAgentEdits, BrowseComponents, CanvasEdits,
+        CloseTab, CommandState, Copy, CreateComponent, Cut, CycleSimEngine, DcOpAnalysis,
+        DcSweepAnalysis, Delete, InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical,
+        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGround, PlaceNetLabel,
+        PlacePart, PlaceWire, Preferences, PreviousTab, Print, Quit, Redo, ReportsUnavailable,
+        Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome,
+        ShowShortcuts, SimState, StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults,
         ToggleSpreadsheet, ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea,
         ZoomFit, ZoomIn, ZoomOut, action_spec, toolbar_actions,
     },
@@ -466,7 +466,7 @@ fn uinv12_toolbox_header_pane_tabs_then_inspector_between_toolbar_and_sheet(
     cx.update(|window, cx| window.focus(&analysis, cx));
     cx.run_until_parked();
     let mut reached = false;
-    for _ in 0..20 {
+    for _ in 0..40 {
         press(cx, "tab");
         assert!(!h.sheet_focused(cx), "the Toolbox comes before the sheet");
         if h.focused(&stops[0], cx) {
@@ -871,6 +871,7 @@ impl Render for SpyRoot {
         root = on_spy::<SelectTool>(root, &self.executed);
         root = on_spy::<PlaceNetLabel>(root, &self.executed);
         root = on_spy::<PlaceGround>(root, &self.executed);
+        root = on_spy::<BrowseComponents>(root, &self.executed);
         root = on_spy::<PlacePart>(root, &self.executed);
         root = on_spy::<TransientAnalysis>(root, &self.executed);
         root = on_spy::<AcSweepAnalysis>(root, &self.executed);

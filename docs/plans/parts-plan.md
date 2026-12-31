@@ -715,6 +715,13 @@ amended decision:
   symbols without changing defaults. Their source ids derive from upstream device UUIDs
   and the gain group where needed. Names identify approximate simulation bindings. Device
   metadata and independently authored models are reviewed separately under `PK11`.
+- The expanded CC0 built-in catalog (`scripts/generate-cc0-catalog.py`, 575 additional parts
+  across 25 component families, bringing the built-in catalog to 631 definitions across 78
+  symbols) uses vendored MIT symbols (`vendor/electronic-symbols/SVG/`) and original Omnia
+  symbols (`crates/omnia-symbols/svg/`), with original `CC0-1.0` SPICE models under
+  `library/models/` (verified in both `ngspice` and `RIS-C`) and `SimClassification`
+  metadata (`Verified`, `Behavioural`, `Approximate`, `SchematicOnly`) surfaced in the
+  searchable Component Library Browser (`Place > Browse Components…`).
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress

@@ -727,6 +727,26 @@ fn render_rust(parts: &[CompiledPart]) -> String {
     let _ = writeln!(w, "}};");
     let _ = writeln!(w);
 
+    let mut spice_pool: Vec<&str> = Vec::new();
+    let mut spice_index: BTreeMap<&str, usize> = BTreeMap::new();
+    for part in parts {
+        if let Some(spice) = part.embedded.sim.spice()
+            && !spice_index.contains_key(spice)
+        {
+            let idx = spice_pool.len();
+            spice_pool.push(spice);
+            spice_index.insert(spice, idx);
+        }
+    }
+    if !spice_pool.is_empty() {
+        let _ = writeln!(w, "static SPICE_DECKS: &[&str] = &[");
+        for spice in &spice_pool {
+            let _ = writeln!(w, "    {spice:?},");
+        }
+        let _ = writeln!(w, "];");
+        let _ = writeln!(w);
+    }
+
     for part in parts {
         let ident = const_ident(&part.id);
         let emb = &part.embedded;
@@ -823,7 +843,16 @@ fn render_rust(parts: &[CompiledPart]) -> String {
         let _ = writeln!(w, "        name: {:?},", &*emb.name);
         let _ = writeln!(w, "        category: {:?},", &*emb.category);
         let _ = writeln!(w, "        description: {:?},", &*emb.description);
-        let _ = writeln!(w, "        tags: &{:?},", part.tags);
+        let inline_tags = format!("        tags: &{:?},", part.tags);
+        if inline_tags.len() <= 78 {
+            let _ = writeln!(w, "{inline_tags}");
+        } else {
+            let _ = writeln!(w, "        tags: &[");
+            for tag in &part.tags {
+                let _ = writeln!(w, "            {tag:?},");
+            }
+            let _ = writeln!(w, "        ],");
+        }
         let _ = writeln!(w, "        datasheet: {:?},", part.datasheet.as_deref());
         let _ = writeln!(
             w,
@@ -841,7 +870,11 @@ fn render_rust(parts: &[CompiledPart]) -> String {
             "        primary_param: {:?},",
             emb.primary_param.as_deref()
         );
-        let _ = writeln!(w, "        sim: {},", fmt_sim_binding(&emb.sim));
+        let _ = writeln!(
+            w,
+            "        sim: {},",
+            fmt_sim_binding(&emb.sim, &spice_index)
+        );
         match &part.license {
             None => {
                 let _ = writeln!(w, "        license: None,");
@@ -1003,7 +1036,7 @@ fn fmt_supply(supply: &Option<SupplyDecl>, indent: &str) -> String {
     }
 }
 
-fn fmt_sim_binding(sim: &EmbeddedSimBinding) -> String {
+fn fmt_sim_binding(sim: &EmbeddedSimBinding, spice_index: &BTreeMap<&str, usize>) -> String {
     match sim {
         EmbeddedSimBinding::None => "BuiltinSimBinding::None".to_owned(),
         EmbeddedSimBinding::Primitive { kind, terminals } => format!(
@@ -1016,23 +1049,27 @@ fn fmt_sim_binding(sim: &EmbeddedSimBinding) -> String {
             terminals,
             spice,
             supply,
-        } => format!(
-            "BuiltinSimBinding::Model {{\n            spice_prefix: {spice_prefix:?},\n            entry: {:?},\n            terminals: &{terminals:?},\n            spice: {:?},\n            supply: {},\n        }}",
-            &**entry,
-            &**spice,
-            fmt_supply(supply, "            "),
-        ),
+        } => {
+            let idx = spice_index[spice.as_ref()];
+            format!(
+                "BuiltinSimBinding::Model {{\n            spice_prefix: {spice_prefix:?},\n            entry: {:?},\n            terminals: &{terminals:?},\n            spice: SPICE_DECKS[{idx}],\n            supply: {},\n        }}",
+                &**entry,
+                fmt_supply(supply, "            "),
+            )
+        }
         EmbeddedSimBinding::Subckt {
             entry,
             terminals,
             spice,
             supply,
-        } => format!(
-            "BuiltinSimBinding::Subckt {{\n            entry: {:?},\n            terminals: &{terminals:?},\n            spice: {:?},\n            supply: {},\n        }}",
-            &**entry,
-            &**spice,
-            fmt_supply(supply, "            "),
-        ),
+        } => {
+            let idx = spice_index[spice.as_ref()];
+            format!(
+                "BuiltinSimBinding::Subckt {{\n            entry: {:?},\n            terminals: &{terminals:?},\n            spice: SPICE_DECKS[{idx}],\n            supply: {},\n        }}",
+                &**entry,
+                fmt_supply(supply, "            "),
+            )
+        }
     }
 }
 

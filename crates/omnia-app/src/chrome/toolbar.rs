@@ -1789,9 +1789,9 @@ mod tests {
             // Row 2, under its 1 px rule.
             ("toolbar-place-strip", (10.0, 40.0, 384.0, 30.0)),
             ("toolbar-in-use", (409.0, 41.0, 116.0, 28.0)),
-            ("toolbar-component", (529.0, 40.0, 30.0, 30.0)),
-            ("toolbar-group-draw", (574.0, 40.0, 120.0, 30.0)),
-            ("toolbar-group-orient", (709.0, 40.0, 60.0, 30.0)),
+            ("toolbar-component", (529.0, 40.0, 60.0, 30.0)),
+            ("toolbar-group-draw", (604.0, 40.0, 120.0, 30.0)),
+            ("toolbar-group-orient", (739.0, 40.0, 60.0, 30.0)),
         ] {
             assert_eq!(at(selector), expected, "{selector}");
         }
@@ -1820,9 +1820,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(h.saves.get(), 1, "disabled Save must not dispatch");
 
-        // Disabled place-strip buttons and run controls dispatch nothing.
-        let place_center = cx.debug_bounds("toolbar-place-logic").unwrap().center();
-        cx.simulate_click(place_center, Modifiers::none());
+        // Disabled run controls dispatch nothing (UINV5).
         let run_center = cx.debug_bounds("toolbar-simulate.run").unwrap().center();
         cx.simulate_click(run_center, Modifiers::none());
         cx.run_until_parked();

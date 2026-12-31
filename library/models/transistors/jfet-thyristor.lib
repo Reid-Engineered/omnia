@@ -1,0 +1,70 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural JFET, SCR and TRIAC macromodels (authored for Omnia).
+* Built from SPICE primitives supported by both ngspice and RIS-C.
+
+.model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)
+
+* Low-Idss N-channel JFET approximation (J201 class, Vp ~-0.8 V, Idss ~0.6 mA)
+.model OM_NJFET_LOW_MOD NMOS(LEVEL=1 VTO=-0.8 KP=1.8m LAMBDA=0.01 RD=15 RS=15 CGSO=4p CGDO=2p)
+.subckt OM_NJFET_LOW d g s
+M1 d g s s OM_NJFET_LOW_MOD
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_NJFET_LOW
+
+* General-purpose N-channel JFET approximation (2N5457 / J202 / BF245A class, Vp ~-1.8 V, Idss ~3 mA)
+.model OM_NJFET_GP_MOD NMOS(LEVEL=1 VTO=-1.8 KP=1.8m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)
+.subckt OM_NJFET_GP d g s
+M1 d g s s OM_NJFET_GP_MOD
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_NJFET_GP
+
+* High-Idss / RF N-channel JFET approximation (J310 / J309 / 2N5459 / MPF102 / 2N3819 / BF245C class, Vp ~-3.2 V, Idss ~15 mA)
+.model OM_NJFET_HF_MOD NMOS(LEVEL=1 VTO=-3.2 KP=3.0m LAMBDA=0.015 RD=6 RS=6 CGSO=4p CGDO=2p)
+.subckt OM_NJFET_HF d g s
+M1 d g s s OM_NJFET_HF_MOD
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_NJFET_HF
+
+* P-channel JFET approximation (J174 / J175 / J176 / J177 / 2N5460 class, Vp ~+2.5 V)
+.model OM_PJFET_GP_MOD PMOS(LEVEL=1 VTO=2.5 KP=2.0m LAMBDA=0.015 RD=12 RS=12 CGSO=6p CGDO=3p)
+.subckt OM_PJFET_GP d g s
+M1 d g s s OM_PJFET_GP_MOD
+Dgs s g OM_JFET_GATE_D
+Dgd d g OM_JFET_GATE_D
+.ends OM_PJFET_GP
+
+* Regenerative two-transistor SCR behavioural model (sensitive & standard gate)
+.model OM_SCR_NPN NPN(IS=1e-13 BF=40 BR=2 VAF=100 RC=0.3 RE=0.1 CJE=25p CJC=15p)
+.model OM_SCR_PNP PNP(IS=1e-13 BF=12 BR=2 VAF=100 RC=0.3 RE=0.1 CJE=25p CJC=15p)
+
+.subckt OM_SCR_SENS a k g
+Q1 n1 n2 a OM_SCR_PNP
+Q2 n2 n1 k OM_SCR_NPN
+Rg g n1 100
+Rgk n1 k 2.2k
+Rleak a k 1e7
+.ends OM_SCR_SENS
+
+.subckt OM_SCR_STD a k g
+Q1 n1 n2 a OM_SCR_PNP
+Q2 n2 n1 k OM_SCR_NPN
+Rg g n1 47
+Rgk n1 k 470
+Rleak a k 1e7
+.ends OM_SCR_STD
+
+* Behavioural TRIAC model (anti-parallel SCR pair with shared gate trigger)
+.subckt OM_TRIAC mt1 mt2 g
+Q1 n1 n2 mt2 OM_SCR_PNP
+Q2 n2 n1 mt1 OM_SCR_NPN
+Q3 n3 n4 mt1 OM_SCR_PNP
+Q4 n4 n3 mt2 OM_SCR_NPN
+Rg1 g n1 68
+Rg2 g n3 68
+Rgk1 n1 mt1 470
+Rgk2 n3 mt2 470
+Rleak mt1 mt2 1e7
+.ends OM_TRIAC

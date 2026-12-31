@@ -37,6 +37,7 @@ gpui::actions!(
         ToggleResults,
         PlaceNetLabel,
         PlaceGround,
+        BrowseComponents,
         SelectTool,
         TransientAnalysis,
         AcSweepAnalysis,
@@ -993,13 +994,31 @@ pub static ACTIONS: &[ActionSpec] = &[
     },
     // ---- Place ----
     action_spec! {
+        id: "place.browse_components",
+        label: "Browse Components…",
+        icon: Some("search"),
+        menu: MenuPlace::At {
+            menu: TopMenu::Place,
+            group: 0,
+            order: 0,
+        },
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Component,
+            order: 0,
+        },
+        bindings: &[b("ctrl-shift-p", KeyContext::Workspace)],
+        action: BrowseComponents,
+        enabled: place_part_enabled,
+        checked: never,
+    },
+    action_spec! {
         id: "place.select",
         label: "Select",
         icon: Some("pointer"),
         menu: MenuPlace::At {
             menu: TopMenu::Place,
             group: 0,
-            order: 0,
+            order: 1,
         },
         toolbar: ToolbarPlace::At {
             group: ToolbarGroup::Draw,
@@ -1210,7 +1229,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 0,
             order: 0,
         },
-        toolbar: ToolbarPlace::At {group: ToolbarGroup::Component, order: 0},
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Component,
+            order: 1,
+        },
         bindings: &[],
         action: CreateComponent,
         enabled: ready_doc,
@@ -2120,6 +2142,10 @@ mod tests {
             (
                 "tools.create_component",
                 [false, false, false, false, true, true, true, true, true],
+            ),
+            (
+                "place.browse_components",
+                [false, false, false, false, false, false, false, true, false],
             ),
             (
                 "reports.unavailable",

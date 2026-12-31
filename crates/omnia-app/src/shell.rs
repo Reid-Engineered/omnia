@@ -255,6 +255,7 @@ enum ModalKind {
     RecoveryOffer { restored: bool },
     Preferences,
     ComponentWizard,
+    ComponentBrowser,
     Shortcuts,
     About,
     AgentApproval,
@@ -895,6 +896,7 @@ impl Shell {
             | ModalKind::FolderPickerError
             | ModalKind::RecoveryOffer { .. }
             | ModalKind::ComponentWizard
+            | ModalKind::ComponentBrowser
             | ModalKind::Preferences
             | ModalKind::Shortcuts
             | ModalKind::About
@@ -1168,6 +1170,48 @@ impl Shell {
         let shell_cancel = cx.weak_entity();
         let ws_cancel = ws;
         self.modal_kind = Some(ModalKind::Preferences);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |window, cx| {
+                    let _ = shell_cancel.update(cx, |shell, cx| {
+                        shell.close_modal(window, cx);
+                        shell.drain_next_modal(&ws_cancel, window, cx);
+                    });
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// Opens the modal searchable Component Library Browser (`PD7`, `UD5`, `UINV5`, `UINV13`).
+    pub fn open_component_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.read(cx).is_open() || !self.action_enabled("place.browse_components", cx) {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        let dialog = cx.new(|cx| crate::dialogs::ComponentBrowserDialog::new(window, cx));
+        let focus = dialog.read(cx).default_focus(cx);
+        let ws_sub = ws.clone();
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, event: &crate::dialogs::ComponentBrowserEvent, window, cx| {
+                shell.close_modal(window, cx);
+                if let crate::dialogs::ComponentBrowserEvent::Place(source_id) = event {
+                    let source = std::sync::Arc::clone(source_id);
+                    ws_sub.update(cx, |ws, cx| ws.place_catalog_part(source, window, cx));
+                }
+                shell.drain_next_modal(&ws_sub, window, cx);
+            },
+        );
+        let shell_cancel = cx.weak_entity();
+        let ws_cancel = ws;
+        self.modal_kind = Some(ModalKind::ComponentBrowser);
         self._modal_subscriptions = vec![sub];
         self.modal.update(cx, |modal, cx| {
             modal.open_dialog(
@@ -1634,6 +1678,11 @@ impl Render for Shell {
                 .on_action(
                     cx.listener(|this, _: &crate::actions::CreateComponent, window, cx| {
                         this.open_component_wizard(window, cx)
+                    }),
+                )
+                .on_action(
+                    cx.listener(|this, _: &crate::actions::BrowseComponents, window, cx| {
+                        this.open_component_browser(window, cx)
                     }),
                 )
                 .on_action(cx.listener(|this, _: &Preferences, window, cx| {

@@ -4,7 +4,7 @@ use omnia_doc::{
     Command, Doc, EmbeddedPartDef, Label, Orient, PIN_LATTICE_NM, Params, Part, PlaceDef, Pt,
     SymbolId, Wire, part_def::validate,
 };
-use omnia_parts::{Catalog, PartQuery};
+use omnia_parts::Catalog;
 use omnia_symbols::SymbolLibrary;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -184,19 +184,22 @@ fn build_embedded_10k(seed: u64, with_baseline: bool) -> (Doc, Option<Doc>) {
     let base_doc = generate(StressSheet::Parts10k, seed);
     let occurring: BTreeSet<SymbolId> = base_doc.parts().map(|(_, p)| p.symbol).collect();
 
-    // (1) Built-in catalog definitions whose symbol occurs in `Parts10k`, in `source_id` order.
+    // (1) Default built-in catalog definition for each symbol occurring in `Parts10k`, in
+    // `source_id` order, keeping `Embedded10k` fixed as extra catalog variants are added
+    // (`parts-plan.md` "Stress sheets stay fixed").
     let catalog = Catalog::builtin();
     let mut base_defs: Vec<(String, Arc<str>, Arc<EmbeddedPartDef>)> = Vec::new();
-    for summary in catalog.search(&PartQuery::default()) {
-        if summary.symbol.is_some_and(|s| occurring.contains(&s)) {
+    for &symbol in &occurring {
+        if let Some(def) = catalog.default_for_symbol(symbol) {
             let embedded = catalog
-                .to_embedded(&summary.source_id)
-                .expect("built-in catalog entry embeds");
-            base_defs.push((
-                summary.id.as_str().to_owned(),
-                Arc::clone(&summary.source_id),
-                embedded,
-            ));
+                .to_embedded(&def.source_id)
+                .expect("built-in default catalog entry embeds");
+            let id = def
+                .source_id
+                .strip_prefix("omnia:")
+                .unwrap_or(&def.source_id)
+                .to_owned();
+            base_defs.push((id, Arc::clone(&def.source_id), embedded));
         }
     }
     base_defs.sort_by(|a, b| a.1.cmp(&b.1));

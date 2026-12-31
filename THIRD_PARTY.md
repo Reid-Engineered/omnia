@@ -88,6 +88,36 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   NPN and PNP silicon BJT models).
 - `library/models/transistors/mosfet-enh.lib` — `CC0-1.0` (authored for Omnia; generic
   small-signal enhancement NMOS and PMOS MOSFET models).
+- `library/models/diodes/power-rectifiers.lib` — `CC0-1.0` (authored for Omnia; generic power and
+  fast-recovery silicon rectifier diode models).
+- `library/models/diodes/schottky-signal.lib` — `CC0-1.0` (authored for Omnia; generic signal and
+  Schottky barrier diode models).
+- `library/models/diodes/zener-tvs.lib` — `CC0-1.0` (authored for Omnia; generic E24 Zener and
+  TVS clamp diode models).
+- `library/models/diodes/leds-opto.lib` — `CC0-1.0` (authored for Omnia; generic LED, photodiode
+  and varactor diode models).
+- `library/models/transistors/bjt-families.lib` — `CC0-1.0` (authored for Omnia; generic BJT,
+  Darlington and phototransistor models).
+- `library/models/transistors/mosfet-families.lib` — `CC0-1.0` (authored for Omnia; generic
+  enhancement NMOS and PMOS MOSFET models with body diodes).
+- `library/models/transistors/jfet-thyristor.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  JFET, SCR and TRIAC macromodels).
+- `library/models/opamps/opamp-families.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  operational amplifier and comparator macromodels).
+- `library/models/power/regulators.lib` — `CC0-1.0` (authored for Omnia; behavioural linear and
+  switching voltage regulator macromodels).
+- `library/models/logic/gates-timers.lib` — `CC0-1.0` (authored for Omnia; behavioural 555 timer,
+  logic gate and flip-flop macromodels).
+- `library/models/optoelectronics/opto-families.lib` — `CC0-1.0` (authored for Omnia; generic
+  four-pin optocoupler models across CTR grades).
+- `library/models/sensors/sensor-families.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  sensor, lamp and audio transducer models).
+- `library/models/electromech/switches-relays-magnetics.lib` — `CC0-1.0` (authored for Omnia;
+  behavioural switch, relay, transformer and ferrite-bead models).
+- `library/models/passives/specialized-passives.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  ESR capacitor, BVD quartz crystal, fuse, varistor and power-driver models).
+- `library/models/sources/batteries.lib` — `CC0-1.0` (authored for Omnia; behavioural battery and
+  photovoltaic cell models).
 
 ## LibrePCB Base device data
 

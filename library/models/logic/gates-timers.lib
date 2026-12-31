@@ -1,0 +1,214 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural 555 timer, logic gate and flip-flop macromodels (authored for Omnia).
+* Built from SPICE primitives supported by both ngspice and RIS-C.
+
+* Switch primitives for behavioural CMOS (5 V / 3.3 V) and TTL logic
+.model OM_SW_5V_HI SW(RON=30 ROFF=1e8 VT=2.5 VH=0.1)
+.model OM_SW_5V_LO SW(RON=30 ROFF=1e8 VT=-2.5 VH=0.1)
+.model OM_SW_3V3_HI SW(RON=35 ROFF=1e8 VT=1.65 VH=0.08)
+.model OM_SW_3V3_LO SW(RON=35 ROFF=1e8 VT=-1.65 VH=0.08)
+.model OM_SW_SCHMITT SW(RON=30 ROFF=1e8 VT=2.5 VH=0.6)
+.model OM_SW_ZERO SW(RON=20 ROFF=1e8 VT=0.0 VH=0.05)
+
+* 5 V CMOS / TTL logic gates: pins (a, b, y) for 2-input; (a, y) for 1-input
+.subckt OM_GATE_INV_5V a y
+Vdd vhi 0 5.0
+Rin a 0 1e7
+Shi vhi y 0 a OM_SW_5V_LO
+Slo y 0 a 0 OM_SW_5V_HI
+Cout y 0 5p
+.ends OM_GATE_INV_5V
+
+.subckt OM_GATE_BUF_5V a y
+Vdd vhi 0 5.0
+Rin a 0 1e7
+Shi vhi y a 0 OM_SW_5V_HI
+Slo y 0 0 a OM_SW_5V_LO
+Cout y 0 5p
+.ends OM_GATE_BUF_5V
+
+.subckt OM_GATE_SCHMITT_INV_5V a y
+Vdd vhi 0 5.0
+Rin a 0 1e7
+Slo y 0 a 0 OM_SW_SCHMITT
+Rpu vhi y 1k
+Cout y 0 5p
+.ends OM_GATE_SCHMITT_INV_5V
+
+.subckt OM_GATE_AND_5V a b y
+Vdd vhi 0 5.0
+Ra a 0 1e7
+Rb b 0 1e7
+Sa vhi n1 a 0 OM_SW_5V_HI
+Sb n1 y b 0 OM_SW_5V_HI
+Rpd y 0 2k
+Cout y 0 5p
+.ends OM_GATE_AND_5V
+
+.subckt OM_GATE_NAND_5V a b y
+Vdd vhi 0 5.0
+Ra a 0 1e7
+Rb b 0 1e7
+Sa y n1 a 0 OM_SW_5V_HI
+Sb n1 0 b 0 OM_SW_5V_HI
+Rpu vhi y 2k
+Cout y 0 5p
+.ends OM_GATE_NAND_5V
+
+.subckt OM_GATE_OR_5V a b y
+Vdd vhi 0 5.0
+Ra a 0 1e7
+Rb b 0 1e7
+Sa vhi y a 0 OM_SW_5V_HI
+Sb vhi y b 0 OM_SW_5V_HI
+Rpd y 0 2k
+Cout y 0 5p
+.ends OM_GATE_OR_5V
+
+.subckt OM_GATE_NOR_5V a b y
+Vdd vhi 0 5.0
+Ra a 0 1e7
+Rb b 0 1e7
+Sa y 0 a 0 OM_SW_5V_HI
+Sb y 0 b 0 OM_SW_5V_HI
+Rpu vhi y 2k
+Cout y 0 5p
+.ends OM_GATE_NOR_5V
+
+.subckt OM_GATE_XOR_5V a b y
+Vdd vhi 0 5.0
+Ra a 0 1e7
+Rb b 0 1e7
+Ediff d 0 a b 1.0
+Rd d 0 1e6
+Sp vhi y d 0 OM_SW_5V_HI
+Sn vhi y 0 d OM_SW_5V_HI
+Rpd y 0 2k
+Cout y 0 5p
+.ends OM_GATE_XOR_5V
+
+.subckt OM_GATE_XNOR_5V a b y
+Vdd vhi 0 5.0
+Ra a 0 1e7
+Rb b 0 1e7
+Ediff d 0 a b 1.0
+Rd d 0 1e6
+Sp y 0 d 0 OM_SW_5V_HI
+Sn y 0 0 d OM_SW_5V_HI
+Rpu vhi y 2k
+Cout y 0 5p
+.ends OM_GATE_XNOR_5V
+
+* 3.3 V LVC logic gates
+.subckt OM_GATE_INV_3V3 a y
+Vdd vhi 0 3.3
+Rin a 0 1e7
+Shi vhi y 0 a OM_SW_3V3_LO
+Slo y 0 a 0 OM_SW_3V3_HI
+Cout y 0 4p
+.ends OM_GATE_INV_3V3
+
+.subckt OM_GATE_BUF_3V3 a y
+Vdd vhi 0 3.3
+Rin a 0 1e7
+Shi vhi y a 0 OM_SW_3V3_HI
+Slo y 0 0 a OM_SW_3V3_LO
+Cout y 0 4p
+.ends OM_GATE_BUF_3V3
+
+.subckt OM_GATE_AND_3V3 a b y
+Vdd vhi 0 3.3
+Ra a 0 1e7
+Rb b 0 1e7
+Sa vhi n1 a 0 OM_SW_3V3_HI
+Sb n1 y b 0 OM_SW_3V3_HI
+Rpd y 0 2k
+Cout y 0 4p
+.ends OM_GATE_AND_3V3
+
+.subckt OM_GATE_NAND_3V3 a b y
+Vdd vhi 0 3.3
+Ra a 0 1e7
+Rb b 0 1e7
+Sa y n1 a 0 OM_SW_3V3_HI
+Sb n1 0 b 0 OM_SW_3V3_HI
+Rpu vhi y 2k
+Cout y 0 4p
+.ends OM_GATE_NAND_3V3
+
+.subckt OM_GATE_OR_3V3 a b y
+Vdd vhi 0 3.3
+Ra a 0 1e7
+Rb b 0 1e7
+Sa vhi y a 0 OM_SW_3V3_HI
+Sb vhi y b 0 OM_SW_3V3_HI
+Rpd y 0 2k
+Cout y 0 4p
+.ends OM_GATE_OR_3V3
+
+.subckt OM_GATE_XOR_3V3 a b y
+Vdd vhi 0 3.3
+Ra a 0 1e7
+Rb b 0 1e7
+Ediff d 0 a b 1.0
+Rd d 0 1e6
+Sp vhi y d 0 OM_SW_3V3_HI
+Sn vhi y 0 d OM_SW_3V3_HI
+Rpd y 0 2k
+Cout y 0 4p
+.ends OM_GATE_XOR_3V3
+
+* Behavioural D latch / flip-flop (5 V CMOS): pins (d, clk, q, qn)
+.subckt OM_DFF_5V d clk q qn
+Vdd vhi 0 5.0
+Rd d 0 1e7
+Rclk clk 0 1e7
+* Pass switch tracks D while CLK is high, holds on Chold while CLK is low
+Spass d hold clk 0 OM_SW_5V_HI
+Chold hold 0 50p
+Rhold hold 0 1e9
+Sq_hi vhi q hold 0 OM_SW_5V_HI
+Rq_pd q 0 2k
+Sqn_lo qn 0 hold 0 OM_SW_5V_HI
+Rqn_pu vhi qn 2k
+Cq q 0 5p
+Cqn qn 0 5p
+.ends OM_DFF_5V
+
+* Behavioural 555 Timer macromodel (NE555 / LM555 / TLC555 class)
+* Pins: gnd trig out rst ctrl thr dis vcc
+.model OM_555_DIS SW(RON=12 ROFF=1e8 VT=2.5 VH=0.1)
+.model OM_555_OUT_HI SW(RON=25 ROFF=1e8 VT=2.5 VH=0.1)
+.model OM_555_OUT_LO SW(RON=25 ROFF=1e8 VT=-2.5 VH=0.1)
+.model OM_555_CMP SW(RON=50 ROFF=1e8 VT=0.0 VH=0.02)
+.model OM_555_RST SW(RON=50 ROFF=1e8 VT=0.7 VH=0.05)
+
+.subckt OM_TIMER_555 gnd trig out rst ctrl thr dis vcc
+* Classic 5k-5k-5k divider setting 2/3 Vcc (ctrl) and 1/3 Vcc (vlo)
+Rdiv1 vcc ctrl 5k
+Rdiv2 ctrl vlo 5k
+Rdiv3 vlo gnd 5k
+* Input impedances
+Rtrig trig gnd 1e7
+Rthr thr gnd 1e7
+Rrst rst gnd 1e7
+* Internal 5 V latch rail referenced to gnd
+Vlatch lhi gnd 5.0
+* Latch state node qbar (0 V = output HIGH, 5 V = output LOW & discharge ON)
+Rfb qbar_f qbar 1k
+Cqbar qbar gnd 10p
+* Positive feedback holding qbar near 0 V or 5 V
+Shold_hi lhi qbar_f qbar gnd OM_555_OUT_HI
+Shold_lo qbar_f gnd gnd qbar OM_555_OUT_LO
+* Set latch (pull qbar LOW -> output HIGH) when trig < vlo (1/3 Vcc)
+Sset qbar gnd vlo trig OM_555_CMP
+* Reset latch (pull qbar HIGH -> output LOW) when thr > ctrl (2/3 Vcc)
+Sreset lhi qbar thr ctrl OM_555_CMP
+* Active-low reset pin overrides to qbar HIGH when rst < 0.7 V
+Srst lhi qbar gnd rst OM_555_RST
+* Output stage driven from vcc/gnd
+Sout_hi vcc out gnd qbar OM_555_OUT_LO
+Sout_lo out gnd qbar gnd OM_555_OUT_HI
+* Open-collector discharge switch active when qbar HIGH
+Sdis dis gnd qbar gnd OM_555_DIS
+.ends OM_TIMER_555

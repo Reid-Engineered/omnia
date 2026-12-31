@@ -16,8 +16,10 @@ use omnia_canvas::{Camera, OverlayEvent, OverlayView, PreparedTextCache, SheetCa
 use omnia_doc::{Doc, Pt};
 use omnia_theme::Theme;
 use std::{
+    cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 /// Lifecycle state of an open document (UD7, section 10).
@@ -100,6 +102,7 @@ pub struct Document {
     last_has_selection: bool,
     track_selection_target: bool,
     last_selection_target: SelectionTarget,
+    pending_place_source: Rc<RefCell<Option<Arc<str>>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +110,7 @@ impl EventEmitter<DocumentEvent> for Document {}
 
 struct MountedCanvas {
     canvas: Entity<SheetCanvas>,
+    pending_place_source: Rc<RefCell<Option<Arc<str>>>>,
     cursor: u64,
     can_undo: bool,
     can_redo: bool,
@@ -198,6 +202,7 @@ impl Document {
             last_has_selection: false,
             track_selection_target: false,
             last_selection_target: SelectionTarget::default(),
+            pending_place_source: Rc::new(RefCell::new(None)),
             _subscriptions: Vec::new(),
         }
     }
@@ -249,6 +254,7 @@ impl Document {
             last_has_selection: mounted.has_selection,
             track_selection_target: false,
             last_selection_target: SelectionTarget::default(),
+            pending_place_source: mounted.pending_place_source,
             _subscriptions: mounted.subscriptions,
         }
     }
@@ -307,6 +313,9 @@ impl Document {
         prepared_text: Option<PreparedTextCache>,
         cx: &mut Context<Self>,
     ) -> MountedCanvas {
+        let pending_place_source: Rc<RefCell<Option<Arc<str>>>> = Rc::new(RefCell::new(None));
+        let place_source = Rc::clone(&pending_place_source);
+        let prefix_source = Rc::clone(&pending_place_source);
         let overlay = cx.new(|cx| OverlayView::new(doc.clone(), camera.clone(), theme, cx));
         let canvas = cx.new(|cx| {
             let mut canvas = SheetCanvas::new(camera, theme, cx);
@@ -316,8 +325,22 @@ impl Document {
             }
             canvas.set_overlay(Some(overlay.clone()), cx);
             canvas.set_place_provider(
-                Some(Rc::new(|request| {
-                    omnia_parts::Catalog::builtin()
+                Some(Rc::new(move |request| {
+                    let catalog = omnia_parts::Catalog::builtin();
+                    if let Some(source_id) = place_source.borrow().as_ref()
+                        && let Ok(def) = catalog.resolve(source_id)
+                        && def.embedded.symbol == request.symbol
+                    {
+                        return catalog
+                            .place_command(
+                                source_id,
+                                request.at,
+                                request.orient,
+                                request.designator,
+                            )
+                            .ok();
+                    }
+                    catalog
                         .place_symbol(
                             request.symbol,
                             request.at,
@@ -330,8 +353,18 @@ impl Document {
                 cx,
             );
             canvas.set_place_prefix_provider(
-                Some(Rc::new(|symbol| {
-                    omnia_parts::Catalog::builtin()
+                Some(Rc::new(move |symbol| {
+                    let catalog = omnia_parts::Catalog::builtin();
+                    if let Some(source_id) = prefix_source.borrow().as_ref()
+                        && let Ok(def) = catalog.resolve(source_id)
+                        && def.embedded.symbol == symbol
+                    {
+                        let prefix = def.embedded.designator_prefix.clone();
+                        if !prefix.is_empty() {
+                            return Some(prefix);
+                        }
+                    }
+                    catalog
                         .default_for_symbol(symbol)
                         .map(|def| def.embedded.designator_prefix.clone())
                         .filter(|prefix| !prefix.is_empty())
@@ -384,6 +417,7 @@ impl Document {
             );
         MountedCanvas {
             canvas,
+            pending_place_source,
             cursor,
             can_undo,
             can_redo,
@@ -399,6 +433,12 @@ impl Document {
 
     pub fn canvas(&self) -> &Entity<SheetCanvas> {
         &self.canvas
+    }
+
+    /// Sets the catalog `source_id` override used by the next interactive `Tool::Place`
+    /// commits on this document (`None` reverts to the symbol's default built-in definition).
+    pub fn set_pending_place_source(&self, source_id: Option<Arc<str>>) {
+        *self.pending_place_source.borrow_mut() = source_id;
     }
 
     pub fn path(&self) -> Option<&Path> {

@@ -1,0 +1,49 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original generic LED, photodiode and varactor diode models (authored for Omnia).
+* Forward voltage tuned by emission coefficient N and saturation current IS.
+
+* Infrared 940 nm LED (Vf ~1.25 V at 20 mA)
+.model OM_LED_IR940 D(IS=1e-13 N=1.8 RS=2.5 CJO=25p BV=5 IBV=10u)
+
+* Infrared 850 nm LED (Vf ~1.40 V at 20 mA)
+.model OM_LED_IR850 D(IS=1e-14 N=1.9 RS=2.5 CJO=25p BV=5 IBV=10u)
+
+* Standard Red LED 625-660 nm (Vf ~1.85 V at 20 mA)
+.model OM_LED_RED D(IS=1e-18 N=1.95 RS=3.5 CJO=20p BV=5 IBV=10u)
+
+* Orange / Amber LED 605 nm (Vf ~2.00 V at 20 mA)
+.model OM_LED_ORANGE D(IS=1e-19 N=2.0 RS=3.8 CJO=20p BV=5 IBV=10u)
+
+* Yellow LED 590 nm (Vf ~2.05 V at 20 mA)
+.model OM_LED_YELLOW D(IS=5e-20 N=2.0 RS=4.0 CJO=20p BV=5 IBV=10u)
+
+* Yellow-Green LED 570 nm (Vf ~2.15 V at 20 mA)
+.model OM_LED_GREEN D(IS=1e-20 N=2.05 RS=4.2 CJO=20p BV=5 IBV=10u)
+
+* Emerald / Pure Green InGaN LED 525 nm (Vf ~3.00 V at 20 mA)
+.model OM_LED_PUREGREEN D(IS=1e-21 N=2.8 RS=5.0 CJO=22p BV=5 IBV=10u)
+
+* Blue InGaN LED 470 nm (Vf ~3.10 V at 20 mA)
+.model OM_LED_BLUE D(IS=5e-22 N=2.85 RS=5.0 CJO=22p BV=5 IBV=10u)
+
+* White InGaN phosphor LED (Vf ~3.15 V at 20 mA)
+.model OM_LED_WHITE D(IS=3e-22 N=2.88 RS=5.2 CJO=22p BV=5 IBV=10u)
+
+* High-Power 1 W White LED (Vf ~3.25 V at 350 mA)
+.model OM_LED_HPWHITE D(IS=2e-21 N=2.9 RS=0.65 CJO=80p BV=5 IBV=10u)
+
+* UV LED 395 nm (Vf ~3.40 V at 20 mA)
+.model OM_LED_UV D(IS=1e-22 N=3.05 RS=5.5 CJO=20p BV=5 IBV=10u)
+
+* Silicon PIN Photodiode (dark junction model, reverse capacitance + shunt impedance)
+.model OM_PHOTODIODE_MOD D(IS=2e-11 N=1.2 RS=8.0 CJO=45p VJ=0.6 M=0.5 TT=15n BV=60 IBV=10u)
+
+.subckt OM_PHOTODIODE a k
+D1 a k OM_PHOTODIODE_MOD
+Rsh a k 1e8
+.ends OM_PHOTODIODE
+
+* Varactor / Varicap tuning diodes (BB910 / MV209 / BB139 / SMV1232 class)
+.model OM_VARICAP_LOW D(IS=5e-12 N=1.1 RS=0.8 CJO=22p VJ=0.75 M=0.55 BV=30 IBV=10u)
+.model OM_VARICAP_MED D(IS=5e-12 N=1.1 RS=0.6 CJO=55p VJ=0.75 M=0.60 BV=30 IBV=10u)
+.model OM_VARICAP_HIGH D(IS=5e-12 N=1.1 RS=0.5 CJO=120p VJ=0.75 M=0.65 BV=25 IBV=10u)

@@ -1,0 +1,264 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural linear and switching voltage regulator macromodels (authored for Omnia).
+* Compatible with ngspice and RIS-C; uses R, C, E, G, V, D primitives only.
+
+.model OM_REG_CLAMP D(IS=1e-12 N=1 RS=0.2)
+
+* Positive fixed linear regulators: pins (in, gnd, out)
+* Behavioural dropout + regulation clamp: tracks Vout_nom when Vin > Vout_nom + Vdo.
+.subckt OM_REG_POS_1V8 in gnd out
+Vnom ref gnd 1.8
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 0.3
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.05
+Rq in gnd 2k
+.ends OM_REG_POS_1V8
+
+.subckt OM_REG_POS_2V5 in gnd out
+Vnom ref gnd 2.5
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 0.3
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.05
+Rq in gnd 2k
+.ends OM_REG_POS_2V5
+
+.subckt OM_REG_POS_3V3 in gnd out
+Vnom ref gnd 3.3
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 0.4
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.05
+Rq in gnd 2k
+.ends OM_REG_POS_3V3
+
+.subckt OM_REG_POS_5V in gnd out
+Vnom ref gnd 5.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.2
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.04
+Rq in gnd 1.5k
+.ends OM_REG_POS_5V
+
+.subckt OM_REG_POS_6V in gnd out
+Vnom ref gnd 6.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.04
+Rq in gnd 1.5k
+.ends OM_REG_POS_6V
+
+.subckt OM_REG_POS_8V in gnd out
+Vnom ref gnd 8.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.04
+Rq in gnd 1.8k
+.ends OM_REG_POS_8V
+
+.subckt OM_REG_POS_9V in gnd out
+Vnom ref gnd 9.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.04
+Rq in gnd 1.8k
+.ends OM_REG_POS_9V
+
+.subckt OM_REG_POS_12V in gnd out
+Vnom ref gnd 12.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.05
+Rq in gnd 2.2k
+.ends OM_REG_POS_12V
+
+.subckt OM_REG_POS_15V in gnd out
+Vnom ref gnd 15.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.05
+Rq in gnd 2.5k
+.ends OM_REG_POS_15V
+
+.subckt OM_REG_POS_18V in gnd out
+Vnom ref gnd 18.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.06
+Rq in gnd 3k
+.ends OM_REG_POS_18V
+
+.subckt OM_REG_POS_24V in gnd out
+Vnom ref gnd 24.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vhead vcap 1.5
+Ddrop vreg vcap OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.06
+Rq in gnd 3.5k
+.ends OM_REG_POS_24V
+
+* Negative fixed linear regulators (7905 / 7912 / 7915): pins (in, gnd, out)
+.subckt OM_REG_NEG_5V in gnd out
+Vnom gnd ref 5.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vcap vhead 1.5
+Ddrop vcap vreg OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.05
+Rq in gnd 1.5k
+.ends OM_REG_NEG_5V
+
+.subckt OM_REG_NEG_12V in gnd out
+Vnom gnd ref 12.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vcap vhead 1.5
+Ddrop vcap vreg OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.06
+Rq in gnd 2.2k
+.ends OM_REG_NEG_12V
+
+.subckt OM_REG_NEG_15V in gnd out
+Vnom gnd ref 15.0
+Rref ref gnd 1e6
+Edrop vhead gnd in gnd 1.0
+Vdo vcap vhead 1.5
+Ddrop vcap vreg OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.06
+Rq in gnd 2.5k
+.ends OM_REG_NEG_15V
+
+* Adjustable positive regulator (LM317 / AMS1117-ADJ / LD1117-ADJ): maintains 1.25 V across out-adj
+.subckt OM_REG_ADJ_POS in adj out
+Vref ref adj 1.25
+Rref ref adj 1e6
+Gpass in out ref out 20.0
+Rleak in out 100k
+Iadj out adj 50u
+.ends OM_REG_ADJ_POS
+
+* Adjustable negative regulator (LM337): maintains -1.25 V across out-adj
+.subckt OM_REG_ADJ_NEG in adj out
+Vref adj ref 1.25
+Rref ref adj 1e6
+Gpass in out ref out 20.0
+Rleak in out 100k
+.ends OM_REG_ADJ_NEG
+
+* Programmable shunt voltage reference (TL431): pins (cathode/in, ref/adj, anode/out)
+.subckt OM_TL431 k ref a
+Vth vref a 2.495
+Rref ref a 1e6
+Gsh k a ref vref 0.5
+Drev a k OM_REG_CLAMP
+Rmin k a 100k
+.ends OM_TL431
+
+* Averaged behavioural switching regulators: pins (vin, gnd, out, fb)
+.subckt OM_BUCK_3V3 vin gnd out fb
+Vnom ref gnd 3.3
+Edrop vhead gnd vin gnd 0.95
+Ddrop vreg vhead OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.08
+Rfb fb out 10k
+Rq vin gnd 10k
+.ends OM_BUCK_3V3
+
+.subckt OM_BUCK_5V vin gnd out fb
+Vnom ref gnd 5.0
+Edrop vhead gnd vin gnd 0.95
+Ddrop vreg vhead OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.08
+Rfb fb out 10k
+Rq vin gnd 10k
+.ends OM_BUCK_5V
+
+.subckt OM_BUCK_12V vin gnd out fb
+Vnom ref gnd 12.0
+Edrop vhead gnd vin gnd 0.95
+Ddrop vreg vhead OM_REG_CLAMP
+Rpull vreg ref 100
+Eout out_i gnd vreg gnd 1.0
+Rout out_i out 0.10
+Rfb fb out 10k
+Rq vin gnd 10k
+.ends OM_BUCK_12V
+
+.subckt OM_BUCK_ADJ vin gnd out fb
+Vref vref gnd 1.23
+Gerr gnd err vref fb 1e-2
+Rerr err gnd 1e5
+Cerr err gnd 100p
+Ehi vhi gnd vin gnd 0.95
+Dhi err vhi OM_REG_CLAMP
+Dlo gnd err OM_REG_CLAMP
+Eout out_i gnd err gnd 1.0
+Rout out_i out 0.10
+Rfb fb gnd 1e7
+Rq vin gnd 10k
+.ends OM_BUCK_ADJ
+
+.subckt OM_BOOST_ADJ vin gnd out fb
+Vref vref gnd 1.25
+Gerr gnd err vref fb 1e-2
+Rerr err gnd 1e5
+Cerr err gnd 100p
+Vmax vhi gnd 28.0
+Dhi err vhi OM_REG_CLAMP
+Dlo vin err OM_REG_CLAMP
+Eout out_i gnd err gnd 1.0
+Rout out_i out 0.15
+Rfb fb gnd 1e7
+Rq vin gnd 8k
+.ends OM_BOOST_ADJ

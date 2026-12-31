@@ -224,7 +224,9 @@ jobs:
         run: python -m unittest scripts/test_check_pii_secrets.py -v
 
       - name: Verify CC0 part records against built-in definitions
-        run: python scripts/import-librepcb.py
+        run: |
+          python scripts/import-librepcb.py
+          python scripts/generate-cc0-catalog.py
 
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
@@ -437,7 +439,9 @@ jobs:
         run: python -m unittest scripts/test_check_pii_secrets.py -v
 
       - name: Verify CC0 part records against built-in definitions
-        run: python scripts/import-librepcb.py
+        run: |
+          python scripts/import-librepcb.py
+          python scripts/generate-cc0-catalog.py
 
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
