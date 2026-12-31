@@ -1214,9 +1214,10 @@ impl Shell {
         self.modal_kind = Some(ModalKind::ComponentBrowser);
         self._modal_subscriptions = vec![sub];
         self.modal.update(cx, |modal, cx| {
-            modal.open_dialog(
+            modal.open_dialog_at(
                 dialog.into(),
                 focus,
+                ModalPlacement::FloatingTop,
                 move |window, cx| {
                     let _ = shell_cancel.update(cx, |shell, cx| {
                         shell.close_modal(window, cx);
@@ -1745,6 +1746,9 @@ pub enum ModalPlacement {
     #[default]
     Center,
     TopRightInset,
+    /// Floating popover-style placement beneath the toolbar with no dark scrim and click-outside
+    /// dismissal (matching the ERC issues popover).
+    FloatingTop,
 }
 
 struct ModalEntry {
@@ -1864,6 +1868,8 @@ impl Render for ModalLayer {
         div().when_some(self.dialog.as_ref(), |layer, entry| {
             let dialog = entry.view.clone();
             let on_cancel = entry.on_cancel.clone();
+            let on_cancel_click = entry.on_cancel.clone();
+            let is_floating = entry.placement == ModalPlacement::FloatingTop;
             let scrim = div()
                 .id("modal-scrim")
                 .debug_selector(|| "modal-scrim".to_owned())
@@ -1874,8 +1880,13 @@ impl Render for ModalLayer {
                 .left_0()
                 .size_full()
                 .occlude()
-                .bg(theme::color(active.shadow))
-                .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .when(!is_floating, |s| s.bg(theme::color(active.shadow)))
+                .on_any_mouse_down(move |_, window, cx| {
+                    cx.stop_propagation();
+                    if is_floating && let Some(cancel) = &on_cancel_click {
+                        cancel(window, cx);
+                    }
+                })
                 .on_scroll(|_, _, cx| cx.stop_propagation())
                 .on_action(move |_: &NavCancel, window, cx| {
                     if let Some(cancel) = &on_cancel {
@@ -1891,6 +1902,12 @@ impl Render for ModalLayer {
                     .justify_start()
                     .pt(px(AGENT_SHEET_TOP_OFFSET_PX + AGENT_DIALOG_MARGIN_PX))
                     .pr(px(AGENT_DIALOG_MARGIN_PX)),
+                ModalPlacement::FloatingTop => scrim
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_start()
+                    .pt(px(AGENT_SHEET_TOP_OFFSET_PX + 10.0)),
             };
             layer
                 .size_full()

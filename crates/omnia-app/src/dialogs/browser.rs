@@ -1,40 +1,47 @@
-//! Modal searchable, categorised Component Library Browser (`PD7`, `UD5`, `UINV1`, `UINV12`,
-//! `UINV13`).
+//! Searchable, categorised Component Library Browser styled after the ERC issues popover
+//! (`sim/erc_bar.rs`, `design/omnia-5-erc.figcraft`; `PD7`, `UD5`, `UINV1`, `UINV12`, `UINV13`).
 //!
-//! Lets users search across the entire built-in catalog by part number, keyword, category, or
-//! tags (e.g. `"555"`, `"N-channel MOSFET"`, `"5V regulator"`), filter by category and
-//! simulation classification (`Verified`, `Behavioural`, `Approximate`, `Schematic only`),
-//! inspect symbol & model details, and arm direct placement of the chosen catalog part on the
-//! active sheet.
+//! Uses the same 11 px floating popover card, edge-to-edge 1 px `rule` hairlines, 42 px header
+//! bar, quiet section labels, 52 px two-line rows with right chevrons, and 43 px action footer
+//! as the ERC popup window.
 
-use super::dialog_card;
 use crate::{
     keymap::{NavCancel, NavConfirm, NavDown, NavUp},
     theme::{self, ThemeObserver},
     widgets::{
-        ButtonVariant, Icon, TextButton,
+        Icon,
         button::no_pointer_focus,
         text_field::{TextField, TextFieldEvent},
     },
 };
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, IntoElement, MouseButton,
-    ParentElement as _, Render, Role, ScrollHandle, SharedString, Subscription, Window, div, point,
-    prelude::*, px,
+    AnyElement, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
+    Subscription, Window, div, point, prelude::*, px,
 };
 use omnia_parts::{Catalog, PartQuery, PartSummary, SimClassification};
 use omnia_theme::Theme;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Modal width for the Component Library Browser (`UD5`, fits `UK1` 960x600 minimum window).
-pub const BROWSER_DIALOG_WIDTH: f32 = 760.0;
-/// Modal height for the Component Library Browser.
-pub const BROWSER_DIALOG_HEIGHT: f32 = 540.0;
-/// Width of the left category sidebar.
-const SIDEBAR_WIDTH: f32 = 186.0;
-/// Height of each result row in the scrollable parts list.
-const RESULT_ROW_HEIGHT: f32 = 46.0;
+/// Floating popover width (176 px category rail + 376 px ERC-proportioned list).
+pub const BROWSER_DIALOG_WIDTH: f32 = 552.0;
+/// Total popover height (42 header + 44 search + 34 filter + 300 list + 43 footer).
+pub const BROWSER_DIALOG_HEIGHT: f32 = 463.0;
+/// Corner radius matching `ERC_POPOVER_RADIUS` (`design/omnia-5-erc.figcraft`).
+const BROWSER_POPOVER_RADIUS: f32 = 11.0;
+/// Header and footer bar height matching `ERC_POPOVER_BAR_HEIGHT`.
+const BROWSER_BAR_HEIGHT: f32 = 42.0;
+/// Flush search row height (leaves crisp breathing room around the focused `TextField`).
+const SEARCH_BAR_HEIGHT: f32 = 44.0;
+/// Flush simulation-fidelity filter strip height.
+const FILTER_BAR_HEIGHT: f32 = 34.0;
+/// Scrollable body height (cleanly frames 5 full ERC rows and 10 category rows without clipping).
+const BODY_LIST_HEIGHT: f32 = 300.0;
+/// Left category rail width.
+const SIDEBAR_WIDTH: f32 = 176.0;
+/// Result row height matching `ERC_ROW_HEIGHT`.
+const RESULT_ROW_HEIGHT: f32 = 52.0;
 /// Maximum rows rendered in one slice to keep UI painting snappy even with 600+ matches.
 const MAX_RENDERED_ROWS: usize = 200;
 
@@ -47,7 +54,7 @@ pub enum ComponentBrowserEvent {
     Cancel,
 }
 
-/// Modal searchable component browser backed by [`Catalog::builtin`].
+/// Floating ERC-style searchable component browser backed by [`Catalog::builtin`].
 pub struct ComponentBrowserDialog {
     all_parts: Vec<PartSummary>,
     filtered: Vec<usize>,
@@ -58,8 +65,6 @@ pub struct ComponentBrowserDialog {
     search: Entity<TextField>,
     list_scroll: ScrollHandle,
     cat_scroll: ScrollHandle,
-    place_focus: FocusHandle,
-    cancel_focus: FocusHandle,
     theme_observer: ThemeObserver,
     _subscriptions: Vec<Subscription>,
 }
@@ -74,7 +79,7 @@ impl ComponentBrowserDialog {
             TextField::new(
                 "Search components".to_owned(),
                 format!(
-                    "Search {} parts (e.g. 555, N-channel MOSFET, 5V regulator)…",
+                    "Search {} parts (555, MOSFET, 5V regulator)…",
                     all_parts.len()
                 ),
                 cx,
@@ -107,8 +112,6 @@ impl ComponentBrowserDialog {
             search,
             list_scroll: ScrollHandle::new(),
             cat_scroll: ScrollHandle::new(),
-            place_focus: cx.focus_handle(),
-            cancel_focus: cx.focus_handle(),
             theme_observer: ThemeObserver::default(),
             _subscriptions: vec![search_sub],
         };
@@ -116,7 +119,7 @@ impl ComponentBrowserDialog {
         dialog
     }
 
-    /// Focus handle given initial focus when the dialog opens (the search input).
+    /// Focus handle given initial focus when the popup opens (the search input).
     pub fn default_focus(&self, cx: &gpui::App) -> FocusHandle {
         self.search.read(cx).focus_handle(cx)
     }
@@ -177,7 +180,6 @@ impl ComponentBrowserDialog {
             .map(str::to_lowercase)
             .collect();
 
-        // First collect all text+fidelity matches to compute live per-category counts.
         let mut cat_counts: BTreeMap<String, usize> = BTreeMap::new();
         let mut text_and_fidelity_matches: Vec<(u8, usize)> = Vec::new();
 
@@ -194,14 +196,27 @@ impl ComponentBrowserDialog {
             text_and_fidelity_matches.push((rank, idx));
         }
 
-        // Preserve ranking when searching, then alphabetical by name/source_id.
-        text_and_fidelity_matches.sort_by(|&(ra, ia), &(rb, ib)| {
-            let a = &self.all_parts[ia];
-            let b = &self.all_parts[ib];
-            ra.cmp(&rb)
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.source_id.cmp(&b.source_id))
-        });
+        if terms.is_empty() {
+            // Browse mode: group by category then alphabetical so ERC section headers stay
+            // contiguous without repeating a category heading.
+            text_and_fidelity_matches.sort_by(|&(_, ia), &(_, ib)| {
+                let a = &self.all_parts[ia];
+                let b = &self.all_parts[ib];
+                a.category
+                    .cmp(&b.category)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    .then_with(|| a.source_id.cmp(&b.source_id))
+            });
+        } else {
+            // Search mode: highest-relevance matches first, then alphabetical.
+            text_and_fidelity_matches.sort_by(|&(ra, ia), &(rb, ib)| {
+                let a = &self.all_parts[ia];
+                let b = &self.all_parts[ib];
+                ra.cmp(&rb)
+                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    .then_with(|| a.source_id.cmp(&b.source_id))
+            });
+        }
 
         self.categories = cat_counts
             .into_iter()
@@ -229,30 +244,20 @@ impl ComponentBrowserDialog {
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if self.filtered.is_empty() {
-            self.selected_index = None;
+        let len = self.filtered.len().min(MAX_RENDERED_ROWS);
+        if len == 0 {
             return;
         }
-        let visible_len = self.filtered.len().min(MAX_RENDERED_ROWS);
         let next = match self.selected_index {
+            Some(cur) => (cur as isize + delta).clamp(0, (len - 1) as isize) as usize,
             None => 0,
-            Some(curr) => {
-                let target = (curr as isize + delta).clamp(0, (visible_len - 1) as isize);
-                target as usize
-            }
         };
-        self.selected_index = Some(next);
-        // Keep the highlighted row roughly scrolled into view.
-        let row_top = next as f32 * RESULT_ROW_HEIGHT;
-        let current_scroll_y = -f32::from(self.list_scroll.offset().y);
-        let viewport_h = 260.0;
-        if row_top < current_scroll_y {
-            self.list_scroll.set_offset(point(px(0.0), px(-row_top)));
-        } else if row_top + RESULT_ROW_HEIGHT > current_scroll_y + viewport_h {
-            let new_top = (row_top + RESULT_ROW_HEIGHT - viewport_h).max(0.0);
-            self.list_scroll.set_offset(point(px(0.0), px(-new_top)));
+        if self.selected_index != Some(next) {
+            self.selected_index = Some(next);
+            let target_y = (next as f32 * RESULT_ROW_HEIGHT - 80.0).max(0.0);
+            self.list_scroll.set_offset(point(px(0.0), px(-target_y)));
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn place_selected(&mut self, cx: &mut Context<Self>) {
@@ -261,116 +266,240 @@ impl ComponentBrowserDialog {
         }
     }
 
-    fn fidelity_dot_color(classification: SimClassification, active: &Theme) -> gpui::Hsla {
-        match classification {
+    fn fidelity_dot_color(fid: SimClassification, active: &Theme) -> gpui::Hsla {
+        match fid {
             SimClassification::Verified => theme::color(active.accent_mint),
-            SimClassification::Behavioural => theme::color(active.text_primary),
+            SimClassification::Behavioural => theme::color(active.probe_a),
             SimClassification::Approximate => theme::color(active.status_warning),
             SimClassification::SchematicOnly => theme::color(active.text_muted),
         }
     }
 
-    fn fidelity_blurb(classification: SimClassification) -> &'static str {
-        match classification {
-            SimClassification::Verified => "Ideal primitive or verified electrical model",
-            SimClassification::Behavioural => "Original CC0 behavioural SPICE macromodel",
-            SimClassification::Approximate => "Generic CC0 SPICE approximation",
-            SimClassification::SchematicOnly => "Schematic symbol and pinout only (no SPICE model)",
-        }
-    }
-
-    fn render_fidelity_pill(
+    fn render_fidelity_tab(
         &self,
         id: &'static str,
         label: &'static str,
-        target: Option<SimClassification>,
+        fid: Option<SimClassification>,
         active: &Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let selected = self.selected_fidelity == target;
-        div()
+    ) -> AnyElement {
+        let selected = self.selected_fidelity == fid;
+        let mut tab = div()
             .id(id)
             .debug_selector(move || id.to_owned())
-            .role(Role::Button)
             .h(px(24.0))
-            .px(px(9.0))
-            .rounded(px(12.0))
+            .px(px(8.0))
+            .rounded(px(6.0))
             .flex()
             .flex_row()
             .items_center()
             .gap(px(5.0))
             .cursor_pointer()
-            .border_1()
-            .border_color(theme::color(if selected {
-                active.text_primary
-            } else {
-                active.rule
-            }))
-            .bg(theme::color(if selected {
-                active.bg_raised
-            } else {
-                active.bg_inset
-            }))
-            .hover(|s| s.bg(theme::color(active.bg_raised)))
-            .when_some(target, |pill, fid| {
-                pill.child(
-                    div()
-                        .size(px(6.0))
-                        .rounded(px(3.0))
-                        .bg(Self::fidelity_dot_color(fid, active)),
-                )
-            })
-            .child(
+            .when(selected, |el| el.bg(theme::color(active.bg_raised)))
+            .hover(|s| s.bg(theme::color(active.bg_raised)));
+
+        if let Some(f) = fid {
+            tab = tab.child(
                 div()
-                    .font_family(crate::fonts::UI)
-                    .font_weight(if selected {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .text_size(px(11.5))
-                    .text_color(theme::color(if selected {
-                        active.text_primary
-                    } else {
-                        active.text_secondary
-                    }))
-                    .child(label),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
-                    this.set_fidelity(target, cx);
-                }),
-            )
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(Self::fidelity_dot_color(f, active)),
+            );
+        }
+
+        tab.child(
+            div()
+                .font_family(crate::fonts::UI)
+                .font_weight(if selected {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_size(px(11.5))
+                .text_color(theme::color(if selected {
+                    active.text_primary
+                } else {
+                    active.text_secondary
+                }))
+                .child(label),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                this.set_fidelity(fid, cx);
+            }),
+        )
+        .into_any_element()
+    }
+
+    fn render_part_row(
+        &self,
+        row_idx: usize,
+        part: &PartSummary,
+        is_sel: bool,
+        active: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let sym_name = part.symbol_name.clone();
+        let source_for_dbl = Arc::clone(&part.source_id);
+        let dot_color = Self::fidelity_dot_color(part.sim_classification, active);
+        let fid_label = match part.sim_classification {
+            SimClassification::SchematicOnly => "Schematic",
+            other => other.label(),
+        };
+        let row_id = SharedString::from(format!("browser-row-{row_idx}"));
+        let selector = row_id.to_string();
+
+        no_pointer_focus(
+            div()
+                .id(row_id)
+                .debug_selector(move || selector)
+                .role(Role::MenuItem)
+                .aria_label(part.name.to_string())
+                .aria_description(part.description.to_string()),
+        )
+        .flex_none()
+        .mx(px(6.0))
+        .h(px(RESULT_ROW_HEIGHT))
+        .pl(px(10.0))
+        .pr(px(12.0))
+        .rounded(px(7.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(13.0))
+        .cursor_pointer()
+        // Always draw the 1 px border so keyboard highlight never shifts layout (as ERC rows).
+        .border_1()
+        .border_color(theme::color(if is_sel {
+            active.focus_ring
+        } else {
+            active.bg_card
+        }))
+        .when(is_sel, |row| row.bg(theme::color(active.bg_raised)))
+        .hover(|s| s.bg(theme::color(active.bg_raised)))
+        .child(
+            div()
+                .size(px(18.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    gpui::svg()
+                        .path(crate::assets::symbol_thumb_path(&sym_name))
+                        .size(px(18.0))
+                        .text_color(theme::color(active.text_primary)),
+                ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(7.0))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_family(crate::fonts::UI)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(13.0))
+                                .text_color(theme::color(active.text_primary))
+                                .child(part.name.to_string()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.0))
+                                .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(dot_color))
+                                .child(
+                                    div()
+                                        .font_family(crate::fonts::UI)
+                                        .text_size(px(11.0))
+                                        .text_color(theme::color(active.text_secondary))
+                                        .child(fid_label),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .font_family(crate::fonts::UI)
+                        .text_size(px(11.5))
+                        .text_color(theme::color(active.text_secondary))
+                        .child(part.description.to_string()),
+                ),
+        )
+        .child(
+            Icon::new("chevron-right")
+                .size(px(14.0))
+                .color(active.text_secondary),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                this.selected_index = Some(row_idx);
+                if event.click_count >= 2 {
+                    cx.emit(ComponentBrowserEvent::Place(Arc::clone(&source_for_dbl)));
+                } else {
+                    cx.notify();
+                }
+            }),
+        )
+        .into_any_element()
     }
 }
 
-/// Scores how well `part` matches all whitespace-separated lowercase `terms`.
-/// Returns `None` if any term does not match; lower rank sorts first.
+/// Returns `Some(rank)` (lower is better) if `part` matches every whitespace-separated query term.
 fn match_terms(part: &PartSummary, terms: &[String]) -> Option<u8> {
     if terms.is_empty() {
-        return Some(3);
+        return Some(5);
     }
     let name_l = part.name.to_lowercase();
-    let id_l = part.id.as_str().to_lowercase();
     let cat_l = part.category.to_lowercase();
     let desc_l = part.description.to_lowercase();
+    let src_l = part.source_id.to_lowercase();
+    let sym_l = part.symbol_name.to_lowercase();
     let tags_l: Vec<String> = part.tags.iter().map(|t| t.to_lowercase()).collect();
 
-    let mut worst_rank: u8 = 0;
+    let mut worst_rank = 0u8;
     for term in terms {
-        let rank = if name_l == *term || id_l == *term {
+        let rank = if name_l == *term || tags_l.iter().any(|t| t == term) {
             0
-        } else if name_l.starts_with(term) || id_l.starts_with(term) {
-            1
-        } else if name_l.contains(term)
-            || id_l.contains(term)
-            || tags_l.iter().any(|t| t.contains(term))
+        } else if name_l.ends_with(term.as_str())
+            && name_l
+                .strip_suffix(term.as_str())
+                .and_then(|prefix| prefix.chars().next_back())
+                .is_some_and(|ch| !ch.is_ascii_digit())
         {
+            // e.g. "555" matches NE555 / LM555 / TLC555 ahead of 2N5551.
+            1
+        } else if name_l.starts_with(term.as_str()) {
             2
-        } else if cat_l.contains(term) || desc_l.contains(term) {
+        } else if name_l.contains(term.as_str()) {
             3
+        } else if tags_l.iter().any(|t| t.contains(term.as_str())) {
+            4
+        } else if cat_l.contains(term.as_str())
+            || desc_l.contains(term.as_str())
+            || src_l.contains(term.as_str())
+            || sym_l.contains(term.as_str())
+        {
+            5
         } else {
             return None;
         };
@@ -385,60 +514,184 @@ impl Render for ComponentBrowserDialog {
         let total = self.all_parts.len();
         let matched = self.filtered.len();
         let visible = matched.min(MAX_RENDERED_ROWS);
-        let all_cat_count: usize = self.categories.iter().map(|(_, c)| *c).sum();
+        let is_searching = !self.search.read(cx).text().trim().is_empty();
 
-        let count_text = if matched == total {
+        let status_text = if matched == total {
             format!("{total} parts")
+        } else if matched == 1 {
+            format!("1 of {total} parts")
         } else {
             format!("{matched} of {total} parts")
         };
 
-        // Left sidebar: categories
+        // 1. ERC-style flush header bar (42 px, 16 px padding, 1 px bottom rule).
+        let header = div()
+            .id("browser-popover-header")
+            .debug_selector(|| "browser-popover-header".to_owned())
+            .flex_none()
+            .h(px(BROWSER_BAR_HEIGHT))
+            .px(px(16.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(theme::color(active.rule))
+            .child(
+                div()
+                    .font_family(crate::fonts::UI)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.0))
+                    .text_color(theme::color(active.text_primary))
+                    .child("Component library"),
+            )
+            .child(
+                div()
+                    .id("browser-popover-status")
+                    .debug_selector(|| "browser-popover-status".to_owned())
+                    .role(Role::Status)
+                    .aria_label(status_text.clone())
+                    .font_family(crate::fonts::UI)
+                    .text_size(px(11.5))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(status_text),
+            );
+
+        // 2. Flush inline search row (40 px, 16 px padding, 1 px bottom rule — no inset box).
+        let search_bar = div()
+            .flex_none()
+            .h(px(SEARCH_BAR_HEIGHT))
+            .px(px(16.0))
+            .border_b_1()
+            .border_color(theme::color(active.rule))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.0))
+            .child(
+                Icon::new("search")
+                    .size(px(15.0))
+                    .color(active.text_secondary),
+            )
+            .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .when(is_searching, |row| {
+                row.child(
+                    no_pointer_focus(
+                        div()
+                            .id("browser-clear-search")
+                            .debug_selector(|| "browser-clear-search".to_owned())
+                            .role(Role::Button)
+                            .aria_label("Clear search")
+                            .size(px(22.0))
+                            .rounded(px(5.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme::color(active.bg_raised)))
+                            .child(Icon::new("x").size(px(13.0)).color(active.text_secondary)),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.set_search_text("", Some(window), cx);
+                        }),
+                    ),
+                )
+            });
+
+        // 3. Quiet flat fidelity filter bar (34 px, 1 px bottom rule — no pill borders).
+        let filter_bar = div()
+            .flex_none()
+            .h(px(FILTER_BAR_HEIGHT))
+            .px(px(10.0))
+            .border_b_1()
+            .border_color(theme::color(active.rule))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .child(self.render_fidelity_tab("browser-fid-all", "All", None, active, cx))
+            .child(self.render_fidelity_tab(
+                "browser-fid-verified",
+                "Verified",
+                Some(SimClassification::Verified),
+                active,
+                cx,
+            ))
+            .child(self.render_fidelity_tab(
+                "browser-fid-behavioural",
+                "Behavioural",
+                Some(SimClassification::Behavioural),
+                active,
+                cx,
+            ))
+            .child(self.render_fidelity_tab(
+                "browser-fid-approximate",
+                "Approximate",
+                Some(SimClassification::Approximate),
+                active,
+                cx,
+            ))
+            .child(self.render_fidelity_tab(
+                "browser-fid-schematic",
+                "Schematic",
+                Some(SimClassification::SchematicOnly),
+                active,
+                cx,
+            ));
+
+        // 4a. Left category sidebar (ERC-style compact rows).
+        let all_cat_count: usize = self.categories.iter().map(|(_, c)| *c).sum();
+        let all_selected = self.selected_category.is_none();
+
         let mut cat_list = div()
             .id("browser-categories")
+            .debug_selector(|| "browser-categories".to_owned())
             .track_scroll(&self.cat_scroll)
             .overflow_y_scroll()
             .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .pr(px(4.0));
+            .py(px(6.0))
+            .gap(px(1.0));
 
-        let all_selected = self.selected_category.is_none();
         cat_list = cat_list.child(
-            div()
-                .id("browser-cat-all")
-                .debug_selector(|| "browser-cat-all".to_owned())
+            no_pointer_focus(div().id("browser-cat-all"))
+                .flex_none()
+                .mx(px(6.0))
                 .h(px(28.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
+                .px(px(10.0))
+                .rounded(px(7.0))
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
+                .gap(px(6.0))
                 .cursor_pointer()
-                .bg(theme::color(if all_selected {
-                    active.bg_raised
-                } else {
-                    active.bg_card
-                }))
+                .when(all_selected, |el| el.bg(theme::color(active.bg_raised)))
                 .hover(|s| s.bg(theme::color(active.bg_raised)))
                 .child(
                     div()
                         .font_family(crate::fonts::UI)
                         .font_weight(if all_selected {
-                            FontWeight::SEMIBOLD
+                            FontWeight::MEDIUM
                         } else {
                             FontWeight::NORMAL
                         })
                         .text_size(px(12.0))
-                        .text_color(theme::color(active.text_primary))
+                        .text_color(theme::color(if all_selected {
+                            active.text_primary
+                        } else {
+                            active.text_secondary
+                        }))
                         .child("All categories"),
                 )
                 .child(
                     div()
-                        .font_family(crate::fonts::MONO)
-                        .text_size(px(10.5))
+                        .font_family(crate::fonts::UI)
+                        .text_size(px(11.0))
                         .text_color(theme::color(active.text_secondary))
                         .child(all_cat_count.to_string()),
                 )
@@ -457,22 +710,19 @@ impl Render for ComponentBrowserDialog {
             let cat_owned = cat_label.to_string();
             let row_id = SharedString::from(format!("browser-cat-{idx}"));
             cat_list = cat_list.child(
-                div()
-                    .id(row_id)
+                no_pointer_focus(div().id(row_id))
+                    .flex_none()
+                    .mx(px(6.0))
                     .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(px(6.0))
+                    .px(px(10.0))
+                    .rounded(px(7.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
                     .gap(px(6.0))
                     .cursor_pointer()
-                    .bg(theme::color(if is_sel {
-                        active.bg_raised
-                    } else {
-                        active.bg_card
-                    }))
+                    .when(is_sel, |el| el.bg(theme::color(active.bg_raised)))
                     .hover(|s| s.bg(theme::color(active.bg_raised)))
                     .child(
                         div()
@@ -481,7 +731,7 @@ impl Render for ComponentBrowserDialog {
                             .truncate()
                             .font_family(crate::fonts::UI)
                             .font_weight(if is_sel {
-                                FontWeight::SEMIBOLD
+                                FontWeight::MEDIUM
                             } else {
                                 FontWeight::NORMAL
                             })
@@ -496,8 +746,8 @@ impl Render for ComponentBrowserDialog {
                     .child(
                         div()
                             .flex_none()
-                            .font_family(crate::fonts::MONO)
-                            .text_size(px(10.5))
+                            .font_family(crate::fonts::UI)
+                            .text_size(px(11.0))
                             .text_color(theme::color(active.text_secondary))
                             .child(count.to_string()),
                     )
@@ -511,292 +761,263 @@ impl Render for ComponentBrowserDialog {
             );
         }
 
-        // Right results list
+        // 4b. Right ERC-style scrollable results list with quiet section headers.
         let mut results_list = div()
             .id("browser-results")
             .debug_selector(|| "browser-results".to_owned())
-            .track_scroll(&self.list_scroll)
-            .overflow_y_scroll()
+            .role(Role::List)
+            .aria_label("Matching components")
             .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.list_scroll)
             .flex()
             .flex_col()
-            .gap(px(2.0))
-            .pr(px(4.0));
+            .pb(px(6.0));
 
         if visible == 0 {
+            // Exact ERC empty state geometry.
             results_list = results_list.child(
                 div()
-                    .py(px(32.0))
+                    .id("browser-empty-state")
+                    .debug_selector(|| "browser-empty-state".to_owned())
+                    .role(Role::Status)
+                    .flex_none()
+                    .mt(px(6.0))
+                    .mx(px(6.0))
+                    .h(px(RESULT_ROW_HEIGHT + 12.0))
+                    .px(px(10.0))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap(px(13.0))
+                    .child(
+                        Icon::new("info-circle")
+                            .size(px(18.0))
+                            .color(active.text_secondary),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_family(crate::fonts::UI)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_size(px(13.0))
+                                    .text_color(theme::color(active.text_primary))
+                                    .child("No matching components"),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_family(crate::fonts::UI)
+                                    .text_size(px(11.5))
+                                    .text_color(theme::color(active.text_secondary))
+                                    .child("Try another part number, keyword, or filter."),
+                            ),
+                    ),
+            );
+        } else if is_searching {
+            // Search mode: single quiet section header, relevance-ranked rows.
+            let heading = match &self.selected_category {
+                Some(cat) => format!("{cat} · {matched}"),
+                None => format!("Matches · {matched}"),
+            };
+            results_list = results_list.child(
+                div()
+                    .flex_none()
+                    .px(px(16.0))
+                    .pt(px(12.0))
+                    .pb(px(6.0))
+                    .font_family(crate::fonts::UI)
+                    .text_size(px(11.5))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(heading),
+            );
+            for row_idx in 0..visible {
+                let part = &self.all_parts[self.filtered[row_idx]];
+                let is_sel = self.selected_index == Some(row_idx);
+                results_list =
+                    results_list.child(self.render_part_row(row_idx, part, is_sel, active, cx));
+            }
+        } else {
+            // Browse mode: exact ERC-style category sections with 1 px hairline dividers.
+            let mut prev_cat: Option<&str> = None;
+            for row_idx in 0..visible {
+                let part = &self.all_parts[self.filtered[row_idx]];
+                let cat = part.category.as_ref();
+                if prev_cat != Some(cat) {
+                    if prev_cat.is_some() {
+                        results_list = results_list.child(
+                            div()
+                                .mx(px(16.0))
+                                .mt(px(4.0))
+                                .h(px(1.0))
+                                .flex_none()
+                                .bg(theme::color(active.rule)),
+                        );
+                    }
+                    let count = self
+                        .categories
+                        .iter()
+                        .find(|(c, _)| c.as_ref() == cat)
+                        .map_or(0, |(_, n)| *n);
+                    results_list = results_list.child(
+                        div()
+                            .flex_none()
+                            .px(px(16.0))
+                            .pt(px(12.0))
+                            .pb(px(6.0))
+                            .font_family(crate::fonts::UI)
+                            .text_size(px(11.5))
+                            .text_color(theme::color(active.text_secondary))
+                            .child(format!("{cat} · {count}")),
+                    );
+                    prev_cat = Some(cat);
+                }
+                let is_sel = self.selected_index == Some(row_idx);
+                results_list =
+                    results_list.child(self.render_part_row(row_idx, part, is_sel, active, cx));
+            }
+        }
+
+        if matched > MAX_RENDERED_ROWS {
+            results_list = results_list.child(
+                div()
+                    .flex_none()
+                    .px(px(16.0))
+                    .py(px(8.0))
+                    .font_family(crate::fonts::UI)
+                    .text_size(px(11.5))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(format!(
+                        "Showing first {MAX_RENDERED_ROWS} of {matched} · search or pick a category"
+                    )),
+            );
+        }
+
+        // 5. ERC-style flush action footer bar (43 px, 1 px top rule, full-bleed hover).
+        let footer = if let Some(part) = self.selected_part() {
+            let sym_name = part.symbol_name.clone();
+            let part_name = part.name.to_string();
+            let fid_label = part.sim_classification.label();
+            let source_id = part.source_id.to_string();
+            no_pointer_focus(
+                div()
+                    .id("browser-place")
+                    .debug_selector(|| "browser-place".to_owned())
+                    .role(Role::MenuItem)
+                    .aria_label(format!("Place {part_name}")),
+            )
+            .flex_none()
+            .h(px(BROWSER_BAR_HEIGHT + 1.0))
+            .px(px(16.0))
+            .flex()
+            .items_center()
+            .gap(px(13.0))
+            .border_t_1()
+            .border_color(theme::color(active.rule))
+            .rounded_b(px(BROWSER_POPOVER_RADIUS - 1.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::color(active.bg_raised)))
+            .child(
+                div()
+                    .size(px(16.0))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        gpui::svg()
+                            .path(crate::assets::symbol_thumb_path(&sym_name))
+                            .size(px(16.0))
+                            .text_color(theme::color(active.text_secondary)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
                     .items_center()
                     .gap(px(6.0))
                     .child(
                         div()
+                            .flex_none()
                             .font_family(crate::fonts::UI)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .text_color(theme::color(active.text_primary))
-                            .child("No matching components"),
+                            .child(format!("Place {part_name}")),
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
                             .font_family(crate::fonts::UI)
-                            .text_size(px(12.0))
+                            .text_size(px(11.5))
                             .text_color(theme::color(active.text_secondary))
-                            .child("Try a different part number, keyword, or filter."),
+                            .child(format!("· {fid_label} · {source_id}")),
                     ),
-            );
+            )
+            .child(
+                Icon::new("arrow-up-right")
+                    .size(px(14.0))
+                    .color(active.text_secondary),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.place_selected(cx)),
+            )
         } else {
-            for row_idx in 0..visible {
-                let part = &self.all_parts[self.filtered[row_idx]];
-                let is_sel = self.selected_index == Some(row_idx);
-                let sym_name = part.symbol_name.clone();
-                let source_for_dbl = Arc::clone(&part.source_id);
-                let dot_color = Self::fidelity_dot_color(part.sim_classification, active);
-                let badge_label = part.sim_classification.label();
-                let row_id = SharedString::from(format!("browser-row-{row_idx}"));
-
-                results_list = results_list.child(
-                    div()
-                        .id(row_id)
-                        .h(px(RESULT_ROW_HEIGHT))
-                        .px(px(10.0))
-                        .rounded(px(7.0))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.0))
-                        .cursor_pointer()
-                        .border_1()
-                        .border_color(theme::color(if is_sel {
-                            active.focus_ring
-                        } else {
-                            active.bg_card
-                        }))
-                        .bg(theme::color(if is_sel {
-                            active.bg_raised
-                        } else {
-                            active.bg_card
-                        }))
-                        .hover(|s| s.bg(theme::color(active.bg_raised)))
-                        .child(
-                            div()
-                                .size(px(22.0))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    gpui::svg()
-                                        .path(crate::assets::symbol_thumb_path(&sym_name))
-                                        .size(px(20.0))
-                                        .text_color(theme::color(active.text_primary)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(1.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .font_family(crate::fonts::UI)
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_size(px(12.5))
-                                                .text_color(theme::color(active.text_primary))
-                                                .child(part.name.to_string()),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .font_family(crate::fonts::UI)
-                                                .text_size(px(11.0))
-                                                .text_color(theme::color(active.text_secondary))
-                                                .child(part.category.to_string()),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .font_family(crate::fonts::UI)
-                                        .text_size(px(11.5))
-                                        .text_color(theme::color(active.text_secondary))
-                                        .child(part.description.to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .h(px(20.0))
-                                .px(px(7.0))
-                                .rounded(px(10.0))
-                                .bg(theme::color(active.bg_inset))
-                                .border_1()
-                                .border_color(theme::color(active.rule))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(div().size(px(6.0)).rounded(px(3.0)).bg(dot_color))
-                                .child(
-                                    div()
-                                        .font_family(crate::fonts::MONO)
-                                        .text_size(px(10.0))
-                                        .text_color(theme::color(active.text_secondary))
-                                        .child(badge_label),
-                                ),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
-                                this.selected_index = Some(row_idx);
-                                if event.click_count >= 2 {
-                                    cx.emit(ComponentBrowserEvent::Place(Arc::clone(
-                                        &source_for_dbl,
-                                    )));
-                                } else {
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                );
-            }
-            if matched > MAX_RENDERED_ROWS {
-                results_list = results_list.child(
-                    div()
-                        .py(px(8.0))
-                        .px(px(10.0))
-                        .font_family(crate::fonts::UI)
-                        .text_size(px(11.5))
-                        .text_color(theme::color(active.text_secondary))
-                        .child(format!(
-                            "Showing first {MAX_RENDERED_ROWS} of {matched} matches — narrow search to see more."
-                        )),
-                );
-            }
-        }
-
-        // Selected part detail footer card
-        let detail = if let Some(part) = self.selected_part() {
-            let dot_color = Self::fidelity_dot_color(part.sim_classification, active);
-            let blurb = Self::fidelity_blurb(part.sim_classification);
             div()
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .bg(theme::color(active.bg_inset))
-                .border_1()
-                .border_color(theme::color(active.rule))
+                .id("browser-place-empty")
+                .flex_none()
+                .h(px(BROWSER_BAR_HEIGHT + 1.0))
+                .px(px(16.0))
                 .flex()
-                .flex_row()
                 .items_center()
-                .gap(px(12.0))
-                .child(
-                    div()
-                        .size(px(40.0))
-                        .flex_none()
-                        .rounded(px(7.0))
-                        .bg(theme::color(active.bg_panel))
-                        .border_1()
-                        .border_color(theme::color(active.rule))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            gpui::svg()
-                                .path(crate::assets::symbol_thumb_path(&part.symbol_name))
-                                .size(px(28.0))
-                                .text_color(theme::color(active.text_primary)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .font_family(crate::fonts::UI)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_size(px(13.0))
-                                        .text_color(theme::color(active.text_primary))
-                                        .child(part.name.to_string()),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(crate::fonts::MONO)
-                                        .text_size(px(10.5))
-                                        .text_color(theme::color(active.text_secondary))
-                                        .child(part.source_id.to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(div().size(px(6.0)).rounded(px(3.0)).bg(dot_color))
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .font_family(crate::fonts::UI)
-                                        .text_size(px(11.5))
-                                        .text_color(theme::color(active.text_secondary))
-                                        .child(format!(
-                                            "{} — {}",
-                                            part.sim_classification.label(),
-                                            blurb
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .font_family(crate::fonts::UI)
-                                .text_size(px(11.5))
-                                .text_color(theme::color(active.text_secondary))
-                                .child(part.description.to_string()),
-                        ),
-                )
-        } else {
-            div()
-                .p(px(10.0))
-                .rounded(px(8.0))
-                .bg(theme::color(active.bg_inset))
-                .border_1()
+                .gap(px(13.0))
+                .border_t_1()
                 .border_color(theme::color(active.rule))
-                .font_family(crate::fonts::UI)
-                .text_size(px(12.0))
-                .text_color(theme::color(active.text_secondary))
-                .child("Select a component to inspect its simulation model and place it.")
+                .rounded_b(px(BROWSER_POPOVER_RADIUS - 1.0))
+                .child(
+                    div()
+                        .font_family(crate::fonts::UI)
+                        .text_size(px(12.0))
+                        .text_color(theme::color(active.text_secondary))
+                        .child("Select a component to place"),
+                )
         };
 
-        let can_place = self.selected_part().is_some();
-
-        dialog_card("dialog-component-browser", "Component library", active)
+        // Outer floating popover card — exact ERC popover styling (`Popover` + `ERC_POPOVER_RADIUS`).
+        div()
+            .id("dialog-component-browser")
+            .debug_selector(|| "dialog-component-browser".to_owned())
+            .role(Role::Dialog)
+            .aria_label("Component library")
+            .occlude()
             .w(px(BROWSER_DIALOG_WIDTH))
-            .max_w(px(BROWSER_DIALOG_WIDTH))
-            .h(px(BROWSER_DIALOG_HEIGHT))
-            .gap(px(10.0))
+            .rounded(px(BROWSER_POPOVER_RADIUS))
+            .bg(theme::color(active.bg_card))
+            .border_1()
+            .border_color(theme::color(active.rule))
+            .shadow(vec![BoxShadow {
+                color: theme::color(active.shadow),
+                offset: point(px(0.0), px(8.0)),
+                blur_radius: px(24.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
+            .flex()
+            .flex_col()
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_action(cx.listener(|this, _: &NavDown, _, cx| {
                 this.move_selection(1, cx);
             }))
@@ -809,126 +1030,15 @@ impl Render for ComponentBrowserDialog {
             .on_action(cx.listener(|_, _: &NavCancel, _, cx| {
                 cx.emit(ComponentBrowserEvent::Cancel);
             }))
-            // Header
+            .child(header)
+            .child(search_bar)
+            .child(filter_bar)
             .child(
                 div()
+                    .h(px(BODY_LIST_HEIGHT))
                     .flex()
                     .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .font_family(crate::fonts::HEADER)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(16.0))
-                                    .text_color(theme::color(active.text_primary))
-                                    .child("Component library"),
-                            )
-                            .child(
-                                div()
-                                    .px(px(7.0))
-                                    .py(px(2.0))
-                                    .rounded(px(6.0))
-                                    .bg(theme::color(active.bg_inset))
-                                    .font_family(crate::fonts::MONO)
-                                    .text_size(px(11.0))
-                                    .text_color(theme::color(active.text_secondary))
-                                    .child(count_text),
-                            ),
-                    )
-                    .child(
-                        no_pointer_focus(
-                            div()
-                                .id("browser-close")
-                                .debug_selector(|| "browser-close".to_owned())
-                                .role(Role::Button)
-                                .aria_label("Close")
-                                .size(px(26.0))
-                                .rounded(px(6.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme::color(active.bg_raised)))
-                                .child(Icon::new("x").size(px(15.0)).color(active.text_secondary)),
-                        )
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|_, _, _, cx| cx.emit(ComponentBrowserEvent::Cancel)),
-                        ),
-                    ),
-            )
-            // Search input (UK15 search-field styling)
-            .child(
-                div()
-                    .h(px(34.0))
-                    .px(px(10.0))
-                    .rounded(px(7.0))
-                    .bg(theme::color(active.bg_inset))
-                    .border_1()
-                    .border_color(theme::color(active.rule))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        Icon::new("search")
-                            .size(px(15.0))
-                            .color(active.text_secondary),
-                    )
-                    .child(div().flex_1().min_w_0().child(self.search.clone())),
-            )
-            // Simulation fidelity filter pills
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(self.render_fidelity_pill("browser-fid-all", "All", None, active, cx))
-                    .child(self.render_fidelity_pill(
-                        "browser-fid-verified",
-                        "Verified",
-                        Some(SimClassification::Verified),
-                        active,
-                        cx,
-                    ))
-                    .child(self.render_fidelity_pill(
-                        "browser-fid-behavioural",
-                        "Behavioural",
-                        Some(SimClassification::Behavioural),
-                        active,
-                        cx,
-                    ))
-                    .child(self.render_fidelity_pill(
-                        "browser-fid-approximate",
-                        "Approximate",
-                        Some(SimClassification::Approximate),
-                        active,
-                        cx,
-                    ))
-                    .child(self.render_fidelity_pill(
-                        "browser-fid-schematic",
-                        "Schematic only",
-                        Some(SimClassification::SchematicOnly),
-                        active,
-                        cx,
-                    )),
-            )
-            // 2-column body: categories + results
-            .child(
-                div()
-                    .flex_1()
                     .min_h_0()
-                    .flex()
-                    .flex_row()
-                    .gap(px(12.0))
                     .child(
                         div()
                             .w(px(SIDEBAR_WIDTH))
@@ -936,62 +1046,13 @@ impl Render for ComponentBrowserDialog {
                             .min_h_0()
                             .border_r_1()
                             .border_color(theme::color(active.rule))
-                            .pr(px(8.0))
                             .flex()
                             .flex_col()
                             .child(cat_list),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .child(results_list),
-                    ),
+                    .child(results_list),
             )
-            // Selected detail preview
-            .child(detail)
-            // Footer actions
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .font_family(crate::fonts::UI)
-                            .text_size(px(11.5))
-                            .text_color(theme::color(active.text_secondary))
-                            .child("Enter or double-click to place · Esc to close"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                TextButton::new("browser-cancel", "Cancel")
-                                    .focus_handle(&self.cancel_focus)
-                                    .variant(ButtonVariant::Plain)
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ComponentBrowserEvent::Cancel);
-                                    })),
-                            )
-                            .child(
-                                TextButton::new("browser-place", "Place component")
-                                    .focus_handle(&self.place_focus)
-                                    .variant(ButtonVariant::Primary)
-                                    .disabled(!can_place)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.place_selected(cx);
-                                    })),
-                            ),
-                    ),
-            )
+            .child(footer)
     }
 }
 
@@ -1031,13 +1092,17 @@ mod tests {
             })
             .unwrap();
 
-        // Searching "555" finds NE555 and ranks it first.
+        // Searching "555" finds 555 timer ICs and ranks them ahead of 2N5551.
         window
             .update(cx, |dialog, window, cx| {
                 dialog.set_search_text("555", Some(window), cx);
                 assert!(dialog.match_count() >= 5);
                 let top = dialog.selected_part().expect("555 match");
-                assert!(top.name.contains("555"), "got {}", top.name);
+                assert!(
+                    top.name.ends_with("555"),
+                    "expected 555 timer first, got {}",
+                    top.name
+                );
             })
             .unwrap();
 
