@@ -1,0 +1,16 @@
+NE555 feedback at 15 V
+.include pushed.lib
+Vv vcc 0 15
+Cc ctrl 0 10n
+Ct t 0 10n
+Rfb o t 10k
+Cload o 0 10p
+X1 0 t o vcc ctrl t d vcc OM_TIMER_555
+.tran 4.8u 1.2m 0 4.8u
+.control
+set wr_singlescale
+run
+wrdata w/fix-True-4.8u-1.2m.tsv v(o) v(t) v(x1.q)
+quit
+.endc
+.end

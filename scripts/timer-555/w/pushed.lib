@@ -1,0 +1,1356 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural 555 timer, logic gate and flip-flop macromodels (authored for Omnia).
+* Built from level-1 MOSFETs and linear primitives supported by both ngspice and RIS-C.
+*
+* Gates are drawn without supply pins, so each model runs from its own internal rail, named in
+* the subcircuit suffix. Inputs go through a threshold stage to internal levels of 0 V and 1 V,
+* linear sources combine those, and an ordinary push-pull pair drives the output. Everything
+* switches smoothly, so gates can be chained or used in feedback loops. The 50 pF on each
+* output gives delays of a few ns (74 families) to about 15 ns (CD4000). Inverting gates start
+* with a 40 mV nudge lasting 500 ns, so that RC and ring oscillators leave their balance point.
+*
+* The 1 GOhm links (Rz) from internal nodes to the output carry no useful current. They keep a
+* settled node in proportion to the rest of the circuit when the solver checks its result.
+*
+* The hysteresis of a Schmitt input sits between two clamps with a small positive-feedback
+* conductance (Gk) that holds it at 0 V or 1 V until the input drives it over. For the operating
+* point and the first 500 ns a power-up switch (Mr) overrides the storage nodes, so that every
+* circuit starts from one definite state: flip-flops with Q low, Schmitt inputs without hysteresis.
+.model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)
+* Holding transistors of a flip-flop's two latches, weak enough for a pass transistor to override.
+* Each latch is held by an inverter pair rather than by Gk: at a slow clock a solver step can be
+* far longer than the latch takes to settle, and with Gk it could then land halfway between the
+* two states. The low state is 0.05 V, not zero, which keeps RIS-C's step size up.
+.model OM_HLDN NMOS(LEVEL=1 VTO=0.3 KP=10u LAMBDA=0)
+.model OM_HLDP PMOS(LEVEL=1 VTO=-0.3 KP=10u LAMBDA=0)
+.model OM_PASS NMOS(LEVEL=1 VTO=0.2 KP=2m LAMBDA=0)
+* The power-up switch is a depletion device: it conducts at zero gate voltage, so it is already on
+* when a solver ramps the sources up from zero.
+.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)
+
+.model OM_IN_5V NMOS(LEVEL=1 VTO=2.05 KP=2m LAMBDA=0.3)
+.model OM_IP_5V PMOS(LEVEL=1 VTO=1.95 KP=2m LAMBDA=0.3)
+.model OM_DN_5V NMOS(LEVEL=1 VTO=2.05 KP=1m LAMBDA=0.05)
+.model OM_DP_5V PMOS(LEVEL=1 VTO=-2.05 KP=1m LAMBDA=0.05)
+.model OM_ON_5V NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)
+.model OM_OP_5V PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)
+.model OM_IN_CD4000 NMOS(LEVEL=1 VTO=2.05 KP=2m LAMBDA=0.3)
+.model OM_IP_CD4000 PMOS(LEVEL=1 VTO=1.95 KP=2m LAMBDA=0.3)
+.model OM_DN_CD4000 NMOS(LEVEL=1 VTO=2.05 KP=1m LAMBDA=0.05)
+.model OM_DP_CD4000 PMOS(LEVEL=1 VTO=-2.05 KP=1m LAMBDA=0.05)
+.model OM_ON_CD4000 NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)
+.model OM_OP_CD4000 PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)
+.model OM_IN_HCT NMOS(LEVEL=1 VTO=0.95 KP=2m LAMBDA=0.3)
+.model OM_IP_HCT PMOS(LEVEL=1 VTO=0.85 KP=2m LAMBDA=0.3)
+.model OM_DN_HCT NMOS(LEVEL=1 VTO=0.95 KP=1m LAMBDA=0.05)
+.model OM_DP_HCT PMOS(LEVEL=1 VTO=-3.15 KP=1m LAMBDA=0.05)
+.model OM_ON_HCT NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)
+.model OM_OP_HCT PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)
+.model OM_IN_LS NMOS(LEVEL=1 VTO=0.85 KP=2m LAMBDA=0.3)
+.model OM_IP_LS PMOS(LEVEL=1 VTO=0.75 KP=2m LAMBDA=0.3)
+.model OM_DN_LS NMOS(LEVEL=1 VTO=0.85 KP=1m LAMBDA=0.05)
+.model OM_DP_LS PMOS(LEVEL=1 VTO=-1.75 KP=1m LAMBDA=0.05)
+.model OM_ON_LS NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)
+.model OM_OP_LS PMOS(LEVEL=1 VTO=-1.8 KP=1m LAMBDA=0.05)
+.model OM_IN_3V3 NMOS(LEVEL=1 VTO=1 KP=2m LAMBDA=0.3)
+.model OM_IP_3V3 PMOS(LEVEL=1 VTO=0.9 KP=2m LAMBDA=0.3)
+.model OM_DN_3V3 NMOS(LEVEL=1 VTO=1 KP=1m LAMBDA=0.05)
+.model OM_DP_3V3 PMOS(LEVEL=1 VTO=-1.4 KP=1m LAMBDA=0.05)
+.model OM_ON_3V3 NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)
+.model OM_OP_3V3 PMOS(LEVEL=1 VTO=-1.6 KP=1m LAMBDA=0.05)
+
+* ---- 5 V CMOS (74HC): switches near 2.5 V, 40 Ohm outputs
+
+.subckt OM_GATE_INV_5V a y
+Vdd vdd 0 5.0
+Rina a 0 1e7
+M1 y a vdd vdd OM_DP_5V W=8.475u L=1u
+M2 y a 0 0 OM_DN_5V W=8.475u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_INV_5V
+
+.subckt OM_GATE_BUF_5V a y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Ru u 0 1000
+G1 0 u na 0 0.003
+M3 y u vdd vdd OM_OP_5V W=14.71u L=1u
+M4 y u 0 0 OM_ON_5V W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_BUF_5V
+
+.subckt OM_GATE_AND_5V a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_5V W=1u L=1u
+M4 nb b 0 0 OM_IN_5V W=1u L=1u
+Ru u 0 1000
+G1 0 u na 0 0.003
+G2 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_5V W=14.71u L=1u
+M6 y u 0 0 OM_ON_5V W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_AND_5V
+
+.subckt OM_GATE_NAND_5V a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_5V W=1u L=1u
+M4 nb b 0 0 OM_IN_5V W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.003
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_5V W=14.71u L=1u
+M6 y u 0 0 OM_ON_5V W=14.71u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NAND_5V
+
+.subckt OM_GATE_OR_5V a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_5V W=1u L=1u
+M4 nb b 0 0 OM_IN_5V W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_5V W=14.71u L=1u
+M6 y u 0 0 OM_ON_5V W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_OR_5V
+
+.subckt OM_GATE_NOR_5V a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_5V W=1u L=1u
+M4 nb b 0 0 OM_IN_5V W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.006
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_5V W=14.71u L=1u
+M6 y u 0 0 OM_ON_5V W=14.71u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NOR_5V
+
+.subckt OM_GATE_XOR_5V a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_5V W=1u L=1u
+M4 nb b 0 0 OM_IN_5V W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+Rw w 0 1000
+G4 0 w v1 0 0.003
+G5 0 w na 0 -0.003
+G6 0 w nb 0 -0.003
+Rx x vdd 1e6
+M5 x u vdd vdd OM_OP_5V W=29.41u L=1u
+M6 y w x vdd OM_OP_5V W=29.41u L=1u
+M7 y u 0 0 OM_ON_5V W=14.71u L=1u
+M8 y w 0 0 OM_ON_5V W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_XOR_5V
+
+.subckt OM_GATE_XNOR_OD_5V a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_5V W=1u L=1u
+M4 nb b 0 0 OM_IN_5V W=1u L=1u
+Rp p 0 1000
+G1 0 p v1 0 0.006
+G2 0 p na 0 -0.003
+G3 0 p nb 0 -0.003
+Rr r 0 1000
+G4 0 r na 0 0.003
+G5 0 r nb 0 0.003
+M5 y p x 0 OM_ON_5V W=29.41u L=1u
+M6 x r 0 0 OM_ON_5V W=29.41u L=1u
+Rx x 0 1e6
+Roff y 0 1e8
+Cy y 0 50p
+.ends OM_GATE_XNOR_OD_5V
+
+.subckt OM_GATE_SCHMITT_INV_5V a y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Vhf hf 0 0.5
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mrqa qa por hf 0 OM_POR W=0.05u L=1u
+Cqa qa 0 20p
+Gkqa 0 qa qa hf 0.0001
+Rzqa qa y 1e9
+Maqa qa qa v1 0 OM_LCH W=1u L=1u
+Mbqa 0 0 qa 0 OM_LCH W=1u L=1u
+Gqai 0 qa a 0 0.0001
+Iqat qa 0 DC 0.00022
+Iqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)
+Ru u 0 1000
+G1 0 u qa 0 0.003
+M1 y u vdd vdd OM_OP_5V W=14.71u L=1u
+M2 y u 0 0 OM_ON_5V W=14.71u L=1u
+.ends OM_GATE_SCHMITT_INV_5V
+
+* ne is low while the output is disabled
+.subckt OM_GATE_TRI_ENLOW_5V oe a y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rinoe oe 0 1e7
+Rina a 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rzne ne y 1e9
+M3 ne oe v1 v1 OM_IP_5V W=1u L=1u
+M4 ne oe 0 0 OM_IN_5V W=1u L=1u
+Rp p 0 1000
+G1 0 p v1 0 0.003
+G2 0 p na 0 0.003
+G3 0 p ne 0 -0.003
+Rn n 0 1000
+G4 0 n v1 0 -0.003
+G5 0 n na 0 0.003
+G6 0 n ne 0 0.003
+M5 y p vdd vdd OM_OP_5V W=14.71u L=1u
+M6 y n 0 0 OM_ON_5V W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_TRI_ENLOW_5V
+
+* ne is high while the output is disabled
+.subckt OM_GATE_TRI_ENHIGH_5V oe a y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rinoe oe 0 1e7
+Rina a 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_5V W=1u L=1u
+M2 na a 0 0 OM_IN_5V W=1u L=1u
+Rzne ne y 1e9
+M3 ne oe v1 v1 OM_IP_5V W=1u L=1u
+M4 ne oe 0 0 OM_IN_5V W=1u L=1u
+Rp p 0 1000
+G1 0 p na 0 0.003
+G2 0 p ne 0 0.003
+Rn n 0 1000
+G3 0 n na 0 0.003
+G4 0 n ne 0 -0.003
+M5 y p vdd vdd OM_OP_5V W=14.71u L=1u
+M6 y n 0 0 OM_ON_5V W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_TRI_ENHIGH_5V
+
+* Set and reset are active-low; left open they are inactive.
+.subckt OM_DFF_5V d clk set rst q qn
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rind d 0 1e7
+Rinclk clk 0 1e7
+Rinset vdd set 1e6
+Rinrst vdd rst 1e6
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Rznd nd q 1e9
+M1 nd d v1 v1 OM_IP_5V W=1u L=1u
+M2 nd d hl hl OM_IN_5V W=1u L=1u
+Rznc nc q 1e9
+M3 nc clk v1 v1 OM_IP_5V W=1u L=1u
+M4 nc clk 0 0 OM_IN_5V W=1u L=1u
+Rzns ns q 1e9
+M5 ns set v1 v1 OM_IP_5V W=1u L=1u
+M6 ns set 0 0 OM_IN_5V W=1u L=1u
+Rznr nr q 1e9
+M7 nr rst v1 v1 OM_IP_5V W=1u L=1u
+M8 nr rst 0 0 OM_IN_5V W=1u L=1u
+* Pass transistors: the master follows D while the clock is low, the slave follows the
+* master while it is high.
+Rcm cm 0 1000
+G1 0 cm v1 0 -0.001
+G2 0 cm nc 0 0.003
+Rcs cs 0 1000
+G3 0 cs v1 0 0.002
+G4 0 cs nc 0 -0.003
+Mpm m cm nd 0 OM_PASS W=1u L=1u
+Mrm m por 0 0 OM_POR W=0.005u L=1u
+Cm m 0 10p
+Rzm m q 1e9
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
+Rmb mb 0 1000
+G5 0 mb v1 0 0.00105
+G6 0 mb m 0 -0.001
+Mps s cs mb 0 OM_PASS W=1u L=1u
+Mrs s por 0 0 OM_POR W=0.005u L=1u
+Cs s 0 10p
+Rzs s q 1e9
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
+* Set drives Q high and wins over reset, which drives Q low
+Rgs gs 0 1000
+G7 0 gs ns 0 0.003
+Rgr gr 0 1000
+G8 0 gr nr 0 0.003
+G9 0 gr ns 0 -0.003
+M9 m gs 0 0 OM_PASS W=20u L=1u
+M10 v1 gs s 0 OM_PASS W=20u L=1u
+M11 v1 gr m 0 OM_PASS W=20u L=1u
+M12 s gr 0 0 OM_PASS W=20u L=1u
+Ru u 0 1000
+G10 0 u v1 0 0.003
+G11 0 u s 0 -0.003
+M13 q u vdd vdd OM_OP_5V W=14.71u L=1u
+M14 q u 0 0 OM_ON_5V W=14.71u L=1u
+Rw w 0 1000
+G12 0 w s 0 0.003
+G13 0 w nr 0 -0.003
+M15 qn w vdd vdd OM_OP_5V W=14.71u L=1u
+M16 qn w 0 0 OM_ON_5V W=14.71u L=1u
+Cq q 0 50p
+Cqn qn 0 50p
+.ends OM_DFF_5V
+
+* ---- CD4000 CMOS on a 5 V rail: switches near 2.5 V, 400 Ohm outputs
+
+.subckt OM_GATE_INV_CD4000 a y
+Vdd vdd 0 5.0
+Rina a 0 1e7
+M1 y a vdd vdd OM_DP_CD4000 W=0.8475u L=1u
+M2 y a 0 0 OM_DN_CD4000 W=0.8475u L=1u
+Ik 0 y PULSE(0 0.0001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_INV_CD4000
+
+.subckt OM_GATE_AND_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 na a 0 0 OM_IN_CD4000 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nb b 0 0 OM_IN_CD4000 W=1u L=1u
+Ru u 0 1000
+G1 0 u na 0 0.003
+G2 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M6 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+Cy y 0 50p
+.ends OM_GATE_AND_CD4000
+
+.subckt OM_GATE_NAND_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 na a 0 0 OM_IN_CD4000 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nb b 0 0 OM_IN_CD4000 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.003
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M6 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+Ik 0 y PULSE(0 0.0001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NAND_CD4000
+
+.subckt OM_GATE_OR_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 na a 0 0 OM_IN_CD4000 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nb b 0 0 OM_IN_CD4000 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M6 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+Cy y 0 50p
+.ends OM_GATE_OR_CD4000
+
+.subckt OM_GATE_NOR_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 na a 0 0 OM_IN_CD4000 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nb b 0 0 OM_IN_CD4000 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.006
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M6 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+Ik 0 y PULSE(0 0.0001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NOR_CD4000
+
+.subckt OM_GATE_XOR_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 na a 0 0 OM_IN_CD4000 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nb b 0 0 OM_IN_CD4000 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+Rw w 0 1000
+G4 0 w v1 0 0.003
+G5 0 w na 0 -0.003
+G6 0 w nb 0 -0.003
+Rx x vdd 1e6
+M5 x u vdd vdd OM_OP_CD4000 W=2.941u L=1u
+M6 y w x vdd OM_OP_CD4000 W=2.941u L=1u
+M7 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+M8 y w 0 0 OM_ON_CD4000 W=1.471u L=1u
+Cy y 0 50p
+.ends OM_GATE_XOR_CD4000
+
+.subckt OM_GATE_XNOR_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 na a 0 0 OM_IN_CD4000 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nb b 0 0 OM_IN_CD4000 W=1u L=1u
+Rp p 0 1000
+G1 0 p v1 0 0.006
+G2 0 p na 0 -0.003
+G3 0 p nb 0 -0.003
+Rr r 0 1000
+G4 0 r na 0 0.003
+G5 0 r nb 0 0.003
+M5 y p x 0 OM_ON_CD4000 W=2.941u L=1u
+M6 x r 0 0 OM_ON_CD4000 W=2.941u L=1u
+Rx x 0 1e6
+M7 y p vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M8 y r vdd vdd OM_OP_CD4000 W=1.471u L=1u
+Cy y 0 50p
+.ends OM_GATE_XNOR_CD4000
+
+.subckt OM_GATE_SCHMITT_INV_CD4000 a y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Vhf hf 0 0.5
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mrqa qa por hf 0 OM_POR W=0.05u L=1u
+Cqa qa 0 20p
+Gkqa 0 qa qa hf 0.0001
+Rzqa qa y 1e9
+Maqa qa qa v1 0 OM_LCH W=1u L=1u
+Mbqa 0 0 qa 0 OM_LCH W=1u L=1u
+Gqai 0 qa a 0 0.0001
+Iqat qa 0 DC 0.00024
+Iqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)
+Ru u 0 1000
+G1 0 u qa 0 0.003
+M1 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M2 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+.ends OM_GATE_SCHMITT_INV_CD4000
+
+.subckt OM_GATE_SCHMITT_NAND_CD4000 a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Vhf hf 0 0.5
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mrqa qa por hf 0 OM_POR W=0.05u L=1u
+Cqa qa 0 20p
+Gkqa 0 qa qa hf 0.0001
+Rzqa qa y 1e9
+Maqa qa qa v1 0 OM_LCH W=1u L=1u
+Mbqa 0 0 qa 0 OM_LCH W=1u L=1u
+Gqai 0 qa a 0 0.0001
+Iqat qa 0 DC 0.00024
+Iqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)
+Mrqb qb por hf 0 OM_POR W=0.05u L=1u
+Cqb qb 0 20p
+Gkqb 0 qb qb hf 0.0001
+Rzqb qb y 1e9
+Maqb qb qb v1 0 OM_LCH W=1u L=1u
+Mbqb 0 0 qb 0 OM_LCH W=1u L=1u
+Gqbi 0 qb b 0 0.0001
+Iqbt qb 0 DC 0.00024
+Iqbk 0 qb PULSE(0 5u 0 5n 5n 1u 1e6)
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u qa 0 0.003
+G3 0 u qb 0 0.003
+M1 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M2 y u 0 0 OM_ON_CD4000 W=1.471u L=1u
+.ends OM_GATE_SCHMITT_NAND_CD4000
+
+* Set and reset are active-high; left open they are inactive.
+.subckt OM_DFF_CD4000 d clk set rst q qn
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rind d 0 1e7
+Rinclk clk 0 1e7
+Rinset set 0 1e6
+Rinrst rst 0 1e6
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Rznd nd q 1e9
+M1 nd d v1 v1 OM_IP_CD4000 W=1u L=1u
+M2 nd d hl hl OM_IN_CD4000 W=1u L=1u
+Rznc nc q 1e9
+M3 nc clk v1 v1 OM_IP_CD4000 W=1u L=1u
+M4 nc clk 0 0 OM_IN_CD4000 W=1u L=1u
+Rzns ns q 1e9
+M5 ns set v1 v1 OM_IP_CD4000 W=1u L=1u
+M6 ns set 0 0 OM_IN_CD4000 W=1u L=1u
+Rznr nr q 1e9
+M7 nr rst v1 v1 OM_IP_CD4000 W=1u L=1u
+M8 nr rst 0 0 OM_IN_CD4000 W=1u L=1u
+* Pass transistors: the master follows D while the clock is low, the slave follows the
+* master while it is high.
+Rcm cm 0 1000
+G1 0 cm v1 0 -0.001
+G2 0 cm nc 0 0.003
+Rcs cs 0 1000
+G3 0 cs v1 0 0.002
+G4 0 cs nc 0 -0.003
+Mpm m cm nd 0 OM_PASS W=1u L=1u
+Mrm m por 0 0 OM_POR W=0.005u L=1u
+Cm m 0 10p
+Rzm m q 1e9
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
+Rmb mb 0 1000
+G5 0 mb v1 0 0.00105
+G6 0 mb m 0 -0.001
+Mps s cs mb 0 OM_PASS W=1u L=1u
+Mrs s por 0 0 OM_POR W=0.005u L=1u
+Cs s 0 10p
+Rzs s q 1e9
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
+* Set drives Q high and wins over reset, which drives Q low
+Rgs gs 0 1000
+G7 0 gs v1 0 0.003
+G8 0 gs ns 0 -0.003
+Rgr gr 0 1000
+G9 0 gr nr 0 -0.003
+G10 0 gr ns 0 0.003
+M9 m gs 0 0 OM_PASS W=20u L=1u
+M10 v1 gs s 0 OM_PASS W=20u L=1u
+M11 v1 gr m 0 OM_PASS W=20u L=1u
+M12 s gr 0 0 OM_PASS W=20u L=1u
+Ru u 0 1000
+G11 0 u v1 0 0.003
+G12 0 u s 0 -0.003
+M13 q u vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M14 q u 0 0 OM_ON_CD4000 W=1.471u L=1u
+Rw w 0 1000
+G13 0 w v1 0 -0.003
+G14 0 w s 0 0.003
+G15 0 w nr 0 0.003
+M15 qn w vdd vdd OM_OP_CD4000 W=1.471u L=1u
+M16 qn w 0 0 OM_ON_CD4000 W=1.471u L=1u
+Cq q 0 50p
+Cqn qn 0 50p
+.ends OM_DFF_CD4000
+
+* ---- TTL-input CMOS (74HCT): switches near 1.4 V, 40 Ohm outputs
+
+.subckt OM_GATE_INV_HCT a y
+Vdd vdd 0 5.0
+Rina a 0 1e7
+M1 y a vdd vdd OM_DP_HCT W=13.51u L=1u
+M2 y a 0 0 OM_DN_HCT W=6.173u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_INV_HCT
+
+.subckt OM_GATE_AND_HCT a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_HCT W=1u L=1u
+M2 na a 0 0 OM_IN_HCT W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_HCT W=1u L=1u
+M4 nb b 0 0 OM_IN_HCT W=1u L=1u
+Ru u 0 1000
+G1 0 u na 0 0.003
+G2 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_HCT W=14.71u L=1u
+M6 y u 0 0 OM_ON_HCT W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_AND_HCT
+
+.subckt OM_GATE_NAND_HCT a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_HCT W=1u L=1u
+M2 na a 0 0 OM_IN_HCT W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_HCT W=1u L=1u
+M4 nb b 0 0 OM_IN_HCT W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.003
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_HCT W=14.71u L=1u
+M6 y u 0 0 OM_ON_HCT W=14.71u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NAND_HCT
+
+.subckt OM_GATE_OR_HCT a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_HCT W=1u L=1u
+M2 na a 0 0 OM_IN_HCT W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_HCT W=1u L=1u
+M4 nb b 0 0 OM_IN_HCT W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_HCT W=14.71u L=1u
+M6 y u 0 0 OM_ON_HCT W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_OR_HCT
+
+.subckt OM_GATE_NOR_HCT a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_HCT W=1u L=1u
+M2 na a 0 0 OM_IN_HCT W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_HCT W=1u L=1u
+M4 nb b 0 0 OM_IN_HCT W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.006
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_HCT W=14.71u L=1u
+M6 y u 0 0 OM_ON_HCT W=14.71u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NOR_HCT
+
+.subckt OM_GATE_XOR_HCT a b y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_HCT W=1u L=1u
+M2 na a 0 0 OM_IN_HCT W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_HCT W=1u L=1u
+M4 nb b 0 0 OM_IN_HCT W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+Rw w 0 1000
+G4 0 w v1 0 0.003
+G5 0 w na 0 -0.003
+G6 0 w nb 0 -0.003
+Rx x vdd 1e6
+M5 x u vdd vdd OM_OP_HCT W=29.41u L=1u
+M6 y w x vdd OM_OP_HCT W=29.41u L=1u
+M7 y u 0 0 OM_ON_HCT W=14.71u L=1u
+M8 y w 0 0 OM_ON_HCT W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_XOR_HCT
+
+.subckt OM_GATE_SCHMITT_INV_HCT a y
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rina a 0 1e7
+Vhf hf 0 0.5
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mrqa qa por hf 0 OM_POR W=0.05u L=1u
+Cqa qa 0 20p
+Gkqa 0 qa qa hf 6.4e-05
+Rzqa qa y 1e9
+Maqa qa qa v1 0 OM_LCH W=1u L=1u
+Mbqa 0 0 qa 0 OM_LCH W=1u L=1u
+Gqai 0 qa a 0 0.0001
+Iqat qa 0 DC 0.000125
+Iqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)
+Ru u 0 1000
+G1 0 u qa 0 0.003
+M1 y u vdd vdd OM_OP_HCT W=14.71u L=1u
+M2 y u 0 0 OM_ON_HCT W=14.71u L=1u
+.ends OM_GATE_SCHMITT_INV_HCT
+
+* Set and reset are active-low; left open they are inactive.
+.subckt OM_DFF_HCT d clk set rst q qn
+Vdd vdd 0 5.0
+V1 v1 0 1.0
+Rind d 0 1e7
+Rinclk clk 0 1e7
+Rinset vdd set 1e6
+Rinrst vdd rst 1e6
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Rznd nd q 1e9
+M1 nd d v1 v1 OM_IP_HCT W=1u L=1u
+M2 nd d hl hl OM_IN_HCT W=1u L=1u
+Rznc nc q 1e9
+M3 nc clk v1 v1 OM_IP_HCT W=1u L=1u
+M4 nc clk 0 0 OM_IN_HCT W=1u L=1u
+Rzns ns q 1e9
+M5 ns set v1 v1 OM_IP_HCT W=1u L=1u
+M6 ns set 0 0 OM_IN_HCT W=1u L=1u
+Rznr nr q 1e9
+M7 nr rst v1 v1 OM_IP_HCT W=1u L=1u
+M8 nr rst 0 0 OM_IN_HCT W=1u L=1u
+* Pass transistors: the master follows D while the clock is low, the slave follows the
+* master while it is high.
+Rcm cm 0 1000
+G1 0 cm v1 0 -0.001
+G2 0 cm nc 0 0.003
+Rcs cs 0 1000
+G3 0 cs v1 0 0.002
+G4 0 cs nc 0 -0.003
+Mpm m cm nd 0 OM_PASS W=1u L=1u
+Mrm m por 0 0 OM_POR W=0.005u L=1u
+Cm m 0 10p
+Rzm m q 1e9
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
+Rmb mb 0 1000
+G5 0 mb v1 0 0.00105
+G6 0 mb m 0 -0.001
+Mps s cs mb 0 OM_PASS W=1u L=1u
+Mrs s por 0 0 OM_POR W=0.005u L=1u
+Cs s 0 10p
+Rzs s q 1e9
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
+* Set drives Q high and wins over reset, which drives Q low
+Rgs gs 0 1000
+G7 0 gs ns 0 0.003
+Rgr gr 0 1000
+G8 0 gr nr 0 0.003
+G9 0 gr ns 0 -0.003
+M9 m gs 0 0 OM_PASS W=20u L=1u
+M10 v1 gs s 0 OM_PASS W=20u L=1u
+M11 v1 gr m 0 OM_PASS W=20u L=1u
+M12 s gr 0 0 OM_PASS W=20u L=1u
+Ru u 0 1000
+G10 0 u v1 0 0.003
+G11 0 u s 0 -0.003
+M13 q u vdd vdd OM_OP_HCT W=14.71u L=1u
+M14 q u 0 0 OM_ON_HCT W=14.71u L=1u
+Rw w 0 1000
+G12 0 w s 0 0.003
+G13 0 w nr 0 -0.003
+M15 qn w vdd vdd OM_OP_HCT W=14.71u L=1u
+M16 qn w 0 0 OM_ON_HCT W=14.71u L=1u
+Cq q 0 50p
+Cqn qn 0 50p
+.ends OM_DFF_HCT
+
+* ---- Low-power Schottky TTL (74LS): switches near 1.3 V, 3.5 V high level, open inputs read high
+
+.subckt OM_GATE_INV_LS a y
+Vdd vdd 0 3.5
+Rina vdd a 20k
+M1 y a vdd vdd OM_DP_LS W=5.714u L=1u
+M2 y a 0 0 OM_DN_LS W=9.434u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_INV_LS
+
+.subckt OM_GATE_AND_LS a b y
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rina vdd a 20k
+Rinb vdd b 20k
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_LS W=1u L=1u
+M2 na a 0 0 OM_IN_LS W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_LS W=1u L=1u
+M4 nb b 0 0 OM_IN_LS W=1u L=1u
+Ru u 0 1000
+G1 0 u na 0 0.003
+G2 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_LS W=5.882u L=1u
+M6 y u 0 0 OM_ON_LS W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_AND_LS
+
+.subckt OM_GATE_NAND_LS a b y
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rina vdd a 20k
+Rinb vdd b 20k
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_LS W=1u L=1u
+M2 na a 0 0 OM_IN_LS W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_LS W=1u L=1u
+M4 nb b 0 0 OM_IN_LS W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.003
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_LS W=5.882u L=1u
+M6 y u 0 0 OM_ON_LS W=14.71u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NAND_LS
+
+.subckt OM_GATE_OR_LS a b y
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rina vdd a 20k
+Rinb vdd b 20k
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_LS W=1u L=1u
+M2 na a 0 0 OM_IN_LS W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_LS W=1u L=1u
+M4 nb b 0 0 OM_IN_LS W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_LS W=5.882u L=1u
+M6 y u 0 0 OM_ON_LS W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_OR_LS
+
+.subckt OM_GATE_NOR_LS a b y
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rina vdd a 20k
+Rinb vdd b 20k
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_LS W=1u L=1u
+M2 na a 0 0 OM_IN_LS W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_LS W=1u L=1u
+M4 nb b 0 0 OM_IN_LS W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.006
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_LS W=5.882u L=1u
+M6 y u 0 0 OM_ON_LS W=14.71u L=1u
+Ik 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NOR_LS
+
+.subckt OM_GATE_XOR_LS a b y
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rina vdd a 20k
+Rinb vdd b 20k
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_LS W=1u L=1u
+M2 na a 0 0 OM_IN_LS W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_LS W=1u L=1u
+M4 nb b 0 0 OM_IN_LS W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+Rw w 0 1000
+G4 0 w v1 0 0.003
+G5 0 w na 0 -0.003
+G6 0 w nb 0 -0.003
+Rx x vdd 1e6
+M5 x u vdd vdd OM_OP_LS W=11.76u L=1u
+M6 y w x vdd OM_OP_LS W=11.76u L=1u
+M7 y u 0 0 OM_ON_LS W=14.71u L=1u
+M8 y w 0 0 OM_ON_LS W=14.71u L=1u
+Cy y 0 50p
+.ends OM_GATE_XOR_LS
+
+.subckt OM_GATE_SCHMITT_INV_LS a y
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rina vdd a 20k
+Vhf hf 0 0.5
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mrqa qa por hf 0 OM_POR W=0.05u L=1u
+Cqa qa 0 20p
+Gkqa 0 qa qa hf 8e-05
+Rzqa qa y 1e9
+Maqa qa qa v1 0 OM_LCH W=1u L=1u
+Mbqa 0 0 qa 0 OM_LCH W=1u L=1u
+Gqai 0 qa a 0 0.0001
+Iqat qa 0 DC 0.00012
+Iqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)
+Ru u 0 1000
+G1 0 u qa 0 0.003
+M1 y u vdd vdd OM_OP_LS W=5.882u L=1u
+M2 y u 0 0 OM_ON_LS W=14.71u L=1u
+.ends OM_GATE_SCHMITT_INV_LS
+
+* Set and reset are active-low; left open they are inactive.
+.subckt OM_DFF_LS d clk set rst q qn
+Vdd vdd 0 3.5
+V1 v1 0 1.0
+Rind vdd d 20k
+Rinclk vdd clk 20k
+Rinset vdd set 1e6
+Rinrst vdd rst 1e6
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Rznd nd q 1e9
+M1 nd d v1 v1 OM_IP_LS W=1u L=1u
+M2 nd d hl hl OM_IN_LS W=1u L=1u
+Rznc nc q 1e9
+M3 nc clk v1 v1 OM_IP_LS W=1u L=1u
+M4 nc clk 0 0 OM_IN_LS W=1u L=1u
+Rzns ns q 1e9
+M5 ns set v1 v1 OM_IP_LS W=1u L=1u
+M6 ns set 0 0 OM_IN_LS W=1u L=1u
+Rznr nr q 1e9
+M7 nr rst v1 v1 OM_IP_LS W=1u L=1u
+M8 nr rst 0 0 OM_IN_LS W=1u L=1u
+* Pass transistors: the master follows D while the clock is low, the slave follows the
+* master while it is high.
+Rcm cm 0 1000
+G1 0 cm v1 0 -0.001
+G2 0 cm nc 0 0.003
+Rcs cs 0 1000
+G3 0 cs v1 0 0.002
+G4 0 cs nc 0 -0.003
+Mpm m cm nd 0 OM_PASS W=1u L=1u
+Mrm m por 0 0 OM_POR W=0.005u L=1u
+Cm m 0 10p
+Rzm m q 1e9
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
+Rmb mb 0 1000
+G5 0 mb v1 0 0.00105
+G6 0 mb m 0 -0.001
+Mps s cs mb 0 OM_PASS W=1u L=1u
+Mrs s por 0 0 OM_POR W=0.005u L=1u
+Cs s 0 10p
+Rzs s q 1e9
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
+* Set drives Q high and wins over reset, which drives Q low
+Rgs gs 0 1000
+G7 0 gs ns 0 0.003
+Rgr gr 0 1000
+G8 0 gr nr 0 0.003
+G9 0 gr ns 0 -0.003
+M9 m gs 0 0 OM_PASS W=20u L=1u
+M10 v1 gs s 0 OM_PASS W=20u L=1u
+M11 v1 gr m 0 OM_PASS W=20u L=1u
+M12 s gr 0 0 OM_PASS W=20u L=1u
+Ru u 0 1000
+G10 0 u v1 0 0.003
+G11 0 u s 0 -0.003
+M13 q u vdd vdd OM_OP_LS W=5.882u L=1u
+M14 q u 0 0 OM_ON_LS W=14.71u L=1u
+Rw w 0 1000
+G12 0 w s 0 0.003
+G13 0 w nr 0 -0.003
+M15 qn w vdd vdd OM_OP_LS W=5.882u L=1u
+M16 qn w 0 0 OM_ON_LS W=14.71u L=1u
+Cq q 0 50p
+Cqn qn 0 50p
+.ends OM_DFF_LS
+
+* ---- 3.3 V CMOS (LVC): switches near 1.45 V, 25 Ohm outputs
+
+.subckt OM_GATE_INV_3V3 a y
+Vdd vdd 0 3.3
+Rina a 0 1e7
+M1 y a vdd vdd OM_DP_3V3 W=21.05u L=1u
+M2 y a 0 0 OM_DN_3V3 W=17.39u L=1u
+Ik 0 y PULSE(0 0.0016 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_INV_3V3
+
+.subckt OM_GATE_AND_3V3 a b y
+Vdd vdd 0 3.3
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_3V3 W=1u L=1u
+M2 na a 0 0 OM_IN_3V3 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_3V3 W=1u L=1u
+M4 nb b 0 0 OM_IN_3V3 W=1u L=1u
+Ru u 0 1000
+G1 0 u na 0 0.003
+G2 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_3V3 W=23.53u L=1u
+M6 y u 0 0 OM_ON_3V3 W=23.53u L=1u
+Cy y 0 50p
+.ends OM_GATE_AND_3V3
+
+.subckt OM_GATE_NAND_3V3 a b y
+Vdd vdd 0 3.3
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_3V3 W=1u L=1u
+M2 na a 0 0 OM_IN_3V3 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_3V3 W=1u L=1u
+M4 nb b 0 0 OM_IN_3V3 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 0.003
+G2 0 u na 0 -0.003
+G3 0 u nb 0 -0.003
+M5 y u vdd vdd OM_OP_3V3 W=23.53u L=1u
+M6 y u 0 0 OM_ON_3V3 W=23.53u L=1u
+Ik 0 y PULSE(0 0.0016 0 5n 5n 500n 1e6)
+Cy y 0 50p
+.ends OM_GATE_NAND_3V3
+
+.subckt OM_GATE_OR_3V3 a b y
+Vdd vdd 0 3.3
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_3V3 W=1u L=1u
+M2 na a 0 0 OM_IN_3V3 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_3V3 W=1u L=1u
+M4 nb b 0 0 OM_IN_3V3 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+M5 y u vdd vdd OM_OP_3V3 W=23.53u L=1u
+M6 y u 0 0 OM_ON_3V3 W=23.53u L=1u
+Cy y 0 50p
+.ends OM_GATE_OR_3V3
+
+.subckt OM_GATE_XOR_3V3 a b y
+Vdd vdd 0 3.3
+V1 v1 0 1.0
+Rina a 0 1e7
+Rinb b 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_3V3 W=1u L=1u
+M2 na a 0 0 OM_IN_3V3 W=1u L=1u
+Rznb nb y 1e9
+M3 nb b v1 v1 OM_IP_3V3 W=1u L=1u
+M4 nb b 0 0 OM_IN_3V3 W=1u L=1u
+Ru u 0 1000
+G1 0 u v1 0 -0.003
+G2 0 u na 0 0.003
+G3 0 u nb 0 0.003
+Rw w 0 1000
+G4 0 w v1 0 0.003
+G5 0 w na 0 -0.003
+G6 0 w nb 0 -0.003
+Rx x vdd 1e6
+M5 x u vdd vdd OM_OP_3V3 W=47.06u L=1u
+M6 y w x vdd OM_OP_3V3 W=47.06u L=1u
+M7 y u 0 0 OM_ON_3V3 W=23.53u L=1u
+M8 y w 0 0 OM_ON_3V3 W=23.53u L=1u
+Cy y 0 50p
+.ends OM_GATE_XOR_3V3
+
+.subckt OM_GATE_SCHMITT_BUF_3V3 a y
+Vdd vdd 0 3.3
+V1 v1 0 1.0
+Rina a 0 1e7
+Vhf hf 0 0.5
+Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mrqa qa por hf 0 OM_POR W=0.05u L=1u
+Cqa qa 0 20p
+Gkqa 0 qa qa hf 7e-05
+Rzqa qa y 1e9
+Maqa qa qa v1 0 OM_LCH W=1u L=1u
+Mbqa 0 0 qa 0 OM_LCH W=1u L=1u
+Gqai 0 qa a 0 0.0001
+Iqat qa 0 DC 0.000145
+Iqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)
+Ru u 0 1000
+G1 0 u v1 0 0.003
+G2 0 u qa 0 -0.003
+M1 y u vdd vdd OM_OP_3V3 W=23.53u L=1u
+M2 y u 0 0 OM_ON_3V3 W=23.53u L=1u
+.ends OM_GATE_SCHMITT_BUF_3V3
+
+* ne is low while the output is disabled
+.subckt OM_GATE_TRI_ENLOW_3V3 oe a y
+Vdd vdd 0 3.3
+V1 v1 0 1.0
+Rinoe oe 0 1e7
+Rina a 0 1e7
+Rzna na y 1e9
+M1 na a v1 v1 OM_IP_3V3 W=1u L=1u
+M2 na a 0 0 OM_IN_3V3 W=1u L=1u
+Rzne ne y 1e9
+M3 ne oe v1 v1 OM_IP_3V3 W=1u L=1u
+M4 ne oe 0 0 OM_IN_3V3 W=1u L=1u
+Rp p 0 1000
+G1 0 p v1 0 0.003
+G2 0 p na 0 0.003
+G3 0 p ne 0 -0.003
+Rn n 0 1000
+G4 0 n v1 0 -0.003
+G5 0 n na 0 0.003
+G6 0 n ne 0 0.003
+M5 y p vdd vdd OM_OP_3V3 W=23.53u L=1u
+M6 y n 0 0 OM_ON_3V3 W=23.53u L=1u
+Cy y 0 50p
+.ends OM_GATE_TRI_ENLOW_3V3
+
+* ---- 555 timer (NE555 / LM555 class, and the CMOS TLC555 / LMC555 / ICM7555)
+* Pins: gnd trig out rst ctrl thr dis vcc
+* Priority follows the real device: RESET overrides TRIGGER, and TRIGGER overrides THRESHOLD.
+* The latch runs at internal levels of 0 V and 1 V; only the output follows VCC.
+.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)
+.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)
+.model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)
+.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)
+.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)
+.model OM_555_OUT NMOS(LEVEL=1 VTO=0.4 KP=6 LAMBDA=0.01)
+.model OM_555_CLMP D(IS=1e-12 N=1 RS=1)
+.model OM_555_DARL D(IS=1e-11 N=2.5 RS=4)
+.model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)
+.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc
+* 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.
+Rq vcc gndp 1.9k
+Rdiv1 vcc ctrl 5k
+Rdiv2 ctrl vlo 5k
+Rdiv3 vlo gndp 5k
+Rtrig trig gndp 5e7
+Rthr thr gndp 5e7
+* An open reset pin is inactive.
+Rrst vcc rst 100k
+V1 v1 gndp 1.0
+* Latch: q is 1 V while the output is high. Series resistances set the priority.
+* One holding switch is fully on at rest and both are off half way, so solver error on q
+* cannot flip it and it cannot rest half switched.
+Cq q gndp 0.2p
+Rz q out 1e9
+* Rzc keeps CTRL's equation from being all zeros, which RIS-C rejects as rounding error.
+Rzc ctrl q 1e11
+Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
+Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
+* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by
+* 1 V, so a slow ramp cannot stop half way or turn back.
+Gt gndp ct thr ctrl 1m
+Gth gndp ct v1 q 1m
+Rt ct gndp 1k
+Mt qt ct gndp gndp OM_555_CMP W=1u L=1u
+Rqt q qt 4k
+* TRIG below the lower threshold sets it
+Gs v1 cs trig vlo 1m
+Rs cs v1 1k
+Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
+Rqs q qs 800
+* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the
+* threshold must not set the latch again.
+Gsh v1 csh trig vlo 1m
+Gsq csh v1 q gndp 30u
+Rsh csh v1 1k
+Msh qsh csh v1 v1 OM_555_CMPP W=1u L=1u
+Rqsh q qsh 8k
+* RST below about 0.7 V overrides both
+Gr gndp cr gndp rst 1m
+Rr cr gndp 1k
+Mr q cr gndp gndp OM_555_RST W=1u L=1u
+* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows
+* that state.
+Vpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mpor q por gndp gndp OM_POR W=300u L=1u
+* Output stage: the high-side gate drive rides on OUT. Dh is the drop of the Darlington that pulls
+* OUT up: 1.1 V at 0.4 mA and 2.3 V at 200 mA. The low side sinks 200 mA at 2.4 V.
+Gh out gh q gndp 1m
+Rh gh out 1k
+Gl gndp qb v1 q 1m
+Rl qb gndp 1k
+Dh vcc hx OM_555_DARL
+Rhx vcc hx 1meg
+Mhi hx gh out out OM_555_OUT W=1u L=1u
+Rlo out lo 12
+* Clamps to both supply pins. The output transistors overlap a little while they change over, so
+* that OUT never floats, and Gbh and Gbl keep a small current going round inside each one that
+* conducts: without it ngspice stops when a settled output drives a large coupling capacitor.
+Dcp out vcc OM_555_CLMP
+Dcn gndp out OM_555_CLMP
+Gbh out hx q gndp 30u
+Gbl gndp lo qb gndp 30u
+Mlo lo qb gndp gndp OM_555_OUT W=1u L=1u
+* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
+Rdg qb dg 10k
+Cdg dg gndp 25p
+Mdis dis dg gndp gndp OM_555_DIS W=1u L=1u
+.ends OM_TIMER_555
+
+* The CMOS parts have a 100k-100k-100k divider and draw under 0.1 mA from 5 V, so a resistor on
+* CTRL moves their thresholds much further. The rest is the same.
+.subckt OM_TIMER_555_CMOS gndp trig out rst ctrl thr dis vcc
+Rq vcc gndp 100k
+Rdiv1 vcc ctrl 100k
+Rdiv2 ctrl vlo 100k
+Rdiv3 vlo gndp 100k
+Rtrig trig gndp 1e10
+Rthr thr gndp 1e10
+* An open reset pin is inactive.
+Rrst vcc rst 100k
+V1 v1 gndp 1.0
+* Latch: q is 1 V while the output is high. Series resistances set the priority.
+* One holding switch is fully on at rest and both are off half way, so solver error on q
+* cannot flip it and it cannot rest half switched.
+Cq q gndp 0.2p
+Rz q out 1e9
+* Rzc keeps CTRL's equation from being all zeros, which RIS-C rejects as rounding error.
+Rzc ctrl q 1e11
+Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
+Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
+* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by
+* 1 V, so a slow ramp cannot stop half way or turn back.
+Gt gndp ct thr ctrl 1m
+Gth gndp ct v1 q 1m
+Rt ct gndp 1k
+Mt qt ct gndp gndp OM_555_CMP W=1u L=1u
+Rqt q qt 4k
+* TRIG below the lower threshold sets it
+Gs v1 cs trig vlo 1m
+Rs cs v1 1k
+Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
+Rqs q qs 800
+* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the
+* threshold must not set the latch again.
+Gsh v1 csh trig vlo 1m
+Gsq csh v1 q gndp 30u
+Rsh csh v1 1k
+Msh qsh csh v1 v1 OM_555_CMPP W=1u L=1u
+Rqsh q qsh 8k
+* RST below about 0.7 V overrides both
+Gr gndp cr gndp rst 1m
+Rr cr gndp 1k
+Mr q cr gndp gndp OM_555_RST W=1u L=1u
+* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows
+* that state.
+Vpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mpor q por gndp gndp OM_POR W=300u L=1u
+* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC. It sources through
+* 100 Ohm and sinks through 13 Ohm.
+Gh out gh q gndp 1m
+Rh gh out 1k
+Gl gndp qb v1 q 1m
+Rl qb gndp 1k
+Rhi vcc hx 100
+Mhi hx gh out out OM_555_OUT W=1u L=1u
+Rlo out lo 13
+* Clamps to both supply pins. The output transistors overlap a little while they change over, so
+* that OUT never floats, and Gbh and Gbl keep a small current going round inside each one that
+* conducts: without it ngspice stops when a settled output drives a large coupling capacitor.
+Dcp out vcc OM_555_CLMP
+Dcn gndp out OM_555_CLMP
+Gbh out hx q gndp 30u
+Gbl gndp lo qb gndp 30u
+Mlo lo qb gndp gndp OM_555_OUT W=1u L=1u
+* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
+Rdg qb dg 10k
+Cdg dg gndp 25p
+Mdis dis dg gndp gndp OM_555_DIS W=1u L=1u
+.ends OM_TIMER_555_CMOS

@@ -1,0 +1,7 @@
+[package]
+name="rc"
+version="0.0.0"
+edition="2024"
+[workspace]
+[dependencies]
+risc-c = { git = "https://github.com/Reid-Engineered/RIS-C", rev = "1ef3f8dc3f3405c7f70e11b4e3530eb085726b1a" }
