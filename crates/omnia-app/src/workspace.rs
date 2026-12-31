@@ -11,10 +11,11 @@ use crate::{
     actions::{
         self, AcSweepAnalysis, AnalysisChoice, CanvasEdits, CloseTab, CommandState, Cut,
         CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, EngineChoice, InstrumentKind,
-        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGround, PlacePart,
-        PreviousTab, Redo, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool,
-        ShowHome, StopSimulation, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
-        ToggleToolbox, TransientAnalysis, Undo, ZoomFit, ZoomIn, ZoomOut, place_part_enabled,
+        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGlobalLabel,
+        PlaceGround, PlaceNetLabel, PlacePart, PreviousTab, Redo, RunSimulation, Save, SaveAs,
+        ScreenKind, SelectAll, SelectTool, ShowHome, StopSimulation, ToggleInstrument,
+        ToggleResults, ToggleSpreadsheet, ToggleToolbox, TransientAnalysis, Undo, ZoomFit, ZoomIn,
+        ZoomOut, place_part_enabled,
     },
     chrome::{
         MenuBar, TitleBar, Toolbar, tab_order,
@@ -1044,7 +1045,9 @@ impl Workspace {
             .and_then(|canvas| match canvas.read(cx).tool(cx) {
                 Tool::Select | Tool::ZoomArea => Some(ToolbarTool::Select),
                 Tool::Wire => Some(ToolbarTool::Wire),
-                Tool::Label | Tool::Place(_) => None,
+                Tool::Label => Some(ToolbarTool::NetLabel),
+                Tool::GlobalLabel => Some(ToolbarTool::GlobalLabel),
+                Tool::Place(_) => None,
             });
         if sheet.toolbar.read(cx).tool() != tool {
             sheet
@@ -4181,6 +4184,36 @@ impl Workspace {
         }
     }
 
+    /// `Place > Net Label` (L): activates the local net-label placement tool.
+    fn place_net_label(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("place.net_label", cx) {
+            return;
+        }
+        let Some(canvas) = self.canvas().cloned() else {
+            return;
+        };
+        canvas.update(cx, |canvas, cx| canvas.set_tool(Tool::Label, cx));
+        let focus = canvas.read(cx).focus_handle().clone();
+        if !focus.contains_focused(window, cx) {
+            window.focus(&focus, cx);
+        }
+    }
+
+    /// `Place > Global Label` (Ctrl+L): activates the KiCad-style global label placement tool.
+    fn place_global_label(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.action_enabled("place.global_label", cx) {
+            return;
+        }
+        let Some(canvas) = self.canvas().cloned() else {
+            return;
+        };
+        canvas.update(cx, |canvas, cx| canvas.set_tool(Tool::GlobalLabel, cx));
+        let focus = canvas.read(cx).focus_handle().clone();
+        if !focus.contains_focused(window, cx) {
+            window.focus(&focus, cx);
+        }
+    }
+
     pub fn instrument_layer(&self) -> Option<&Entity<InstrumentLayer>> {
         self.sheet.as_ref().map(|sheet| &sheet.instruments)
     }
@@ -5662,6 +5695,12 @@ impl Render for Workspace {
                     None => this.place_part(action.symbol, window, cx),
                 },
             ))
+            .on_action(cx.listener(|this, _: &PlaceNetLabel, window, cx| {
+                this.place_net_label(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PlaceGlobalLabel, window, cx| {
+                this.place_global_label(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &PlaceGround, window, cx| {
                 this.place_ground(window, cx);
             }))
@@ -7245,7 +7284,7 @@ mod tests {
         let future_path = dir.file("future.omnia");
         std::fs::write(
             &future_path,
-            "(version: 5, revision: 0, part_defs: [], parts: [], wires: [], labels: [], ext: {})",
+            "(version: 6, revision: 0, part_defs: [], parts: [], wires: [], labels: [], ext: {})",
         )
         .unwrap();
         let corrupt_path = dir.file("corrupt.omnia");
@@ -7277,7 +7316,7 @@ mod tests {
         let cases: [(&Path, ErrorCheck); 3] = [
             (&future_path, |err| {
                 assert!(
-                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('5')),
+                    matches!(&err.error, FileError::Invalid(msg) if msg.contains("version") && msg.contains('6')),
                     "unexpected error: {:?}",
                     err.error
                 );

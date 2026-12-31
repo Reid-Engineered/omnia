@@ -13,12 +13,13 @@ use omnia_app::{
         ACTIONS, About, AcSweepAnalysis, AskBeforeAgentEdits, BrowseComponents, CanvasEdits,
         CloseTab, CommandState, Copy, CreateComponent, Cut, CycleSimEngine, DcOpAnalysis,
         DcSweepAnalysis, Delete, InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical,
-        NewDocument, NewProject, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGround,
-        PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab, Print, Quit, Redo,
-        ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool,
-        SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
-        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ToolbarGroup, TopMenu,
-        TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn, ZoomOut, action_spec, toolbar_actions,
+        NewDocument, NewProject, NextTab, Open, OpenRecent, Paste, PauseSimulation,
+        PlaceGlobalLabel, PlaceGround, PlaceNetLabel, PlacePart, PlaceWire, Preferences,
+        PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs,
+        ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome, ShowShortcuts, SimState,
+        StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
+        ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn,
+        ZoomOut, action_spec, toolbar_actions,
     },
     chrome::{
         menu_bar::{MenuBar, MenuBarMode},
@@ -881,6 +882,7 @@ impl Render for SpyRoot {
         root = on_spy::<PlaceWire>(root, &self.executed);
         root = on_spy::<SelectTool>(root, &self.executed);
         root = on_spy::<PlaceNetLabel>(root, &self.executed);
+        root = on_spy::<PlaceGlobalLabel>(root, &self.executed);
         root = on_spy::<PlaceGround>(root, &self.executed);
         root = on_spy::<BrowseComponents>(root, &self.executed);
         root = on_spy::<PlacePart>(root, &self.executed);
@@ -1081,7 +1083,7 @@ fn uinv3_every_registry_action_executes_from_keyboard_alone(cx: &mut TestAppCont
     }
     assert_eq!(
         non_enableable,
-        ["file.print", "place.net_label", "reports.unavailable",],
+        ["file.print", "reports.unavailable"],
         "unexpected permanently disabled actions in ACTIONS"
     );
 

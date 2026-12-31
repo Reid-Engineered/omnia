@@ -874,14 +874,47 @@ pub(super) fn paint_drag_items_fg(
             ItemId::Label(id) => {
                 if let Some(mut ghost) = resolve_drag_label(params.doc, id, transform) {
                     ghost.in_bounds &= !conflict;
-                    paint_ghost_label_fg(
-                        ghost,
-                        sizes.outline_dev,
-                        sizes.label_dot_dev,
-                        params,
-                        palette,
-                        window,
-                    );
+                    if let Some(omnia_doc::LabelKind::Global { shape, orient }) =
+                        params.doc.label_kind(id)
+                        && let Some(label) = params.doc.label(id)
+                    {
+                        let turned = orient.then(isometry_orient(transform));
+                        let zoom = params.camera.zoom();
+                        let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
+                            ghost.at,
+                            crate::sheet::global_label::estimate_text_width_px(&label.text, zoom),
+                            crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
+                            crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                            shape,
+                            turned,
+                            params.camera,
+                        );
+                        if layout.intersects_viewport(params.bounds) {
+                            crate::sheet::global_label::paint_global_label_flag(
+                                &layout,
+                                crate::sheet::global_label::FlagPaintStyle {
+                                    fill: gpui_color(params.theme.stage_instrument_body)
+                                        .opacity(0.65),
+                                    stroke: palette.outline_for(ghost.in_bounds),
+                                    scale_factor: params.sf,
+                                    draw_anchor_dot: true,
+                                },
+                                params.masks,
+                                window,
+                                cx,
+                                &(),
+                            );
+                        }
+                    } else {
+                        paint_ghost_label_fg(
+                            ghost,
+                            sizes.outline_dev,
+                            sizes.label_dot_dev,
+                            params,
+                            palette,
+                            window,
+                        );
+                    }
                 }
             }
         }
@@ -1109,16 +1142,58 @@ pub(super) fn paint_ghosts(
                         let ghost = resolve_paste_wire(wire, at, orient);
                         paint_ghost_wire_fg(ghost, wire_width_dev, params, palette, window);
                     }
-                    for label in clip.labels() {
+                    for (idx, label) in clip.labels().iter().enumerate() {
                         let ghost = resolve_paste_label(label, at, orient);
-                        paint_ghost_label_fg(
-                            ghost,
-                            outline_dev,
-                            label_dot_dev,
-                            params,
-                            palette,
-                            window,
-                        );
+                        let kind = clip
+                            .label_kinds()
+                            .get(idx)
+                            .copied()
+                            .unwrap_or(omnia_doc::LabelKind::Local);
+                        if let omnia_doc::LabelKind::Global {
+                            shape,
+                            orient: l_orient,
+                        } = kind
+                        {
+                            let turned = l_orient.then(orient);
+                            let zoom = params.camera.zoom();
+                            let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
+                                ghost.at,
+                                crate::sheet::global_label::estimate_text_width_px(
+                                    &label.text,
+                                    zoom,
+                                ),
+                                crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
+                                crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                                shape,
+                                turned,
+                                params.camera,
+                            );
+                            if layout.intersects_viewport(params.bounds) {
+                                crate::sheet::global_label::paint_global_label_flag(
+                                    &layout,
+                                    crate::sheet::global_label::FlagPaintStyle {
+                                        fill: gpui_color(params.theme.stage_instrument_body)
+                                            .opacity(0.65),
+                                        stroke: palette.outline_for(ghost.in_bounds),
+                                        scale_factor: params.sf,
+                                        draw_anchor_dot: true,
+                                    },
+                                    params.masks,
+                                    window,
+                                    cx,
+                                    &(),
+                                );
+                            }
+                        } else {
+                            paint_ghost_label_fg(
+                                ghost,
+                                outline_dev,
+                                label_dot_dev,
+                                params,
+                                palette,
+                                window,
+                            );
+                        }
                     }
                     if let Some(text_cache) = params.text_cache {
                         text_cache.borrow_mut().paint_paste_item_labels(

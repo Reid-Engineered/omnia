@@ -35,6 +35,71 @@ fn union_pt(acc: Option<Rect>, p: Pt) -> Option<Rect> {
     union_opt(acc, Rect { min: p, max: p })
 }
 
+fn label_bounds(doc: &Doc, id: omnia_doc::LabelId) -> Option<Rect> {
+    let label = doc.label(id)?;
+    let omnia_doc::LabelKind::Global { shape, orient } =
+        doc.label_kind(id).unwrap_or(omnia_doc::LabelKind::Local)
+    else {
+        return Some(Rect {
+            min: label.at,
+            max: label.at,
+        });
+    };
+    // Approximate 100%-zoom flag footprint in world nm so Fit / Zoom-to-Selection keep edge flags
+    // inside the viewport without depending on the current camera zoom.
+    let h_px = crate::sheet::global_label::BASE_FLAG_HEIGHT_PX;
+    let half_h_px = h_px * 0.5;
+    let text_w_px = crate::sheet::global_label::estimate_text_width_px(&label.text, 1.0);
+    let body_w_px = (text_w_px + 2.0 * crate::sheet::global_label::BASE_PAD_X_PX).max(h_px);
+    let anchor_d_px = match shape {
+        omnia_doc::GlobalLabelShape::Input
+        | omnia_doc::GlobalLabelShape::Bidirectional
+        | omnia_doc::GlobalLabelShape::TriState => half_h_px,
+        omnia_doc::GlobalLabelShape::Output | omnia_doc::GlobalLabelShape::Passive => 0.0,
+    };
+    let far_d_px = match shape {
+        omnia_doc::GlobalLabelShape::Output
+        | omnia_doc::GlobalLabelShape::Bidirectional
+        | omnia_doc::GlobalLabelShape::TriState => half_h_px,
+        omnia_doc::GlobalLabelShape::Input | omnia_doc::GlobalLabelShape::Passive => 0.0,
+    };
+    let to_nm = |px_val: f64| (px_val / BASE_SCALE).ceil() as i64;
+    let u = orient.apply(Pt { x: 1, y: 0 });
+    let (dx_min, dx_max, dy_min, dy_max) = if u.x > 0 {
+        (
+            0,
+            to_nm(anchor_d_px + body_w_px + far_d_px),
+            -to_nm(half_h_px),
+            to_nm(half_h_px),
+        )
+    } else if u.x < 0 {
+        (
+            -to_nm(anchor_d_px + body_w_px + far_d_px),
+            0,
+            -to_nm(half_h_px),
+            to_nm(half_h_px),
+        )
+    } else if u.y > 0 {
+        let half_w = to_nm(body_w_px * 0.5);
+        (-half_w, half_w, 0, to_nm(anchor_d_px + h_px + far_d_px))
+    } else {
+        let half_w = to_nm(body_w_px * 0.5);
+        (-half_w, half_w, -to_nm(anchor_d_px + h_px + far_d_px), 0)
+    };
+    let limit = i64::from(SHEET_LIMIT_NM);
+    let clamp = |base: i32, delta: i64| (i64::from(base) + delta).clamp(-limit, limit) as i32;
+    Some(Rect {
+        min: Pt {
+            x: clamp(label.at.x, dx_min),
+            y: clamp(label.at.y, dy_min),
+        },
+        max: Pt {
+            x: clamp(label.at.x, dx_max),
+            y: clamp(label.at.y, dy_max),
+        },
+    })
+}
+
 fn item_bounds(doc: &Doc, item: ItemId) -> Option<Rect> {
     match item {
         ItemId::Part(id) => {
@@ -49,10 +114,7 @@ fn item_bounds(doc: &Doc, item: ItemId) -> Option<Rect> {
         ItemId::Wire(id) => doc
             .wire(id)
             .and_then(|wire| Rect::from_points(wire.a, wire.b).ok()),
-        ItemId::Label(id) => doc.label(id).map(|label| Rect {
-            min: label.at,
-            max: label.at,
-        }),
+        ItemId::Label(id) => label_bounds(doc, id),
     }
 }
 
@@ -69,8 +131,10 @@ pub fn doc_bounds(doc: &Doc) -> Option<Rect> {
             acc = union_opt(acc, bounds);
         }
     }
-    for (_, label) in doc.labels() {
-        acc = union_pt(acc, label.at);
+    for (id, _) in doc.labels() {
+        if let Some(bounds) = label_bounds(doc, id) {
+            acc = union_opt(acc, bounds);
+        }
     }
     acc
 }
@@ -988,6 +1052,63 @@ mod tests {
             } else {
                 prop_assert!(!done);
             }
+        }
+    }
+
+    #[test]
+    fn m4_doc_bounds_and_selection_bounds_include_global_label_flag_footprint() {
+        let mut local_doc = Doc::new();
+        let c_local = local_doc
+            .apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                at: Pt::ZERO,
+                text: "LOCAL_NET".into(),
+            }))
+            .unwrap();
+        let local_bounds = doc_bounds(&local_doc).expect("local bounds");
+        assert_eq!(local_bounds.min, Pt::ZERO);
+        assert_eq!(local_bounds.max, Pt::ZERO);
+        assert_eq!(
+            selection_bounds(&local_doc, &[c_local.added[0]]),
+            Some(local_bounds)
+        );
+
+        for (orient, check) in [
+            (
+                omnia_doc::Orient::IDENTITY,
+                (|r: Rect| r.min.x == 0 && r.max.x > 0 && r.min.y < 0 && r.max.y > 0)
+                    as fn(Rect) -> bool,
+            ),
+            (
+                omnia_doc::Orient::ROT_180,
+                (|r: Rect| r.max.x == 0 && r.min.x < 0 && r.min.y < 0 && r.max.y > 0)
+                    as fn(Rect) -> bool,
+            ),
+            (
+                omnia_doc::Orient::ROT_90,
+                (|r: Rect| r.min.y == 0 && r.max.y > 0 && r.min.x < 0 && r.max.x > 0)
+                    as fn(Rect) -> bool,
+            ),
+            (
+                omnia_doc::Orient::ROT_270,
+                (|r: Rect| r.max.y == 0 && r.min.y < 0 && r.min.x < 0 && r.max.x > 0)
+                    as fn(Rect) -> bool,
+            ),
+        ] {
+            let mut gdoc = Doc::new();
+            let added = gdoc
+                .apply(omnia_doc::Command::AddGlobalLabel {
+                    at: Pt::ZERO,
+                    text: "WIDE_GLOBAL_BUS".into(),
+                    shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                    orient,
+                })
+                .unwrap();
+            let bounds = doc_bounds(&gdoc).expect("global bounds");
+            assert!(
+                check(bounds),
+                "orient={orient:?}: unexpected bounds {bounds:?}"
+            );
+            assert_eq!(selection_bounds(&gdoc, &[added.added[0]]), Some(bounds));
         }
     }
 }

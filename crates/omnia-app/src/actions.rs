@@ -38,6 +38,7 @@ gpui::actions!(
         ToggleSpreadsheet,
         ToggleResults,
         PlaceNetLabel,
+        PlaceGlobalLabel,
         PlaceGround,
         BrowseComponents,
         SelectTool,
@@ -1069,16 +1070,37 @@ pub static ACTIONS: &[ActionSpec] = &[
     action_spec! {
         id: "place.net_label",
         label: "Net Label",
-        icon: None,
+        icon: Some("tag"),
         menu: MenuPlace::At {
             menu: TopMenu::Place,
             group: 1,
             order: 1,
         },
-        toolbar: ToolbarPlace::None,
-        bindings: &[],
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Draw,
+            order: 2,
+        },
+        bindings: &[b("l", KeyContext::Sheet)],
         action: PlaceNetLabel,
-        enabled: never,
+        enabled: place_part_enabled,
+        checked: never,
+    },
+    action_spec! {
+        id: "place.global_label",
+        label: "Global Label",
+        icon: Some(crate::assets::UI_GLOBAL_LABEL),
+        menu: MenuPlace::At {
+            menu: TopMenu::Place,
+            group: 1,
+            order: 2,
+        },
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Draw,
+            order: 3,
+        },
+        bindings: &[b("ctrl-l", KeyContext::Sheet)],
+        action: PlaceGlobalLabel,
+        enabled: place_part_enabled,
         checked: never,
     },
     action_spec! {
@@ -1088,11 +1110,11 @@ pub static ACTIONS: &[ActionSpec] = &[
         menu: MenuPlace::At {
             menu: TopMenu::Place,
             group: 1,
-            order: 2,
+            order: 3,
         },
         toolbar: ToolbarPlace::At {
             group: ToolbarGroup::Draw,
-            order: 2,
+            order: 4,
         },
         bindings: &[],
         action: PlaceGround,
@@ -1584,7 +1606,7 @@ pub static ACTIONS: &[ActionSpec] = &[
         },
         toolbar: ToolbarPlace::At {
             group: ToolbarGroup::Draw,
-            order: 3,
+            order: 5,
         },
         bindings: &[],
         action: ToggleInstrument {
@@ -1846,6 +1868,7 @@ mod tests {
             "edit.delete",
             "edit.select_all",
             "place.net_label",
+            "place.global_label",
         ] {
             let spec = action_spec(id).unwrap();
             assert!(
@@ -2122,9 +2145,11 @@ mod tests {
             ),
             (
                 "place.net_label",
-                [
-                    false, false, false, false, false, false, false, false, false,
-                ],
+                [false, false, false, false, false, false, false, true, false],
+            ),
+            (
+                "place.global_label",
+                [false, false, false, false, false, false, false, true, false],
             ),
             (
                 "place.ground",

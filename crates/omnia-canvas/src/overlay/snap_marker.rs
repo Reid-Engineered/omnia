@@ -398,7 +398,18 @@ pub(super) fn paint_wire_preview(
     let has_wires = wires[0].is_some() || wires[1].is_some();
     let visible_snap = gesture
         .snap
-        .filter(|s| params.visible_padded.contains(s.at()));
+        .filter(|s| params.visible_padded.contains(s.at()))
+        .map(|s| {
+            if let Some(at) = gesture.snapped_global_label {
+                Snap::Pin {
+                    part: omnia_doc::PartId(0),
+                    pin: 0,
+                    at,
+                }
+            } else {
+                s
+            }
+        });
 
     let wire_width_dev = wires::width(params.camera, params.sf);
     let wire_base_px = wires::WIDTH_NM * params.camera.scale();

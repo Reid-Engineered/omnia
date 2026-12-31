@@ -95,7 +95,78 @@ struct SheetV4 {
     ext: UniqueExtMap,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum GlobalLabelShapeRecord {
+    Input,
+    Output,
+    Bidirectional,
+    TriState,
+    Passive,
+}
+
+impl From<GlobalLabelShape> for GlobalLabelShapeRecord {
+    fn from(shape: GlobalLabelShape) -> Self {
+        match shape {
+            GlobalLabelShape::Input => Self::Input,
+            GlobalLabelShape::Output => Self::Output,
+            GlobalLabelShape::Bidirectional => Self::Bidirectional,
+            GlobalLabelShape::TriState => Self::TriState,
+            GlobalLabelShape::Passive => Self::Passive,
+        }
+    }
+}
+
+impl From<GlobalLabelShapeRecord> for GlobalLabelShape {
+    fn from(shape: GlobalLabelShapeRecord) -> Self {
+        match shape {
+            GlobalLabelShapeRecord::Input => Self::Input,
+            GlobalLabelShapeRecord::Output => Self::Output,
+            GlobalLabelShapeRecord::Bidirectional => Self::Bidirectional,
+            GlobalLabelShapeRecord::TriState => Self::TriState,
+            GlobalLabelShapeRecord::Passive => Self::Passive,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+enum LabelKindRecord {
+    #[default]
+    Local,
+    Global {
+        shape: GlobalLabelShapeRecord,
+        orient: u8,
+    },
+}
+
+fn is_local_kind_record(kind: &LabelKindRecord) -> bool {
+    matches!(kind, LabelKindRecord::Local)
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LabelRecordV5 {
+    at: Coords,
+    text: String,
+    #[serde(default, skip_serializing_if = "is_local_kind_record")]
+    kind: LabelKindRecord,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename = "Sheet", deny_unknown_fields)]
+struct SheetV5 {
+    version: u32,
+    revision: u64,
+    part_defs: Vec<Option<PartDefRecord>>,
+    parts: Vec<Option<PartRecordV3>>,
+    wires: Vec<Option<(Coords, Coords)>>,
+    labels: Vec<Option<LabelRecordV5>>,
+    #[serde(default)]
+    ext: UniqueExtMap,
+}
+
+#[derive(Debug, Default)]
 struct UniqueExtMap(BTreeMap<PluginNamespace, NamespaceExtRecord>);
 
 impl<'de> Deserialize<'de> for UniqueExtMap {
@@ -430,6 +501,7 @@ enum ParsedSheet {
     V2(SheetV2),
     V3(SheetV3),
     V4(SheetV4),
+    V5(SheetV5),
     Unsupported(u32),
     Fallback(u32),
 }
@@ -687,6 +759,68 @@ impl<'de> Deserialize<'de> for ParsedSheet {
                             wires: wires.ok_or_else(|| de::Error::missing_field("wires"))?,
                             labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
                             ext: ext.ok_or_else(|| de::Error::missing_field("ext"))?,
+                        }))
+                    }
+                    5 => {
+                        let mut revision = None;
+                        let mut part_defs = None;
+                        let mut parts = None;
+                        let mut wires = None;
+                        let mut labels = None;
+                        let mut ext = None;
+                        while let Some(key) = map.next_key::<FieldV4>()? {
+                            match key {
+                                FieldV4::Version => {
+                                    return Err(de::Error::duplicate_field("version"));
+                                }
+                                FieldV4::Revision => {
+                                    if revision.is_some() {
+                                        return Err(de::Error::duplicate_field("revision"));
+                                    }
+                                    revision = Some(map.next_value()?);
+                                }
+                                FieldV4::PartDefs => {
+                                    if part_defs.is_some() {
+                                        return Err(de::Error::duplicate_field("part_defs"));
+                                    }
+                                    part_defs = Some(map.next_value()?);
+                                }
+                                FieldV4::Parts => {
+                                    if parts.is_some() {
+                                        return Err(de::Error::duplicate_field("parts"));
+                                    }
+                                    parts = Some(map.next_value()?);
+                                }
+                                FieldV4::Wires => {
+                                    if wires.is_some() {
+                                        return Err(de::Error::duplicate_field("wires"));
+                                    }
+                                    wires = Some(map.next_value()?);
+                                }
+                                FieldV4::Labels => {
+                                    if labels.is_some() {
+                                        return Err(de::Error::duplicate_field("labels"));
+                                    }
+                                    labels = Some(map.next_value()?);
+                                }
+                                FieldV4::Ext => {
+                                    if ext.is_some() {
+                                        return Err(de::Error::duplicate_field("ext"));
+                                    }
+                                    ext = Some(map.next_value()?);
+                                }
+                            }
+                        }
+                        Ok(ParsedSheet::V5(SheetV5 {
+                            version,
+                            revision: revision
+                                .ok_or_else(|| de::Error::missing_field("revision"))?,
+                            part_defs: part_defs
+                                .ok_or_else(|| de::Error::missing_field("part_defs"))?,
+                            parts: parts.ok_or_else(|| de::Error::missing_field("parts"))?,
+                            wires: wires.ok_or_else(|| de::Error::missing_field("wires"))?,
+                            labels: labels.ok_or_else(|| de::Error::missing_field("labels"))?,
+                            ext: ext.unwrap_or_default(),
                         }))
                     }
                     other => {
@@ -1109,7 +1243,26 @@ struct SheetV4Ref<'a> {
     ext: ExtMapRef<'a>,
 }
 
+#[derive(Serialize)]
+#[serde(rename = "Sheet")]
+struct SheetV5Ref<'a> {
+    version: u32,
+    revision: u64,
+    part_defs: PartDefsSeq<'a>,
+    parts: PartsSeq<'a>,
+    wires: WiresSeq<'a>,
+    labels: LabelsV5Seq<'a>,
+    #[serde(skip_serializing_if = "ExtMapRef::is_empty")]
+    ext: ExtMapRef<'a>,
+}
+
 struct ExtMapRef<'a>(&'a DocExt);
+
+impl ExtMapRef<'_> {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 impl Serialize for ExtMapRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -1233,13 +1386,49 @@ impl Serialize for WiresSeq<'_> {
     }
 }
 
-struct LabelsSeq<'a>(&'a Arena<Label>);
+struct LabelsSeq<'a>(&'a Arena<StoredLabel>);
 
 impl Serialize for LabelsSeq<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut seq = serializer.serialize_seq(Some(self.0.slots.len()))?;
         for slot in self.0.slots.iter() {
-            let entry = slot.as_ref().map(|l| (coords(l.at), l.text.as_ref()));
+            let entry = slot
+                .as_ref()
+                .map(|s| (coords(s.label.at), s.label.text.as_ref()));
+            seq.serialize_element(&entry)?;
+        }
+        seq.end()
+    }
+}
+
+#[derive(Serialize)]
+struct LabelRecordV5Ref<'a> {
+    at: Coords,
+    text: &'a str,
+    #[serde(skip_serializing_if = "is_local_kind_record")]
+    kind: LabelKindRecord,
+}
+
+struct LabelsV5Seq<'a>(&'a Arena<StoredLabel>);
+
+impl Serialize for LabelsV5Seq<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut seq = serializer.serialize_seq(Some(self.0.slots.len()))?;
+        for slot in self.0.slots.iter() {
+            let entry = slot.as_ref().map(|s| {
+                let kind = match s.kind {
+                    LabelKind::Local => LabelKindRecord::Local,
+                    LabelKind::Global { shape, orient } => LabelKindRecord::Global {
+                        shape: shape.into(),
+                        orient: orient.to_raw(),
+                    },
+                };
+                LabelRecordV5Ref {
+                    at: coords(s.label.at),
+                    text: s.label.text.as_ref(),
+                    kind,
+                }
+            });
             seq.serialize_element(&entry)?;
         }
         seq.end()
@@ -1589,7 +1778,10 @@ impl Doc {
                 .labels
                 .slots
                 .iter()
-                .map(|slot| slot.as_ref().map(|l| (coords(l.at), l.text.to_string())))
+                .map(|slot| {
+                    slot.as_ref()
+                        .map(|s| (coords(s.label.at), s.label.text.to_string()))
+                })
                 .collect(),
         }
     }
@@ -1617,19 +1809,34 @@ impl Doc {
         }
     }
 
-    /// Serializes version 3 RON (when `ext` is empty, `EQ3`) or version 4 RON (when `ext` is
-    /// non-empty, `EK7`) directly into a pre-sized byte buffer without allocating an
-    /// intermediate owned sheet snapshot (`PB4`, `UB10`).
+    fn sheet_v5_ref(&self) -> SheetV5Ref<'_> {
+        SheetV5Ref {
+            version: 5,
+            revision: self.revision,
+            part_defs: PartDefsSeq(&self.part_defs),
+            parts: PartsSeq(&self.parts),
+            wires: WiresSeq(&self.wires),
+            labels: LabelsV5Seq(&self.labels),
+            ext: ExtMapRef(&self.ext),
+        }
+    }
+
+    /// Serializes version 3 RON (when `ext` is empty and all labels are local, `EQ3`),
+    /// version 4 RON (when `ext` is non-empty and all labels are local, `EK7`), or
+    /// version 5 RON (when any live label is a global label) directly into a pre-sized byte buffer
+    /// without allocating an intermediate owned sheet snapshot (`PB4`, `UB10`).
     pub fn save_to_bytes(&self) -> io::Result<Vec<u8>> {
         let est = 4096usize
             .saturating_add(self.parts.slots.len().saturating_mul(260))
             .saturating_add(self.wires.slots.len().saturating_mul(64))
-            .saturating_add(self.labels.slots.len().saturating_mul(64))
+            .saturating_add(self.labels.slots.len().saturating_mul(96))
             .saturating_add(self.ext.estimated_pretty_ron_bytes());
         let mut text = String::with_capacity(est);
         let mut ser = ron::ser::Serializer::new(&mut text, Some(ron::ser::PrettyConfig::default()))
             .map_err(invalid)?;
-        if self.ext.is_empty() {
+        if self.has_global_labels() {
+            self.sheet_v5_ref().serialize(&mut ser).map_err(invalid)?;
+        } else if self.ext.is_empty() {
             self.sheet_v3_ref().serialize(&mut ser).map_err(invalid)?;
         } else {
             self.sheet_v4_ref().serialize(&mut ser).map_err(invalid)?;
@@ -1667,6 +1874,7 @@ impl Doc {
             ParsedSheet::V2(sheet) => Self::load_v2(sheet),
             ParsedSheet::V3(sheet) => Self::load_v3(sheet),
             ParsedSheet::V4(sheet) => Self::load_v4(sheet),
+            ParsedSheet::V5(sheet) => Self::load_v5(sheet),
             ParsedSheet::Fallback(2) => {
                 let sheet: SheetV2 = ron::de::from_bytes(&bytes).map_err(invalid)?;
                 Self::load_v2(sheet)
@@ -1678,6 +1886,10 @@ impl Doc {
             ParsedSheet::Fallback(4) => {
                 let sheet: SheetV4 = ron::de::from_bytes(&bytes).map_err(invalid)?;
                 Self::load_v4(sheet)
+            }
+            ParsedSheet::Fallback(5) => {
+                let sheet: SheetV5 = ron::de::from_bytes(&bytes).map_err(invalid)?;
+                Self::load_v5(sheet)
             }
             ParsedSheet::Unsupported(version) | ParsedSheet::Fallback(version) => {
                 Err(invalid(UnsupportedVersionError { version }))
@@ -1746,7 +1958,61 @@ impl Doc {
             sheet.wires,
             sheet.labels,
         )?;
-        for (ns, block) in sheet.ext.0 {
+        Self::load_ext(&mut doc, sheet.ext)?;
+        Ok(doc)
+    }
+
+    fn load_v5(sheet: SheetV5) -> io::Result<Self> {
+        debug_assert_eq!(sheet.version, 5);
+        let mut stored_labels: Vec<Option<StoredLabel>> = Vec::with_capacity(sheet.labels.len());
+        for slot in sheet.labels {
+            let Some(rec) = slot else {
+                stored_labels.push(None);
+                continue;
+            };
+            let kind = match rec.kind {
+                LabelKindRecord::Local => LabelKind::Local,
+                LabelKindRecord::Global { shape, orient } => {
+                    let orient = Orient::from_raw(orient)
+                        .ok_or_else(|| invalid(format!("invalid global label orient: {orient}")))?;
+                    LabelKind::Global {
+                        shape: shape.into(),
+                        orient,
+                    }
+                }
+            };
+            stored_labels.push(Some(StoredLabel {
+                label: Label {
+                    at: point(rec.at),
+                    text: rec.text.into(),
+                },
+                kind,
+            }));
+        }
+        let mut doc = Self::load_v3_body(
+            sheet.revision,
+            sheet.part_defs,
+            sheet.parts,
+            sheet.wires,
+            Vec::new(),
+        )?;
+        if stored_labels.len() > u32::MAX as usize {
+            return Err(invalid("arena id space exhausted"));
+        }
+        for slot in stored_labels {
+            if let Some(stored) = slot {
+                doc.insert_stored_label_raw(stored).map_err(invalid)?;
+            } else {
+                doc.labels.slots.push(None);
+            }
+        }
+        doc.revision = sheet.revision;
+        Self::load_ext(&mut doc, sheet.ext)?;
+        Ok(doc)
+    }
+
+    fn load_ext(doc: &mut Self, ext: UniqueExtMap) -> io::Result<()> {
+        for (ns, block) in ext.0 {
             let doc_entry = block
                 .doc
                 .map(ExtEntryRecord::into_entry)
@@ -1769,7 +2035,7 @@ impl Doc {
                 .insert_loaded_namespace(ns, doc_entry, items)
                 .map_err(|msg| invalid(format!("ext: {msg}")))?;
         }
-        Ok(doc)
+        Ok(())
     }
 
     fn load_v3_body(
@@ -1979,7 +2245,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::{Command, PIN_LATTICE_NM, PlaceDef, parse_value};
+    use crate::{Command, GRID_NM, PIN_LATTICE_NM, PlaceDef, parse_value};
 
     #[derive(Serialize)]
     struct SheetV2Ser {
@@ -2405,12 +2671,12 @@ mod tests {
         }
         // Unsupported versions specifically wrap `UnsupportedVersionError`.
         for (expected_ver, text) in [
-            (5, "(version:5,revision:0,parts:[],wires:[],labels:[])"),
+            (6, "(version:6,revision:0,parts:[],wires:[],labels:[])"),
             (
-                5,
-                "(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},future:1)",
+                6,
+                "(version:6,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},future:1)",
             ),
-            (5, "(revision:0,version:5,parts:[],wires:[],labels:[])"),
+            (6, "(revision:0,version:6,parts:[],wires:[],labels:[])"),
             (1, "(version:1,parts:[],wires:[],labels:[])"),
             (1, "(revision:0,version:1,parts:[],wires:[],labels:[])"),
         ] {
@@ -4071,5 +4337,185 @@ mod tests {
                 prop_assert_eq!(ext.serialized_bytes(), 0);
             }
         }
+    }
+
+    #[test]
+    fn v5_global_labels_roundtrip_and_commands() {
+        let mut doc = Doc::new();
+        // Standalone global labels of all 5 shapes across orientations, plus one local label.
+        let mut ids = Vec::new();
+        for (i, &shape) in GlobalLabelShape::ALL.iter().enumerate() {
+            let orient = Orient::ALL[i % Orient::ALL.len()];
+            let change = doc
+                .apply(Command::AddGlobalLabel {
+                    at: Pt {
+                        x: (i as i32) * GRID_NM,
+                        y: 0,
+                    },
+                    text: format!("SIG_{i}").into(),
+                    shape,
+                    orient,
+                })
+                .unwrap();
+            let ItemId::Label(id) = change.added[0] else {
+                panic!("expected added label");
+            };
+            ids.push((id, shape, orient));
+        }
+        let local_change = doc
+            .apply(Command::AddLabel(Label {
+                at: Pt { x: 0, y: GRID_NM },
+                text: "LOCAL_NET".into(),
+            }))
+            .unwrap();
+        let ItemId::Label(local_id) = local_change.added[0] else {
+            panic!("expected added local label");
+        };
+
+        assert!(doc.has_global_labels());
+        for &(id, shape, orient) in &ids {
+            assert_eq!(
+                doc.label_kind(id),
+                Some(LabelKind::Global { shape, orient })
+            );
+        }
+        assert_eq!(doc.label_kind(local_id), Some(LabelKind::Local));
+
+        // Save emits v5 and round-trips identically (including out-of-order version field).
+        let bytes = doc.save_to_bytes().unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(
+            text.contains("version: 5"),
+            "expected v5 header, got:\n{text}"
+        );
+        let loaded = Doc::load(bytes.as_slice()).unwrap();
+        assert_eq!(loaded, doc);
+
+        // SetLabelKind, Reorient, Copy/Paste, and Undo/Redo preserve kind/shape/orient.
+        let (first_id, _, first_orient) = ids[0];
+        let c = doc
+            .apply(Command::Reorient {
+                items: vec![ItemId::Label(first_id)],
+                pivot: Pt::ZERO,
+                by: Orient::ROT_90,
+                follow: crate::prefs::WiringPrefs::default().follow_policy(false),
+            })
+            .unwrap();
+        assert_eq!(c.modified_labels, vec![first_id]);
+        assert_eq!(
+            doc.label_kind(first_id),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::Input,
+                orient: first_orient.then(Orient::ROT_90),
+            })
+        );
+        doc.undo().unwrap();
+        assert_eq!(
+            doc.label_kind(first_id),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::Input,
+                orient: first_orient,
+            })
+        );
+        doc.redo().unwrap();
+
+        // SetLabelKind toggles shape and local <-> global.
+        let set_c = doc
+            .apply(Command::SetLabelKind {
+                label: local_id,
+                kind: LabelKind::Global {
+                    shape: GlobalLabelShape::TriState,
+                    orient: Orient::ROT_180,
+                },
+            })
+            .unwrap();
+        assert_eq!(set_c.modified_labels, vec![local_id]);
+        assert_eq!(
+            doc.label_kind(local_id),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::TriState,
+                orient: Orient::ROT_180,
+            })
+        );
+
+        // Copy & Paste preserves global label kind and rotates orientation on Clip::reoriented.
+        let clip = doc.copy(&[ItemId::Label(local_id)]);
+        let rotated_clip = clip.reoriented(Orient::ROT_90);
+        let paste_c = doc
+            .apply(Command::Paste {
+                clip: rotated_clip,
+                at: Pt {
+                    x: 10 * GRID_NM,
+                    y: 10 * GRID_NM,
+                },
+            })
+            .unwrap();
+        let ItemId::Label(pasted_id) = paste_c.added[0] else {
+            panic!("expected pasted label");
+        };
+        assert_eq!(
+            doc.label_kind(pasted_id),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::TriState,
+                orient: Orient::ROT_180.then(Orient::ROT_90),
+            })
+        );
+
+        // Invalid orient >= 8 in v5 is refused.
+        let bad_v5 = r#"(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[Some((at:(0,0),text:"X",kind:Global(shape:input,orient:8)))])"#;
+        assert_eq!(
+            Doc::load(bad_v5.as_bytes()).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        // Combined v5 + plugin ext data round-trips losslessly, and deleting global labels while
+        // ext data remains drops the save version to v4 (EQ3).
+        let v5_bytes_now = doc.save_to_bytes().unwrap();
+        let mut ext_doc = Doc::load(v5_bytes_now.as_slice()).unwrap();
+        let ext_ns = crate::ext::PluginNamespace::parse("test.ns").unwrap();
+        let ext_entry = crate::ext::ExtEntry {
+            schema_version: 1,
+            payload: crate::ext::ExtPayload::Text(Arc::from("kept")),
+        };
+        ext_doc
+            .apply(Command::PluginPatch {
+                namespace: ext_ns.clone(),
+                label: Arc::from("test ext"),
+                schematic_ops: Vec::new(),
+                ext_ops: vec![crate::ext::ExtOp::SetDoc(ext_entry.clone())],
+            })
+            .unwrap();
+        let v5_ext_bytes = ext_doc.save_to_bytes().unwrap();
+        let v5_ext_text = String::from_utf8(v5_ext_bytes.clone()).unwrap();
+        assert!(v5_ext_text.contains("version: 5"));
+        let ext_reloaded = Doc::load(v5_ext_bytes.as_slice()).unwrap();
+        assert_eq!(ext_reloaded.doc_ext(ext_ns.as_str()), Some(&ext_entry));
+        assert!(ext_reloaded.has_global_labels());
+        let all_ext_global: Vec<ItemId> = ext_doc
+            .labels_with_kind()
+            .filter_map(|(id, _, k)| k.is_global().then_some(ItemId::Label(id)))
+            .collect();
+        ext_doc
+            .apply(Command::Delete {
+                items: all_ext_global,
+                with_wires: false,
+            })
+            .unwrap();
+        let v4_text = String::from_utf8(ext_doc.save_to_bytes().unwrap()).unwrap();
+        assert!(v4_text.contains("version: 4"));
+
+        // Deleting all global labels (with empty ext) drops save version back to v3.
+        let all_global: Vec<ItemId> = doc
+            .labels_with_kind()
+            .filter_map(|(id, _, k)| k.is_global().then_some(ItemId::Label(id)))
+            .collect();
+        doc.apply(Command::Delete {
+            items: all_global,
+            with_wires: false,
+        })
+        .unwrap();
+        assert!(!doc.has_global_labels());
+        let v3_text = String::from_utf8(doc.save_to_bytes().unwrap()).unwrap();
+        assert!(v3_text.contains("version: 3"));
     }
 }

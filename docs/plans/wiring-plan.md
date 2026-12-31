@@ -319,6 +319,9 @@ label is never merged away.
   wire ends meet (a pin there would be a `Pin` target, which ranks higher); one or two ends
   give a `WireEnd` naming the lower `WireId`. Inside the class, a junction ranks by the
   lowest `WireId` among its wires.
+- Standalone global labels: `Doc::snap` stays unchanged; `omnia-canvas`'s `WireGesture` checks
+  standalone global label anchors when `Doc::snap` falls back to `Grid`, snapping and
+  terminating wire chains onto them.
 - A pin or end that already has wires is a normal target (M9 alternative not adopted).
 - Grid snap is the fallback only when no other class has a target in the radius.
 - The radius is a screen distance (WK4), so it does not change with zoom (M8 alternative not adopted).
@@ -380,8 +383,9 @@ label is never merged away.
 ### WD9 Labels on wires. DECIDED (refines T6.1 and T7.2)
 
 - A label is positional (D2: `Label { at }`). Its net is whichever net has an end or pin at
-  that point. There is no name ranking on a net split: the label stays on the side its point
-  is on.
+  that point (global labels may also be placed standalone on empty grid points and snapped to
+  by wires in `omnia-canvas`). There is no name ranking on a net split: the label stays on the
+  side its point is on.
 - Placing a label on a wire body splits the wire there, so a label always sits on an end or
   a pin; if two crossing wires both contain that point in their interiors, both split there
   (matching a landed pin and a moved label under WD3; clarified at T7.2, 2026-11-26, for owner

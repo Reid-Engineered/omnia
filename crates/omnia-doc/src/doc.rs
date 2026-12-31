@@ -75,10 +75,95 @@ pub struct Wire {
     pub b: Pt,
 }
 
+/// Visual/electrical-direction flag outline for a KiCad-style global label.
+///
+/// The shape is a graphical cue (signal direction/high-Z/passive) anchored at [`Label::at`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum GlobalLabelShape {
+    /// Pointed at the connection anchor (signal enters the attached wire).
+    #[default]
+    Input,
+    /// Flat at the connection anchor, pointed at the far end (signal leaves the attached wire).
+    Output,
+    /// Pointed at both ends (bidirectional signal).
+    Bidirectional,
+    /// Pointed at the connection anchor with an inward V-notch at the far end (tri-state / high-Z).
+    TriState,
+    /// Flat rectangular box (passive / undirected signal).
+    Passive,
+}
+
+impl GlobalLabelShape {
+    /// All five shapes in canonical KiCad order.
+    pub const ALL: [Self; 5] = [
+        Self::Input,
+        Self::Output,
+        Self::Bidirectional,
+        Self::TriState,
+        Self::Passive,
+    ];
+
+    /// Short human-readable label for UI controls.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Input => "Input",
+            Self::Output => "Output",
+            Self::Bidirectional => "Bidirectional",
+            Self::TriState => "Tri-State",
+            Self::Passive => "Passive",
+        }
+    }
+}
+
+/// Schematic label kind: plain local net label or rotatable KiCad-style global label (`CK2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum LabelKind {
+    /// Plain net label attached to a wire/pin (`T7.2`).
+    #[default]
+    Local,
+    /// Framed global label flag (`GlobalLabelShape`, `Orient`), placeable standalone or attached.
+    Global {
+        shape: GlobalLabelShape,
+        orient: Orient,
+    },
+}
+
+impl LabelKind {
+    /// Returns `true` when this label is a global label.
+    #[inline]
+    pub const fn is_global(self) -> bool {
+        matches!(self, Self::Global { .. })
+    }
+
+    /// Returns the global label shape, or `None` for local labels.
+    #[inline]
+    pub const fn shape(self) -> Option<GlobalLabelShape> {
+        match self {
+            Self::Local => None,
+            Self::Global { shape, .. } => Some(shape),
+        }
+    }
+
+    /// Returns the global label orientation, or `None` for local labels.
+    #[inline]
+    pub const fn orient(self) -> Option<Orient> {
+        match self {
+            Self::Local => None,
+            Self::Global { orient, .. } => Some(orient),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Label {
     pub at: Pt,
     pub text: Arc<str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredLabel {
+    pub(crate) label: Label,
+    pub(crate) kind: LabelKind,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,7 +227,7 @@ impl DocLineage {
 pub struct Doc {
     pub(crate) parts: Arena<StoredPart>,
     pub(crate) wires: Arena<Wire>,
-    pub(crate) labels: Arena<Label>,
+    pub(crate) labels: Arena<StoredLabel>,
     pub(crate) points: Points,
     pub(crate) index: SpatialIndex,
     pub(crate) connectivity: Connectivity,
@@ -184,7 +269,7 @@ pub(crate) struct Snapshot {
     revision: u64,
     parts: Arena<StoredPart>,
     wires: Arena<Wire>,
-    labels: Arena<Label>,
+    labels: Arena<StoredLabel>,
     part_defs: DefArena,
     ext: DocExt,
 }
@@ -409,7 +494,21 @@ impl Doc {
     }
 
     pub fn label(&self, id: LabelId) -> Option<&Label> {
-        self.labels.get(id.0)
+        self.labels.get(id.0).map(|s| &s.label)
+    }
+
+    /// Kind (`Local` or `Global { shape, orient }`) of a live label.
+    pub fn label_kind(&self, id: LabelId) -> Option<LabelKind> {
+        self.labels.get(id.0).map(|s| s.kind)
+    }
+
+    /// Returns `true` when at least one live label on the sheet is a [`LabelKind::Global`].
+    pub fn has_global_labels(&self) -> bool {
+        self.labels
+            .slots
+            .iter()
+            .flatten()
+            .any(|s| s.kind.is_global())
     }
 
     /// World-space pin positions; missing or removed IDs return None.
@@ -441,7 +540,16 @@ impl Doc {
             .slots
             .iter()
             .enumerate()
-            .filter_map(|(i, slot)| slot.as_ref().map(|l| (LabelId(i as u32), l)))
+            .filter_map(|(i, slot)| slot.as_ref().map(|s| (LabelId(i as u32), &s.label)))
+    }
+
+    /// Live labels with their [`LabelKind`] in stable ID order, skipping removed slots.
+    pub fn labels_with_kind(&self) -> impl Iterator<Item = (LabelId, &Label, LabelKind)> {
+        self.labels
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(i, slot)| slot.as_ref().map(|s| (LabelId(i as u32), &s.label, s.kind)))
     }
 
     /// The definition record at `id`, whether a live part references it or it is retained
@@ -678,46 +786,93 @@ impl Doc {
         Some((wire, bounds))
     }
 
-    pub(crate) fn insert_label_raw(&mut self, label: Label) -> Result<(LabelId, Rect), StoreError> {
-        check_point(label.at)?;
+    pub(crate) fn insert_stored_label_raw(
+        &mut self,
+        stored: StoredLabel,
+    ) -> Result<(LabelId, Rect), StoreError> {
+        check_point(stored.label.at)?;
         let area = Rect {
-            min: label.at,
-            max: label.at,
+            min: stored.label.at,
+            max: stored.label.at,
         };
-        let id = LabelId(self.labels.insert(label));
-        let label = self.labels.get(id.0).unwrap();
+        let id = LabelId(self.labels.insert(stored));
+        let stored = self.labels.get(id.0).unwrap();
         self.index.insert(ItemId::Label(id), area).unwrap();
-        self.connectivity.add_label(id, label);
+        self.connectivity.add_label(id, &stored.label);
         Ok((id, area))
     }
 
+    pub(crate) fn insert_label_raw(&mut self, label: Label) -> Result<(LabelId, Rect), StoreError> {
+        self.insert_stored_label_raw(StoredLabel {
+            label,
+            kind: LabelKind::Local,
+        })
+    }
+
+    pub(crate) fn restore_stored_label_raw(
+        &mut self,
+        id: LabelId,
+        stored: StoredLabel,
+    ) -> Result<Rect, StoreError> {
+        check_point(stored.label.at)?;
+        self.labels
+            .restore(id.0, stored)
+            .map_err(|_| StoreError::InvalidId)?;
+        let stored = self.labels.get(id.0).unwrap();
+        let area = Rect {
+            min: stored.label.at,
+            max: stored.label.at,
+        };
+        self.index.insert(ItemId::Label(id), area).unwrap();
+        self.connectivity.add_label(id, &stored.label);
+        Ok(area)
+    }
+
+    #[cfg(test)]
     pub(crate) fn restore_label_raw(
         &mut self,
         id: LabelId,
         label: Label,
     ) -> Result<Rect, StoreError> {
-        check_point(label.at)?;
-        self.labels
-            .restore(id.0, label)
-            .map_err(|_| StoreError::InvalidId)?;
-        let label = self.labels.get(id.0).unwrap();
-        let area = Rect {
-            min: label.at,
-            max: label.at,
-        };
-        self.index.insert(ItemId::Label(id), area).unwrap();
-        self.connectivity.add_label(id, label);
-        Ok(area)
+        self.restore_stored_label_raw(
+            id,
+            StoredLabel {
+                label,
+                kind: LabelKind::Local,
+            },
+        )
     }
 
-    pub(crate) fn remove_label_raw(&mut self, id: LabelId) -> Option<(Label, Rect)> {
-        let label = self.labels.remove(id.0)?;
+    pub(crate) fn remove_stored_label_raw(&mut self, id: LabelId) -> Option<(StoredLabel, Rect)> {
+        let stored = self.labels.remove(id.0)?;
         let bounds = self
             .index
             .remove(ItemId::Label(id))
             .expect("live label must exist in index");
         self.connectivity.remove_label(id);
-        Some((label, bounds))
+        Some((stored, bounds))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_label_raw(&mut self, id: LabelId) -> Option<(Label, Rect)> {
+        let (stored, bounds) = self.remove_stored_label_raw(id)?;
+        Some((stored.label, bounds))
+    }
+
+    pub(crate) fn set_label_kind_raw(
+        &mut self,
+        id: LabelId,
+        kind: LabelKind,
+    ) -> Result<(LabelKind, Rect), CommandError> {
+        let Some(stored) = self.labels.get_mut(id.0) else {
+            return Err(CommandError::MissingItem(ItemId::Label(id)));
+        };
+        let old = std::mem::replace(&mut stored.kind, kind);
+        let bounds = Rect {
+            min: stored.label.at,
+            max: stored.label.at,
+        };
+        Ok((old, bounds))
     }
 
     pub(crate) fn set_text_raw(
@@ -759,18 +914,18 @@ impl Doc {
                 if field != TextField::Label {
                     return Err(CommandError::InvalidTextField { item, field });
                 }
-                let changed = existing.text != text;
+                let changed = existing.label.text != text;
                 if changed {
                     self.connectivity.remove_label(id);
                 }
-                let label = self.labels.get_mut(id.0).unwrap();
-                let old = std::mem::replace(&mut label.text, text);
+                let stored = self.labels.get_mut(id.0).unwrap();
+                let old = std::mem::replace(&mut stored.label.text, text);
                 if changed {
-                    self.connectivity.add_label(id, label);
+                    self.connectivity.add_label(id, &stored.label);
                 }
                 let bounds = Rect {
-                    min: label.at,
-                    max: label.at,
+                    min: stored.label.at,
+                    max: stored.label.at,
                 };
                 Ok((old, bounds, changed))
             }

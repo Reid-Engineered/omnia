@@ -19,8 +19,8 @@ pub use connectivity::{
     Connectivity, MovedMember, NetDelta, NetId, NetMapping, NetMember, NetRenumber,
 };
 pub use doc::{
-    Doc, DocLineage, ItemId, Label, LabelId, Part, PartId, StoreError, SymbolId,
-    UnsupportedVersionError, Wire, WireId,
+    Doc, DocLineage, GlobalLabelShape, ItemId, Label, LabelId, LabelKind, Part, PartId, StoreError,
+    SymbolId, UnsupportedVersionError, Wire, WireId,
 };
 pub use ext::{
     DocExt, ExtEntry, ExtOp, ExtPayload, ExtTarget, MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES,

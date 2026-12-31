@@ -609,6 +609,9 @@ pub struct Circuit {
     pub(crate) net_ids: Vec<NetId>,
     pub(crate) net_keys: Vec<CircuitKey>,
     pub(crate) net_display_names: Vec<StrId>,
+    /// Winning label for CK2 display name (first global label in CD18 order, else first local
+    /// label), distinct from `net_labels(row)[0]` which always holds the CK1/CD3 key label.
+    pub(crate) net_display_labels: Vec<Option<LabelId>>,
     pub(crate) net_kinds: Vec<NetKind>,
     pub(crate) net_kind_evidence: Vec<EvidenceTier>,
     pub(crate) net_flags: Vec<NetFlags>,
@@ -1152,6 +1155,7 @@ impl Circuit {
         let mut net_ids: Vec<NetId> = Vec::with_capacity(net_count);
         let mut net_keys: Vec<CircuitKey> = Vec::with_capacity(net_count);
         let mut net_display_names: Vec<StrId> = Vec::with_capacity(net_count);
+        let mut net_display_labels: Vec<Option<LabelId>> = Vec::with_capacity(net_count);
         let mut net_kinds: Vec<NetKind> = Vec::with_capacity(net_count);
         let mut net_kind_evidence: Vec<EvidenceTier> = Vec::with_capacity(net_count);
         let mut net_flags: Vec<NetFlags> = Vec::with_capacity(net_count);
@@ -1244,6 +1248,7 @@ impl Circuit {
                 key_to_net.insert(net_row, &net_keys);
             }
             net_display_names.push(derived.display_name_id);
+            net_display_labels.push(derived.display_label);
             net_kinds.push(derived.kind);
             net_kind_evidence.push(derived.evidence);
             net_flags.push(derived.flags);
@@ -1305,6 +1310,7 @@ impl Circuit {
             net_ids,
             net_keys,
             net_display_names,
+            net_display_labels,
             net_kinds,
             net_kind_evidence,
             net_flags,
@@ -1570,6 +1576,14 @@ impl Circuit {
         self.interner.resolve(self.net_display_names[row.index()])
     }
 
+    /// Winning label supplying [`Self::net_display_name`] under CK2 (global before local, ties in
+    /// CD18 order), or `None` for unlabelled nets. Distinct from `net_labels(row).first()`, which
+    /// always supplies the CK1/CD3 key label.
+    #[inline]
+    pub(crate) fn net_display_label(&self, row: NetRow) -> Option<LabelId> {
+        self.net_display_labels[row.index()]
+    }
+
     /// Other distinct label texts on `row`, sorted in ascending byte order (CK2, CD4).
     #[inline]
     pub fn net_candidate_name_ids(&self, row: NetRow) -> &[StrId] {
@@ -1734,6 +1748,7 @@ pub(crate) struct NetComputeInputs<'a> {
 pub(crate) struct NetDerived {
     pub(crate) key: CircuitKey,
     pub(crate) display_name_id: StrId,
+    pub(crate) display_label: Option<LabelId>,
     pub(crate) kind: NetKind,
     pub(crate) evidence: EvidenceTier,
     pub(crate) flags: NetFlags,
@@ -1807,33 +1822,51 @@ fn append_net_derived(
     }
 
     let mut has_ground_name_hint = false;
-    let mut first_label_text: Option<&Arc<str>> = None;
-    let mut last_seen_text: Option<&str> = None;
-
+    // `inputs.labels` is sorted in strict CD18 order (`text`, `at`, `id`), so:
+    // - `inputs.labels[0]` is always the CK1/CD3 key label (lowest text by byte order).
+    // - the first Global label (or `inputs.labels[0]` if none are Global) is the CK2 display
+    //   label (global before local, ties by lowest text, position, id).
+    let mut display_label: Option<LabelId> = None;
     for &label_id in inputs.labels {
         let label = inputs.doc.label(label_id).expect("live label exists");
-        // Labels arrive sorted by text, so text-derived facts only change at a new text.
-        let new_text = last_seen_text != Some(label.text.as_ref());
         if label.text.as_ref() == "0" {
             out_ground.push(GroundEvidence::ZeroLabel(label_id));
         }
-        if new_text {
-            if is_ground_name_hint(&label.text) {
-                has_ground_name_hint = true;
-            }
-            if first_label_text.is_none() {
-                first_label_text = Some(&label.text);
-            } else {
-                let cand_str_id = inputs.interner.intern(&label.text);
-                out_candidates.push(cand_str_id);
-            }
-            last_seen_text = Some(&label.text);
+        if is_ground_name_hint(&label.text) {
+            has_ground_name_hint = true;
+        }
+        if display_label.is_none()
+            && inputs
+                .doc
+                .label_kind(label_id)
+                .is_some_and(omnia_doc::LabelKind::is_global)
+        {
+            display_label = Some(label_id);
         }
     }
+    if display_label.is_none() {
+        display_label = inputs.labels.first().copied();
+    }
 
-    let (key, display_name_id) = if let Some(text) = first_label_text {
-        let key = CircuitKey::Label(Arc::clone(text));
-        let name_id = inputs.interner.intern(text);
+    let (key, display_name_id) = if let Some(key_lid) = inputs.labels.first().copied() {
+        let key_text = &inputs.doc.label(key_lid).expect("live label exists").text;
+        let disp_lid = display_label.expect("non-empty label list has display label");
+        let disp_text = &inputs.doc.label(disp_lid).expect("live label exists").text;
+        let mut prev_cand: Option<&str> = None;
+        for &label_id in inputs.labels {
+            let text = inputs
+                .doc
+                .label(label_id)
+                .expect("live label exists")
+                .text
+                .as_ref();
+            if text != disp_text.as_ref() && prev_cand != Some(text) {
+                out_candidates.push(inputs.interner.intern(text));
+                prev_cand = Some(text);
+            }
+        }
+        let key = CircuitKey::Label(Arc::clone(key_text));
+        let name_id = inputs.interner.intern(disp_text);
         (key, name_id)
     } else if let Some(&anchor_pin_row) = inputs.pins.first() {
         let p_idx = anchor_pin_row.index();
@@ -1878,6 +1911,7 @@ fn append_net_derived(
     NetDerived {
         key,
         display_name_id,
+        display_label,
         kind,
         evidence,
         flags: NetFlags::new(is_ground_reference, is_hub)

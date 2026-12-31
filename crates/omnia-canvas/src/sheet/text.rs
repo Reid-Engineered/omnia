@@ -460,6 +460,8 @@ pub(crate) struct TextCache {
     /// Reusable buffer for combined sheet runner-up + follow-label selection under K9's shared
     /// 700-label cap (`W3.6`, `K9`, `B10`).
     overlay_candidates: Vec<OverlayCandidate>,
+    /// Whether the most recent `SheetView` paint hit `MAX_VISIBLE_LABELS` and dropped labels.
+    label_cap_truncated: bool,
     /// Reusable buffer for agent-preview ghost labels so warm overlay paints allocate nothing (`A4.3`, `B10`).
     agent_ghost_lines: Vec<CachedLine>,
     /// Count of labels emitted by `SheetView` on its most recent paint (`K9` shared cap, `W3.6`).
@@ -467,6 +469,7 @@ pub(crate) struct TextCache {
     query_buf: Vec<ItemId>,
     rail_pills: Vec<Rect>,
     max_net_chars: usize,
+    has_global_labels: bool,
     /// Max world-space overhang `(left, right, top, bottom)` of any placed part label beyond the
     /// part's visual body, computed once per revision so edge-crossing labels are never missed.
     max_part_overhang_nm: (i32, i32, i32, i32),
@@ -519,11 +522,13 @@ impl TextCache {
             candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
             sheet_displaced: Vec::with_capacity(MAX_VISIBLE_LABELS),
             overlay_candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
+            label_cap_truncated: false,
             agent_ghost_lines: Vec::new(),
             sheet_painted_labels: 0,
             query_buf: Vec::new(),
             rail_pills: Vec::new(),
             max_net_chars: 0,
+            has_global_labels: false,
             max_part_overhang_nm: (0, 0, 0, 0),
             doc_lineage: None,
             doc_revision: None,
@@ -609,16 +614,25 @@ impl TextCache {
                 self.label_lines.resize_with(max_label, CachedLine::default);
             }
             let mut max_net_chars = 0usize;
+            let mut has_global_labels = false;
             for (idx, slot) in self.label_lines.iter_mut().enumerate() {
-                match doc.label(LabelId(idx as u32)) {
+                let lid = LabelId(idx as u32);
+                match doc.label(lid) {
                     None => slot.clear(),
                     Some(label) => {
                         slot.sync_text(&label.text);
                         max_net_chars = max_net_chars.max(slot.display.chars().count());
+                        if doc
+                            .label_kind(lid)
+                            .is_some_and(omnia_doc::LabelKind::is_global)
+                        {
+                            has_global_labels = true;
+                        }
                     }
                 }
             }
             self.max_net_chars = max_net_chars;
+            self.has_global_labels = has_global_labels;
 
             self.place_part_labels(doc);
         }
@@ -878,11 +892,19 @@ impl TextCache {
             && self.max_net_chars > 0
         {
             let font_px = f64::from(net_bucket.pixels());
-            let max_w_px = self.max_net_chars as f64 * font_px * 1.25 + 4.0 * zoom;
+            let flag_extra = if self.has_global_labels {
+                3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * zoom
+            } else {
+                0.0
+            };
+            let max_w_px = self.max_net_chars as f64 * font_px * 1.25 + 4.0 * zoom + flag_extra;
             let net_left_nm = (max_w_px / scale).ceil() as i32;
-            let net_bottom_nm = ((font_px * 1.3) / scale).ceil() as i32;
-            let net_top_nm = ((font_px * 0.5) / scale).ceil() as i32;
+            let net_bottom_nm = ((font_px * 1.3 + flag_extra) / scale).ceil() as i32;
+            let net_top_nm = ((font_px * 0.5 + flag_extra) / scale).ceil() as i32;
             left_nm = left_nm.max(net_left_nm);
+            if self.has_global_labels {
+                right_nm = right_nm.max(net_left_nm);
+            }
             bottom_nm = bottom_nm.max(net_bottom_nm);
             top_nm = top_nm.max(net_top_nm);
         }
@@ -906,9 +928,20 @@ impl TextCache {
     /// edge-crossing net/part labels are never missed), enforces K9's 700-label cap (hiding
     /// smallest first, ties by geometry then id), shapes only cache misses, and emits glyphs
     /// directly inside one paint layer (D4, S5).
+    #[cfg(test)]
     pub(super) fn paint(
         &mut self,
         frame: &TextFrame<'_>,
+        window: &mut Window,
+        scope: &impl SheetPaintScope,
+    ) {
+        self.paint_with_flags(frame, None, window, scope);
+    }
+
+    pub(super) fn paint_with_flags(
+        &mut self,
+        frame: &TextFrame<'_>,
+        flag_ctx: Option<(&super::symbols::Masks, &gpui::App)>,
         window: &mut Window,
         scope: &impl SheetPaintScope,
     ) {
@@ -947,7 +980,7 @@ impl TextCache {
         scope.gpui(|| {
             window.paint_layer(|window| {
                 scope.omnia(|| {
-                    emitted = self.emit_glyphs(frame, window, scope);
+                    emitted = self.emit_glyphs(frame, flag_ctx, window, scope);
                 });
             });
         });
@@ -1341,6 +1374,7 @@ impl TextCache {
     }
 
     fn finish_candidates(&mut self, reserved_follow_labels: usize) {
+        self.label_cap_truncated = self.candidates.len() > MAX_VISIBLE_LABELS;
         if self.candidates.len() > MAX_VISIBLE_LABELS {
             self.candidates
                 .select_nth_unstable_by_key(MAX_VISIBLE_LABELS, priority_key);
@@ -1741,6 +1775,38 @@ impl TextCache {
         if label.text.is_empty() {
             return;
         }
+        if let Some(omnia_doc::LabelKind::Global { shape, orient }) = frame.doc.label_kind(label_id)
+        {
+            let m = line_metrics(
+                self.label_lines.get(label_id.0 as usize),
+                &label.text,
+                bucket,
+            );
+            let layout = super::global_label::GlobalLabelLayout::compute(
+                label.at,
+                m.width,
+                m.ascent,
+                m.descent,
+                shape,
+                orient,
+                frame.camera,
+            );
+            if !layout.intersects_viewport(frame.viewport) {
+                return;
+            }
+            push_candidate(
+                &mut self.candidates,
+                Candidate {
+                    kind: LabelKind::NetLabel,
+                    bucket,
+                    world: label.at,
+                    id: label_id.0,
+                    extra: 0,
+                    symbol: SymbolId(0),
+                },
+            );
+            return;
+        }
         let anchor = frame.camera.world_to_screen(label.at);
         let left_x = anchor.x + 2.0 * frame.camera.zoom();
         let baseline_y = anchor.y;
@@ -1847,6 +1913,7 @@ impl TextCache {
     fn emit_glyphs(
         &self,
         frame: &TextFrame<'_>,
+        flag_ctx: Option<(&super::symbols::Masks, &gpui::App)>,
         window: &mut Window,
         scope: &impl SheetPaintScope,
     ) -> usize {
@@ -1861,7 +1928,7 @@ impl TextCache {
         };
         let mut emitted = 0usize;
         for &c in &self.candidates {
-            if self.emit_candidate(c, &ctx, window, scope) {
+            if self.emit_candidate_with_flags(c, &ctx, flag_ctx, window, scope) {
                 emitted += 1;
             }
         }
@@ -1875,11 +1942,63 @@ impl TextCache {
         window: &mut Window,
         scope: &impl SheetPaintScope,
     ) -> bool {
+        self.emit_candidate_with_flags(c, ctx, None, window, scope)
+    }
+
+    fn emit_candidate_with_flags(
+        &self,
+        c: Candidate,
+        ctx: &EmitCtx<'_>,
+        flag_ctx: Option<(&super::symbols::Masks, &gpui::App)>,
+        window: &mut Window,
+        scope: &impl SheetPaintScope,
+    ) -> bool {
         let view = GlyphEmitView {
             camera: ctx.camera,
             viewport: ctx.viewport,
             scale_factor: ctx.scale_factor,
         };
+        if c.kind == LabelKind::NetLabel
+            && let Some(omnia_doc::LabelKind::Global { shape, orient }) =
+                ctx.doc.label_kind(LabelId(c.id))
+            && let Some(label) = ctx.doc.label(LabelId(c.id))
+            && let Some(line) = self
+                .label_lines
+                .get(c.id as usize)
+                .and_then(|s| s.line.as_ref())
+        {
+            let m = metrics_from_shaped(line, c.bucket);
+            let layout = super::global_label::GlobalLabelLayout::compute(
+                label.at, m.width, m.ascent, m.descent, shape, orient, ctx.camera,
+            );
+            if !layout.intersects_viewport(ctx.viewport) {
+                return false;
+            }
+            if let Some((masks, cx)) = flag_ctx {
+                super::global_label::paint_global_label_flag(
+                    &layout,
+                    super::global_label::FlagPaintStyle {
+                        fill: super::gpui_color(ctx.theme.stage_instrument_body),
+                        stroke: ctx.ink,
+                        scale_factor: ctx.scale_factor,
+                        draw_anchor_dot: true,
+                    },
+                    masks,
+                    window,
+                    cx,
+                    scope,
+                );
+            }
+            return emit_glyph_line(
+                line,
+                c.bucket,
+                layout.text_origin,
+                (ctx.ink, None),
+                view,
+                window,
+                scope,
+            );
+        }
         let Some((line, color, rail_bg, left_x, baseline_y)) = self.resolve_candidate(c, ctx)
         else {
             return false;
@@ -1893,6 +2012,110 @@ impl TextCache {
             window,
             scope,
         )
+    }
+
+    /// Computes screen-space [`super::global_label::GlobalLabelLayout`] for a live global label
+    /// using cached shaped metrics when available (or conservative fallback metrics otherwise).
+    /// Returns `None` when net labels are below the minimum readable zoom bucket (`< 50%` zoom,
+    /// where `SheetView` does not paint flags).
+    pub(crate) fn global_label_layout(
+        &self,
+        doc: &Doc,
+        id: LabelId,
+        camera: &Camera,
+    ) -> Option<super::global_label::GlobalLabelLayout> {
+        let label = doc.label(id)?;
+        let omnia_doc::LabelKind::Global { shape, orient } = doc.label_kind(id)? else {
+            return None;
+        };
+        let zoom = camera.zoom();
+        let bucket = FontBucket::from_logical(NET_LABEL_PX * zoom)?;
+        let (w, ascent, descent) = if let Some(line) = self
+            .label_lines
+            .get(id.0 as usize)
+            .and_then(|s| s.line.as_ref())
+        {
+            let m = metrics_from_shaped(line, bucket);
+            (m.width, m.ascent, m.descent)
+        } else {
+            (
+                super::global_label::estimate_text_width_px(&label.text, zoom),
+                super::global_label::FALLBACK_ASCENT_PX * zoom,
+                super::global_label::FALLBACK_DESCENT_PX * zoom,
+            )
+        };
+        Some(super::global_label::GlobalLabelLayout::compute(
+            label.at, w, ascent, descent, shape, orient, camera,
+        ))
+    }
+
+    /// Hit-tests visible global labels at `screen_pos` (logical px), checking their full flag
+    /// outline box. Skips labels that are invisible at the current zoom (`< 50%`) or dropped by
+    /// the K9 visible-label cap. Reuses `query_buf` so warm calls allocate nothing (`B10`, `D5`).
+    pub(crate) fn hit_test_global_label(
+        &mut self,
+        doc: &Doc,
+        camera: &Camera,
+        screen_pos: gpui::Point<f64>,
+        layers: LayerVisibility,
+    ) -> Option<LabelId> {
+        if !layers.net_names || !doc.has_global_labels() {
+            return None;
+        }
+        let zoom = camera.zoom();
+        // Below 50% zoom (`FontBucket::from_logical` is `None`), flags are not drawn.
+        FontBucket::from_logical(NET_LABEL_PX * zoom)?;
+        let world = camera.screen_to_world(screen_pos);
+        let max_chars = self.max_net_chars.max(16) as f64;
+        let reach_px = max_chars * NET_LABEL_PX * zoom * 1.25
+            + 3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * zoom;
+        let reach_nm = (reach_px / camera.scale()).ceil() as i32;
+        let limit = i64::from(SHEET_LIMIT_NM);
+        let coord = |v: i32, delta: i64| (i64::from(v) + delta).clamp(-limit, limit) as i32;
+        doc.query(
+            Rect {
+                min: Pt {
+                    x: coord(world.x, -i64::from(reach_nm)),
+                    y: coord(world.y, -i64::from(reach_nm)),
+                },
+                max: Pt {
+                    x: coord(world.x, i64::from(reach_nm)),
+                    y: coord(world.y, i64::from(reach_nm)),
+                },
+            },
+            &mut self.query_buf,
+        );
+        let mut best: Option<(f64, u32, LabelId)> = None;
+        for &item in &self.query_buf {
+            let ItemId::Label(id) = item else {
+                continue;
+            };
+            let Some(layout) = self.global_label_layout(doc, id, camera) else {
+                continue;
+            };
+            if !layout.contains_screen_point(screen_pos, 2.0) {
+                continue;
+            }
+            if self.label_cap_truncated
+                && !self
+                    .candidates
+                    .iter()
+                    .any(|c| c.kind == LabelKind::NetLabel && c.id == id.0)
+            {
+                continue;
+            }
+            let center = layout.center();
+            let dx = screen_pos.x - center.x;
+            let dy = screen_pos.y - center.y;
+            let dist_sq = dx * dx + dy * dy;
+            let replace = best.is_none_or(|(bd, bid, _)| {
+                dist_sq.total_cmp(&bd).then_with(|| id.0.cmp(&bid)).is_lt()
+            });
+            if replace {
+                best = Some((dist_sq, id.0, id));
+            }
+        }
+        best.map(|(_, _, id)| id)
     }
 
     /// The shaped line, colours and logical `(left, baseline)` origin `emit_candidate` draws `c`
@@ -6227,6 +6450,146 @@ mod tests {
             crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
             0,
             "warm hidden-layer hit tests must not allocate (B10)"
+        );
+    }
+
+    /// `B10` + `M2`: warm `hit_test_global_label` makes zero heap allocations, hits flag bodies
+    /// at readable zooms, and returns `None` when flags are invisible (`< 50%` zoom or
+    /// `layers.net_names == false`).
+    #[test]
+    fn b10_global_label_hit_test_zero_allocs_and_respects_zoom_and_visibility() {
+        let mut doc = Doc::new();
+        let orientations = [
+            Orient::IDENTITY,
+            Orient::ROT_90,
+            Orient::ROT_180,
+            Orient::ROT_270,
+        ];
+        for (si, shape) in omnia_doc::GlobalLabelShape::ALL.into_iter().enumerate() {
+            for (oi, orient) in orientations.into_iter().enumerate() {
+                doc.apply(Command::AddGlobalLabel {
+                    at: Pt {
+                        x: (oi as i32) * 12 * GRID_NM,
+                        y: (si as i32) * 6 * GRID_NM,
+                    },
+                    text: "SDA_BUS".into(),
+                    shape,
+                    orient,
+                })
+                .unwrap();
+            }
+        }
+        let mut cache = TextCache::new();
+        cache.sync(&doc);
+        let cam_100 = Camera::new(Pt::ZERO, 1.0, viewport());
+        let first_layout = cache
+            .global_label_layout(&doc, LabelId(0), &cam_100)
+            .expect("layout visible at 100%");
+        let body_center = first_layout.center();
+
+        // Visible at 100% zoom with net_names on.
+        assert_eq!(
+            cache.hit_test_global_label(&doc, &cam_100, body_center, LayerVisibility::ALL),
+            Some(LabelId(0))
+        );
+        // Invisible when net_names layer is hidden.
+        assert_eq!(
+            cache.hit_test_global_label(
+                &doc,
+                &cam_100,
+                body_center,
+                LayerVisibility {
+                    net_names: false,
+                    ..LayerVisibility::ALL
+                },
+            ),
+            None
+        );
+        // Invisible below 50% zoom (`FontBucket::from_logical` is `None`, M2).
+        let cam_40 = Camera::new(Pt::ZERO, 0.4, viewport());
+        assert!(
+            cache
+                .global_label_layout(&doc, LabelId(0), &cam_40)
+                .is_none()
+        );
+        let anchor_40 = cam_40.world_to_screen(Pt::ZERO);
+        assert_eq!(
+            cache.hit_test_global_label(&doc, &cam_40, anchor_40, LayerVisibility::ALL),
+            None
+        );
+
+        // Warm buffer reuse: 200 hit tests across hit and miss positions make 0 allocations.
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        for i in 0..200 {
+            let pt = screen_pt(
+                body_center.x + f64::from(i % 7) - 3.0,
+                body_center.y + f64::from(i % 5) - 2.0,
+            );
+            let _ = cache.hit_test_global_label(&doc, &cam_100, pt, LayerVisibility::ALL);
+        }
+        assert_eq!(
+            crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
+            0,
+            "warm global-label hit_test_global_label must not allocate (B10)"
+        );
+
+        // M2 / R3: when the K9 700-label cap drops a global label, hit-testing skips dropped
+        // labels while still hitting labels kept in `self.candidates`.
+        let mut crowded = Doc::new();
+        let total = (MAX_VISIBLE_LABELS + 40) as i32;
+        for i in 0..total {
+            crowded
+                .apply(Command::AddGlobalLabel {
+                    at: Pt {
+                        x: (i % 20) * 6 * GRID_NM,
+                        y: (i / 20) * 3 * GRID_NM,
+                    },
+                    text: format!("G{i}").into(),
+                    shape: omnia_doc::GlobalLabelShape::Input,
+                    orient: Orient::IDENTITY,
+                })
+                .unwrap();
+        }
+        let mut cap_cache = TextCache::new();
+        cap_cache.sync(&crowded);
+        let cap_cam = Camera::new(Pt::ZERO, 1.0, viewport());
+        cap_cache.candidates.clear();
+        let bucket = FontBucket::from_logical(NET_LABEL_PX).expect("100% bucket");
+        for (id, label) in crowded.labels() {
+            cap_cache.candidates.push(Candidate {
+                kind: LabelKind::NetLabel,
+                bucket,
+                world: label.at,
+                id: id.0,
+                extra: 0,
+                symbol: SymbolId(0),
+            });
+        }
+        cap_cache.finish_candidates(0);
+        assert!(cap_cache.label_cap_truncated);
+        assert_eq!(cap_cache.candidates.len(), MAX_VISIBLE_LABELS);
+
+        let kept_id = LabelId(cap_cache.candidates[0].id);
+        let dropped_id = crowded
+            .labels()
+            .map(|(id, _)| id)
+            .find(|id| !cap_cache.candidates.iter().any(|c| c.id == id.0))
+            .expect("at least one global label dropped by cap");
+        let kept_pt = cap_cache
+            .global_label_layout(&crowded, kept_id, &cap_cam)
+            .unwrap()
+            .center();
+        let dropped_pt = cap_cache
+            .global_label_layout(&crowded, dropped_id, &cap_cam)
+            .unwrap()
+            .center();
+        assert_eq!(
+            cap_cache.hit_test_global_label(&crowded, &cap_cam, kept_pt, LayerVisibility::ALL),
+            Some(kept_id)
+        );
+        assert_eq!(
+            cap_cache.hit_test_global_label(&crowded, &cap_cam, dropped_pt, LayerVisibility::ALL),
+            None
         );
     }
 }

@@ -221,6 +221,8 @@ impl ToolbarPicker {
 pub enum ToolbarTool {
     Select,
     Wire,
+    NetLabel,
+    GlobalLabel,
 }
 
 impl ToolbarTool {
@@ -229,6 +231,8 @@ impl ToolbarTool {
         match id {
             "place.select" => Some(Self::Select),
             "place.wire" => Some(Self::Wire),
+            "place.net_label" => Some(Self::NetLabel),
+            "place.global_label" => Some(Self::GlobalLabel),
             _ => None,
         }
     }
@@ -1790,8 +1794,8 @@ mod tests {
             ("toolbar-place-strip", (10.0, 40.0, 384.0, 30.0)),
             ("toolbar-in-use", (409.0, 41.0, 116.0, 28.0)),
             ("toolbar-component", (529.0, 40.0, 60.0, 30.0)),
-            ("toolbar-group-draw", (604.0, 40.0, 120.0, 30.0)),
-            ("toolbar-group-orient", (739.0, 40.0, 60.0, 30.0)),
+            ("toolbar-group-draw", (604.0, 40.0, 180.0, 30.0)),
+            ("toolbar-group-orient", (799.0, 40.0, 60.0, 30.0)),
         ] {
             assert_eq!(at(selector), expected, "{selector}");
         }

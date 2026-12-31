@@ -1000,10 +1000,20 @@ const NO_KEY: CircuitKey = CircuitKey::Wire(omnia_doc::WireId(0));
 /// The name current state keeps for `row`. A label net is named by its label text, so it shares
 /// the key's `Arc` and the text can leave with the history that named it; every other name is
 /// interned.
-fn net_name_arc(arcs: &mut FactTables, circuit: &Circuit, row: NetRow) -> Arc<str> {
+/// Returns the `Arc<str>` for `row`'s CK2 display name without interning document label texts in
+/// `FactTables` (`CK8`): for labelled nets, clones the winning display label's `Arc<str>` directly
+/// from `doc` (zero copy); for unlabelled nets, interns the generated `N(...)` name in `arcs`.
+fn net_name_arc(arcs: &mut FactTables, circuit: &Circuit, doc: &Doc, row: NetRow) -> Arc<str> {
+    if let Some(lid) = circuit.net_display_label(row)
+        && let Some(label) = doc.label(lid)
+    {
+        return Arc::clone(&label.text);
+    }
+    let display = circuit.net_display_name(row);
     match circuit.net_key(row) {
-        CircuitKey::Label(text) => Arc::clone(text),
-        CircuitKey::Pin { .. } | CircuitKey::Wire(_) => arcs.intern(circuit.net_display_name(row)),
+        CircuitKey::Label(text) if text.as_ref() == display => Arc::clone(text),
+        CircuitKey::Label(_) => Arc::from(display),
+        CircuitKey::Pin { .. } | CircuitKey::Wire(_) => arcs.intern(display),
     }
 }
 
@@ -1705,7 +1715,7 @@ impl Journal {
         for net_row in circuit.net_rows() {
             let doc_net_id = circuit.net_doc_id(net_row);
             let key = circuit.net_key(net_row).clone();
-            let name = net_name_arc(&mut self.current.arcs, circuit, net_row);
+            let name = net_name_arc(&mut self.current.arcs, circuit, doc, net_row);
             let kind = circuit.net_kind(net_row);
 
             self.current.net_id_to_key.insert(doc_net_id, key.clone());
@@ -2501,7 +2511,7 @@ impl Journal {
                 let name_str = circuit.net_display_name(row);
                 let name = match old_state.as_ref() {
                     Some((old_name, _)) if old_name.as_ref() == name_str => Arc::clone(old_name),
-                    _ => net_name_arc(&mut self.current.arcs, circuit, row),
+                    _ => net_name_arc(&mut self.current.arcs, circuit, doc, row),
                 };
                 (name, circuit.net_kind(row))
             });
@@ -6551,6 +6561,19 @@ mod tests {
             y: i32,
             net: u8,
         },
+        AddGlobalLabel {
+            x: i32,
+            y: i32,
+            net: u8,
+            shape: u8,
+            orient: u8,
+        },
+        SetLabelKind {
+            pick_label: usize,
+            global: bool,
+            shape: u8,
+            orient: u8,
+        },
         Move {
             pick: usize,
             count: usize,
@@ -6617,6 +6640,23 @@ mod tests {
                 }),
             3 => (-12..=12i32, -12..=12i32, 0..6u8)
                 .prop_map(|(x, y, net)| GenStep::AddLabel { x, y, net }),
+            2 => (-12..=12i32, -12..=12i32, 0..6u8, 0..5u8, 0..8u8).prop_map(
+                |(x, y, net, shape, orient)| GenStep::AddGlobalLabel {
+                    x,
+                    y,
+                    net,
+                    shape,
+                    orient,
+                },
+            ),
+            2 => (0..16usize, any::<bool>(), 0..5u8, 0..8u8).prop_map(
+                |(pick_label, global, shape, orient)| GenStep::SetLabelKind {
+                    pick_label,
+                    global,
+                    shape,
+                    orient,
+                },
+            ),
             3 => (0..16usize, 1..=3usize, -4..=4i32, -4..=4i32, 0..3u8)
                 .prop_map(|(pick, count, dx, dy, follow)| GenStep::Move {
                     pick, count, dx, dy, follow,
@@ -6833,6 +6873,40 @@ mod tests {
                 at: lpt(x, y),
                 text: label_text_for(net),
             }),
+            GenStep::AddGlobalLabel {
+                x,
+                y,
+                net,
+                shape,
+                orient,
+            } => Command::AddGlobalLabel {
+                at: lpt(x, y),
+                text: label_text_for(net),
+                shape: omnia_doc::GlobalLabelShape::ALL[usize::from(shape) % 5],
+                orient: orient_from_u8(orient),
+            },
+            GenStep::SetLabelKind {
+                pick_label,
+                global,
+                shape,
+                orient,
+            } => {
+                if labels.is_empty() {
+                    return None;
+                }
+                let kind = if global {
+                    omnia_doc::LabelKind::Global {
+                        shape: omnia_doc::GlobalLabelShape::ALL[usize::from(shape) % 5],
+                        orient: orient_from_u8(orient),
+                    }
+                } else {
+                    omnia_doc::LabelKind::Local
+                };
+                Command::SetLabelKind {
+                    label: labels[pick_label % labels.len()],
+                    kind,
+                }
+            }
             GenStep::Move {
                 pick,
                 count,

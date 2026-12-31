@@ -70,7 +70,8 @@ top-level workspace windows; multi-sheet designs and project containers (UQ3).
 committed generic op-amp carries the default model binding (`PD11`). Whichever of parts `P2.3`
 and `U2.3` merges second wires `SymbolLibrary::check_doc` after `Doc::load` in File > Open and
 bumps `UTC-open-bad` and its app fixture from rejected `version:3` to `version:4` (`PD8`,
-later bumped to `version:5` when plugin `E2.1` landed RON v4).
+later bumped to `version:5` when plugin `E2.1` landed RON v4, and `version:6` when global labels
+landed RON v5).
 
 Repository facts this plan builds on:
 
@@ -320,7 +321,8 @@ while the canvas §10 reference/golden upgrade gate is pending.
 - Menu contents for stage 2, by menu: File (New, Open, Open Recent ▸, Save, Save As, Close
   Tab, Home, Preferences, Quit); Edit (Undo, Redo, Cut, Copy, Paste, Delete, Select All, Rotate,
   Mirror Horizontal, Mirror Vertical); View (Zoom In, Zoom Out, Zoom Area, Fit, Full Screen,
-  Toolbox, Spreadsheet, Results, Theme ▸); Place (Part ▸ by category, Wire, Net Label); Simulate
+  Toolbox, Spreadsheet, Results, Theme ▸); Place (Part ▸ by category, Wire, Net Label, Global
+  Label, Ground); Simulate
   (analysis items, Run, Pause, Stop: all disabled, UD19); Tools (Create component…, U6.4;
   Ask Before Agent Edits, mcp-plan.md 11.6.4), Reports (empty except a disabled
   "Not available yet" item); Window (Next Tab, Previous Tab, open tabs, open instruments); Help
@@ -1092,16 +1094,16 @@ agent's edit in it are illustrative.
 - **Row 1:** file, edit and zoom as in UK3; toggles for the Design Toolbox, Spreadsheet, Results
   and Agent (UD25); then, right-aligned, the analysis picker, run controls and time pill.
 - **Row 2:** the twelve part categories, "In use", Browse Components and Create component as in
-  UK3; then Select, Wire, Ground and Probe; then Rotate and Mirror.
+  UK3; then Select, Wire, Net Label, Global Label, Ground and Probe; then Rotate and Mirror.
 - **Nothing folds.** Row 1 needs 937 px and the smallest layout is 948 (960 less a 6 px
   client-decoration inset). The "Place" and "Zoom" overflow buttons and popovers, and their
   constants, are removed. A test holds both rows inside 948 with the analysis picker at least 8
   from the toggles. A new row 1 button does not fit without a new decision.
 - **Ground** gets a registry action, `place.ground`, in the Place menu. It arms the place tool
   with the catalog's ground symbol, the path `PlacePart` already uses.
-- **Dropped buttons:** Junction, Net label, Place part, Text, Pan and Snap grid. None does
-  anything today. Net label stays in the Place menu, disabled as now. A tool that starts working
-  takes a place in row 2, which has about 170 px free at the smallest size.
+- **Dropped buttons:** Junction, Place part, Text, Pan and Snap grid. None does anything today.
+  Net label (`L`) and Global label (`Ctrl+L`) are active in both the Place menu and row 2 of the
+  toolbar (Draw group width 180 px). A tool that starts working takes a place in row 2.
 - **Registry.** Buttons, tooltips and shortcuts still come from `ACTIONS` (UD3). `DOCK_ITEMS`,
   `DockTool`'s dock use and `chrome/dock.rs` are removed; the active-tool state moves to the
   toolbar. The Results toggle uses the vendored `chart-line` icon.

@@ -64,24 +64,27 @@ pub enum DocumentEvent {
     Failed(FileError),
 }
 
-/// What the Toolbox inspector shows for a selection: its size and, when exactly one part is
-/// selected, that part.
+/// What the Toolbox inspector shows for a selection: its size and, when exactly one part or
+/// label is selected, that item.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SelectionTarget {
     pub count: usize,
     pub part: Option<omnia_doc::PartId>,
+    pub label: Option<omnia_doc::LabelId>,
 }
 
 impl SelectionTarget {
     /// Reads `selection` without allocating.
     pub fn of(selection: &[omnia_doc::ItemId]) -> Self {
-        let part = match selection {
-            [omnia_doc::ItemId::Part(id)] => Some(*id),
-            _ => None,
+        let (part, label) = match selection {
+            [omnia_doc::ItemId::Part(id)] => (Some(*id), None),
+            [omnia_doc::ItemId::Label(id)] => (None, Some(*id)),
+            _ => (None, None),
         };
         Self {
             count: selection.len(),
             part,
+            label,
         }
     }
 }
