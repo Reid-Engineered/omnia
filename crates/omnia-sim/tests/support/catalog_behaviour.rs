@@ -1422,6 +1422,7 @@ fn timers(c: &mut Vec<Case>) {
          U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
         &[
             Rises("o", 2.5, 0.0, 31, 36),
+            Peak("o", 0.0, 3.5, 5.05),
             Peak("t", MS, 3.25, 3.5),
             V("ct", 5.0 * MS, 3.2, 3.45),
         ],
@@ -1551,7 +1552,8 @@ fn timers(c: &mut Vec<Case>) {
             ],
         );
     }
-    // Output levels against the data sheets' limits: sinking from and sourcing into a resistor. TRIG
+    // Output levels against the data sheets' limits: sinking from and sourcing into a resistor that
+    // takes the rated current at the limit. TRIG
     // and THR low hold the output high, and both high hold it low.
     for (ids, supply, sink, low, source, high) in [
         (
@@ -1564,7 +1566,7 @@ fn timers(c: &mut Vec<Case>) {
         ),
         ("ne555 lm555 sa555 se555 ne556", 15.0, 0.1, 2.5, 0.2, 12.0),
         ("ne555 lm555 sa555 se555 ne556", 5.0, 5e-3, 0.35, 0.1, 2.75),
-        ("tlc555 lmc555", 12.0, 50e-3, 2.0, 10e-3, 10.0),
+        ("tlc555 lmc555", 12.0, 50e-3, 2.0, 10e-3, 10.5),
         ("tlc555 lmc555 icm7555", 5.0, 3.2e-3, 0.4, 1e-3, 4.1),
     ] {
         let unit = "ctrl=ct rst=vcc dis=- vcc=vcc";
@@ -1575,7 +1577,7 @@ fn timers(c: &mut Vec<Case>) {
             Some(MS),
             &format!(
                 "V vcc 0 {supply}\nC ct 0 10n\nR vcc o {}\nU gnd=0 trig=vcc out=o thr=vcc {unit}",
-                supply / sink
+                (supply - low) / sink
             ),
             &[V("o", MS, 0.0, low)],
         );
@@ -1613,7 +1615,26 @@ fn timers(c: &mut Vec<Case>) {
                 "V vcc 0 12\nR vcc d 1k\nR d t {rb}\nC t 0 {cap}\nC ct 0 10n\n{load}\n\
                  U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc"
             ),
-            &[Rises("o", 6.0, 0.0, 11, 13)],
+            // Each low phase gets below 2.5 V, and OUT goes no further than a diode past the supply.
+            &[Rises("o", 2.5, 0.0, 11, 13), Peak("o", 0.0, 9.0, 12.8)],
+        );
+    }
+    // The timing resistor can also be fed from OUT, for a square wave. With so light a load OUT
+    // stays inside the supply.
+    for supply in [5.0, 12.0] {
+        case(
+            c,
+            "square wave from OUT",
+            all,
+            Some(1.2 * MS),
+            &format!(
+                "V vcc 0 {supply}\nR o t 10k\nC t 0 10n\nC ct 0 10n\n\
+                 U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=- vcc=vcc"
+            ),
+            &[
+                Rises("o", 0.5 * supply, 0.0, 6, 9),
+                Peak("o", 0.0, 0.7 * supply, supply + 0.05),
+            ],
         );
     }
 }

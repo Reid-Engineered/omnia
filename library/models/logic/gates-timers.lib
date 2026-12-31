@@ -1209,7 +1209,8 @@ Cy y 0 50p
 .model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)
 .model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)
 .model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)
-.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=6 LAMBDA=0.01)
+.model OM_555_OUT NMOS(LEVEL=1 VTO=0.4 KP=6 LAMBDA=0.01)
+.model OM_555_CLMP D(IS=1e-12 N=1 RS=1)
 .model OM_555_DARL D(IS=1e-11 N=2.5 RS=4)
 .model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)
 .subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc
@@ -1269,8 +1270,13 @@ Dh vcc hx OM_555_DARL
 Rhx vcc hx 1meg
 Mhi hx gh out out OM_555_OUT W=1u L=1u
 Rlo out lo 12
-* Without its own capacitance OUT stops ngspice when it drives a coupling capacitor.
-Cout out gndp 100p
+* Clamps to both supply pins. The output transistors overlap a little while they change over, so
+* that OUT never floats, and Gbh and Gbl keep a small current going round inside each one that
+* conducts: without it ngspice stops when a settled output drives a large coupling capacitor.
+Dcp out vcc OM_555_CLMP
+Dcn gndp out OM_555_CLMP
+Gbh out hx q gndp 30u
+Gbl gndp lo qb gndp 30u
 Mlo lo qb gndp gndp OM_555_OUT W=1u L=1u
 * The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
 Rdg qb dg 10k
@@ -1335,8 +1341,13 @@ Rl qb gndp 1k
 Rhi vcc hx 100
 Mhi hx gh out out OM_555_OUT W=1u L=1u
 Rlo out lo 13
-* Without its own capacitance OUT stops ngspice when it drives a coupling capacitor.
-Cout out gndp 100p
+* Clamps to both supply pins. The output transistors overlap a little while they change over, so
+* that OUT never floats, and Gbh and Gbl keep a small current going round inside each one that
+* conducts: without it ngspice stops when a settled output drives a large coupling capacitor.
+Dcp out vcc OM_555_CLMP
+Dcn gndp out OM_555_CLMP
+Gbh out hx q gndp 30u
+Gbl gndp lo qb gndp 30u
 Mlo lo qb gndp gndp OM_555_OUT W=1u L=1u
 * The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
 Rdg qb dg 10k
