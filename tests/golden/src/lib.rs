@@ -25,12 +25,12 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render, Styled,
-    Window, WindowBounds, WindowHandle, WindowOptions, div, point, px, size,
+    App, AppContext, AsyncApp, Bounds, Context, Entity, IntoElement, ParentElement, Pixels, Render,
+    Styled, Window, WindowBounds, WindowHandle, WindowOptions, div, point, px, size,
 };
 pub use image::RgbaImage;
 
@@ -45,6 +45,9 @@ pub const SCALE_FACTORS: [f32; 3] = [1.0, 1.25, 1.5];
 pub const UPDATE_ENV: &str = "OMNIA_GOLDEN_UPDATE";
 /// A stalled window test still exits by itself.
 const WATCHDOG: Duration = Duration::from_secs(120);
+/// How long one shot may wait for its view, and how often it is drawn again meanwhile.
+const READY_TIMEOUT: Duration = Duration::from_secs(20);
+const READY_POLL: Duration = Duration::from_millis(5);
 
 /// The result of comparing one image with its golden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,6 +245,27 @@ pub struct Shot<V> {
     pub prepare: Box<dyn FnOnce(&mut V)>,
 }
 
+/// The shots of a suite, and when a view is ready for one.
+pub struct Shots<V> {
+    list: Vec<Shot<V>>,
+    ready: fn(&V, &App) -> bool,
+}
+
+impl<V> Shots<V> {
+    /// For a view that finishes its content in the background (U9.5): each shot is drawn again
+    /// until `ready` holds right after a draw, and fails if that takes too long.
+    pub fn when_ready(list: Vec<Shot<V>>, ready: fn(&V, &App) -> bool) -> Self {
+        Self { list, ready }
+    }
+}
+
+impl<V> From<Vec<Shot<V>>> for Shots<V> {
+    /// Each shot is its first draw.
+    fn from(list: Vec<Shot<V>>) -> Self {
+        Self::when_ready(list, |_, _| true)
+    }
+}
+
 /// Lays the view out in the fixed logical box at the top left of the window.
 struct Frame<V: 'static> {
     inner: Entity<V>,
@@ -299,7 +323,7 @@ pub fn capture_with<V: 'static + Render>(
             *slot.borrow_mut() = Some(result);
         },
         hooks,
-        shots,
+        shots.into(),
     );
     let result = outcome.borrow_mut().take();
     result.unwrap_or_else(|| Err("the application exited before rendering".to_owned()))
@@ -316,7 +340,7 @@ fn capture_then<V: 'static + Render>(
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
     done: impl FnOnce(Result<Vec<(String, RgbaImage)>, String>) + 'static,
     hooks: Hooks,
-    shots: Vec<Shot<V>>,
+    shots: Shots<V>,
 ) {
     let mut done = Some(done);
     application.run(move |cx: &mut App| {
@@ -347,7 +371,7 @@ fn capture_then<V: 'static + Render>(
             }
         };
         cx.spawn(async move |cx| {
-            let result = cx.update(|cx| shoot(cx, win, content, hooks, shots));
+            let result = shoot(cx, win, content, hooks, shots).await;
             if let Some(done) = done.take() {
                 done(result);
             }
@@ -357,45 +381,63 @@ fn capture_then<V: 'static + Render>(
     });
 }
 
-fn shoot<V: 'static + Render>(
-    cx: &mut App,
+async fn shoot<V: 'static + Render>(
+    cx: &mut AsyncApp,
     win: WindowHandle<Frame<V>>,
     content: gpui::Size<Pixels>,
     hooks: Hooks,
-    shots: Vec<Shot<V>>,
+    shots: Shots<V>,
 ) -> Result<Vec<(String, RgbaImage)>, String> {
-    let mut images = Vec::with_capacity(shots.len());
+    let Shots { list, ready } = shots;
+    let mut images = Vec::with_capacity(list.len());
     for Shot {
         name,
         scale_factor,
         content: shot_content,
         prepare,
-    } in shots
+    } in list
     {
         let shot_content = shot_content.unwrap_or(content);
-        win.update(cx, |frame, _, cx| {
-            frame.content = shot_content;
-            frame.inner.update(cx, |view, cx| {
-                prepare(view);
+        let view = win
+            .update(cx, |frame, _, cx| {
+                frame.content = shot_content;
+                frame.inner.update(cx, |view, cx| {
+                    prepare(view);
+                    cx.notify();
+                });
                 cx.notify();
-            });
-            cx.notify();
-        })
-        .map_err(|e| format!("{name}: update view: {e}"))?;
-        let image = cx
-            .update_window(win.into(), |_, window, cx| {
-                (hooks.set_scale_factor)(window, scale_factor);
-                window.draw(cx).clear(cx);
-                if window.scale_factor() != scale_factor {
-                    return Err(format!(
-                        "scale factor is {}, not {scale_factor}",
-                        window.scale_factor()
-                    ));
-                }
-                (hooks.render_to_image)(window)
+                frame.inner.clone()
             })
-            .map_err(|e| format!("{name}: draw: {e}"))?
-            .map_err(|e| format!("{name}: render_to_image: {e}"))?;
+            .map_err(|e| format!("{name}: update view: {e}"))?;
+        // A draw can start background work, such as a preview for a card now in view, and finished
+        // work needs another draw. So the image kept is of a draw after which nothing is awaited.
+        let deadline = Instant::now() + READY_TIMEOUT;
+        let image = loop {
+            let image = cx
+                .update_window(win.into(), |_, window, cx| {
+                    (hooks.set_scale_factor)(window, scale_factor);
+                    window.draw(cx).clear(cx);
+                    if window.scale_factor() != scale_factor {
+                        return Err(format!(
+                            "scale factor is {}, not {scale_factor}",
+                            window.scale_factor()
+                        ));
+                    }
+                    if !ready(view.read(cx), cx) {
+                        return Ok(None);
+                    }
+                    (hooks.render_to_image)(window).map(Some)
+                })
+                .map_err(|e| format!("{name}: draw: {e}"))?
+                .map_err(|e| format!("{name}: render_to_image: {e}"))?;
+            if let Some(image) = image {
+                break image;
+            }
+            if Instant::now() > deadline {
+                return Err(format!("{name}: not ready within {READY_TIMEOUT:?}"));
+            }
+            cx.background_executor().timer(READY_POLL).await;
+        };
         let (w, h) = device_size(shot_content, scale_factor);
         if image.width() < w || image.height() < h {
             return Err(format!(
@@ -443,8 +485,9 @@ pub fn run_with<V: 'static + Render>(
     content: gpui::Size<Pixels>,
     hooks: Hooks,
     build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
-    shots: Vec<Shot<V>>,
+    shots: impl Into<Shots<V>>,
 ) {
+    let shots = shots.into();
     let update = update_requested();
     if let Some(reason) = skip_reason() {
         assert!(!update, "{test}: cannot update goldens here: {reason}");
@@ -462,7 +505,7 @@ pub fn run_with<V: 'static + Render>(
     // application: on macOS nothing after Application::run runs (see capture_then).
     let mut max_w = f32::from(content.width);
     let mut max_h = f32::from(content.height);
-    for shot in &shots {
+    for shot in &shots.list {
         let box_size = shot.content.unwrap_or(content);
         max_w = max_w.max(f32::from(box_size.width) * shot.scale_factor);
         max_h = max_h.max(f32::from(box_size.height) * shot.scale_factor);

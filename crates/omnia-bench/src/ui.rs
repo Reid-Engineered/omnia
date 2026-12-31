@@ -10,17 +10,22 @@ use crate::compare::SCHEMA;
 use crate::driver::Script;
 use crate::generate::{StressSheet, generate};
 use crate::harness::{
-    BenchInstrumentScope, READY_LINE, environment, fullscreen_requested, memory_metrics, watchdog,
+    BenchInstrumentScope, READY_LINE, WINDOW_LINE, environment, fullscreen_requested,
+    memory_metrics, watchdog,
 };
 use crate::hover::{HoverTarget, build_hover_targets};
 use crate::scene::{STRESS_SEED, Sheet};
 use crate::stats::{self, Summary, round};
 use crate::sys;
 use crate::trace::FrameTrace;
+use gpui::profiler::journal::{
+    ForegroundEvent, ForegroundJournalCollector, ForegroundJournalEntry, IntervalBoundary,
+};
 use gpui::{
-    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot, Keystroke,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput,
-    ScrollDelta, ScrollEvent, WeakEntity, Window, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext, AsyncApp, Bounds, Entity, FrameDurationSnapshot,
+    FrameRequestSource, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, ScrollDelta, ScrollEvent, WeakEntity, Window,
+    WindowBounds, WindowOptions, point, px, size,
 };
 use hdrhistogram::Histogram;
 use omnia_app::actions::TopMenu;
@@ -35,10 +40,11 @@ use omnia_app::chrome::toolbar::{TOOLBAR_ROW_1_HEIGHT, TOOLBAR_ROW_2_HEIGHT};
 use omnia_app::document::{DocState, Document};
 use omnia_app::files;
 use omnia_app::home::preview::PreviewSummary;
+use omnia_app::home::projects::{PROJECT_SCAN_LIMITS, ProjectContents, ScanLimits, scan_project};
 use omnia_app::instruments::layer::InstrumentLayer;
 use omnia_app::panels::Panel;
 use omnia_app::parts::picker::{PartPicker, PickerPopover};
-use omnia_app::persist::{Prefs, RecentEntry, RecentFiles};
+use omnia_app::persist::{Prefs, ProjectList, RecentEntry, RecentFiles};
 use omnia_app::recovery::{
     self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
     delete_recovery_files, next_recovery_id, try_lock_recovery_id, write_recovery_copy,
@@ -4800,7 +4806,7 @@ pub fn start_child_shell(window_size: (f32, f32)) -> Result<(), String> {
             window.resize(size(px(window_size.0), px(window_size.1)));
             let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
             let shell = cx.new(|cx| Shell::new(ws, window, cx));
-            report_ready_after_first_frame(window, outcome);
+            report_ready_after_first_frame(window, cx, outcome);
             shell
         })
         .map_err(|e| format!("open shell window: {e}"))?;
@@ -4814,9 +4820,62 @@ pub fn start_child_shell(window_size: (f32, f32)) -> Result<(), String> {
     }
 }
 
-fn report_ready_after_first_frame(window: &Window, outcome: Outcome) {
+/// What the foreground journal says about presents: a present GPUI submitted, or the arrival of
+/// the next frame request and where it came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresentStep {
+    Submitted,
+    Request(FrameRequestSource),
+    /// Entries were lost, so nothing before them proves anything.
+    Lost,
+}
+
+fn present_steps(collector: &mut ForegroundJournalCollector, steps: &mut Vec<PresentStep>) {
+    let entries = collector.collect_unseen().entries;
+    steps.extend(entries.iter().filter_map(|entry| match entry {
+        ForegroundJournalEntry::Boundary(IntervalBoundary::Presented(_))
+        | ForegroundJournalEntry::Event(ForegroundEvent::Present(_)) => {
+            Some(PresentStep::Submitted)
+        }
+        ForegroundJournalEntry::PlatformSignal(signal) => Some(PresentStep::Request(signal.source)),
+        ForegroundJournalEntry::Discontinuity { .. } => Some(PresentStep::Lost),
+        _ => None,
+    }));
+}
+
+/// Whether the last present submitted within the first `at_ready` steps reached the compositor.
+///
+/// GPUI records a present as submitted even when the renderer could not present. Read at the
+/// pinned revision (`gpui_linux/src/linux/wayland/window.rs`, `complete_frame` and
+/// `frame_callback_fired`): after a first present that failed, Wayland asks for the next frame
+/// from a retry timer (`LocalSchedule`); only after one that succeeded does it wait for the
+/// compositor's frame callback (`NativeCallback`). Other platforms send native callbacks either
+/// way, so this proves nothing there.
+fn present_confirmed(steps: &[PresentStep], at_ready: usize) -> bool {
+    let submitted = steps[..at_ready]
+        .iter()
+        .rposition(|step| *step == PresentStep::Submitted);
+    submitted.is_some_and(|at| {
+        steps.get(at + 1) == Some(&PresentStep::Request(FrameRequestSource::NativeCallback))
+    })
+}
+
+/// Prints [`READY_LINE`] after the first frame, then waits for the frame request that follows it
+/// to print the window's facts ([`WINDOW_LINE`]) and quit. The parent stops its clock at the
+/// ready line, so what comes after is not timed. On Linux the run fails if that first frame was
+/// not really presented.
+fn report_ready_after_first_frame(window: &Window, cx: &App, outcome: Outcome) {
+    let collector = cx.foreground_journal().collector();
+    report_ready(window, collector, outcome);
+}
+
+fn report_ready(window: &Window, mut collector: ForegroundJournalCollector, outcome: Outcome) {
     window.on_next_frame(move |window, cx| {
         let handle = window.window_handle();
+        // GPUI presents this frame straight after this callback, so these are the frame's own:
+        // a configure that arrives later must not vouch for it.
+        let (scale, viewport) = (window.scale_factor(), window.viewport_size());
+        let fullscreen = window.is_fullscreen();
         cx.spawn(async move |cx| {
             let drawn = cx
                 .update_window(handle, |_, window, _| {
@@ -4829,15 +4888,40 @@ fn report_ready_after_first_frame(window: &Window, outcome: Outcome) {
             if drawn == 0 {
                 // No frame yet: wait for the next one.
                 let _ = cx.update_window(handle, |_, window, _| {
-                    report_ready_after_first_frame(window, outcome)
+                    report_ready(window, collector, outcome)
                 });
                 return;
             }
-            let mut stdout = std::io::stdout().lock();
-            let _ = writeln!(stdout, "{READY_LINE}");
-            let _ = stdout.flush();
-            *outcome.borrow_mut() = Some(Ok(Value::Null));
-            cx.update(|cx| cx.quit());
+            {
+                let mut stdout = std::io::stdout().lock();
+                let _ = writeln!(stdout, "{READY_LINE}");
+                let _ = stdout.flush();
+            }
+            let mut steps = Vec::new();
+            present_steps(&mut collector, &mut steps);
+            let at_ready = steps.len();
+            let _ = cx.update_window(handle, |_, window, _| {
+                window.on_next_frame(move |window, cx| {
+                    present_steps(&mut collector, &mut steps);
+                    let confirmed =
+                        cfg!(target_os = "linux").then(|| present_confirmed(&steps, at_ready));
+                    *outcome.borrow_mut() = Some(if confirmed == Some(false) {
+                        Err(format!("the first frame was not presented: {steps:?}"))
+                    } else {
+                        let mut facts = environment(window, cx);
+                        facts["present_confirmed"] = json!(confirmed);
+                        facts["first_frame"] = json!({
+                            "scale_factor": scale,
+                            "viewport_logical":
+                                [f32::from(viewport.width), f32::from(viewport.height)],
+                            "fullscreen": fullscreen,
+                        });
+                        println!("{WINDOW_LINE}{facts}");
+                        Ok(Value::Null)
+                    });
+                    cx.quit();
+                });
+            });
         })
         .detach();
     });
@@ -4854,10 +4938,51 @@ pub struct HomeSeed {
     preview: Option<PreviewSummary>,
     parts: u32,
     doc_bytes: Vec<u8>,
+    projects: ProjectList,
+    /// Holds the project folders. Home only reads them, so every run uses the same ones.
+    _project_files: Option<TempStateDir>,
+}
+
+/// What each saved project of `bench start --home --projects N` holds: exactly as much as a scan
+/// examines (`UK19`), over every folder level it enters.
+pub const PROJECT_LIMITS: ScanLimits = PROJECT_SCAN_LIMITS;
+/// Enough to fill Home's scan slots many times; each project is 20,000 files.
+const MAX_SEED_PROJECTS: usize = 8;
+
+/// Writes a project of `PROJECT_LIMITS` size at `root`, and checks that a scan sees all of it.
+fn write_project(root: &Path, design: &[u8]) -> Result<(), String> {
+    let mut folders = vec![root.to_path_buf()];
+    for depth in 1..=PROJECT_LIMITS.depth {
+        folders.push(folders[depth - 1].join(format!("level-{depth}")));
+    }
+    let deepest = &folders[PROJECT_LIMITS.depth];
+    std::fs::create_dir_all(deepest).map_err(|e| format!("create project: {e}"))?;
+    // Each folder below the project is an entry as well.
+    for i in 0..PROJECT_LIMITS.entries - PROJECT_LIMITS.depth {
+        let folder = &folders[i % folders.len()];
+        let (path, bytes) = if i < PROJECT_LIMITS.designs {
+            (folder.join(format!("design-{i:05}.omnia")), design)
+        } else {
+            (folder.join(format!("notes-{i:05}.txt")), &b""[..])
+        };
+        std::fs::write(&path, bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    match scan_project(root, &PROJECT_LIMITS) {
+        ProjectContents::Found { designs, complete } if complete => {
+            if designs.len() == PROJECT_LIMITS.designs {
+                return Ok(());
+            }
+            Err(format!("the seeded project has {} designs", designs.len()))
+        }
+        other => Err(format!("the seeded project scans as {}", other.label())),
+    }
 }
 
 impl HomeSeed {
-    pub fn new(recent: usize) -> Result<Self, String> {
+    pub fn new(recent: usize, projects: usize) -> Result<Self, String> {
+        if projects > MAX_SEED_PROJECTS {
+            return Err(format!("--projects must be 0..={MAX_SEED_PROJECTS}"));
+        }
         if recent == 0 || recent > omnia_app::persist::RECENT_FILES_MAX {
             return Err(format!(
                 "--recent must be 1..={} (UK13)",
@@ -4868,11 +4993,24 @@ impl HomeSeed {
         let preview = PreviewSummary::from_doc(&big);
         let parts = u32::try_from(big.part_count()).map_err(|_| "part count overflows u32")?;
         let (doc_bytes, _) = files::serialize_doc(&Doc::new()).map_err(|e| format!("{e:?}"))?;
+        let mut list = ProjectList::new();
+        let mut project_files = None;
+        if projects > 0 {
+            let files = TempStateDir::new("start-home-projects")?;
+            for i in 0..projects {
+                let root = files.root().join(format!("project-{i}"));
+                write_project(&root, &doc_bytes)?;
+                list.add(root).map_err(|e| format!("{e:?}"))?;
+            }
+            project_files = Some(files);
+        }
         Ok(Self {
             recent,
             preview,
             parts,
             doc_bytes,
+            projects: list,
+            _project_files: project_files,
         })
     }
 
@@ -4886,8 +5024,9 @@ impl HomeSeed {
     }
 
     /// Writes a fresh isolated state directory holding `recent` existing `.omnia` files and a
-    /// `recent.ron` naming them, newest first, and returns its root. The child owns the directory.
-    pub fn materialize(&self) -> Result<PathBuf, String> {
+    /// `recent.ron` naming them, newest first. The child removes it when it quits; dropping the
+    /// returned directory removes it too, whatever became of the child.
+    pub(crate) fn materialize(&self) -> Result<TempStateDir, String> {
         let state = TempStateDir::new("start-home")?;
         let designs = state.root().join("designs");
         std::fs::create_dir_all(&designs).map_err(|e| format!("create designs dir: {e}"))?;
@@ -4910,16 +5049,13 @@ impl HomeSeed {
         recent
             .save(&state.root().join("recent.ron"))
             .map_err(|e| format!("write recent.ron: {e:?}"))?;
-        let root = state.root().to_path_buf();
-        // The child adopts the directory; do not clean it up here.
-        std::mem::forget(state);
-        Ok(root)
+        if !self.projects.is_empty() {
+            self.projects
+                .save(&state.root().join("projects.ron"))
+                .map_err(|e| format!("write projects.ron: {e:?}"))?;
+        }
+        Ok(state)
     }
-}
-
-/// Removes a state directory the parent materialized, in case the child died before cleaning it.
-pub fn remove_home_state(root: &Path) {
-    let _ = std::fs::remove_dir_all(root);
 }
 
 /// The child of `bench start --home --recent N`: mounts `Shell` on Home over the seeded state in
@@ -4929,6 +5065,7 @@ pub fn start_child_home(
     window_size: (f32, f32),
     state_root: PathBuf,
     recent: usize,
+    projects: usize,
 ) -> Result<(), String> {
     watchdog("start child --home", Duration::from_secs(30));
     let state = Rc::new(TempStateDir::adopt(state_root));
@@ -4948,21 +5085,30 @@ pub fn start_child_home(
             ));
         }
         cx.set_global(recent_files);
+        // Likewise `projects.ron` (`install_projects`). Home starts its scans when it is built.
+        let loaded = ProjectList::load_or_default(&state_for_app.root().join("projects.ron"));
+        if let Some(error) = loaded.error() {
+            return Err(format!("projects.ron is unreadable: {error:?}"));
+        }
+        cx.set_global(loaded.into_value());
         let options = shell_window_options(window_size, cx, false);
         cx.open_window(options, move |window, cx| {
             #[cfg(not(target_os = "linux"))]
             window.resize(size(px(window_size.0), px(window_size.1)));
             let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
             let shell = cx.new(|cx| Shell::new_on_home(ws, None, window, cx));
-            let cards = shell.read(cx).home().read(cx).recent_entries().len();
-            if cards != recent {
+            let home = shell.read(cx).home().read(cx);
+            let cards = home.recent_entries().len();
+            let saved = home.saved_projects().len();
+            if (cards, saved) != (recent, projects) {
                 *outcome.borrow_mut() = Some(Err(format!(
-                    "Home shows {cards} recent cards, expected {recent}"
+                    "Home has {cards} recent designs and {saved} saved projects, expected \
+                     {recent} and {projects}"
                 )));
                 cx.quit();
                 return shell;
             }
-            report_ready_after_first_frame(window, outcome);
+            report_ready_after_first_frame(window, cx, outcome);
             shell
         })
         .map_err(|e| format!("open shell window: {e}"))?;
@@ -5980,12 +6126,13 @@ mod tests {
 
     #[test]
     fn u3_8_home_seed_writes_recent_entries_that_load_back_as_existing_files() {
-        assert!(HomeSeed::new(0).is_err());
-        assert!(HomeSeed::new(omnia_app::persist::RECENT_FILES_MAX + 1).is_err());
-        let seed = HomeSeed::new(20).expect("seed");
+        assert!(HomeSeed::new(0, 0).is_err());
+        assert!(HomeSeed::new(omnia_app::persist::RECENT_FILES_MAX + 1, 0).is_err());
+        let seed = HomeSeed::new(20, 0).expect("seed");
         assert_eq!(seed.recent(), 20);
         assert!(seed.preview_primitives() > 0);
-        let root = seed.materialize().expect("materialize");
+        let seeded = seed.materialize().expect("materialize");
+        let root = seeded.root().to_path_buf();
         let loaded = RecentFiles::load(&root.join("recent.ron")).expect("recent.ron loads");
         assert_eq!(loaded.len(), 20);
         assert!(loaded.entries().iter().all(|e| e.path.is_file()));
@@ -5997,8 +6144,49 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].opened > pair[1].opened)
         );
-        remove_home_state(&root);
+        assert!(!root.join("projects.ron").exists());
+        drop(seeded);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn u9_5_only_a_native_callback_after_the_first_present_confirms_it() {
+        use PresentStep::{Lost, Request, Submitted};
+        let native = Request(FrameRequestSource::NativeCallback);
+        let retry = Request(FrameRequestSource::LocalSchedule);
+        assert!(present_confirmed(&[native, Submitted, native], 2));
+        // The renderer could not present, and GPUI tries again from a timer.
+        assert!(!present_confirmed(&[native, Submitted, retry], 2));
+        // A later success does not make the ready line true.
+        let late = [native, Submitted, retry, Submitted, native];
+        assert!(!present_confirmed(&late, 2));
+        assert!(present_confirmed(&late, 4));
+        assert!(!present_confirmed(&[native, Submitted, Lost, native], 2));
+        assert!(!present_confirmed(&[native, Submitted], 2));
+        assert!(!present_confirmed(&[native, native], 1));
+    }
+
+    #[test]
+    fn u9_5_home_seed_saves_projects_at_the_scan_limits() {
+        assert!(HomeSeed::new(20, MAX_SEED_PROJECTS + 1).is_err());
+        let seed = HomeSeed::new(1, 2).expect("seed");
+        let seeded = seed.materialize().expect("materialize");
+        let root = seeded.root().to_path_buf();
+        let saved = ProjectList::load(&root.join("projects.ron")).expect("projects.ron loads");
+        drop(seeded);
+        assert_eq!(saved.entries().len(), 2);
+        let project = saved.entries()[1].path.clone();
+        let extra = project.join("one-more.txt");
+        let complete = |project: &Path| match scan_project(project, &PROJECT_SCAN_LIMITS) {
+            ProjectContents::Found { designs, complete } => (designs.len(), complete),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(complete(&project), (2_000, true));
+        // Nothing more fits, so the seed is at the limit rather than below it.
+        std::fs::write(extra, b"").expect("one more file");
+        assert!(!complete(&project).1);
+        drop(seed);
+        assert!(!project.exists(), "the seed removes its projects");
     }
 
     #[test]
@@ -6894,8 +7082,9 @@ mod tests {
 
         #[test]
         fn u3_8_headless_home_mounts_all_20_seeded_2000_primitive_cards() {
-            let seed = HomeSeed::new(20).expect("seed");
-            let root = seed.materialize().expect("materialize");
+            let seed = HomeSeed::new(20, 0).expect("seed");
+            let seeded = seed.materialize().expect("materialize");
+            let root = seeded.root().to_path_buf();
             let recent = RecentFiles::load(&root.join("recent.ron")).expect("recent.ron loads");
             assert_eq!(recent.len(), 20);
             assert!(recent.entries().iter().all(|e| {
@@ -6929,7 +7118,7 @@ mod tests {
             });
             assert!(cx.debug_bounds("home-recent-card-5").is_some());
             assert!(cx.debug_bounds("home-recent-card-6").is_none());
-            remove_home_state(&root);
+            drop(seeded);
         }
 
         /// The headless window is never active, so its report may carry only the two warnings

@@ -131,6 +131,31 @@ pub fn load_brand_fonts(cx: &App) -> gpui::Result<()> {
     ])
 }
 
+/// The logical size Home and First boot are laid out for, in place of the window's. The golden
+/// suite sets it, because its window must be larger than the image it takes (U9.5).
+#[doc(hidden)]
+pub struct ScreenSizeOverride(pub gpui::Size<gpui::Pixels>);
+
+impl gpui::Global for ScreenSizeOverride {}
+
+/// Width and height a whole-window screen has to fill: the window without the shadow that Linux
+/// client decorations draw around it.
+pub(crate) fn screen_size(window: &gpui::Window, cx: &App) -> (f32, f32) {
+    if let Some(ScreenSizeOverride(size)) = cx.try_global() {
+        return (f32::from(size.width), f32::from(size.height));
+    }
+    let viewport = window.viewport_size();
+    let inset = if cfg!(target_os = "linux") {
+        f32::from(window.client_inset().unwrap_or_default()) * 2.0
+    } else {
+        0.0
+    };
+    (
+        (f32::from(viewport.width) - inset).max(0.0),
+        (f32::from(viewport.height) - inset).max(0.0),
+    )
+}
+
 #[doc(hidden)]
 pub fn load_fonts_with(
     cx: &App,
