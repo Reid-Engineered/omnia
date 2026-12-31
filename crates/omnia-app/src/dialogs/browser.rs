@@ -101,7 +101,7 @@ pub enum Stop {
 /// Event emitted by [`ComponentBrowserDialog`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentBrowserEvent {
-    /// Place the chosen catalog part by canonical `source_id` (e.g. `"omnia:ne555"`).
+    /// Place the chosen catalog part by canonical `source_id` (e.g. `"omnia:lm358"`).
     Place(Arc<str>),
     /// Dismiss the browser without placing a part.
     Cancel,
@@ -794,7 +794,7 @@ fn match_terms(part: &PartSummary, terms: &[String]) -> Option<u8> {
                 .and_then(|prefix| prefix.chars().next_back())
                 .is_some_and(|ch| !ch.is_ascii_digit())
         {
-            // e.g. "555" matches NE555 / LM555 / TLC555 ahead of 2N5551.
+            // e.g. "337" matches LM337 ahead of BC337-25.
             1
         } else if name_l.starts_with(term.as_str()) {
             2
@@ -1064,7 +1064,7 @@ mod tests {
     use std::rc::Rc;
 
     #[gpui::test]
-    fn browser_searches_555_mosfet_regulator_and_filters_by_fidelity(cx: &mut TestAppContext) {
+    fn browser_searches_number_mosfet_regulator_and_filters_by_fidelity(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_global(ActiveTheme::default());
         });
@@ -1091,17 +1091,13 @@ mod tests {
             })
             .unwrap();
 
-        // Searching "555" finds 555 timer ICs and ranks them ahead of 2N5551.
+        // Searching "337" ranks the LM337 ahead of the BC337 gain groups.
         window
             .update(cx, |dialog, window, cx| {
-                dialog.set_search_text("555", Some(window), cx);
-                assert!(dialog.match_count() >= 5);
-                let top = dialog.selected_part().expect("555 match");
-                assert!(
-                    top.name.ends_with("555"),
-                    "expected 555 timer first, got {}",
-                    top.name
-                );
+                dialog.set_search_text("337", Some(window), cx);
+                assert!(dialog.match_count() >= 3);
+                let top = dialog.selected_part().expect("337 match");
+                assert_eq!(&*top.name, "LM337");
             })
             .unwrap();
 
@@ -1141,18 +1137,18 @@ mod tests {
             })
             .unwrap();
 
-        // Searching "ne555" and confirming emits Place("omnia:ne555").
+        // Searching "lm358" and confirming emits Place("omnia:lm358").
         window
             .update(cx, |dialog, window, cx| {
                 dialog.set_fidelity(None, cx);
-                dialog.set_search_text("ne555", Some(window), cx);
+                dialog.set_search_text("lm358", Some(window), cx);
                 dialog.place_selected(cx);
             })
             .unwrap();
 
         assert_eq!(
             *emitted.borrow(),
-            vec![ComponentBrowserEvent::Place(Arc::from("omnia:ne555"))]
+            vec![ComponentBrowserEvent::Place(Arc::from("omnia:lm358"))]
         );
     }
 
@@ -1163,7 +1159,7 @@ mod tests {
         window
             .update(cx, |dialog, window, cx| {
                 for (query, name, model) in [
-                    ("ne555", "NE555", Some(".subckt OM_TIMER_555")),
+                    ("lm358", "LM358", Some(".subckt OM_OPAMP_LM358")),
                     ("bat54", "BAT54", Some(".model OM_SCHOTTKY_SIG")),
                     ("lm2596-5.0", "LM2596", None),
                 ] {
@@ -1183,7 +1179,7 @@ mod tests {
                 // A family with no matches stays listed, and the details empty with the list.
                 dialog.set_category(Some("Relays".to_owned()), cx);
                 assert_eq!(dialog.match_count(), 6);
-                dialog.set_search_text("ne555", Some(window), cx);
+                dialog.set_search_text("lm358", Some(window), cx);
                 assert_eq!(dialog.match_count(), 0);
                 assert!(dialog.categories.contains(&("Relays".into(), 0)));
                 assert!(dialog.selected_part().is_none() && dialog.selected_model.is_none());
@@ -1243,7 +1239,7 @@ mod tests {
         for typed in [false, true] {
             let mut order = vec![Stop::Search];
             if typed {
-                cx.simulate_input("555");
+                cx.simulate_input("358");
                 cx.run_until_parked();
                 order.push(Stop::ClearSearch);
             }
@@ -1273,7 +1269,7 @@ mod tests {
         let (h, cx) = open_in_shell(cx);
         for tabs in 0..5 {
             let browser = dialog(&h, cx).unwrap();
-            cx.simulate_input("555");
+            cx.simulate_input("358");
             for _ in 0..tabs {
                 keys(cx, "tab");
             }
@@ -1295,7 +1291,7 @@ mod tests {
         let (h, cx) = open_in_shell(cx);
         for selector in ["browser-fid-schematic", "browser-fid-verified"] {
             let browser = dialog(&h, cx).unwrap();
-            cx.simulate_input("ne555");
+            cx.simulate_input("lm358");
             keys(cx, "tab tab");
             assert_eq!(focused_stop(&browser, cx), Some(Stop::Place));
             let at = cx.debug_bounds(selector).expect(selector).center();
@@ -1350,7 +1346,7 @@ mod tests {
             (3, "enter"),
             (4, "enter"),
         ] {
-            cx.simulate_input("ne555");
+            cx.simulate_input("lm358");
             for _ in 0..tabs {
                 keys(cx, "tab");
             }
@@ -1366,7 +1362,7 @@ mod tests {
                 let doc = document.read(cx).doc().clone();
                 doc.update(cx, |doc, _| {
                     let (_, def) = doc.part_defs().next().expect("a placed part");
-                    assert_eq!(&*def.source_id, "omnia:ne555");
+                    assert_eq!(&*def.source_id, "omnia:lm358");
                     assert_eq!(doc.part_count(), 1);
                     doc.undo().expect("undo placement");
                 });
@@ -1375,7 +1371,7 @@ mod tests {
         }
         for key in ["enter", "space"] {
             let browser = dialog(&h, cx).unwrap();
-            cx.simulate_input("ne555");
+            cx.simulate_input("lm358");
             keys(cx, "tab");
             assert_eq!(focused_stop(&browser, cx), Some(Stop::ClearSearch));
             keys(cx, key);
@@ -1518,10 +1514,10 @@ mod tests {
         let (h, cx) = crate::shell::test_support::open(cx);
         let sheet_center = cx.debug_bounds("sheet-area").unwrap().center();
 
-        // Arm placement of a specific catalog part (`omnia:ne555`) and click on the sheet.
+        // Arm placement of a specific catalog part (`omnia:lm358`) and click on the sheet.
         cx.update(|window, cx| {
             h.workspace.update(cx, |ws, cx| {
-                ws.place_catalog_part(Arc::from("omnia:ne555"), window, cx);
+                ws.place_catalog_part(Arc::from("omnia:lm358"), window, cx);
             });
         });
         cx.run_until_parked();
@@ -1536,10 +1532,12 @@ mod tests {
             assert_eq!(&*part.designator, "U1");
             let def_id = doc.part_def_id(part_id).expect("embedded def");
             let def = doc.part_def(def_id).expect("def record");
-            assert_eq!(&*def.source_id, "omnia:ne555");
+            assert_eq!(&*def.source_id, "omnia:lm358");
             assert!(
-                def.sim.spice().is_some_and(|s| s.contains("OM_TIMER_555")),
-                "expected embedded 555 SPICE subcircuit"
+                def.sim
+                    .spice()
+                    .is_some_and(|s| s.contains("OM_OPAMP_LM358")),
+                "expected embedded op-amp SPICE subcircuit"
             );
         });
     }

@@ -192,7 +192,6 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_RLY_24V_NO SW(RON=0.05 ROFF=1e8 VT=9.85 VH=5.05)\n.model OM_RLY_24V_NC SW(RON=1e8 ROFF=0.025 VT=9.85 VH=5.05)\n.subckt OM_RELAY_SPDT_24V c1 c2 com nc no\nRcoil c1 n1 1100\nLcoil n1 c2 2.0\nSno1 com no c1 n1 OM_RLY_24V_NO\nSno2 com no n1 c1 OM_RLY_24V_NO\nSnc1 com n2 c1 n1 OM_RLY_24V_NC\nSnc2 n2 nc n1 c1 OM_RLY_24V_NC\n.ends OM_RELAY_SPDT_24V\n",
     ".model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.05 VH=1.05)\n.model OM_RLY_5V_NC SW(RON=1e8 ROFF=0.025 VT=2.05 VH=1.05)\n.subckt OM_RELAY_G5LE_5V c1 c2 com nc no\nRcoil c1 n1 63\nLcoil n1 c2 0.12\nSno1 com no c1 n1 OM_RLY_5V_NO\nSno2 com no n1 c1 OM_RLY_5V_NO\nSnc1 com n2 c1 n1 OM_RLY_5V_NC\nSnc2 n2 nc n1 c1 OM_RLY_5V_NC\n.ends OM_RELAY_G5LE_5V\n",
     ".model OM_RECT_UFAST_1A D(IS=6e-9 N=1.92 RS=0.060 CJO=12p VJ=0.7 M=0.33 TT=55n BV=1100 IBV=10u)\n",
-    ".model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)\n.model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)\n.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.4 KP=6 LAMBDA=0.01)\n.model OM_555_CLMP D(IS=1e-12 N=1 RS=1)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)\n.subckt OM_TIMER_555_CMOS gndp trig out rst ctrl thr dis vcc\nRq vcc gndp 100k\nRdiv1 vcc ctrl 100k\nRdiv2 ctrl vlo 100k\nRdiv3 vlo gndp 100k\nRtrig trig gndp 1e10\nRthr thr gndp 1e10\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* One holding switch is fully on at rest and both are off half way, so solver error on q\n* cannot flip it and it cannot rest half switched.\nCq q gndp 0.2p\nRz q out 1e9\n* Rzc keeps CTRL's equation from being all zeros, which RIS-C rejects as rounding error.\nRzc ctrl q 1e11\nMup q qb v1 v1 OM_555_LCHP W=1u L=1u\nMdn q qb gndp gndp OM_555_LCH W=1u L=1u\n* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by\n* 1 V, so a slow ramp cannot stop half way or turn back.\nGt gndp ct thr ctrl 1m\nGth gndp ct v1 q 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 4k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 800\n* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the\n* threshold must not set the latch again.\nGsh v1 csh trig vlo 1m\nGsq csh v1 q gndp 30u\nRsh csh v1 1k\nMsh qsh csh v1 v1 OM_555_CMPP W=1u L=1u\nRqsh q qsh 8k\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC. It sources through\n* 100 Ohm and sinks through 13 Ohm.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nRhi vcc hx 100\nMhi hx gh out out OM_555_OUT W=1u L=1u\nRlo out lo 13\n* Clamps to both supply pins. The output transistors overlap a little while they change over, so\n* that OUT never floats, and Gbh and Gbl keep a small current going round inside each one that\n* conducts: without it ngspice stops when a settled output drives a large coupling capacitor.\nDcp out vcc OM_555_CLMP\nDcn gndp out OM_555_CLMP\nGbh out hx q gndp 30u\nGbl gndp lo qb gndp 30u\nMlo lo qb gndp gndp OM_555_OUT W=1u L=1u\n* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.\nRdg qb dg 10k\nCdg dg gndp 25p\nMdis dis dg gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555_CMOS\n",
     ".model OM_MOS_IRF1404_M NMOS(LEVEL=1 VTO=3 KP=46 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF1404_D D(IS=1e-11 N=1.3 CJO=120p BV=48 IBV=100u)\n.subckt OM_MOS_IRF1404 d g s\nM1 d g s s OM_MOS_IRF1404_M\nD1 s d OM_MOS_IRF1404_D\n.ends OM_MOS_IRF1404\n",
     ".model OM_MOS_IRF3205_M NMOS(LEVEL=1 VTO=3 KP=23 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF3205_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRF3205 d g s\nM1 d g s s OM_MOS_IRF3205_M\nD1 s d OM_MOS_IRF3205_D\n.ends OM_MOS_IRF3205\n",
     ".model OM_MOS_IRF3710_M NMOS(LEVEL=1 VTO=3 KP=8 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF3710_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF3710 d g s\nM1 d g s s OM_MOS_IRF3710_M\nD1 s d OM_MOS_IRF3710_D\n.ends OM_MOS_IRF3710\n",
@@ -247,7 +246,6 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_317 in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.0525\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_317\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_337 in adj out\nVref adj nr 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl adj nfl 0.0525\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRadj in adj 1e6\nMadj adj in in in OM_REG_ADJ W=1.3u L=1u\nRb out adj 1e6\n.ends OM_REG_337\n",
     ".model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)\n.subckt OM_SENS_LM35 vcc out gndp\nRq vcc gndp 80k\nVout n1 gndp 0.25\nM1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u\nRout n2 out 10\nRpd out gndp 1e6\n.ends OM_SENS_LM35\n",
-    ".model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)\n.model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)\n.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.4 KP=6 LAMBDA=0.01)\n.model OM_555_CLMP D(IS=1e-12 N=1 RS=1)\n.model OM_555_DARL D(IS=1e-11 N=2.5 RS=4)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)\n.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc\n* 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.\nRq vcc gndp 1.9k\nRdiv1 vcc ctrl 5k\nRdiv2 ctrl vlo 5k\nRdiv3 vlo gndp 5k\nRtrig trig gndp 5e7\nRthr thr gndp 5e7\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* One holding switch is fully on at rest and both are off half way, so solver error on q\n* cannot flip it and it cannot rest half switched.\nCq q gndp 0.2p\nRz q out 1e9\n* Rzc keeps CTRL's equation from being all zeros, which RIS-C rejects as rounding error.\nRzc ctrl q 1e11\nMup q qb v1 v1 OM_555_LCHP W=1u L=1u\nMdn q qb gndp gndp OM_555_LCH W=1u L=1u\n* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by\n* 1 V, so a slow ramp cannot stop half way or turn back.\nGt gndp ct thr ctrl 1m\nGth gndp ct v1 q 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 4k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 800\n* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the\n* threshold must not set the latch again.\nGsh v1 csh trig vlo 1m\nGsq csh v1 q gndp 30u\nRsh csh v1 1k\nMsh qsh csh v1 v1 OM_555_CMPP W=1u L=1u\nRqsh q qsh 8k\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT. Dh is the drop of the Darlington that pulls\n* OUT up: 1.1 V at 0.4 mA and 2.3 V at 200 mA. The low side sinks 200 mA at 2.4 V.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nDh vcc hx OM_555_DARL\nRhx vcc hx 1meg\nMhi hx gh out out OM_555_OUT W=1u L=1u\nRlo out lo 12\n* Clamps to both supply pins. The output transistors overlap a little while they change over, so\n* that OUT never floats, and Gbh and Gbl keep a small current going round inside each one that\n* conducts: without it ngspice stops when a settled output drives a large coupling capacitor.\nDcp out vcc OM_555_CLMP\nDcn gndp out OM_555_CLMP\nGbh out hx q gndp 30u\nGbl gndp lo qb gndp 30u\nMlo lo qb gndp gndp OM_555_OUT W=1u L=1u\n* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.\nRdg qb dg 10k\nCdg dg gndp 25p\nMdis dis dg gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.model OM_OA_IQ NMOS(LEVEL=1 VTO=-1 KP=200u LAMBDA=0)\n.subckt OM_OPAMP_741 inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nMq vcc vee vee vee OM_OA_IQ W=17u L=1u\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 159.2e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OM_OPAMP_741\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)\n.subckt OM_REG_78_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nMq in gndp gndp gndp OM_REG_IQ W=5u L=1u\nRb out gndp 100k\n.ends OM_REG_78_5V\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)\n.subckt OM_REG_78_6V in gndp out\nVref nr gndp 6.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nMq in gndp gndp gndp OM_REG_IQ W=5u L=1u\nRb out gndp 100k\n.ends OM_REG_78_6V\n",
@@ -7451,86 +7449,6 @@ static PART_HER108_PINS: &[BuiltinPin] = &[
 
 static PART_HER108_PARAMS: &[BuiltinParamSpec] = &[];
 
-static PART_ICM7555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_ICM7555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_ICM7555_PARAMS: &[BuiltinParamSpec] = &[];
-
 static PART_INDUCTOR_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -5_080_000,
@@ -10962,86 +10880,6 @@ static PART_LM393_PINS: &[BuiltinPin] = &[
 
 static PART_LM393_PARAMS: &[BuiltinParamSpec] = &[];
 
-static PART_LM555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_LM555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_LM555_PARAMS: &[BuiltinParamSpec] = &[];
-
 static PART_LM741_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -11_430_000,
@@ -11446,86 +11284,6 @@ static PART_LM7915_PINS: &[BuiltinPin] = &[
 ];
 
 static PART_LM7915_PARAMS: &[BuiltinParamSpec] = &[];
-
-static PART_LMC555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_LMC555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_LMC555_PARAMS: &[BuiltinParamSpec] = &[];
 
 static PART_LMV358_LOCAL_PINS: &[Pt] = &[
     Pt {
@@ -13943,166 +13701,6 @@ static PART_NE5534_PINS: &[BuiltinPin] = &[
 
 static PART_NE5534_PARAMS: &[BuiltinParamSpec] = &[];
 
-static PART_NE555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_NE555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_NE555_PARAMS: &[BuiltinParamSpec] = &[];
-
-static PART_NE556_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_NE556_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "14",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_NE556_PARAMS: &[BuiltinParamSpec] = &[];
-
 static PART_NJM4580_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -11_430_000,
@@ -15667,86 +15265,6 @@ static PART_S8550_PINS: &[BuiltinPin] = &[
 
 static PART_S8550_PARAMS: &[BuiltinParamSpec] = &[];
 
-static PART_SA555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_SA555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_SA555_PARAMS: &[BuiltinParamSpec] = &[];
-
 static PART_SB540_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -5_080_000,
@@ -15792,86 +15310,6 @@ static PART_SB560_PINS: &[BuiltinPin] = &[
 ];
 
 static PART_SB560_PARAMS: &[BuiltinParamSpec] = &[];
-
-static PART_SE555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_SE555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_SE555_PARAMS: &[BuiltinParamSpec] = &[];
 
 static PART_SFH203_LOCAL_PINS: &[Pt] = &[
     Pt {
@@ -18188,86 +17626,6 @@ static PART_TLC3702_PINS: &[BuiltinPin] = &[
 
 static PART_TLC3702_PARAMS: &[BuiltinParamSpec] = &[];
 
-static PART_TLC555_LOCAL_PINS: &[Pt] = &[
-    Pt {
-        x: -11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: -11_430_000,
-        y: 7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -7_620_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: -3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 3_810_000,
-    },
-    Pt {
-        x: 11_430_000,
-        y: 7_620_000,
-    },
-];
-
-static PART_TLC555_PINS: &[BuiltinPin] = &[
-    BuiltinPin {
-        number: "8",
-        name: "vcc",
-        role: PinRole::Power,
-    },
-    BuiltinPin {
-        number: "4",
-        name: "rst",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "6",
-        name: "thr",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "2",
-        name: "trig",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "7",
-        name: "dis",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "3",
-        name: "out",
-        role: PinRole::Output,
-    },
-    BuiltinPin {
-        number: "5",
-        name: "ctrl",
-        role: PinRole::Input,
-    },
-    BuiltinPin {
-        number: "1",
-        name: "gnd",
-        role: PinRole::Ground,
-    },
-];
-
-static PART_TLC555_PARAMS: &[BuiltinParamSpec] = &[];
-
 static PART_TLP521_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: -7_620_000,
@@ -20132,7 +19490,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: true,
         local_pins: PART_1N4001G_LOCAL_PINS,
         local_bounds: Rect {
@@ -20181,7 +19539,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N4004G_LOCAL_PINS,
         local_bounds: Rect {
@@ -20230,7 +19588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N4007G_LOCAL_PINS,
         local_bounds: Rect {
@@ -20278,7 +19636,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N4448_LOCAL_PINS,
         local_bounds: Rect {
@@ -20663,7 +20021,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N5400_LOCAL_PINS,
         local_bounds: Rect {
@@ -20712,7 +20070,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N5401_LOCAL_PINS,
         local_bounds: Rect {
@@ -20761,7 +20119,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N5402_LOCAL_PINS,
         local_bounds: Rect {
@@ -20810,7 +20168,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N5404_LOCAL_PINS,
         local_bounds: Rect {
@@ -20859,7 +20217,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N5406_LOCAL_PINS,
         local_bounds: Rect {
@@ -20908,7 +20266,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N5408_LOCAL_PINS,
         local_bounds: Rect {
@@ -21244,7 +20602,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "signal", "switching", "1N914"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_1N914_LOCAL_PINS,
         local_bounds: Rect {
@@ -21294,7 +20652,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_2N2222A_LOCAL_PINS,
         local_bounds: Rect {
@@ -21344,7 +20702,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_2N2369_LOCAL_PINS,
         local_bounds: Rect {
@@ -21393,7 +20751,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_2N2907A_LOCAL_PINS,
         local_bounds: Rect {
@@ -21443,7 +20801,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(88),
+        symbol: SymbolId(87),
         symbol_default: false,
         local_pins: PART_2N3055_LOCAL_PINS,
         local_bounds: Rect {
@@ -21492,7 +20850,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(98),
+        symbol: SymbolId(97),
         symbol_default: true,
         local_pins: PART_2N3819_LOCAL_PINS,
         local_bounds: Rect {
@@ -21541,7 +20899,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: true,
         local_pins: PART_2N3904_LOCAL_PINS,
         local_bounds: Rect {
@@ -21591,7 +20949,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: true,
         local_pins: PART_2N3906_LOCAL_PINS,
         local_bounds: Rect {
@@ -21640,7 +20998,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_2N4401_LOCAL_PINS,
         local_bounds: Rect {
@@ -21689,7 +21047,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_2N4403_LOCAL_PINS,
         local_bounds: Rect {
@@ -21737,7 +21095,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(70),
+        symbol: SymbolId(69),
         symbol_default: true,
         local_pins: PART_2N5060_LOCAL_PINS,
         local_bounds: Rect {
@@ -21778,7 +21136,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["power-control", "behavioural-model", "scr", "thyristor"],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(70),
+        symbol: SymbolId(69),
         symbol_default: false,
         local_pins: PART_2N5064_LOCAL_PINS,
         local_bounds: Rect {
@@ -21827,7 +21185,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_2N5087_LOCAL_PINS,
         local_bounds: Rect {
@@ -21877,7 +21235,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_2N5088_LOCAL_PINS,
         local_bounds: Rect {
@@ -21926,7 +21284,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_2N5401_LOCAL_PINS,
         local_bounds: Rect {
@@ -22119,7 +21477,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_2N5551_LOCAL_PINS,
         local_bounds: Rect {
@@ -22170,7 +21528,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(93),
+        symbol: SymbolId(92),
         symbol_default: true,
         local_pins: PART_2N7000_LOCAL_PINS,
         local_bounds: Rect {
@@ -22220,7 +21578,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(94),
+        symbol: SymbolId(93),
         symbol_default: true,
         local_pins: PART_2N7002_LOCAL_PINS,
         local_bounds: Rect {
@@ -22268,7 +21626,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(90),
+        symbol: SymbolId(89),
         symbol_default: true,
         local_pins: PART_2SA1015_LOCAL_PINS,
         local_bounds: Rect {
@@ -22318,7 +21676,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(91),
+        symbol: SymbolId(90),
         symbol_default: false,
         local_pins: PART_2SA1943_LOCAL_PINS,
         local_bounds: Rect {
@@ -22367,7 +21725,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(86),
+        symbol: SymbolId(85),
         symbol_default: true,
         local_pins: PART_2SC1815_LOCAL_PINS,
         local_bounds: Rect {
@@ -22417,7 +21775,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(87),
+        symbol: SymbolId(86),
         symbol_default: false,
         local_pins: PART_2SC5200_LOCAL_PINS,
         local_bounds: Rect {
@@ -22465,7 +21823,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(81),
+        symbol: SymbolId(80),
         symbol_default: true,
         local_pins: PART_4N25_LOCAL_PINS,
         local_bounds: Rect {
@@ -22512,7 +21870,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(81),
+        symbol: SymbolId(80),
         symbol_default: false,
         local_pins: PART_4N26_LOCAL_PINS,
         local_bounds: Rect {
@@ -22559,7 +21917,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(81),
+        symbol: SymbolId(80),
         symbol_default: false,
         local_pins: PART_4N35_LOCAL_PINS,
         local_bounds: Rect {
@@ -22606,7 +21964,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(81),
+        symbol: SymbolId(80),
         symbol_default: false,
         local_pins: PART_4N36_LOCAL_PINS,
         local_bounds: Rect {
@@ -22654,7 +22012,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_6A10_LOCAL_PINS,
         local_bounds: Rect {
@@ -22899,7 +22257,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(79),
+        symbol: SymbolId(78),
         symbol_default: true,
         local_pins: PART_74HC125_LOCAL_PINS,
         local_bounds: Rect {
@@ -22947,7 +22305,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(80),
+        symbol: SymbolId(79),
         symbol_default: true,
         local_pins: PART_74HC126_LOCAL_PINS,
         local_bounds: Rect {
@@ -24063,7 +23421,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(119),
+        symbol: SymbolId(117),
         symbol_default: true,
         local_pins: PART_78L05_LOCAL_PINS,
         local_bounds: Rect {
@@ -24112,7 +23470,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(119),
+        symbol: SymbolId(117),
         symbol_default: false,
         local_pins: PART_78L09_LOCAL_PINS,
         local_bounds: Rect {
@@ -24161,7 +23519,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(119),
+        symbol: SymbolId(117),
         symbol_default: false,
         local_pins: PART_78L12_LOCAL_PINS,
         local_bounds: Rect {
@@ -24210,7 +23568,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: false,
         local_pins: PART_79L05_LOCAL_PINS,
         local_bounds: Rect {
@@ -24251,7 +23609,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["sensor", "schematic-only", "hall", "magnetic", "switch"],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(122),
+        symbol: SymbolId(120),
         symbol_default: false,
         local_pins: PART_A3144_LOCAL_PINS,
         local_bounds: Rect {
@@ -24287,7 +23645,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "mains", "ac", "power"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_AC_HMAINS_HINLET_LOCAL_PINS,
         local_bounds: Rect {
@@ -24323,7 +23681,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["sensor", "behavioural-model", "current", "hall", "ACS712"],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_ACS712_H05B_LOCAL_PINS,
         local_bounds: Rect {
@@ -24364,7 +23722,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["sensor", "behavioural-model", "current", "hall", "ACS712"],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_ACS712_H20A_LOCAL_PINS,
         local_bounds: Rect {
@@ -24412,7 +23770,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_AD8051_LOCAL_PINS,
         local_bounds: Rect {
@@ -24464,7 +23822,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_AD820_LOCAL_PINS,
         local_bounds: Rect {
@@ -24516,7 +23874,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(107),
+        symbol: SymbolId(106),
         symbol_default: false,
         local_pins: PART_AD8605_LOCAL_PINS,
         local_bounds: Rect {
@@ -24569,7 +23927,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: false,
         local_pins: PART_AMS1117_H1_D8_LOCAL_PINS,
         local_bounds: Rect {
@@ -24618,7 +23976,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: false,
         local_pins: PART_AMS1117_H2_D5_LOCAL_PINS,
         local_bounds: Rect {
@@ -24667,7 +24025,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: false,
         local_pins: PART_AMS1117_H3_D3_LOCAL_PINS,
         local_bounds: Rect {
@@ -24716,7 +24074,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: false,
         local_pins: PART_AMS1117_H5_D0_LOCAL_PINS,
         local_bounds: Rect {
@@ -24765,7 +24123,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: false,
         local_pins: PART_AMS1117_HADJ_LOCAL_PINS,
         local_bounds: Rect {
@@ -24815,7 +24173,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(94),
+        symbol: SymbolId(93),
         symbol_default: false,
         local_pins: PART_AO3400A_LOCAL_PINS,
         local_bounds: Rect {
@@ -24865,7 +24223,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(96),
+        symbol: SymbolId(95),
         symbol_default: false,
         local_pins: PART_AO3401A_LOCAL_PINS,
         local_bounds: Rect {
@@ -24914,7 +24272,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(78),
+        symbol: SymbolId(77),
         symbol_default: true,
         local_pins: PART_AP2112K_H3_D3_LOCAL_PINS,
         local_bounds: Rect {
@@ -24955,7 +24313,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "dc-jack", "barrel", "power"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_BARREL_HJACK_H5_D5_LOCAL_PINS,
         local_bounds: Rect {
@@ -24991,7 +24349,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "signal", "low-leakage", "SMD"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(103),
+        symbol: SymbolId(102),
         symbol_default: false,
         local_pins: PART_BAS116_LOCAL_PINS,
         local_bounds: Rect {
@@ -25033,7 +24391,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "signal", "SMD", "SOT-23"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(103),
+        symbol: SymbolId(102),
         symbol_default: true,
         local_pins: PART_BAS16_LOCAL_PINS,
         local_bounds: Rect {
@@ -25165,7 +24523,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(104),
+        symbol: SymbolId(103),
         symbol_default: true,
         local_pins: PART_BAT54_LOCAL_PINS,
         local_bounds: Rect {
@@ -25826,7 +25184,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "signal", "low-leakage", "SMD"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(82),
+        symbol: SymbolId(81),
         symbol_default: false,
         local_pins: PART_BAV199_LOCAL_PINS,
         local_bounds: Rect {
@@ -25873,7 +25231,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_BAV21_LOCAL_PINS,
         local_bounds: Rect {
@@ -25915,7 +25273,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "signal", "SMD", "BAV99"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(82),
+        symbol: SymbolId(81),
         symbol_default: true,
         local_pins: PART_BAV99_LOCAL_PINS,
         local_bounds: Rect {
@@ -26255,7 +25613,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(100),
+        symbol: SymbolId(99),
         symbol_default: true,
         local_pins: PART_BC517_LOCAL_PINS,
         local_bounds: Rect {
@@ -26451,7 +25809,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(86),
+        symbol: SymbolId(85),
         symbol_default: false,
         local_pins: PART_BD139_LOCAL_PINS,
         local_bounds: Rect {
@@ -26501,7 +25859,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(90),
+        symbol: SymbolId(89),
         symbol_default: false,
         local_pins: PART_BD140_LOCAL_PINS,
         local_bounds: Rect {
@@ -27036,7 +26394,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(94),
+        symbol: SymbolId(93),
         symbol_default: false,
         local_pins: PART_BSS138_LOCAL_PINS,
         local_bounds: Rect {
@@ -27086,7 +26444,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(96),
+        symbol: SymbolId(95),
         symbol_default: true,
         local_pins: PART_BSS84_LOCAL_PINS,
         local_bounds: Rect {
@@ -27133,7 +26491,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(71),
+        symbol: SymbolId(70),
         symbol_default: true,
         local_pins: PART_BT136_H600_LOCAL_PINS,
         local_bounds: Rect {
@@ -27180,7 +26538,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(71),
+        symbol: SymbolId(70),
         symbol_default: false,
         local_pins: PART_BT137_H600_LOCAL_PINS,
         local_bounds: Rect {
@@ -27227,7 +26585,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(71),
+        symbol: SymbolId(70),
         symbol_default: false,
         local_pins: PART_BT138_H600_LOCAL_PINS,
         local_bounds: Rect {
@@ -27274,7 +26632,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(71),
+        symbol: SymbolId(70),
         symbol_default: false,
         local_pins: PART_BT139_H600_LOCAL_PINS,
         local_bounds: Rect {
@@ -27321,7 +26679,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(101),
+        symbol: SymbolId(100),
         symbol_default: false,
         local_pins: PART_BT151_H500R_LOCAL_PINS,
         local_bounds: Rect {
@@ -27368,7 +26726,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(71),
+        symbol: SymbolId(70),
         symbol_default: false,
         local_pins: PART_BTA16_H600B_LOCAL_PINS,
         local_bounds: Rect {
@@ -28853,7 +28211,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(101),
+        symbol: SymbolId(100),
         symbol_default: true,
         local_pins: PART_C106D_LOCAL_PINS,
         local_bounds: Rect {
@@ -29229,7 +28587,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "C",
-        symbol: SymbolId(76),
+        symbol: SymbolId(75),
         symbol_default: true,
         local_pins: PART_CAP_HMLCC_H100N_LOCAL_PINS,
         local_bounds: Rect {
@@ -29276,7 +28634,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "C",
-        symbol: SymbolId(76),
+        symbol: SymbolId(75),
         symbol_default: false,
         local_pins: PART_CAP_HMLCC_H10U_LOCAL_PINS,
         local_bounds: Rect {
@@ -29323,7 +28681,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "C",
-        symbol: SymbolId(76),
+        symbol: SymbolId(75),
         symbol_default: false,
         local_pins: PART_CAP_HMLCC_H1U_LOCAL_PINS,
         local_bounds: Rect {
@@ -29501,7 +28859,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(114),
+        symbol: SymbolId(113),
         symbol_default: true,
         local_pins: PART_CD4001_LOCAL_PINS,
         local_bounds: Rect {
@@ -29646,7 +29004,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(116),
+        symbol: SymbolId(115),
         symbol_default: true,
         local_pins: PART_CD4013_LOCAL_PINS,
         local_bounds: Rect {
@@ -30026,7 +29384,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(94),
+        symbol: SymbolId(93),
         symbol_default: false,
         local_pins: PART_DMG2302U_LOCAL_PINS,
         local_bounds: Rect {
@@ -30075,7 +29433,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(96),
+        symbol: SymbolId(95),
         symbol_default: false,
         local_pins: PART_DMG2305UX_LOCAL_PINS,
         local_bounds: Rect {
@@ -30122,7 +29480,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(84),
+        symbol: SymbolId(83),
         symbol_default: false,
         local_pins: PART_DRV8833_LOCAL_PINS,
         local_bounds: Rect {
@@ -30336,7 +29694,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: false,
         local_pins: PART_FQP27P06_LOCAL_PINS,
         local_bounds: Rect {
@@ -30386,7 +29744,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_FQP30N06L_LOCAL_PINS,
         local_bounds: Rect {
@@ -30433,7 +29791,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_FR104_LOCAL_PINS,
         local_bounds: Rect {
@@ -30481,7 +29839,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_FR107_LOCAL_PINS,
         local_bounds: Rect {
@@ -30746,7 +30104,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "K",
-        symbol: SymbolId(124),
+        symbol: SymbolId(122),
         symbol_default: true,
         local_pins: PART_G2R_H1_H24V_LOCAL_PINS,
         local_bounds: Rect {
@@ -30793,7 +30151,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "K",
-        symbol: SymbolId(123),
+        symbol: SymbolId(121),
         symbol_default: true,
         local_pins: PART_G5LE_H1_H5V_LOCAL_PINS,
         local_bounds: Rect {
@@ -30870,7 +30228,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "header", "2.54mm", "2-pin"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: true,
         local_pins: PART_HDR_H1X2_LOCAL_PINS,
         local_bounds: Rect {
@@ -30906,7 +30264,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "header", "2.54mm", "4-pin"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(75),
+        symbol: SymbolId(74),
         symbol_default: true,
         local_pins: PART_HDR_H1X4_LOCAL_PINS,
         local_bounds: Rect {
@@ -30948,7 +30306,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_HER108_LOCAL_PINS,
         local_bounds: Rect {
@@ -30974,47 +30332,6 @@ pub static BUILTINS: &[BuiltinPart] = &[
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/diodes/power-rectifiers.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "icm7555",
-        source_id: "omnia:icm7555",
-        content_hash: [
-            0x4e, 0x4f, 0xb7, 0x6d, 0x4a, 0x3f, 0x30, 0x69, 0xbc, 0xbf, 0xee, 0x57, 0xf6, 0x65,
-            0xeb, 0xfc, 0xaf, 0x80, 0xb7, 0x20, 0xab, 0x1c, 0x48, 0xb1, 0x5f, 0x61, 0x1a, 0xb1,
-            0x5f, 0x50, 0xce, 0x93,
-        ],
-        name: "ICM7555",
-        category: "Timers & Oscillators",
-        description: "General-purpose CMOS 555 timer IC. Behavioural SPICE 555 macromodel.",
-        tags: &["timer", "analog", "behavioural-model", "555", "cmos"],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: false,
-        local_pins: PART_ICM7555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_ICM7555_PINS,
-        params: PART_ICM7555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555_CMOS",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[183],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -31073,7 +30390,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_IR2104_LOCAL_PINS,
         local_bounds: Rect {
@@ -31117,7 +30434,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF1404_LOCAL_PINS,
         local_bounds: Rect {
@@ -31136,7 +30453,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF1404",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[184],
+            spice: SPICE_DECKS[183],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31167,7 +30484,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF3205_LOCAL_PINS,
         local_bounds: Rect {
@@ -31186,7 +30503,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF3205",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[185],
+            spice: SPICE_DECKS[184],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31216,7 +30533,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF3710_LOCAL_PINS,
         local_bounds: Rect {
@@ -31235,7 +30552,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF3710",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[186],
+            spice: SPICE_DECKS[185],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31266,7 +30583,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: false,
         local_pins: PART_IRF4905_LOCAL_PINS,
         local_bounds: Rect {
@@ -31285,7 +30602,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF4905",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[187],
+            spice: SPICE_DECKS[186],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31315,7 +30632,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF520N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31334,7 +30651,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF520N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[188],
+            spice: SPICE_DECKS[187],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31365,7 +30682,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF530N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31384,7 +30701,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF530N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[189],
+            spice: SPICE_DECKS[188],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31415,7 +30732,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF540N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31434,7 +30751,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF540N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[190],
+            spice: SPICE_DECKS[189],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31465,7 +30782,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF640N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31484,7 +30801,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF640N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[191],
+            spice: SPICE_DECKS[190],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31515,7 +30832,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF740_LOCAL_PINS,
         local_bounds: Rect {
@@ -31534,7 +30851,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF740",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[192],
+            spice: SPICE_DECKS[191],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31565,7 +30882,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRF840_LOCAL_PINS,
         local_bounds: Rect {
@@ -31584,7 +30901,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF840",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[193],
+            spice: SPICE_DECKS[192],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31614,7 +30931,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: false,
         local_pins: PART_IRF9530N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31633,7 +30950,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF9530N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[194],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31664,7 +30981,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: true,
         local_pins: PART_IRF9540N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31683,7 +31000,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF9540N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[195],
+            spice: SPICE_DECKS[194],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31713,7 +31030,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: false,
         local_pins: PART_IRF9Z34N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31732,7 +31049,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRF9Z34N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[196],
+            spice: SPICE_DECKS[195],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31763,7 +31080,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRFZ44N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31782,7 +31099,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRFZ44N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[197],
+            spice: SPICE_DECKS[196],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31813,7 +31130,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRL540N_LOCAL_PINS,
         local_bounds: Rect {
@@ -31832,7 +31149,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRL540N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[198],
+            spice: SPICE_DECKS[197],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31863,7 +31180,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRLB8721_LOCAL_PINS,
         local_bounds: Rect {
@@ -31882,7 +31199,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRLB8721",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[199],
+            spice: SPICE_DECKS[198],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31913,7 +31230,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(94),
+        symbol: SymbolId(93),
         symbol_default: false,
         local_pins: PART_IRLML2502_LOCAL_PINS,
         local_bounds: Rect {
@@ -31932,7 +31249,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRLML2502",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[200],
+            spice: SPICE_DECKS[199],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31963,7 +31280,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(96),
+        symbol: SymbolId(95),
         symbol_default: false,
         local_pins: PART_IRLML6402_LOCAL_PINS,
         local_bounds: Rect {
@@ -31982,7 +31299,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRLML6402",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[201],
+            spice: SPICE_DECKS[200],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32013,7 +31330,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_IRLZ34N_LOCAL_PINS,
         local_bounds: Rect {
@@ -32032,7 +31349,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRLZ34N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[202],
+            spice: SPICE_DECKS[201],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32064,7 +31381,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: true,
         local_pins: PART_IRLZ44N_LOCAL_PINS,
         local_bounds: Rect {
@@ -32083,7 +31400,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_IRLZ44N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[203],
+            spice: SPICE_DECKS[202],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32167,7 +31484,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J174",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[204],
+            spice: SPICE_DECKS[203],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32215,7 +31532,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J175",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[204],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32262,7 +31579,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J176",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[206],
+            spice: SPICE_DECKS[205],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32310,7 +31627,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J177",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[207],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32359,7 +31676,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J201",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[208],
+            spice: SPICE_DECKS[207],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32407,7 +31724,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J202",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[208],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32455,7 +31772,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J309",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[210],
+            spice: SPICE_DECKS[209],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32504,7 +31821,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_J310",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[211],
+            spice: SPICE_DECKS[210],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32526,7 +31843,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "jst", "jst-ph", "battery"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_JST_HPH_H2PIN_LOCAL_PINS,
         local_bounds: Rect {
@@ -32562,7 +31879,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "jst", "jst-xh", "2-pin"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_JST_HXH_H2PIN_LOCAL_PINS,
         local_bounds: Rect {
@@ -32598,7 +31915,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "jst", "jst-xh", "4-pin"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(75),
+        symbol: SymbolId(74),
         symbol_default: false,
         local_pins: PART_JST_HXH_H4PIN_LOCAL_PINS,
         local_bounds: Rect {
@@ -32640,7 +31957,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(84),
+        symbol: SymbolId(83),
         symbol_default: true,
         local_pins: PART_L293D_LOCAL_PINS,
         local_bounds: Rect {
@@ -32659,7 +31976,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_L293D",
             terminals: &[0, 1, 2, 3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9, 8],
-            spice: SPICE_DECKS[212],
+            spice: SPICE_DECKS[211],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32687,7 +32004,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_L9110S_LOCAL_PINS,
         local_bounds: Rect {
@@ -32706,7 +32023,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_L9110S",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[212],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32753,7 +32070,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LAMP_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[214],
+            spice: SPICE_DECKS[213],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32800,7 +32117,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LAMP_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[215],
+            spice: SPICE_DECKS[214],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32830,7 +32147,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: false,
         local_pins: PART_LD1117V33_LOCAL_PINS,
         local_bounds: Rect {
@@ -32896,7 +32213,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LDR_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[216],
+            spice: SPICE_DECKS[215],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32943,7 +32260,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LDR_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[216],
+            spice: SPICE_DECKS[215],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32990,7 +32307,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LDR_50K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[217],
+            spice: SPICE_DECKS[216],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33040,7 +32357,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_BLUE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[218],
+            spice: SPICE_DECKS[217],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33090,7 +32407,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_GREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[219],
+            spice: SPICE_DECKS[218],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33140,7 +32457,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_RED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[220],
+            spice: SPICE_DECKS[219],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33190,7 +32507,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_WHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[221],
+            spice: SPICE_DECKS[220],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33240,7 +32557,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_YELLOW",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[222],
+            spice: SPICE_DECKS[221],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33290,7 +32607,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_BLUE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[218],
+            spice: SPICE_DECKS[217],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33340,7 +32657,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_GREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[219],
+            spice: SPICE_DECKS[218],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33390,7 +32707,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_RED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[220],
+            spice: SPICE_DECKS[219],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33440,7 +32757,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_ORANGE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[222],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33489,7 +32806,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_BLUE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[218],
+            spice: SPICE_DECKS[217],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33538,7 +32855,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_GREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[219],
+            spice: SPICE_DECKS[218],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33588,7 +32905,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_HPWHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[224],
+            spice: SPICE_DECKS[223],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33638,7 +32955,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_IR850",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[225],
+            spice: SPICE_DECKS[224],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33688,7 +33005,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_IR940",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[226],
+            spice: SPICE_DECKS[225],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33738,7 +33055,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_PUREGREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[227],
+            spice: SPICE_DECKS[226],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33788,7 +33105,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_RED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[220],
+            spice: SPICE_DECKS[219],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33838,7 +33155,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_UV",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[228],
+            spice: SPICE_DECKS[227],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33887,7 +33204,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_WHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[221],
+            spice: SPICE_DECKS[220],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33936,7 +33253,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_WHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[221],
+            spice: SPICE_DECKS[220],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33985,7 +33302,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_YELLOW",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[222],
+            spice: SPICE_DECKS[221],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34033,7 +33350,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LF353",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[229],
+            spice: SPICE_DECKS[228],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34066,7 +33383,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_LF356_LOCAL_PINS,
         local_bounds: Rect {
@@ -34085,7 +33402,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LF356",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[230],
+            spice: SPICE_DECKS[229],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34118,7 +33435,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_LF411_LOCAL_PINS,
         local_bounds: Rect {
@@ -34137,7 +33454,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LF353",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[229],
+            spice: SPICE_DECKS[228],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34278,7 +33595,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[231],
+            spice: SPICE_DECKS[230],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34493,7 +33810,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_LM2675_H5_D0_LOCAL_PINS,
         local_bounds: Rect {
@@ -34535,7 +33852,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(108),
+        symbol: SymbolId(107),
         symbol_default: false,
         local_pins: PART_LM2901_LOCAL_PINS,
         local_bounds: Rect {
@@ -34554,7 +33871,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[232],
+            spice: SPICE_DECKS[231],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34601,7 +33918,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[232],
+            spice: SPICE_DECKS[231],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34649,7 +33966,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[231],
+            spice: SPICE_DECKS[230],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34702,7 +34019,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_2940_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[233],
+            spice: SPICE_DECKS[232],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34730,7 +34047,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: true,
         local_pins: PART_LM311_LOCAL_PINS,
         local_bounds: Rect {
@@ -34749,7 +34066,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_311",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[234],
+            spice: SPICE_DECKS[233],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34779,7 +34096,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(121),
+        symbol: SymbolId(119),
         symbol_default: true,
         local_pins: PART_LM317_LOCAL_PINS,
         local_bounds: Rect {
@@ -34798,7 +34115,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_317",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[235],
+            spice: SPICE_DECKS[234],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34827,7 +34144,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(105),
+        symbol: SymbolId(104),
         symbol_default: true,
         local_pins: PART_LM324_LOCAL_PINS,
         local_bounds: Rect {
@@ -34846,7 +34163,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[231],
+            spice: SPICE_DECKS[230],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34880,7 +34197,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: false,
         local_pins: PART_LM337_LOCAL_PINS,
         local_bounds: Rect {
@@ -34899,7 +34216,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_337",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[236],
+            spice: SPICE_DECKS[235],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34927,7 +34244,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(108),
+        symbol: SymbolId(107),
         symbol_default: true,
         local_pins: PART_LM339_LOCAL_PINS,
         local_bounds: Rect {
@@ -34946,7 +34263,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[232],
+            spice: SPICE_DECKS[231],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34974,7 +34291,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(72),
+        symbol: SymbolId(71),
         symbol_default: true,
         local_pins: PART_LM35_LOCAL_PINS,
         local_bounds: Rect {
@@ -34993,7 +34310,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_LM35",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[237],
+            spice: SPICE_DECKS[236],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35041,7 +34358,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[231],
+            spice: SPICE_DECKS[230],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35092,53 +34409,12 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[232],
+            spice: SPICE_DECKS[231],
             supply: None,
         },
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/opamps/opamp-families.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "lm555",
-        source_id: "omnia:lm555",
-        content_hash: [
-            0xf8, 0x8f, 0x65, 0x36, 0x57, 0x9c, 0x50, 0xe9, 0x64, 0xd5, 0x76, 0x25, 0x50, 0x84,
-            0xb9, 0xda, 0xf3, 0x9a, 0xc3, 0x2a, 0xc0, 0x8b, 0x74, 0xc6, 0xb2, 0xa3, 0x85, 0xf1,
-            0x51, 0x74, 0xfc, 0x51,
-        ],
-        name: "LM555",
-        category: "Timers & Oscillators",
-        description: "General-purpose bipolar 555 timer IC. Behavioural SPICE 555 macromodel.",
-        tags: &["timer", "analog", "behavioural-model", "555", "oscillator"],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: false,
-        local_pins: PART_LM555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_LM555_PINS,
-        params: PART_LM555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[238],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -35162,7 +34438,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: true,
         local_pins: PART_LM741_LOCAL_PINS,
         local_bounds: Rect {
@@ -35181,7 +34457,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[239],
+            spice: SPICE_DECKS[237],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35234,7 +34510,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[240],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35282,7 +34558,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_6V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[241],
+            spice: SPICE_DECKS[239],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35330,7 +34606,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_8V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[242],
+            spice: SPICE_DECKS[240],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35378,7 +34654,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_9V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[243],
+            spice: SPICE_DECKS[241],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35427,7 +34703,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[244],
+            spice: SPICE_DECKS[242],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35475,7 +34751,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_15V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[245],
+            spice: SPICE_DECKS[243],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35523,7 +34799,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_18V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[246],
+            spice: SPICE_DECKS[244],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35571,7 +34847,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_24V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[247],
+            spice: SPICE_DECKS[245],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35601,7 +34877,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: true,
         local_pins: PART_LM7905_LOCAL_PINS,
         local_bounds: Rect {
@@ -35620,7 +34896,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[248],
+            spice: SPICE_DECKS[246],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35650,7 +34926,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: false,
         local_pins: PART_LM7912_LOCAL_PINS,
         local_bounds: Rect {
@@ -35669,7 +34945,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[249],
+            spice: SPICE_DECKS[247],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35699,7 +34975,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: false,
         local_pins: PART_LM7915_LOCAL_PINS,
         local_bounds: Rect {
@@ -35718,60 +34994,12 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_15V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[250],
+            spice: SPICE_DECKS[248],
             supply: None,
         },
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/power/regulators.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "lmc555",
-        source_id: "omnia:lmc555",
-        content_hash: [
-            0x4b, 0x80, 0xba, 0xb5, 0x75, 0x96, 0x60, 0xdb, 0xd8, 0x6c, 0x8f, 0x96, 0x49, 0x15,
-            0xa6, 0x77, 0x91, 0xbe, 0x70, 0x1a, 0x24, 0x3c, 0x20, 0x58, 0xa6, 0x66, 0x41, 0xd0,
-            0xb0, 0x62, 0xda, 0xe8,
-        ],
-        name: "LMC555",
-        category: "Timers & Oscillators",
-        description: "1.5 V ultra-low-power CMOS 555 timer IC. Behavioural SPICE 555 macromodel.",
-        tags: &[
-            "timer",
-            "analog",
-            "behavioural-model",
-            "555",
-            "cmos",
-            "low-voltage",
-        ],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: false,
-        local_pins: PART_LMC555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_LMC555_PINS,
-        params: PART_LMC555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555_CMOS",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[183],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -35814,7 +35042,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[251],
+            spice: SPICE_DECKS[249],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35840,7 +35068,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4006-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_LOCAL_PINS,
         local_bounds: Rect {
@@ -35860,7 +35088,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35882,7 +35110,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4001-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_LOCAL_PINS,
         local_bounds: Rect {
@@ -35902,7 +35130,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35924,7 +35152,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4002-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_LOCAL_PINS,
         local_bounds: Rect {
@@ -35944,7 +35172,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35966,7 +35194,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Diotec Semiconductor", "1N4148", "generic approximation"],
         datasheet: Some("https://diotec.com/request/datasheet/1n4148.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_LOCAL_PINS,
         local_bounds: Rect {
@@ -36008,7 +35236,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4004-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_LOCAL_PINS,
         local_bounds: Rect {
@@ -36028,7 +35256,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36070,7 +35298,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[253],
+            spice: SPICE_DECKS[251],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36112,7 +35340,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[254],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36154,7 +35382,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[255],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36196,7 +35424,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[256],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36218,7 +35446,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4007-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_LOCAL_PINS,
         local_bounds: Rect {
@@ -36238,7 +35466,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36280,7 +35508,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[254],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36322,7 +35550,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[255],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36364,7 +35592,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[256],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36406,7 +35634,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[253],
+            spice: SPICE_DECKS[251],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36448,7 +35676,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[257],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36470,7 +35698,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4003-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_LOCAL_PINS,
         local_bounds: Rect {
@@ -36490,7 +35718,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36532,7 +35760,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[258],
+            spice: SPICE_DECKS[256],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36574,7 +35802,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[253],
+            spice: SPICE_DECKS[251],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36616,7 +35844,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[257],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36638,7 +35866,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4005-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_LOCAL_PINS,
         local_bounds: Rect {
@@ -36658,7 +35886,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36700,7 +35928,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[254],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36742,7 +35970,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[255],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36784,7 +36012,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[256],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36826,7 +36054,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[254],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36868,7 +36096,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[255],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36910,7 +36138,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[256],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36940,7 +36168,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(119),
+        symbol: SymbolId(117),
         symbol_default: false,
         local_pins: PART_LP2950_H3_D3_LOCAL_PINS,
         local_bounds: Rect {
@@ -36959,7 +36187,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_2950_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[259],
+            spice: SPICE_DECKS[257],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36987,7 +36215,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_LT1011_LOCAL_PINS,
         local_bounds: Rect {
@@ -37006,7 +36234,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_311",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[234],
+            spice: SPICE_DECKS[233],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37080,7 +36308,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(102),
+        symbol: SymbolId(101),
         symbol_default: true,
         local_pins: PART_MAC97A6_LOCAL_PINS,
         local_bounds: Rect {
@@ -37099,7 +36327,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC_SMALL",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[260],
+            spice: SPICE_DECKS[258],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37171,7 +36399,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_MC34063_LOCAL_PINS,
         local_bounds: Rect {
@@ -37213,7 +36441,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_MCP1407_LOCAL_PINS,
         local_bounds: Rect {
@@ -37232,7 +36460,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4420",
             terminals: &[0, 1, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[261],
+            spice: SPICE_DECKS[259],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37262,7 +36490,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: false,
         local_pins: PART_MCP1700_H33_LOCAL_PINS,
         local_bounds: Rect {
@@ -37281,7 +36509,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1700_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[262],
+            spice: SPICE_DECKS[260],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37311,7 +36539,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(120),
+        symbol: SymbolId(118),
         symbol_default: false,
         local_pins: PART_MCP1700_H50_LOCAL_PINS,
         local_bounds: Rect {
@@ -37330,7 +36558,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1700_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[263],
+            spice: SPICE_DECKS[261],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37360,7 +36588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(107),
+        symbol: SymbolId(106),
         symbol_default: true,
         local_pins: PART_MCP6001_LOCAL_PINS,
         local_bounds: Rect {
@@ -37379,7 +36607,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[251],
+            spice: SPICE_DECKS[249],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37432,7 +36660,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[251],
+            spice: SPICE_DECKS[249],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37466,7 +36694,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(105),
+        symbol: SymbolId(104),
         symbol_default: false,
         local_pins: PART_MCP6004_LOCAL_PINS,
         local_bounds: Rect {
@@ -37485,7 +36713,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[251],
+            spice: SPICE_DECKS[249],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37537,7 +36765,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP602",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[264],
+            spice: SPICE_DECKS[262],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37569,7 +36797,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(109),
+        symbol: SymbolId(108),
         symbol_default: false,
         local_pins: PART_MCP6541_LOCAL_PINS,
         local_bounds: Rect {
@@ -37588,7 +36816,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_PP_NANO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[265],
+            spice: SPICE_DECKS[263],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37610,7 +36838,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["sensor", "approximate-model", "temperature", "analog"],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(72),
+        symbol: SymbolId(71),
         symbol_default: false,
         local_pins: PART_MCP9700_LOCAL_PINS,
         local_bounds: Rect {
@@ -37629,7 +36857,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_MCP9700",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[266],
+            spice: SPICE_DECKS[264],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37651,7 +36879,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["power-control", "behavioural-model", "scr", "thyristor"],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(70),
+        symbol: SymbolId(69),
         symbol_default: false,
         local_pins: PART_MCR100_H6_LOCAL_PINS,
         local_bounds: Rect {
@@ -37717,7 +36945,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MIC_ELECTRET",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[267],
+            spice: SPICE_DECKS[265],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37747,7 +36975,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(92),
+        symbol: SymbolId(91),
         symbol_default: false,
         local_pins: PART_MJ2955_LOCAL_PINS,
         local_bounds: Rect {
@@ -37797,7 +37025,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(91),
+        symbol: SymbolId(90),
         symbol_default: false,
         local_pins: PART_MJE2955T_LOCAL_PINS,
         local_bounds: Rect {
@@ -37847,7 +37075,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(87),
+        symbol: SymbolId(86),
         symbol_default: false,
         local_pins: PART_MJE3055T_LOCAL_PINS,
         local_bounds: Rect {
@@ -37897,7 +37125,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(88),
+        symbol: SymbolId(87),
         symbol_default: false,
         local_pins: PART_MMBT2222A_LOCAL_PINS,
         local_bounds: Rect {
@@ -37947,7 +37175,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(88),
+        symbol: SymbolId(87),
         symbol_default: true,
         local_pins: PART_MMBT3904_LOCAL_PINS,
         local_bounds: Rect {
@@ -37997,7 +37225,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(92),
+        symbol: SymbolId(91),
         symbol_default: true,
         local_pins: PART_MMBT3906_LOCAL_PINS,
         local_bounds: Rect {
@@ -38058,7 +37286,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "MOSFET_NMOS_ENH",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[268],
+            spice: SPICE_DECKS[266],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38099,7 +37327,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "MOSFET_PMOS_ENH",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[269],
+            spice: SPICE_DECKS[267],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38140,7 +37368,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_VARISTOR_22V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[270],
+            spice: SPICE_DECKS[268],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38181,7 +37409,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_VARISTOR_470V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[271],
+            spice: SPICE_DECKS[269],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38230,7 +37458,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_JFET_MPF102",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[272],
+            spice: SPICE_DECKS[270],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38259,7 +37487,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(99),
+        symbol: SymbolId(98),
         symbol_default: true,
         local_pins: PART_MPSA13_LOCAL_PINS,
         local_bounds: Rect {
@@ -38308,7 +37536,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_MPSA42_LOCAL_PINS,
         local_bounds: Rect {
@@ -38358,7 +37586,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_MPSA92_LOCAL_PINS,
         local_bounds: Rect {
@@ -38408,7 +37636,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(88),
+        symbol: SymbolId(87),
         symbol_default: false,
         local_pins: PART_MPSH10_LOCAL_PINS,
         local_bounds: Rect {
@@ -38489,7 +37717,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_MUR120_LOCAL_PINS,
         local_bounds: Rect {
@@ -38531,7 +37759,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "MUR460", "ultrafast", "4A"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_MUR460_LOCAL_PINS,
         local_bounds: Rect {
@@ -38551,7 +37779,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_3A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[273],
+            spice: SPICE_DECKS[271],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38579,7 +37807,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(126),
+        symbol: SymbolId(124),
         symbol_default: true,
         local_pins: PART_MV209_LOCAL_PINS,
         local_bounds: Rect {
@@ -38630,7 +37858,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: false,
         local_pins: PART_NDP6020P_LOCAL_PINS,
         local_bounds: Rect {
@@ -38649,7 +37877,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_NDP6020P",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[274],
+            spice: SPICE_DECKS[272],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38698,7 +37926,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_AUDIO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[275],
+            spice: SPICE_DECKS[273],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -38731,7 +37959,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_NE5534_LOCAL_PINS,
         local_bounds: Rect {
@@ -38750,7 +37978,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_AUDIO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[275],
+            spice: SPICE_DECKS[273],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -38760,103 +37988,6 @@ pub static BUILTINS: &[BuiltinPart] = &[
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/opamps/opamp-families.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "ne555",
-        source_id: "omnia:ne555",
-        content_hash: [
-            0xcd, 0xc5, 0x72, 0x68, 0xda, 0x9d, 0x4c, 0xf4, 0x45, 0x96, 0x50, 0xa8, 0x86, 0xc5,
-            0xc8, 0x05, 0x29, 0xb7, 0xcf, 0x32, 0x96, 0x86, 0x54, 0x4e, 0x55, 0xf6, 0xaf, 0x2f,
-            0x80, 0x91, 0x9b, 0x61,
-        ],
-        name: "NE555",
-        category: "Timers & Oscillators",
-        description: "Classic precision bipolar 555 timer IC (DIP-8). Behavioural SPICE 555 macromodel.",
-        tags: &[
-            "timer",
-            "analog",
-            "behavioural-model",
-            "555",
-            "oscillator",
-            "astable",
-            "monostable",
-        ],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: true,
-        local_pins: PART_NE555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_NE555_PINS,
-        params: PART_NE555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[238],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "ne556",
-        source_id: "omnia:ne556",
-        content_hash: [
-            0xa3, 0x69, 0x5c, 0xe1, 0xe5, 0xb2, 0xce, 0x29, 0xf3, 0xca, 0x4d, 0x1c, 0x1c, 0x4f,
-            0xbd, 0x7f, 0x77, 0x73, 0x15, 0x6c, 0x44, 0x64, 0xf6, 0xaa, 0x84, 0x0b, 0x04, 0xc0,
-            0x1c, 0x87, 0xb3, 0x6d,
-        ],
-        name: "NE556",
-        category: "Timers & Oscillators",
-        description: "Dual precision 555 timer IC. Shows timer 1 of 2 (14-pin package). Behavioural SPICE 555 macromodel.",
-        tags: &[
-            "timer",
-            "analog",
-            "behavioural-model",
-            "555",
-            "556",
-            "dual-timer",
-        ],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(118),
-        symbol_default: true,
-        local_pins: PART_NE556_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_NE556_PINS,
-        params: PART_NE556_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[238],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -38899,7 +38030,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_NJM4580",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[276],
+            spice: SPICE_DECKS[274],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -38950,7 +38081,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_100K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[277],
+            spice: SPICE_DECKS[275],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38997,7 +38128,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[278],
+            spice: SPICE_DECKS[276],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39044,7 +38175,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[278],
+            spice: SPICE_DECKS[276],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39091,7 +38222,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_4K7",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[279],
+            spice: SPICE_DECKS[277],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39120,7 +38251,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_OP07_LOCAL_PINS,
         local_bounds: Rect {
@@ -39139,7 +38270,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_PREC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[280],
+            spice: SPICE_DECKS[278],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39191,7 +38322,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_OPA2134",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[281],
+            spice: SPICE_DECKS[279],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39244,7 +38375,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_OPA2134",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[281],
+            spice: SPICE_DECKS[279],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39277,7 +38408,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_OPA340_LOCAL_PINS,
         local_bounds: Rect {
@@ -39296,7 +38427,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_OPA340",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[282],
+            spice: SPICE_DECKS[280],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39341,7 +38472,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_GENERIC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[283],
+            spice: SPICE_DECKS[281],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39386,7 +38517,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_GP",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[284],
+            spice: SPICE_DECKS[282],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39431,7 +38562,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_JFET",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[285],
+            spice: SPICE_DECKS[283],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39476,7 +38607,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPTO_NPN",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[286],
+            spice: SPICE_DECKS[284],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39531,7 +38662,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "P600J", "rectifier", "6A"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_P600J_LOCAL_PINS,
         local_bounds: Rect {
@@ -39600,7 +38731,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_BR15V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[287],
+            spice: SPICE_DECKS[285],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39694,7 +38825,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR120",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[288],
+            spice: SPICE_DECKS[286],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39741,7 +38872,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR195",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[289],
+            spice: SPICE_DECKS[287],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39788,7 +38919,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR300",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[290],
+            spice: SPICE_DECKS[288],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39835,7 +38966,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR450",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[291],
+            spice: SPICE_DECKS[289],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39865,7 +38996,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_PN2222A_LOCAL_PINS,
         local_bounds: Rect {
@@ -39914,7 +39045,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_PN2907A_LOCAL_PINS,
         local_bounds: Rect {
@@ -40011,7 +39142,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RTD_PT100",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[292],
+            spice: SPICE_DECKS[290],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40058,7 +39189,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RTD_PT1000",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[293],
+            spice: SPICE_DECKS[291],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40105,7 +39236,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PTC_1K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[294],
+            spice: SPICE_DECKS[292],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40152,7 +39283,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PTC_FUSE_500MA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[295],
+            spice: SPICE_DECKS[293],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40440,7 +39571,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_RC4558",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[296],
+            spice: SPICE_DECKS[294],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -40491,7 +39622,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPST_12V",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[297],
+            spice: SPICE_DECKS[295],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40538,7 +39669,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPST_5V",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[298],
+            spice: SPICE_DECKS[296],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40603,7 +39734,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_S1M_LOCAL_PINS,
         local_bounds: Rect {
@@ -40652,7 +39783,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_S3M_LOCAL_PINS,
         local_bounds: Rect {
@@ -40701,7 +39832,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_S8050_LOCAL_PINS,
         local_bounds: Rect {
@@ -40750,7 +39881,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_S8550_LOCAL_PINS,
         local_bounds: Rect {
@@ -40776,47 +39907,6 @@ pub static BUILTINS: &[BuiltinPart] = &[
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/transistors/bjt-families.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "sa555",
-        source_id: "omnia:sa555",
-        content_hash: [
-            0x22, 0x9a, 0x83, 0x76, 0x58, 0x5d, 0x56, 0x33, 0xe2, 0xc5, 0xd1, 0x6d, 0x2e, 0xe4,
-            0xf4, 0x74, 0x59, 0x56, 0xb8, 0x9a, 0xdb, 0x8a, 0x69, 0x2c, 0x92, 0xc1, 0x6f, 0xc3,
-            0xe6, 0xea, 0x89, 0xac,
-        ],
-        name: "SA555",
-        category: "Timers & Oscillators",
-        description: "Industrial-temperature precision 555 timer IC. Behavioural SPICE 555 macromodel.",
-        tags: &["timer", "analog", "behavioural-model", "555", "industrial"],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: false,
-        local_pins: PART_SA555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_SA555_PINS,
-        params: PART_SA555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[238],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -40853,7 +39943,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[299],
+            spice: SPICE_DECKS[297],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40895,53 +39985,12 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[299],
+            spice: SPICE_DECKS[297],
             supply: None,
         },
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/diodes/schottky-signal.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "se555",
-        source_id: "omnia:se555",
-        content_hash: [
-            0x81, 0x14, 0x68, 0xc0, 0x1c, 0x04, 0x32, 0x9b, 0x99, 0x4e, 0xad, 0x2b, 0xce, 0xfe,
-            0x2e, 0x88, 0x7d, 0xcf, 0x4f, 0x6a, 0x01, 0xc0, 0xbf, 0xa9, 0x0e, 0x4a, 0x24, 0x15,
-            0x38, 0x7b, 0x2e, 0x4a,
-        ],
-        name: "SE555",
-        category: "Timers & Oscillators",
-        description: "Extended-temperature precision 555 timer IC. Behavioural SPICE 555 macromodel.",
-        tags: &["timer", "analog", "behavioural-model", "555", "precision"],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: false,
-        local_pins: PART_SE555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_SE555_PINS,
-        params: PART_SE555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[238],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -40958,7 +40007,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["sensor", "approximate-model", "photodiode", "fast"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(127),
+        symbol: SymbolId(125),
         symbol_default: true,
         local_pins: PART_SFH203_LOCAL_PINS,
         local_bounds: Rect {
@@ -41008,7 +40057,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(96),
+        symbol: SymbolId(95),
         symbol_default: false,
         local_pins: PART_SI2301_LOCAL_PINS,
         local_bounds: Rect {
@@ -41027,7 +40076,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_SI2301",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[298],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41058,7 +40107,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(94),
+        symbol: SymbolId(93),
         symbol_default: false,
         local_pins: PART_SI2302_LOCAL_PINS,
         local_bounds: Rect {
@@ -41077,7 +40126,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_SI2302",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[301],
+            spice: SPICE_DECKS[299],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41107,7 +40156,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(96),
+        symbol: SymbolId(95),
         symbol_default: false,
         local_pins: PART_SI2307_LOCAL_PINS,
         local_bounds: Rect {
@@ -41126,7 +40175,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_SI2307",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[302],
+            spice: SPICE_DECKS[300],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41148,7 +40197,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "rf", "coax", "sma"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_SMA_HRF_LOCAL_PINS,
         local_bounds: Rect {
@@ -41211,7 +40260,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[303],
+            spice: SPICE_DECKS[301],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41259,7 +40308,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[304],
+            spice: SPICE_DECKS[302],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41308,7 +40357,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_15V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[305],
+            spice: SPICE_DECKS[303],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41357,7 +40406,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_18V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[306],
+            spice: SPICE_DECKS[304],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41406,7 +40455,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_24V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[307],
+            spice: SPICE_DECKS[305],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41454,7 +40503,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_24V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[308],
+            spice: SPICE_DECKS[306],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41503,7 +40552,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_33V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[309],
+            spice: SPICE_DECKS[307],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41552,7 +40601,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[310],
+            spice: SPICE_DECKS[308],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41600,7 +40649,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[311],
+            spice: SPICE_DECKS[309],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41649,7 +40698,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_6V8",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[312],
+            spice: SPICE_DECKS[310],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41679,7 +40728,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(112),
+        symbol: SymbolId(111),
         symbol_default: true,
         local_pins: PART_SN74LVC1G00_LOCAL_PINS,
         local_bounds: Rect {
@@ -41698,7 +40747,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[313],
+            spice: SPICE_DECKS[311],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41728,7 +40777,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(115),
+        symbol: SymbolId(114),
         symbol_default: true,
         local_pins: PART_SN74LVC1G04_LOCAL_PINS,
         local_bounds: Rect {
@@ -41747,7 +40796,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[314],
+            spice: SPICE_DECKS[312],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41777,7 +40826,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(110),
+        symbol: SymbolId(109),
         symbol_default: true,
         local_pins: PART_SN74LVC1G08_LOCAL_PINS,
         local_bounds: Rect {
@@ -41796,7 +40845,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[315],
+            spice: SPICE_DECKS[313],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41826,7 +40875,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(117),
+        symbol: SymbolId(116),
         symbol_default: true,
         local_pins: PART_SN74LVC1G125_LOCAL_PINS,
         local_bounds: Rect {
@@ -41845,7 +40894,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_TRI_ENLOW_3V3",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[316],
+            spice: SPICE_DECKS[314],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41894,7 +40943,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_BUF_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[317],
+            spice: SPICE_DECKS[315],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41924,7 +40973,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(111),
+        symbol: SymbolId(110),
         symbol_default: true,
         local_pins: PART_SN74LVC1G32_LOCAL_PINS,
         local_bounds: Rect {
@@ -41943,7 +40992,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[318],
+            spice: SPICE_DECKS[316],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41973,7 +41022,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(113),
+        symbol: SymbolId(112),
         symbol_default: true,
         local_pins: PART_SN74LVC1G86_LOCAL_PINS,
         local_bounds: Rect {
@@ -41992,7 +41041,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[319],
+            spice: SPICE_DECKS[317],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42040,7 +41089,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SOLAR_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[320],
+            spice: SPICE_DECKS[318],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42088,7 +41137,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SOLAR_6V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[321],
+            spice: SPICE_DECKS[319],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42135,7 +41184,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SPEAKER_4R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[322],
+            spice: SPICE_DECKS[320],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42182,7 +41231,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SPEAKER_8R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[323],
+            spice: SPICE_DECKS[321],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42212,7 +41261,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(97),
+        symbol: SymbolId(96),
         symbol_default: false,
         local_pins: PART_SPP80P06P_LOCAL_PINS,
         local_bounds: Rect {
@@ -42231,7 +41280,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_SPP80P06P",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[324],
+            spice: SPICE_DECKS[322],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42279,7 +41328,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPDT_5V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[325],
+            spice: SPICE_DECKS[323],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42327,7 +41376,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPDT_12V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[326],
+            spice: SPICE_DECKS[324],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42411,7 +41460,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_2A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[327],
+            spice: SPICE_DECKS[325],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42475,7 +41524,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["sensor", "schematic-only", "hall", "magnetic", "analog"],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(122),
+        symbol: SymbolId(120),
         symbol_default: true,
         local_pins: PART_SS49E_LOCAL_PINS,
         local_bounds: Rect {
@@ -42518,7 +41567,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_SS9013_LOCAL_PINS,
         local_bounds: Rect {
@@ -42567,7 +41616,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(85),
+        symbol: SymbolId(84),
         symbol_default: false,
         local_pins: PART_SS9014_LOCAL_PINS,
         local_bounds: Rect {
@@ -42616,7 +41665,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(89),
+        symbol: SymbolId(88),
         symbol_default: false,
         local_pins: PART_SS9015_LOCAL_PINS,
         local_bounds: Rect {
@@ -42667,7 +41716,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_STP10NK60Z_LOCAL_PINS,
         local_bounds: Rect {
@@ -42686,7 +41735,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_STP10NK60Z",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[328],
+            spice: SPICE_DECKS[326],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42717,7 +41766,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "M",
-        symbol: SymbolId(95),
+        symbol: SymbolId(94),
         symbol_default: false,
         local_pins: PART_STP55NF06L_LOCAL_PINS,
         local_bounds: Rect {
@@ -42736,7 +41785,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_STP55NF06L",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[329],
+            spice: SPICE_DECKS[327],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42777,7 +41826,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[330],
+            spice: SPICE_DECKS[328],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42824,7 +41873,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[331],
+            spice: SPICE_DECKS[329],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42871,7 +41920,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[332],
+            spice: SPICE_DECKS[330],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42918,7 +41967,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[332],
+            spice: SPICE_DECKS[330],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42965,7 +42014,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[333],
+            spice: SPICE_DECKS[331],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43012,7 +42061,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[330],
+            spice: SPICE_DECKS[328],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43059,7 +42108,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[331],
+            spice: SPICE_DECKS[329],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43100,7 +42149,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[330],
+            spice: SPICE_DECKS[328],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43147,7 +42196,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[331],
+            spice: SPICE_DECKS[329],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43194,7 +42243,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[330],
+            spice: SPICE_DECKS[328],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43222,7 +42271,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(83),
+        symbol: SymbolId(82),
         symbol_default: false,
         local_pins: PART_TC4420_LOCAL_PINS,
         local_bounds: Rect {
@@ -43241,7 +42290,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4420",
             terminals: &[0, 1, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[261],
+            spice: SPICE_DECKS[259],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43269,7 +42318,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(73),
+        symbol: SymbolId(72),
         symbol_default: true,
         local_pins: PART_TC4427_LOCAL_PINS,
         local_bounds: Rect {
@@ -43288,7 +42337,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4427",
             terminals: &[0, 3, 1, 5, 2, 4],
-            spice: SPICE_DECKS[334],
+            spice: SPICE_DECKS[332],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43310,7 +42359,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "terminal", "power", "2-pin"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_TERM_H2PIN_LOCAL_PINS,
         local_bounds: Rect {
@@ -43346,7 +42395,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "terminal", "4-pin"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(75),
+        symbol: SymbolId(74),
         symbol_default: false,
         local_pins: PART_TERM_H4PIN_LOCAL_PINS,
         local_bounds: Rect {
@@ -43382,7 +42431,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["connector", "schematic-only", "test-point", "probe"],
         datasheet: None,
         designator_prefix: "J",
-        symbol: SymbolId(74),
+        symbol: SymbolId(73),
         symbol_default: false,
         local_pins: PART_TEST_HPOINT_HPAIR_LOCAL_PINS,
         local_bounds: Rect {
@@ -43424,7 +42473,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(101),
+        symbol: SymbolId(100),
         symbol_default: false,
         local_pins: PART_TIC106D_LOCAL_PINS,
         local_bounds: Rect {
@@ -43491,7 +42540,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[335],
+            spice: SPICE_DECKS[333],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43539,7 +42588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[335],
+            spice: SPICE_DECKS[333],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43587,7 +42636,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_PNP_PWR",
             terminals: &[2, 1, 0],
-            spice: SPICE_DECKS[336],
+            spice: SPICE_DECKS[334],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43635,7 +42684,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_PNP_PWR",
             terminals: &[2, 1, 0],
-            spice: SPICE_DECKS[336],
+            spice: SPICE_DECKS[334],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43665,7 +42714,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(87),
+        symbol: SymbolId(86),
         symbol_default: true,
         local_pins: PART_TIP31C_LOCAL_PINS,
         local_bounds: Rect {
@@ -43715,7 +42764,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(91),
+        symbol: SymbolId(90),
         symbol_default: true,
         local_pins: PART_TIP32C_LOCAL_PINS,
         local_bounds: Rect {
@@ -43765,7 +42814,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(87),
+        symbol: SymbolId(86),
         symbol_default: false,
         local_pins: PART_TIP41C_LOCAL_PINS,
         local_bounds: Rect {
@@ -43815,7 +42864,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "Q",
-        symbol: SymbolId(91),
+        symbol: SymbolId(90),
         symbol_default: false,
         local_pins: PART_TIP42C_LOCAL_PINS,
         local_bounds: Rect {
@@ -43865,7 +42914,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_TL071_LOCAL_PINS,
         local_bounds: Rect {
@@ -43884,7 +42933,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[337],
+            spice: SPICE_DECKS[335],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -43937,7 +42986,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[337],
+            spice: SPICE_DECKS[335],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -43971,7 +43020,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(105),
+        symbol: SymbolId(104),
         symbol_default: false,
         local_pins: PART_TL074_LOCAL_PINS,
         local_bounds: Rect {
@@ -43990,7 +43039,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[337],
+            spice: SPICE_DECKS[335],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44023,7 +43072,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_TL081_LOCAL_PINS,
         local_bounds: Rect {
@@ -44042,7 +43091,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[337],
+            spice: SPICE_DECKS[335],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44094,7 +43143,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[337],
+            spice: SPICE_DECKS[335],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44127,7 +43176,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(105),
+        symbol: SymbolId(104),
         symbol_default: false,
         local_pins: PART_TL084_LOCAL_PINS,
         local_bounds: Rect {
@@ -44146,7 +43195,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[337],
+            spice: SPICE_DECKS[335],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44180,7 +43229,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(77),
+        symbol: SymbolId(76),
         symbol_default: true,
         local_pins: PART_TL431_LOCAL_PINS,
         local_bounds: Rect {
@@ -44199,7 +43248,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TL431",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[338],
+            spice: SPICE_DECKS[336],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44246,60 +43295,12 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_PP",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[339],
+            spice: SPICE_DECKS[337],
             supply: None,
         },
         license: Some(BuiltinLicense {
             spdx: "CC0-1.0",
             source: Some("models/opamps/opamp-families.lib"),
-        }),
-    },
-    BuiltinPart {
-        id: "tlc555",
-        source_id: "omnia:tlc555",
-        content_hash: [
-            0x67, 0xd0, 0x05, 0xbd, 0xe7, 0xa1, 0x08, 0xc1, 0xf8, 0xd6, 0x91, 0x34, 0x57, 0x2a,
-            0x50, 0x02, 0x69, 0xa5, 0xba, 0x93, 0x4d, 0x25, 0xdd, 0x36, 0x4a, 0x4f, 0x72, 0x9e,
-            0xae, 0x0b, 0x09, 0x9f,
-        ],
-        name: "TLC555",
-        category: "Timers & Oscillators",
-        description: "Low-power LinCMOS 555 timer IC (2-15 V). Behavioural SPICE 555 macromodel.",
-        tags: &[
-            "timer",
-            "analog",
-            "behavioural-model",
-            "555",
-            "cmos",
-            "low-power",
-        ],
-        datasheet: None,
-        designator_prefix: "U",
-        symbol: SymbolId(69),
-        symbol_default: false,
-        local_pins: PART_TLC555_LOCAL_PINS,
-        local_bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: PART_TLC555_PINS,
-        params: PART_TLC555_PARAMS,
-        primary_param: None,
-        sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555_CMOS",
-            terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[183],
-            supply: None,
-        },
-        license: Some(BuiltinLicense {
-            spdx: "CC0-1.0",
-            source: Some("models/logic/gates-timers.lib"),
         }),
     },
     BuiltinPart {
@@ -44389,7 +43390,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TLV2372",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[340],
+            spice: SPICE_DECKS[338],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44421,7 +43422,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(109),
+        symbol: SymbolId(108),
         symbol_default: true,
         local_pins: PART_TLV3701_LOCAL_PINS,
         local_bounds: Rect {
@@ -44440,7 +43441,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_PP_NANO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[265],
+            spice: SPICE_DECKS[263],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44468,7 +43469,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(72),
+        symbol: SymbolId(71),
         symbol_default: false,
         local_pins: PART_TMP36_LOCAL_PINS,
         local_bounds: Rect {
@@ -44487,7 +43488,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_TMP36",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[341],
+            spice: SPICE_DECKS[339],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44516,7 +43517,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(106),
+        symbol: SymbolId(105),
         symbol_default: false,
         local_pins: PART_UA741_LOCAL_PINS,
         local_bounds: Rect {
@@ -44535,7 +43536,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[239],
+            spice: SPICE_DECKS[237],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44567,7 +43568,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_UF4001_LOCAL_PINS,
         local_bounds: Rect {
@@ -44615,7 +43616,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_UF4004_LOCAL_PINS,
         local_bounds: Rect {
@@ -44663,7 +43664,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_UF4007_LOCAL_PINS,
         local_bounds: Rect {
@@ -44705,7 +43706,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "UF5408", "ultrafast", "3A"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(125),
+        symbol: SymbolId(123),
         symbol_default: false,
         local_pins: PART_UF5408_LOCAL_PINS,
         local_bounds: Rect {
@@ -44725,7 +43726,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_3A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[273],
+            spice: SPICE_DECKS[271],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44754,7 +43755,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "U",
-        symbol: SymbolId(84),
+        symbol: SymbolId(83),
         symbol_default: false,
         local_pins: PART_ULN2003A_LOCAL_PINS,
         local_bounds: Rect {
@@ -44773,7 +43774,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_ULN2003A",
             terminals: &[0, 1, 2, 3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9, 8],
-            spice: SPICE_DECKS[342],
+            spice: SPICE_DECKS[340],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45000,7 +44001,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[343],
+            spice: SPICE_DECKS[341],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45047,7 +44048,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_2",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[344],
+            spice: SPICE_DECKS[342],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45094,7 +44095,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_10_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[345],
+            spice: SPICE_DECKS[343],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45141,7 +44142,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_19_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[346],
+            spice: SPICE_DECKS[344],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45188,7 +44189,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_2_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[347],
+            spice: SPICE_DECKS[345],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45235,7 +44236,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_4_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[348],
+            spice: SPICE_DECKS[346],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45276,7 +44277,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[343],
+            spice: SPICE_DECKS[341],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45323,7 +44324,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_CT_10_1",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[349],
+            spice: SPICE_DECKS[347],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45370,7 +44371,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_CT_20_1",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[350],
+            spice: SPICE_DECKS[348],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45411,7 +44412,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_12M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[351],
+            spice: SPICE_DECKS[349],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45452,7 +44453,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_16M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[352],
+            spice: SPICE_DECKS[350],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45493,7 +44494,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_20M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[353],
+            spice: SPICE_DECKS[351],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45534,7 +44535,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_25M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[354],
+            spice: SPICE_DECKS[352],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45581,7 +44582,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_32K768",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[355],
+            spice: SPICE_DECKS[353],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45622,7 +44623,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_4M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[356],
+            spice: SPICE_DECKS[354],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45663,7 +44664,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_8M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[357],
+            spice: SPICE_DECKS[355],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45712,7 +44713,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MOS_ZVP2106A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[358],
+            spice: SPICE_DECKS[356],
             supply: None,
         },
         license: Some(BuiltinLicense {

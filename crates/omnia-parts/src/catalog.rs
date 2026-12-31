@@ -1440,8 +1440,8 @@ mod tests {
         let catalog = STATIC_BUILTIN;
         assert_eq!(
             catalog.len(),
-            550,
-            "30 originals, 26 LibrePCB variants and 494 CC0 parts from the generator"
+            542,
+            "30 originals, 26 LibrePCB variants and 486 CC0 parts from the generator"
         );
         let symbols = SymbolLibrary::builtin();
 
@@ -1608,7 +1608,6 @@ mod tests {
             ("Miscellaneous-COM-Lamp-Indicator", "lamp-5v"),
             ("Regulator-Omnia-3Pin", "lm7805"),
             ("IC-Omnia-Switcher", "lm2596-5.0"),
-            ("IC-Omnia-Timer555", "ne555"),
             ("Thyristor-Omnia-SCR", "2n5060"),
             ("Thyristor-Omnia-TRIAC", "bt136-600"),
             ("Sensor-Omnia-3Pin", "lm35"),
@@ -1657,7 +1656,6 @@ mod tests {
             ("IC-COM-Logic-Inverter-Pkg-SOT23-5", "sn74lvc1g04"),
             ("IC-COM-FlipFlop-ClockedD-Pkg-CD4013", "cd4013"),
             ("Buffer-Omnia-EnableLow-Pkg-SOT23-5", "sn74lvc1g125"),
-            ("IC-Omnia-Timer555-Pkg-Dual14", "ne556"),
             ("Regulator-Omnia-3Pin-Pkg-OGI", "78l05"),
             ("Regulator-Omnia-3Pin-Pkg-GIO", "lm7905"),
             ("Regulator-Omnia-3Pin-Pkg-GOI", "lm317"),

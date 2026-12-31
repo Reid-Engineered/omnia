@@ -85,16 +85,6 @@ SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
         ("4", "fb", "input"),
         ("5", "on/off", "input"),
     ],
-    "IC-Omnia-Timer555": [
-        ("1", "gnd", "ground"),
-        ("2", "trig", "input"),
-        ("3", "out", "output"),
-        ("4", "rst", "input"),
-        ("5", "ctrl", "input"),
-        ("6", "thr", "input"),
-        ("7", "dis", "output"),
-        ("8", "vcc", "power"),
-    ],
     "IC-COM-Logic-AND": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
     "IC-COM-Logic-OR": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
     "IC-COM-Logic-NAND": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
@@ -973,29 +963,6 @@ def build_all() -> dict[Path, str]:
             description=f"{desc}. Schematic-only symbol and pinout.",
             tags=["smps", "dcdc", "regulator", "power", "schematic-only", *tags], prefix="U",
             symbol="IC-Omnia-DIP8", sim_kind="none", pins_override=pins,
-        )
-
-    # =========================================================================
-    # 13. TIMERS & OSCILLATORS
-    # =========================================================================
-    timers = [
-        ("ne555", "NE555", "Classic precision bipolar 555 timer IC (DIP-8)", "OM_TIMER_555", True, ["555", "timer", "oscillator", "astable", "monostable"]),
-        ("lm555", "LM555", "General-purpose bipolar 555 timer IC", "OM_TIMER_555", False, ["555", "timer", "oscillator"]),
-        ("tlc555", "TLC555", "Low-power LinCMOS 555 timer IC (2-15 V)", "OM_TIMER_555_CMOS", False, ["555", "cmos", "low-power"]),
-        ("lmc555", "LMC555", "1.5 V ultra-low-power CMOS 555 timer IC", "OM_TIMER_555_CMOS", False, ["555", "cmos", "low-voltage"]),
-        ("icm7555", "ICM7555", "General-purpose CMOS 555 timer IC", "OM_TIMER_555_CMOS", False, ["555", "cmos"]),
-        ("sa555", "SA555", "Industrial-temperature precision 555 timer IC", "OM_TIMER_555", False, ["555", "industrial"]),
-        ("se555", "SE555", "Extended-temperature precision 555 timer IC", "OM_TIMER_555", False, ["555", "precision"]),
-        ("ne556", "NE556", "Dual precision 555 timer IC. Shows timer 1 of 2 (14-pin package)", "OM_TIMER_555", False, ["555", "556", "dual-timer"]),
-    ]
-    for pid, name, desc, entry, is_def, tags in timers:
-        sym = packaged("IC-Omnia-Timer555", "Dual14" if pid == "ne556" else None)
-        add(
-            folder="analog", part_id=pid, name=name, category="Timers & Oscillators",
-            description=f"{desc}. Behavioural SPICE 555 macromodel.",
-            tags=["timer", "analog", "behavioural-model", *tags], prefix="U",
-            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
-            model_file="models/logic/gates-timers.lib", entry=entry,
         )
 
     # =========================================================================

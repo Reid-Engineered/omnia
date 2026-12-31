@@ -88,7 +88,6 @@ pub fn cases() -> Vec<Case> {
     amplifiers(&mut c);
     regulators(&mut c);
     low_supply(&mut c);
-    timers(&mut c);
     logic(&mut c);
     optos_and_sensors(&mut c);
     switches_and_relays(&mut c);
@@ -1218,8 +1217,7 @@ const OPERATING_SUPPLY: &str = "lm7805=9 lm7806=10 lm7808=12 lm7809=13 lm7812=16
     ams1117-adj=9 lm7905=9 lm7912=16 lm7915=19 79l05=9 lm337=9 lm358=24 lm258=24 lm2904=24 \
     lm324=24 rc4558=24 njm4580=24 tl072=24 tl082=24 lf353=24 ne5532=24 opa2134=24 opa2132=24 \
     lm741=24 ua741=24 tl071=24 tl081=24 lf356=24 lf411=24 ne5534=24 op07=24 ad820=24 tl074=24 \
-    tl084=24 lm393=24 lm2903=24 lm339=24 lm2901=24 lm311=24 lt1011=24 ne555=12 lm555=12 sa555=12 \
-    se555=12 ne556=12 tlc555=12 lmc555=12 icm7555=12 l293d=24 l9110s=9 tc4427=12 tc4420=12 \
+    tl084=24 lm393=24 lm2903=24 lm339=24 lm2901=24 lm311=24 lt1011=24 l293d=24 l9110s=9 tc4427=12 tc4420=12 \
     mcp1407=12";
 
 /// While its supply comes up, a part's output stays between its supply pins, and it draws current
@@ -1232,7 +1230,6 @@ fn low_supply(c: &mut Vec<Case>) {
     let positive = "lm7805 lm7806 lm7808 lm7809 lm7812 lm7815 lm7818 lm7824 78l05 78l09 78l12 \
         ams1117-1.8 ams1117-2.5 ams1117-3.3 ld1117v33 ams1117-5.0 lm2940-5.0 lp2950-3.3 \
         mcp1700-33 mcp1700-50";
-    let timers = "ne555 lm555 sa555 se555 tlc555 lmc555 icm7555 ne556";
     for (ids, supply, unit) in [
         (opamps, "v+", "R o 0 10k\nU in+=0 in-=o v+=s v-=0 out=o"),
         (opamps, "v+", "R o 0 10k\nU in+=s in-=o v+=s v-=0 out=o"),
@@ -1265,12 +1262,6 @@ fn low_supply(c: &mut Vec<Case>) {
             "lm317 ams1117-adj",
             "in",
             "R o a 240\nR a 0 720\nR o 0 1k\nU in=s adj=a out=o",
-        ),
-        (
-            timers,
-            "vcc",
-            "R o 0 10k\nR ct 0 1e9\nR s d 1k\n\
-             U gnd=0 trig=0 out=o rst=s ctrl=ct thr=0 dis=d vcc=s",
         ),
         (
             "lm35 tmp36 mcp9700",
@@ -1403,240 +1394,6 @@ fn supply_cycle(c: &mut Vec<Case>, ids: &str, volts: f64, supply: &'static str, 
             NeverFeeds(supply, 1e-4),
         ],
     );
-}
-
-fn timers(c: &mut Vec<Case>) {
-    let all = "ne555 lm555 sa555 se555 tlc555 lmc555 icm7555 ne556";
-    // A bipolar 555 pulls its output up through a Darlington, about 1.2 V below the supply.
-    let families = [
-        ("ne555 lm555 sa555 se555 ne556", 3.3),
-        ("tlc555 lmc555 icm7555", 4.5),
-    ];
-    // f = 1.44 / ((1k + 2 x 10k) x 10n) = 6.9 kHz: 34 periods in 5 ms after the first charge.
-    case(
-        c,
-        "astable",
-        all,
-        Some(5.0 * MS),
-        "V vcc 0 5\nR vcc d 1k\nR d t 10k\nC t 0 10n\nC ct 0 10n\nR o 0 10k\n\
-         U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
-        &[
-            Rises("o", 2.5, 0.0, 31, 36),
-            Peak("o", 0.0, 3.5, 5.05),
-            Peak("t", MS, 3.25, 3.5),
-            V("ct", 5.0 * MS, 3.2, 3.45),
-        ],
-    );
-    // The period stays right over the range of timing parts, with no extra edges on slow ramps.
-    // Each run covers 12 periods of 0.693 (Ra + 2 Rb) C, the first a little longer.
-    for (ra, rb, cap) in [
-        (1e3, 10e3, 1e-9),
-        (1e3, 470.0, 100e-9),
-        (10e3, 100e3, 100e-9),
-        (100e3, 100e3, 1e-6),
-        (1e3, 1e6, 10e-6),
-        (1e6, 1e6, 1e-6),
-    ] {
-        case(
-            c,
-            "astable timing range",
-            all,
-            Some(12.0 * 0.693 * (ra + 2.0 * rb) * cap),
-            &format!(
-                "V vcc 0 5\nR vcc d {ra}\nR d t {rb}\nC t 0 {cap}\nC ct 0 10n\nR o 0 10k\n\
-                 U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc"
-            ),
-            &[Rises("o", 2.5, 0.0, 11, 13)],
-        );
-    }
-    // The CMOS parts still oscillate, at 1.2 MHz or more, in the data sheet's test circuit for
-    // their maximum frequency.
-    case(
-        c,
-        "maximum astable frequency",
-        "tlc555 lmc555 icm7555",
-        Some(10.0 * US),
-        "V vcc 0 5\nR vcc d 470\nR d t 200\nC t 0 200p\nC ct 0 10n\nR o 0 10k\n\
-         U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
-        &[Rises("o", 2.5, 1e-6, 11, 27)],
-    );
-    // THR ends the pulse although TRIG waits only a little above its own threshold of 1.667 V.
-    for bias in [1.7, 1.75, 1.9] {
-        for (ids, high) in families {
-            case(
-                c,
-                "monostable with a low trigger bias",
-                ids,
-                Some(4.0 * MS),
-                &format!(
-                    "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\n\
-                     P tr 0 {bias} 0 1m 1u 1u 50u 10m\n\
-                     U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc"
-                ),
-                &[
-                    V("o", 0.9 * MS, -0.001, 0.2),
-                    V("o", 2.0 * MS, high, 5.001),
-                    V("o", 2.25 * MS, -0.001, 0.2),
-                    V("o", 4.0 * MS, -0.001, 0.2),
-                ],
-            );
-        }
-    }
-    // The LMC555 is rated down to 1.5 V. 0.693 x 210k x 100n = 14.6 ms a cycle.
-    case(
-        c,
-        "astable at the lowest supply",
-        "lmc555",
-        Some(175.0 * MS),
-        "V vcc 0 1.5\nR vcc d 10k\nR d t 100k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\n\
-         U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
-        &[Rises("o", 0.75, 1.0 * MS, 11, 13)],
-    );
-    // CTRL driven to 2.5 V through 10 kOhm: the CMOS parts' divider is far weaker. The supply
-    // current is with the output low and nothing connected to it.
-    for (ids, control, amps) in [
-        ("ne555 lm555 sa555 se555 ne556", 3.125, (2e-3, 6e-3)),
-        ("tlc555 lmc555 icm7555", 2.609, (30e-6, 200e-6)),
-    ] {
-        case(
-            c,
-            "control voltage",
-            ids,
-            None,
-            "V vcc 0 5\nV in 0 2.5\nR in ct 10k\n\
-             U gnd=0 trig=vcc out=- rst=vcc ctrl=ct thr=0 dis=- vcc=vcc",
-            &[V("ct", 0.0, control * 0.98, control * 1.02)],
-        );
-        case(
-            c,
-            "timer supply current",
-            ids,
-            None,
-            "V vcc 0 5\nU gnd=0 trig=vcc out=- rst=vcc ctrl=- thr=0 dis=- vcc=vcc",
-            &[I("vcc", 0.0, amps.0, amps.1)],
-        );
-    }
-    // 1.1 x 10k x 100n = 1.1 ms after a trigger at 1 ms.
-    for (ids, high) in families {
-        case(
-            c,
-            "monostable",
-            ids,
-            Some(4.0 * MS),
-            "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\nP tr 0 5 0 1m 1u 1u 50u 10m\n\
-             U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc",
-            &[
-                V("o", 0.9 * MS, -0.001, 0.2),
-                V("o", 1.5 * MS, high, 5.001),
-                V("o", 2.0 * MS, high, 5.001),
-                V("o", 2.25 * MS, -0.001, 0.2),
-                V("o", 4.0 * MS, -0.001, 0.2),
-            ],
-        );
-    }
-    // Reset overrides a trigger that is still low, in both directions.
-    for (ids, high) in families {
-        case(
-            c,
-            "reset overrides trigger",
-            ids,
-            Some(3.0 * MS),
-            "V vcc 0 5\nP r 0 5 0 1m 1u 1u 1m 10m\nC ct 0 10n\nR vcc d 1k\nR o 0 10k\n\
-             U gnd=0 trig=0 out=o rst=r ctrl=ct thr=0 dis=d vcc=vcc",
-            &[
-                V("o", 0.5 * MS, high, 5.001),
-                V("o", 1.5 * MS, -0.001, 0.2),
-                V("d", 1.5 * MS, 0.0, 0.3),
-                V("o", 3.0 * MS, high, 5.001),
-                V("d", 3.0 * MS, 4.9, 5.001),
-            ],
-        );
-    }
-    // Output levels against the data sheets' limits: sinking from and sourcing into a resistor that
-    // takes the rated current at the limit. TRIG
-    // and THR low hold the output high, and both high hold it low.
-    for (ids, supply, sink, low, source, high) in [
-        (
-            "ne555 lm555 sa555 se555 ne556",
-            15.0,
-            10e-3,
-            0.25,
-            0.1,
-            12.75,
-        ),
-        ("ne555 lm555 sa555 se555 ne556", 15.0, 0.1, 2.5, 0.2, 12.0),
-        ("ne555 lm555 sa555 se555 ne556", 5.0, 5e-3, 0.35, 0.1, 2.75),
-        ("tlc555 lmc555", 12.0, 50e-3, 2.0, 10e-3, 10.5),
-        ("tlc555 lmc555 icm7555", 5.0, 3.2e-3, 0.4, 1e-3, 4.1),
-    ] {
-        let unit = "ctrl=ct rst=vcc dis=- vcc=vcc";
-        case(
-            c,
-            "output low while sinking",
-            ids,
-            Some(MS),
-            &format!(
-                "V vcc 0 {supply}\nC ct 0 10n\nR vcc o {}\nU gnd=0 trig=vcc out=o thr=vcc {unit}",
-                (supply - low) / sink
-            ),
-            &[V("o", MS, 0.0, low)],
-        );
-        case(
-            c,
-            "output high while sourcing",
-            ids,
-            Some(MS),
-            &format!(
-                "V vcc 0 {supply}\nC ct 0 10n\nR o 0 {}\nU gnd=0 trig=0 out=o thr=0 {unit}",
-                high / source
-            ),
-            &[V("o", MS, high, supply)],
-        );
-    }
-    // Astables with ordinary loads: a resistor to the supply, and a speaker or its like behind a
-    // coupling capacitor. Each runs 12 periods.
-    for (ids, rb, cap, load) in [
-        ("ne555 lm555 sa555 se555 ne556", 10e3, 10e-9, "R vcc o 82"),
-        ("tlc555 lmc555 icm7555", 10e3, 10e-9, "R vcc o 1k"),
-        (
-            "ne555 lm555 sa555 se555 ne556",
-            100e3,
-            1e-6,
-            "C o k 10u\nR k 0 50",
-        ),
-        ("tlc555 lmc555 icm7555", 100e3, 1e-6, "C o k 10u\nR k 0 500"),
-    ] {
-        case(
-            c,
-            "astable with a load",
-            ids,
-            Some(12.0 * 0.693 * (1e3 + 2.0 * rb) * cap),
-            &format!(
-                "V vcc 0 12\nR vcc d 1k\nR d t {rb}\nC t 0 {cap}\nC ct 0 10n\n{load}\n\
-                 U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc"
-            ),
-            // Each low phase gets below 2.5 V, and OUT goes no further than a diode past the supply.
-            &[Rises("o", 2.5, 0.0, 11, 13), Peak("o", 0.0, 9.0, 12.8)],
-        );
-    }
-    // The timing resistor can also be fed from OUT, for a square wave. With so light a load OUT
-    // stays inside the supply.
-    for supply in [5.0, 12.0] {
-        case(
-            c,
-            "square wave from OUT",
-            all,
-            Some(1.2 * MS),
-            &format!(
-                "V vcc 0 {supply}\nR o t 10k\nC t 0 10n\nC ct 0 10n\n\
-                 U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=- vcc=vcc"
-            ),
-            &[
-                Rises("o", 0.5 * supply, 0.0, 6, 9),
-                Peak("o", 0.0, 0.7 * supply, supply + 0.05),
-            ],
-        );
-    }
 }
 
 /// Input levels a family must accept, and the output levels it must reach.

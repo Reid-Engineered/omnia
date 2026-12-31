@@ -3542,84 +3542,6 @@ static IC_OMNIA_SWITCHER_ART: SymbolArt = SymbolArt {
 #[allow(dead_code)]
 pub const IC_OMNIA_SWITCHER: SymbolId = SymbolId(68);
 
-static IC_OMNIA_TIMER555_PINS: &[Pin] = &[
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: -7_620_000,
-        },
-        number: "8",
-    },
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: -3_810_000,
-        },
-        number: "4",
-    },
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: 3_810_000,
-        },
-        number: "6",
-    },
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: 7_620_000,
-        },
-        number: "2",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: -7_620_000,
-        },
-        number: "7",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: -3_810_000,
-        },
-        number: "3",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: 3_810_000,
-        },
-        number: "5",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: 7_620_000,
-        },
-        number: "1",
-    },
-];
-
-static IC_OMNIA_TIMER555_PATHS: &[ArtPath] = &[ArtPath {
-    d: "M 25 12 L 125 12 L 125 138 L 25 138 Z M 0 25 L 25 25 M 0 50 L 25 50 M 0 100 L 25 100 M 0 125 L 25 125 M 125 25 L 150 25 M 125 50 L 150 50 M 125 100 L 150 100 M 125 125 L 150 125 M 52 55 L 98 55 M 52 55 L 52 75 L 98 75 L 98 95 L 52 95",
-    fill: false,
-    stroke: true,
-    linecap: LineCap::Butt,
-    linejoin: LineJoin::Miter,
-    miterlimit: 10.0,
-}];
-
-static IC_OMNIA_TIMER555_ART: SymbolArt = SymbolArt {
-    view_box_size: 150.0,
-    original_stroke_units: 4.0,
-    paths: IC_OMNIA_TIMER555_PATHS,
-};
-
-/// `IC-Omnia-Timer555` (`SymbolId(69)`).
-#[allow(dead_code)]
-pub const IC_OMNIA_TIMER555: SymbolId = SymbolId(69);
-
 static THYRISTOR_OMNIA_SCR_PINS: &[Pin] = &[
     Pin {
         at: Pt {
@@ -3656,9 +3578,9 @@ static THYRISTOR_OMNIA_SCR_ART: SymbolArt = SymbolArt {
     paths: THYRISTOR_OMNIA_SCR_PATHS,
 };
 
-/// `Thyristor-Omnia-SCR` (`SymbolId(70)`).
+/// `Thyristor-Omnia-SCR` (`SymbolId(69)`).
 #[allow(dead_code)]
-pub const THYRISTOR_OMNIA_SCR: SymbolId = SymbolId(70);
+pub const THYRISTOR_OMNIA_SCR: SymbolId = SymbolId(69);
 
 static THYRISTOR_OMNIA_TRIAC_PINS: &[Pin] = &[
     Pin {
@@ -3696,9 +3618,9 @@ static THYRISTOR_OMNIA_TRIAC_ART: SymbolArt = SymbolArt {
     paths: THYRISTOR_OMNIA_TRIAC_PATHS,
 };
 
-/// `Thyristor-Omnia-TRIAC` (`SymbolId(71)`).
+/// `Thyristor-Omnia-TRIAC` (`SymbolId(70)`).
 #[allow(dead_code)]
-pub const THYRISTOR_OMNIA_TRIAC: SymbolId = SymbolId(71);
+pub const THYRISTOR_OMNIA_TRIAC: SymbolId = SymbolId(70);
 
 static SENSOR_OMNIA_3PIN_PINS: &[Pin] = &[
     Pin {
@@ -3746,9 +3668,9 @@ static SENSOR_OMNIA_3PIN_ART: SymbolArt = SymbolArt {
     paths: SENSOR_OMNIA_3PIN_PATHS,
 };
 
-/// `Sensor-Omnia-3Pin` (`SymbolId(72)`).
+/// `Sensor-Omnia-3Pin` (`SymbolId(71)`).
 #[allow(dead_code)]
-pub const SENSOR_OMNIA_3PIN: SymbolId = SymbolId(72);
+pub const SENSOR_OMNIA_3PIN: SymbolId = SymbolId(71);
 
 static IC_OMNIA_DRIVER_PINS: &[Pin] = &[
     Pin {
@@ -3810,9 +3732,9 @@ static IC_OMNIA_DRIVER_ART: SymbolArt = SymbolArt {
     paths: IC_OMNIA_DRIVER_PATHS,
 };
 
-/// `IC-Omnia-Driver` (`SymbolId(73)`).
+/// `IC-Omnia-Driver` (`SymbolId(72)`).
 #[allow(dead_code)]
-pub const IC_OMNIA_DRIVER: SymbolId = SymbolId(73);
+pub const IC_OMNIA_DRIVER: SymbolId = SymbolId(72);
 
 static CONNECTOR_OMNIA_2PIN_PINS: &[Pin] = &[
     Pin {
@@ -3864,9 +3786,9 @@ static CONNECTOR_OMNIA_2PIN_ART: SymbolArt = SymbolArt {
     paths: CONNECTOR_OMNIA_2PIN_PATHS,
 };
 
-/// `Connector-Omnia-2Pin` (`SymbolId(74)`).
+/// `Connector-Omnia-2Pin` (`SymbolId(73)`).
 #[allow(dead_code)]
-pub const CONNECTOR_OMNIA_2PIN: SymbolId = SymbolId(74);
+pub const CONNECTOR_OMNIA_2PIN: SymbolId = SymbolId(73);
 
 static CONNECTOR_OMNIA_4PIN_PINS: &[Pin] = &[
     Pin {
@@ -3948,9 +3870,9 @@ static CONNECTOR_OMNIA_4PIN_ART: SymbolArt = SymbolArt {
     paths: CONNECTOR_OMNIA_4PIN_PATHS,
 };
 
-/// `Connector-Omnia-4Pin` (`SymbolId(75)`).
+/// `Connector-Omnia-4Pin` (`SymbolId(74)`).
 #[allow(dead_code)]
-pub const CONNECTOR_OMNIA_4PIN: SymbolId = SymbolId(75);
+pub const CONNECTOR_OMNIA_4PIN: SymbolId = SymbolId(74);
 
 static CAPACITOR_IEC_NONPOLARIZED_PINS: &[Pin] = &[
     Pin {
@@ -3981,9 +3903,9 @@ static CAPACITOR_IEC_NONPOLARIZED_ART: SymbolArt = SymbolArt {
     paths: CAPACITOR_IEC_NONPOLARIZED_PATHS,
 };
 
-/// `Capacitor-IEC-NonPolarized` (`SymbolId(76)`).
+/// `Capacitor-IEC-NonPolarized` (`SymbolId(75)`).
 #[allow(dead_code)]
-pub const CAPACITOR_IEC_NONPOLARIZED: SymbolId = SymbolId(76);
+pub const CAPACITOR_IEC_NONPOLARIZED: SymbolId = SymbolId(75);
 
 static REFERENCE_OMNIA_SHUNT_PINS: &[Pin] = &[
     Pin {
@@ -4018,9 +3940,9 @@ static REFERENCE_OMNIA_SHUNT_ART: SymbolArt = SymbolArt {
     paths: REFERENCE_OMNIA_SHUNT_PATHS,
 };
 
-/// `Reference-Omnia-Shunt` (`SymbolId(77)`).
+/// `Reference-Omnia-Shunt` (`SymbolId(76)`).
 #[allow(dead_code)]
-pub const REFERENCE_OMNIA_SHUNT: SymbolId = SymbolId(77);
+pub const REFERENCE_OMNIA_SHUNT: SymbolId = SymbolId(76);
 
 static REGULATOR_OMNIA_ENABLE_PINS: &[Pin] = &[
     Pin {
@@ -4065,9 +3987,9 @@ static REGULATOR_OMNIA_ENABLE_ART: SymbolArt = SymbolArt {
     paths: REGULATOR_OMNIA_ENABLE_PATHS,
 };
 
-/// `Regulator-Omnia-Enable` (`SymbolId(78)`).
+/// `Regulator-Omnia-Enable` (`SymbolId(77)`).
 #[allow(dead_code)]
-pub const REGULATOR_OMNIA_ENABLE: SymbolId = SymbolId(78);
+pub const REGULATOR_OMNIA_ENABLE: SymbolId = SymbolId(77);
 
 static BUFFER_OMNIA_ENABLELOW_PINS: &[Pin] = &[
     Pin {
@@ -4115,9 +4037,9 @@ static BUFFER_OMNIA_ENABLELOW_ART: SymbolArt = SymbolArt {
     paths: BUFFER_OMNIA_ENABLELOW_PATHS,
 };
 
-/// `Buffer-Omnia-EnableLow` (`SymbolId(79)`).
+/// `Buffer-Omnia-EnableLow` (`SymbolId(78)`).
 #[allow(dead_code)]
-pub const BUFFER_OMNIA_ENABLELOW: SymbolId = SymbolId(79);
+pub const BUFFER_OMNIA_ENABLELOW: SymbolId = SymbolId(78);
 
 static BUFFER_OMNIA_ENABLEHIGH_PINS: &[Pin] = &[
     Pin {
@@ -4155,9 +4077,9 @@ static BUFFER_OMNIA_ENABLEHIGH_ART: SymbolArt = SymbolArt {
     paths: BUFFER_OMNIA_ENABLEHIGH_PATHS,
 };
 
-/// `Buffer-Omnia-EnableHigh` (`SymbolId(80)`).
+/// `Buffer-Omnia-EnableHigh` (`SymbolId(79)`).
 #[allow(dead_code)]
-pub const BUFFER_OMNIA_ENABLEHIGH: SymbolId = SymbolId(80);
+pub const BUFFER_OMNIA_ENABLEHIGH: SymbolId = SymbolId(79);
 
 static OPTOCOUPLER_OMNIA_NPN_BASE_PINS: &[Pin] = &[
     Pin {
@@ -4222,9 +4144,9 @@ static OPTOCOUPLER_OMNIA_NPN_BASE_ART: SymbolArt = SymbolArt {
     paths: OPTOCOUPLER_OMNIA_NPN_BASE_PATHS,
 };
 
-/// `Optocoupler-Omnia-NPN-Base` (`SymbolId(81)`).
+/// `Optocoupler-Omnia-NPN-Base` (`SymbolId(80)`).
 #[allow(dead_code)]
-pub const OPTOCOUPLER_OMNIA_NPN_BASE: SymbolId = SymbolId(81);
+pub const OPTOCOUPLER_OMNIA_NPN_BASE: SymbolId = SymbolId(80);
 
 static DIODE_OMNIA_SERIESPAIR_PINS: &[Pin] = &[
     Pin {
@@ -4259,9 +4181,9 @@ static DIODE_OMNIA_SERIESPAIR_ART: SymbolArt = SymbolArt {
     paths: DIODE_OMNIA_SERIESPAIR_PATHS,
 };
 
-/// `Diode-Omnia-SeriesPair` (`SymbolId(82)`).
+/// `Diode-Omnia-SeriesPair` (`SymbolId(81)`).
 #[allow(dead_code)]
-pub const DIODE_OMNIA_SERIESPAIR: SymbolId = SymbolId(82);
+pub const DIODE_OMNIA_SERIESPAIR: SymbolId = SymbolId(81);
 
 static IC_OMNIA_DIP8_PINS: &[Pin] = &[
     Pin {
@@ -4337,9 +4259,9 @@ static IC_OMNIA_DIP8_ART: SymbolArt = SymbolArt {
     paths: IC_OMNIA_DIP8_PATHS,
 };
 
-/// `IC-Omnia-DIP8` (`SymbolId(83)`).
+/// `IC-Omnia-DIP8` (`SymbolId(82)`).
 #[allow(dead_code)]
-pub const IC_OMNIA_DIP8: SymbolId = SymbolId(83);
+pub const IC_OMNIA_DIP8: SymbolId = SymbolId(82);
 
 static IC_OMNIA_DIP16_PINS: &[Pin] = &[
     Pin {
@@ -4471,9 +4393,9 @@ static IC_OMNIA_DIP16_ART: SymbolArt = SymbolArt {
     paths: IC_OMNIA_DIP16_PATHS,
 };
 
-/// `IC-Omnia-DIP16` (`SymbolId(84)`).
+/// `IC-Omnia-DIP16` (`SymbolId(83)`).
 #[allow(dead_code)]
-pub const IC_OMNIA_DIP16: SymbolId = SymbolId(84);
+pub const IC_OMNIA_DIP16: SymbolId = SymbolId(83);
 
 static TRANSISTOR_COM_BJT_NPN_PKG_EBC_PINS: &[Pin] = &[
     Pin {
@@ -4532,9 +4454,9 @@ static TRANSISTOR_COM_BJT_NPN_PKG_EBC_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_NPN_PKG_EBC_PATHS,
 };
 
-/// `Transistor-COM-BJT-NPN-Pkg-EBC` (`SymbolId(85)`).
+/// `Transistor-COM-BJT-NPN-Pkg-EBC` (`SymbolId(84)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_NPN_PKG_EBC: SymbolId = SymbolId(85);
+pub const TRANSISTOR_COM_BJT_NPN_PKG_EBC: SymbolId = SymbolId(84);
 
 static TRANSISTOR_COM_BJT_NPN_PKG_ECB_PINS: &[Pin] = &[
     Pin {
@@ -4593,9 +4515,9 @@ static TRANSISTOR_COM_BJT_NPN_PKG_ECB_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_NPN_PKG_ECB_PATHS,
 };
 
-/// `Transistor-COM-BJT-NPN-Pkg-ECB` (`SymbolId(86)`).
+/// `Transistor-COM-BJT-NPN-Pkg-ECB` (`SymbolId(85)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_NPN_PKG_ECB: SymbolId = SymbolId(86);
+pub const TRANSISTOR_COM_BJT_NPN_PKG_ECB: SymbolId = SymbolId(85);
 
 static TRANSISTOR_COM_BJT_NPN_PKG_BCE_PINS: &[Pin] = &[
     Pin {
@@ -4654,9 +4576,9 @@ static TRANSISTOR_COM_BJT_NPN_PKG_BCE_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_NPN_PKG_BCE_PATHS,
 };
 
-/// `Transistor-COM-BJT-NPN-Pkg-BCE` (`SymbolId(87)`).
+/// `Transistor-COM-BJT-NPN-Pkg-BCE` (`SymbolId(86)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_NPN_PKG_BCE: SymbolId = SymbolId(87);
+pub const TRANSISTOR_COM_BJT_NPN_PKG_BCE: SymbolId = SymbolId(86);
 
 static TRANSISTOR_COM_BJT_NPN_PKG_BEC_PINS: &[Pin] = &[
     Pin {
@@ -4715,9 +4637,9 @@ static TRANSISTOR_COM_BJT_NPN_PKG_BEC_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_NPN_PKG_BEC_PATHS,
 };
 
-/// `Transistor-COM-BJT-NPN-Pkg-BEC` (`SymbolId(88)`).
+/// `Transistor-COM-BJT-NPN-Pkg-BEC` (`SymbolId(87)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_NPN_PKG_BEC: SymbolId = SymbolId(88);
+pub const TRANSISTOR_COM_BJT_NPN_PKG_BEC: SymbolId = SymbolId(87);
 
 static TRANSISTOR_COM_BJT_PNP_PKG_EBC_PINS: &[Pin] = &[
     Pin {
@@ -4776,9 +4698,9 @@ static TRANSISTOR_COM_BJT_PNP_PKG_EBC_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_PNP_PKG_EBC_PATHS,
 };
 
-/// `Transistor-COM-BJT-PNP-Pkg-EBC` (`SymbolId(89)`).
+/// `Transistor-COM-BJT-PNP-Pkg-EBC` (`SymbolId(88)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_PNP_PKG_EBC: SymbolId = SymbolId(89);
+pub const TRANSISTOR_COM_BJT_PNP_PKG_EBC: SymbolId = SymbolId(88);
 
 static TRANSISTOR_COM_BJT_PNP_PKG_ECB_PINS: &[Pin] = &[
     Pin {
@@ -4837,9 +4759,9 @@ static TRANSISTOR_COM_BJT_PNP_PKG_ECB_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_PNP_PKG_ECB_PATHS,
 };
 
-/// `Transistor-COM-BJT-PNP-Pkg-ECB` (`SymbolId(90)`).
+/// `Transistor-COM-BJT-PNP-Pkg-ECB` (`SymbolId(89)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_PNP_PKG_ECB: SymbolId = SymbolId(90);
+pub const TRANSISTOR_COM_BJT_PNP_PKG_ECB: SymbolId = SymbolId(89);
 
 static TRANSISTOR_COM_BJT_PNP_PKG_BCE_PINS: &[Pin] = &[
     Pin {
@@ -4898,9 +4820,9 @@ static TRANSISTOR_COM_BJT_PNP_PKG_BCE_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_PNP_PKG_BCE_PATHS,
 };
 
-/// `Transistor-COM-BJT-PNP-Pkg-BCE` (`SymbolId(91)`).
+/// `Transistor-COM-BJT-PNP-Pkg-BCE` (`SymbolId(90)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_PNP_PKG_BCE: SymbolId = SymbolId(91);
+pub const TRANSISTOR_COM_BJT_PNP_PKG_BCE: SymbolId = SymbolId(90);
 
 static TRANSISTOR_COM_BJT_PNP_PKG_BEC_PINS: &[Pin] = &[
     Pin {
@@ -4959,9 +4881,9 @@ static TRANSISTOR_COM_BJT_PNP_PKG_BEC_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_BJT_PNP_PKG_BEC_PATHS,
 };
 
-/// `Transistor-COM-BJT-PNP-Pkg-BEC` (`SymbolId(92)`).
+/// `Transistor-COM-BJT-PNP-Pkg-BEC` (`SymbolId(91)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_BJT_PNP_PKG_BEC: SymbolId = SymbolId(92);
+pub const TRANSISTOR_COM_BJT_PNP_PKG_BEC: SymbolId = SymbolId(91);
 
 static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_PINS: &[Pin] = &[
     Pin {
@@ -5020,9 +4942,9 @@ static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_PATHS,
 };
 
-/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD` (`SymbolId(93)`).
+/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD` (`SymbolId(92)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD: SymbolId = SymbolId(93);
+pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD: SymbolId = SymbolId(92);
 
 static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_PINS: &[Pin] = &[
     Pin {
@@ -5081,9 +5003,9 @@ static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_PATHS,
 };
 
-/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD` (`SymbolId(94)`).
+/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD` (`SymbolId(93)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD: SymbolId = SymbolId(94);
+pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD: SymbolId = SymbolId(93);
 
 static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_PINS: &[Pin] = &[
     Pin {
@@ -5142,9 +5064,9 @@ static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_PATHS,
 };
 
-/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS` (`SymbolId(95)`).
+/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS` (`SymbolId(94)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS: SymbolId = SymbolId(95);
+pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS: SymbolId = SymbolId(94);
 
 static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_PINS: &[Pin] = &[
     Pin {
@@ -5211,9 +5133,9 @@ static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_PATHS,
 };
 
-/// `Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD` (`SymbolId(96)`).
+/// `Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD` (`SymbolId(95)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD: SymbolId = SymbolId(96);
+pub const TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD: SymbolId = SymbolId(95);
 
 static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_PINS: &[Pin] = &[
     Pin {
@@ -5280,9 +5202,9 @@ static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_PATHS,
 };
 
-/// `Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS` (`SymbolId(97)`).
+/// `Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS` (`SymbolId(96)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS: SymbolId = SymbolId(97);
+pub const TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS: SymbolId = SymbolId(96);
 
 static TRANSISTOR_OMNIA_JFET_N_PKG_DGS_PINS: &[Pin] = &[
     Pin {
@@ -5341,9 +5263,9 @@ static TRANSISTOR_OMNIA_JFET_N_PKG_DGS_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_OMNIA_JFET_N_PKG_DGS_PATHS,
 };
 
-/// `Transistor-Omnia-JFET-N-Pkg-DGS` (`SymbolId(98)`).
+/// `Transistor-Omnia-JFET-N-Pkg-DGS` (`SymbolId(97)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_OMNIA_JFET_N_PKG_DGS: SymbolId = SymbolId(98);
+pub const TRANSISTOR_OMNIA_JFET_N_PKG_DGS: SymbolId = SymbolId(97);
 
 static TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_PINS: &[Pin] = &[
     Pin {
@@ -5410,9 +5332,9 @@ static TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_PATHS,
 };
 
-/// `Transistor-COM-Darlington-NPN-Pkg-EBC` (`SymbolId(99)`).
+/// `Transistor-COM-Darlington-NPN-Pkg-EBC` (`SymbolId(98)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC: SymbolId = SymbolId(99);
+pub const TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC: SymbolId = SymbolId(98);
 
 static TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_PINS: &[Pin] = &[
     Pin {
@@ -5479,9 +5401,9 @@ static TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_ART: SymbolArt = SymbolArt {
     paths: TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_PATHS,
 };
 
-/// `Transistor-COM-Darlington-NPN-Pkg-CBE` (`SymbolId(100)`).
+/// `Transistor-COM-Darlington-NPN-Pkg-CBE` (`SymbolId(99)`).
 #[allow(dead_code)]
-pub const TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE: SymbolId = SymbolId(100);
+pub const TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE: SymbolId = SymbolId(99);
 
 static THYRISTOR_OMNIA_SCR_PKG_KAG_PINS: &[Pin] = &[
     Pin {
@@ -5519,9 +5441,9 @@ static THYRISTOR_OMNIA_SCR_PKG_KAG_ART: SymbolArt = SymbolArt {
     paths: THYRISTOR_OMNIA_SCR_PKG_KAG_PATHS,
 };
 
-/// `Thyristor-Omnia-SCR-Pkg-KAG` (`SymbolId(101)`).
+/// `Thyristor-Omnia-SCR-Pkg-KAG` (`SymbolId(100)`).
 #[allow(dead_code)]
-pub const THYRISTOR_OMNIA_SCR_PKG_KAG: SymbolId = SymbolId(101);
+pub const THYRISTOR_OMNIA_SCR_PKG_KAG: SymbolId = SymbolId(100);
 
 static THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_PINS: &[Pin] = &[
     Pin {
@@ -5559,9 +5481,9 @@ static THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_ART: SymbolArt = SymbolArt {
     paths: THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_PATHS,
 };
 
-/// `Thyristor-Omnia-TRIAC-Pkg-M1GM2` (`SymbolId(102)`).
+/// `Thyristor-Omnia-TRIAC-Pkg-M1GM2` (`SymbolId(101)`).
 #[allow(dead_code)]
-pub const THYRISTOR_OMNIA_TRIAC_PKG_M1GM2: SymbolId = SymbolId(102);
+pub const THYRISTOR_OMNIA_TRIAC_PKG_M1GM2: SymbolId = SymbolId(101);
 
 static DIODE_COM_STANDARD_PKG_SOT23_PINS: &[Pin] = &[
     Pin {
@@ -5592,9 +5514,9 @@ static DIODE_COM_STANDARD_PKG_SOT23_ART: SymbolArt = SymbolArt {
     paths: DIODE_COM_STANDARD_PKG_SOT23_PATHS,
 };
 
-/// `Diode-COM-Standard-Pkg-SOT23` (`SymbolId(103)`).
+/// `Diode-COM-Standard-Pkg-SOT23` (`SymbolId(102)`).
 #[allow(dead_code)]
-pub const DIODE_COM_STANDARD_PKG_SOT23: SymbolId = SymbolId(103);
+pub const DIODE_COM_STANDARD_PKG_SOT23: SymbolId = SymbolId(102);
 
 static DIODE_COM_SHOTTKY_PKG_SOT23_PINS: &[Pin] = &[
     Pin {
@@ -5635,9 +5557,9 @@ static DIODE_COM_SHOTTKY_PKG_SOT23_ART: SymbolArt = SymbolArt {
     paths: DIODE_COM_SHOTTKY_PKG_SOT23_PATHS,
 };
 
-/// `Diode-COM-Shottky-Pkg-SOT23` (`SymbolId(104)`).
+/// `Diode-COM-Shottky-Pkg-SOT23` (`SymbolId(103)`).
 #[allow(dead_code)]
-pub const DIODE_COM_SHOTTKY_PKG_SOT23: SymbolId = SymbolId(104);
+pub const DIODE_COM_SHOTTKY_PKG_SOT23: SymbolId = SymbolId(103);
 
 static IC_COM_OPAMP_PKG_QUAD14_PINS: &[Pin] = &[
     Pin {
@@ -5692,9 +5614,9 @@ static IC_COM_OPAMP_PKG_QUAD14_ART: SymbolArt = SymbolArt {
     paths: IC_COM_OPAMP_PKG_QUAD14_PATHS,
 };
 
-/// `IC-COM-OpAmp-Pkg-Quad14` (`SymbolId(105)`).
+/// `IC-COM-OpAmp-Pkg-Quad14` (`SymbolId(104)`).
 #[allow(dead_code)]
-pub const IC_COM_OPAMP_PKG_QUAD14: SymbolId = SymbolId(105);
+pub const IC_COM_OPAMP_PKG_QUAD14: SymbolId = SymbolId(104);
 
 static IC_COM_OPAMP_PKG_SINGLE8_PINS: &[Pin] = &[
     Pin {
@@ -5749,9 +5671,9 @@ static IC_COM_OPAMP_PKG_SINGLE8_ART: SymbolArt = SymbolArt {
     paths: IC_COM_OPAMP_PKG_SINGLE8_PATHS,
 };
 
-/// `IC-COM-OpAmp-Pkg-Single8` (`SymbolId(106)`).
+/// `IC-COM-OpAmp-Pkg-Single8` (`SymbolId(105)`).
 #[allow(dead_code)]
-pub const IC_COM_OPAMP_PKG_SINGLE8: SymbolId = SymbolId(106);
+pub const IC_COM_OPAMP_PKG_SINGLE8: SymbolId = SymbolId(105);
 
 static IC_COM_OPAMP_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -5806,9 +5728,9 @@ static IC_COM_OPAMP_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: IC_COM_OPAMP_PKG_SOT23_5_PATHS,
 };
 
-/// `IC-COM-OpAmp-Pkg-SOT23-5` (`SymbolId(107)`).
+/// `IC-COM-OpAmp-Pkg-SOT23-5` (`SymbolId(106)`).
 #[allow(dead_code)]
-pub const IC_COM_OPAMP_PKG_SOT23_5: SymbolId = SymbolId(107);
+pub const IC_COM_OPAMP_PKG_SOT23_5: SymbolId = SymbolId(106);
 
 static IC_OMNIA_COMPARATOR_PKG_QUAD14_PINS: &[Pin] = &[
     Pin {
@@ -5863,9 +5785,9 @@ static IC_OMNIA_COMPARATOR_PKG_QUAD14_ART: SymbolArt = SymbolArt {
     paths: IC_OMNIA_COMPARATOR_PKG_QUAD14_PATHS,
 };
 
-/// `IC-Omnia-Comparator-Pkg-Quad14` (`SymbolId(108)`).
+/// `IC-Omnia-Comparator-Pkg-Quad14` (`SymbolId(107)`).
 #[allow(dead_code)]
-pub const IC_OMNIA_COMPARATOR_PKG_QUAD14: SymbolId = SymbolId(108);
+pub const IC_OMNIA_COMPARATOR_PKG_QUAD14: SymbolId = SymbolId(107);
 
 static IC_OMNIA_COMPARATOR_PKG_SINGLE8_PINS: &[Pin] = &[
     Pin {
@@ -5920,9 +5842,9 @@ static IC_OMNIA_COMPARATOR_PKG_SINGLE8_ART: SymbolArt = SymbolArt {
     paths: IC_OMNIA_COMPARATOR_PKG_SINGLE8_PATHS,
 };
 
-/// `IC-Omnia-Comparator-Pkg-Single8` (`SymbolId(109)`).
+/// `IC-Omnia-Comparator-Pkg-Single8` (`SymbolId(108)`).
 #[allow(dead_code)]
-pub const IC_OMNIA_COMPARATOR_PKG_SINGLE8: SymbolId = SymbolId(109);
+pub const IC_OMNIA_COMPARATOR_PKG_SINGLE8: SymbolId = SymbolId(108);
 
 static IC_COM_LOGIC_AND_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -5960,9 +5882,9 @@ static IC_COM_LOGIC_AND_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: IC_COM_LOGIC_AND_PKG_SOT23_5_PATHS,
 };
 
-/// `IC-COM-Logic-AND-Pkg-SOT23-5` (`SymbolId(110)`).
+/// `IC-COM-Logic-AND-Pkg-SOT23-5` (`SymbolId(109)`).
 #[allow(dead_code)]
-pub const IC_COM_LOGIC_AND_PKG_SOT23_5: SymbolId = SymbolId(110);
+pub const IC_COM_LOGIC_AND_PKG_SOT23_5: SymbolId = SymbolId(109);
 
 static IC_COM_LOGIC_OR_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -6000,9 +5922,9 @@ static IC_COM_LOGIC_OR_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: IC_COM_LOGIC_OR_PKG_SOT23_5_PATHS,
 };
 
-/// `IC-COM-Logic-OR-Pkg-SOT23-5` (`SymbolId(111)`).
+/// `IC-COM-Logic-OR-Pkg-SOT23-5` (`SymbolId(110)`).
 #[allow(dead_code)]
-pub const IC_COM_LOGIC_OR_PKG_SOT23_5: SymbolId = SymbolId(111);
+pub const IC_COM_LOGIC_OR_PKG_SOT23_5: SymbolId = SymbolId(110);
 
 static IC_COM_LOGIC_NAND_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -6050,9 +5972,9 @@ static IC_COM_LOGIC_NAND_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: IC_COM_LOGIC_NAND_PKG_SOT23_5_PATHS,
 };
 
-/// `IC-COM-Logic-NAND-Pkg-SOT23-5` (`SymbolId(112)`).
+/// `IC-COM-Logic-NAND-Pkg-SOT23-5` (`SymbolId(111)`).
 #[allow(dead_code)]
-pub const IC_COM_LOGIC_NAND_PKG_SOT23_5: SymbolId = SymbolId(112);
+pub const IC_COM_LOGIC_NAND_PKG_SOT23_5: SymbolId = SymbolId(111);
 
 static IC_COM_LOGIC_XOR_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -6100,9 +6022,9 @@ static IC_COM_LOGIC_XOR_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: IC_COM_LOGIC_XOR_PKG_SOT23_5_PATHS,
 };
 
-/// `IC-COM-Logic-XOR-Pkg-SOT23-5` (`SymbolId(113)`).
+/// `IC-COM-Logic-XOR-Pkg-SOT23-5` (`SymbolId(112)`).
 #[allow(dead_code)]
-pub const IC_COM_LOGIC_XOR_PKG_SOT23_5: SymbolId = SymbolId(113);
+pub const IC_COM_LOGIC_XOR_PKG_SOT23_5: SymbolId = SymbolId(112);
 
 static IC_COM_LOGIC_NOR_PKG_CD4001_PINS: &[Pin] = &[
     Pin {
@@ -6150,9 +6072,9 @@ static IC_COM_LOGIC_NOR_PKG_CD4001_ART: SymbolArt = SymbolArt {
     paths: IC_COM_LOGIC_NOR_PKG_CD4001_PATHS,
 };
 
-/// `IC-COM-Logic-NOR-Pkg-CD4001` (`SymbolId(114)`).
+/// `IC-COM-Logic-NOR-Pkg-CD4001` (`SymbolId(113)`).
 #[allow(dead_code)]
-pub const IC_COM_LOGIC_NOR_PKG_CD4001: SymbolId = SymbolId(114);
+pub const IC_COM_LOGIC_NOR_PKG_CD4001: SymbolId = SymbolId(113);
 
 static IC_COM_LOGIC_INVERTER_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -6193,9 +6115,9 @@ static IC_COM_LOGIC_INVERTER_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: IC_COM_LOGIC_INVERTER_PKG_SOT23_5_PATHS,
 };
 
-/// `IC-COM-Logic-Inverter-Pkg-SOT23-5` (`SymbolId(115)`).
+/// `IC-COM-Logic-Inverter-Pkg-SOT23-5` (`SymbolId(114)`).
 #[allow(dead_code)]
-pub const IC_COM_LOGIC_INVERTER_PKG_SOT23_5: SymbolId = SymbolId(115);
+pub const IC_COM_LOGIC_INVERTER_PKG_SOT23_5: SymbolId = SymbolId(114);
 
 static IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_PINS: &[Pin] = &[
     Pin {
@@ -6296,9 +6218,9 @@ static IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_ART: SymbolArt = SymbolArt {
     paths: IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_PATHS,
 };
 
-/// `IC-COM-FlipFlop-ClockedD-Pkg-CD4013` (`SymbolId(116)`).
+/// `IC-COM-FlipFlop-ClockedD-Pkg-CD4013` (`SymbolId(115)`).
 #[allow(dead_code)]
-pub const IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013: SymbolId = SymbolId(116);
+pub const IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013: SymbolId = SymbolId(115);
 
 static BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_PINS: &[Pin] = &[
     Pin {
@@ -6346,87 +6268,9 @@ static BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
     paths: BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_PATHS,
 };
 
-/// `Buffer-Omnia-EnableLow-Pkg-SOT23-5` (`SymbolId(117)`).
+/// `Buffer-Omnia-EnableLow-Pkg-SOT23-5` (`SymbolId(116)`).
 #[allow(dead_code)]
-pub const BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5: SymbolId = SymbolId(117);
-
-static IC_OMNIA_TIMER555_PKG_DUAL14_PINS: &[Pin] = &[
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: -7_620_000,
-        },
-        number: "14",
-    },
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: -3_810_000,
-        },
-        number: "4",
-    },
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: 3_810_000,
-        },
-        number: "2",
-    },
-    Pin {
-        at: Pt {
-            x: -11_430_000,
-            y: 7_620_000,
-        },
-        number: "6",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: -7_620_000,
-        },
-        number: "1",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: -3_810_000,
-        },
-        number: "5",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: 3_810_000,
-        },
-        number: "3",
-    },
-    Pin {
-        at: Pt {
-            x: 11_430_000,
-            y: 7_620_000,
-        },
-        number: "7",
-    },
-];
-
-static IC_OMNIA_TIMER555_PKG_DUAL14_PATHS: &[ArtPath] = &[ArtPath {
-    d: "M 25 12 L 125 12 L 125 138 L 25 138 Z M 0 25 L 25 25 M 0 50 L 25 50 M 0 100 L 25 100 M 0 125 L 25 125 M 125 25 L 150 25 M 125 50 L 150 50 M 125 100 L 150 100 M 125 125 L 150 125 M 52 55 L 98 55 M 52 55 L 52 75 L 98 75 L 98 95 L 52 95",
-    fill: false,
-    stroke: true,
-    linecap: LineCap::Butt,
-    linejoin: LineJoin::Miter,
-    miterlimit: 10.0,
-}];
-
-static IC_OMNIA_TIMER555_PKG_DUAL14_ART: SymbolArt = SymbolArt {
-    view_box_size: 150.0,
-    original_stroke_units: 4.0,
-    paths: IC_OMNIA_TIMER555_PKG_DUAL14_PATHS,
-};
-
-/// `IC-Omnia-Timer555-Pkg-Dual14` (`SymbolId(118)`).
-#[allow(dead_code)]
-pub const IC_OMNIA_TIMER555_PKG_DUAL14: SymbolId = SymbolId(118);
+pub const BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5: SymbolId = SymbolId(116);
 
 static REGULATOR_OMNIA_3PIN_PKG_OGI_PINS: &[Pin] = &[
     Pin {
@@ -6464,9 +6308,9 @@ static REGULATOR_OMNIA_3PIN_PKG_OGI_ART: SymbolArt = SymbolArt {
     paths: REGULATOR_OMNIA_3PIN_PKG_OGI_PATHS,
 };
 
-/// `Regulator-Omnia-3Pin-Pkg-OGI` (`SymbolId(119)`).
+/// `Regulator-Omnia-3Pin-Pkg-OGI` (`SymbolId(117)`).
 #[allow(dead_code)]
-pub const REGULATOR_OMNIA_3PIN_PKG_OGI: SymbolId = SymbolId(119);
+pub const REGULATOR_OMNIA_3PIN_PKG_OGI: SymbolId = SymbolId(117);
 
 static REGULATOR_OMNIA_3PIN_PKG_GIO_PINS: &[Pin] = &[
     Pin {
@@ -6504,9 +6348,9 @@ static REGULATOR_OMNIA_3PIN_PKG_GIO_ART: SymbolArt = SymbolArt {
     paths: REGULATOR_OMNIA_3PIN_PKG_GIO_PATHS,
 };
 
-/// `Regulator-Omnia-3Pin-Pkg-GIO` (`SymbolId(120)`).
+/// `Regulator-Omnia-3Pin-Pkg-GIO` (`SymbolId(118)`).
 #[allow(dead_code)]
-pub const REGULATOR_OMNIA_3PIN_PKG_GIO: SymbolId = SymbolId(120);
+pub const REGULATOR_OMNIA_3PIN_PKG_GIO: SymbolId = SymbolId(118);
 
 static REGULATOR_OMNIA_3PIN_PKG_GOI_PINS: &[Pin] = &[
     Pin {
@@ -6544,9 +6388,9 @@ static REGULATOR_OMNIA_3PIN_PKG_GOI_ART: SymbolArt = SymbolArt {
     paths: REGULATOR_OMNIA_3PIN_PKG_GOI_PATHS,
 };
 
-/// `Regulator-Omnia-3Pin-Pkg-GOI` (`SymbolId(121)`).
+/// `Regulator-Omnia-3Pin-Pkg-GOI` (`SymbolId(119)`).
 #[allow(dead_code)]
-pub const REGULATOR_OMNIA_3PIN_PKG_GOI: SymbolId = SymbolId(121);
+pub const REGULATOR_OMNIA_3PIN_PKG_GOI: SymbolId = SymbolId(119);
 
 static SENSOR_OMNIA_3PIN_PKG_VGO_PINS: &[Pin] = &[
     Pin {
@@ -6594,9 +6438,9 @@ static SENSOR_OMNIA_3PIN_PKG_VGO_ART: SymbolArt = SymbolArt {
     paths: SENSOR_OMNIA_3PIN_PKG_VGO_PATHS,
 };
 
-/// `Sensor-Omnia-3Pin-Pkg-VGO` (`SymbolId(122)`).
+/// `Sensor-Omnia-3Pin-Pkg-VGO` (`SymbolId(120)`).
 #[allow(dead_code)]
-pub const SENSOR_OMNIA_3PIN_PKG_VGO: SymbolId = SymbolId(122);
+pub const SENSOR_OMNIA_3PIN_PKG_VGO: SymbolId = SymbolId(120);
 
 static RELAY_IEEE_SPDT_PKG_G5LE_PINS: &[Pin] = &[
     Pin {
@@ -6706,9 +6550,9 @@ static RELAY_IEEE_SPDT_PKG_G5LE_ART: SymbolArt = SymbolArt {
     paths: RELAY_IEEE_SPDT_PKG_G5LE_PATHS,
 };
 
-/// `Relay-IEEE-SPDT-Pkg-G5LE` (`SymbolId(123)`).
+/// `Relay-IEEE-SPDT-Pkg-G5LE` (`SymbolId(121)`).
 #[allow(dead_code)]
-pub const RELAY_IEEE_SPDT_PKG_G5LE: SymbolId = SymbolId(123);
+pub const RELAY_IEEE_SPDT_PKG_G5LE: SymbolId = SymbolId(121);
 
 static RELAY_IEEE_SPDT_PKG_G2R_PINS: &[Pin] = &[
     Pin {
@@ -6818,9 +6662,9 @@ static RELAY_IEEE_SPDT_PKG_G2R_ART: SymbolArt = SymbolArt {
     paths: RELAY_IEEE_SPDT_PKG_G2R_PATHS,
 };
 
-/// `Relay-IEEE-SPDT-Pkg-G2R` (`SymbolId(124)`).
+/// `Relay-IEEE-SPDT-Pkg-G2R` (`SymbolId(122)`).
 #[allow(dead_code)]
-pub const RELAY_IEEE_SPDT_PKG_G2R: SymbolId = SymbolId(124);
+pub const RELAY_IEEE_SPDT_PKG_G2R: SymbolId = SymbolId(122);
 
 static DIODE_COM_STANDARD_PKG_KA_PINS: &[Pin] = &[
     Pin {
@@ -6851,9 +6695,9 @@ static DIODE_COM_STANDARD_PKG_KA_ART: SymbolArt = SymbolArt {
     paths: DIODE_COM_STANDARD_PKG_KA_PATHS,
 };
 
-/// `Diode-COM-Standard-Pkg-KA` (`SymbolId(125)`).
+/// `Diode-COM-Standard-Pkg-KA` (`SymbolId(123)`).
 #[allow(dead_code)]
-pub const DIODE_COM_STANDARD_PKG_KA: SymbolId = SymbolId(125);
+pub const DIODE_COM_STANDARD_PKG_KA: SymbolId = SymbolId(123);
 
 static DIODE_COM_VARICAP_PKG_AK_PINS: &[Pin] = &[
     Pin {
@@ -6884,9 +6728,9 @@ static DIODE_COM_VARICAP_PKG_AK_ART: SymbolArt = SymbolArt {
     paths: DIODE_COM_VARICAP_PKG_AK_PATHS,
 };
 
-/// `Diode-COM-Varicap-Pkg-AK` (`SymbolId(126)`).
+/// `Diode-COM-Varicap-Pkg-AK` (`SymbolId(124)`).
 #[allow(dead_code)]
-pub const DIODE_COM_VARICAP_PKG_AK: SymbolId = SymbolId(126);
+pub const DIODE_COM_VARICAP_PKG_AK: SymbolId = SymbolId(124);
 
 static DIODE_COM_PHOTODIODE_PKG_AK_PINS: &[Pin] = &[
     Pin {
@@ -6943,9 +6787,9 @@ static DIODE_COM_PHOTODIODE_PKG_AK_ART: SymbolArt = SymbolArt {
     paths: DIODE_COM_PHOTODIODE_PKG_AK_PATHS,
 };
 
-/// `Diode-COM-Photodiode-Pkg-AK` (`SymbolId(127)`).
+/// `Diode-COM-Photodiode-Pkg-AK` (`SymbolId(125)`).
 #[allow(dead_code)]
-pub const DIODE_COM_PHOTODIODE_PKG_AK: SymbolId = SymbolId(127);
+pub const DIODE_COM_PHOTODIODE_PKG_AK: SymbolId = SymbolId(125);
 
 pub static SYMBOLS: &[SymbolDef] = &[
     SymbolDef {
@@ -8120,23 +7964,6 @@ pub static SYMBOLS: &[SymbolDef] = &[
     },
     SymbolDef {
         id: SymbolId(69),
-        name: "IC-Omnia-Timer555",
-        class: SymbolClass::Component,
-        bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: IC_OMNIA_TIMER555_PINS,
-        art: &IC_OMNIA_TIMER555_ART,
-    },
-    SymbolDef {
-        id: SymbolId(70),
         name: "Thyristor-Omnia-SCR",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8153,7 +7980,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &THYRISTOR_OMNIA_SCR_ART,
     },
     SymbolDef {
-        id: SymbolId(71),
+        id: SymbolId(70),
         name: "Thyristor-Omnia-TRIAC",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8170,7 +7997,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &THYRISTOR_OMNIA_TRIAC_ART,
     },
     SymbolDef {
-        id: SymbolId(72),
+        id: SymbolId(71),
         name: "Sensor-Omnia-3Pin",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8187,7 +8014,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &SENSOR_OMNIA_3PIN_ART,
     },
     SymbolDef {
-        id: SymbolId(73),
+        id: SymbolId(72),
         name: "IC-Omnia-Driver",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8204,7 +8031,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_OMNIA_DRIVER_ART,
     },
     SymbolDef {
-        id: SymbolId(74),
+        id: SymbolId(73),
         name: "Connector-Omnia-2Pin",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8221,7 +8048,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &CONNECTOR_OMNIA_2PIN_ART,
     },
     SymbolDef {
-        id: SymbolId(75),
+        id: SymbolId(74),
         name: "Connector-Omnia-4Pin",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8238,7 +8065,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &CONNECTOR_OMNIA_4PIN_ART,
     },
     SymbolDef {
-        id: SymbolId(76),
+        id: SymbolId(75),
         name: "Capacitor-IEC-NonPolarized",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8255,7 +8082,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &CAPACITOR_IEC_NONPOLARIZED_ART,
     },
     SymbolDef {
-        id: SymbolId(77),
+        id: SymbolId(76),
         name: "Reference-Omnia-Shunt",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8272,7 +8099,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &REFERENCE_OMNIA_SHUNT_ART,
     },
     SymbolDef {
-        id: SymbolId(78),
+        id: SymbolId(77),
         name: "Regulator-Omnia-Enable",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8289,7 +8116,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &REGULATOR_OMNIA_ENABLE_ART,
     },
     SymbolDef {
-        id: SymbolId(79),
+        id: SymbolId(78),
         name: "Buffer-Omnia-EnableLow",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8306,7 +8133,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &BUFFER_OMNIA_ENABLELOW_ART,
     },
     SymbolDef {
-        id: SymbolId(80),
+        id: SymbolId(79),
         name: "Buffer-Omnia-EnableHigh",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8323,7 +8150,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &BUFFER_OMNIA_ENABLEHIGH_ART,
     },
     SymbolDef {
-        id: SymbolId(81),
+        id: SymbolId(80),
         name: "Optocoupler-Omnia-NPN-Base",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8340,7 +8167,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &OPTOCOUPLER_OMNIA_NPN_BASE_ART,
     },
     SymbolDef {
-        id: SymbolId(82),
+        id: SymbolId(81),
         name: "Diode-Omnia-SeriesPair",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8357,7 +8184,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &DIODE_OMNIA_SERIESPAIR_ART,
     },
     SymbolDef {
-        id: SymbolId(83),
+        id: SymbolId(82),
         name: "IC-Omnia-DIP8",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8374,7 +8201,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_OMNIA_DIP8_ART,
     },
     SymbolDef {
-        id: SymbolId(84),
+        id: SymbolId(83),
         name: "IC-Omnia-DIP16",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8391,7 +8218,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_OMNIA_DIP16_ART,
     },
     SymbolDef {
-        id: SymbolId(85),
+        id: SymbolId(84),
         name: "Transistor-COM-BJT-NPN-Pkg-EBC",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8408,7 +8235,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_NPN_PKG_EBC_ART,
     },
     SymbolDef {
-        id: SymbolId(86),
+        id: SymbolId(85),
         name: "Transistor-COM-BJT-NPN-Pkg-ECB",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8425,7 +8252,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_NPN_PKG_ECB_ART,
     },
     SymbolDef {
-        id: SymbolId(87),
+        id: SymbolId(86),
         name: "Transistor-COM-BJT-NPN-Pkg-BCE",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8442,7 +8269,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_NPN_PKG_BCE_ART,
     },
     SymbolDef {
-        id: SymbolId(88),
+        id: SymbolId(87),
         name: "Transistor-COM-BJT-NPN-Pkg-BEC",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8459,7 +8286,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_NPN_PKG_BEC_ART,
     },
     SymbolDef {
-        id: SymbolId(89),
+        id: SymbolId(88),
         name: "Transistor-COM-BJT-PNP-Pkg-EBC",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8476,7 +8303,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_PNP_PKG_EBC_ART,
     },
     SymbolDef {
-        id: SymbolId(90),
+        id: SymbolId(89),
         name: "Transistor-COM-BJT-PNP-Pkg-ECB",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8493,7 +8320,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_PNP_PKG_ECB_ART,
     },
     SymbolDef {
-        id: SymbolId(91),
+        id: SymbolId(90),
         name: "Transistor-COM-BJT-PNP-Pkg-BCE",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8510,7 +8337,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_PNP_PKG_BCE_ART,
     },
     SymbolDef {
-        id: SymbolId(92),
+        id: SymbolId(91),
         name: "Transistor-COM-BJT-PNP-Pkg-BEC",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8527,7 +8354,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_BJT_PNP_PKG_BEC_ART,
     },
     SymbolDef {
-        id: SymbolId(93),
+        id: SymbolId(92),
         name: "Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8544,7 +8371,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_ART,
     },
     SymbolDef {
-        id: SymbolId(94),
+        id: SymbolId(93),
         name: "Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8561,7 +8388,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_ART,
     },
     SymbolDef {
-        id: SymbolId(95),
+        id: SymbolId(94),
         name: "Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8578,7 +8405,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_ART,
     },
     SymbolDef {
-        id: SymbolId(96),
+        id: SymbolId(95),
         name: "Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8595,7 +8422,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_ART,
     },
     SymbolDef {
-        id: SymbolId(97),
+        id: SymbolId(96),
         name: "Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8612,7 +8439,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_ART,
     },
     SymbolDef {
-        id: SymbolId(98),
+        id: SymbolId(97),
         name: "Transistor-Omnia-JFET-N-Pkg-DGS",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8629,7 +8456,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_OMNIA_JFET_N_PKG_DGS_ART,
     },
     SymbolDef {
-        id: SymbolId(99),
+        id: SymbolId(98),
         name: "Transistor-COM-Darlington-NPN-Pkg-EBC",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8646,7 +8473,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_ART,
     },
     SymbolDef {
-        id: SymbolId(100),
+        id: SymbolId(99),
         name: "Transistor-COM-Darlington-NPN-Pkg-CBE",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8663,7 +8490,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_ART,
     },
     SymbolDef {
-        id: SymbolId(101),
+        id: SymbolId(100),
         name: "Thyristor-Omnia-SCR-Pkg-KAG",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8680,7 +8507,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &THYRISTOR_OMNIA_SCR_PKG_KAG_ART,
     },
     SymbolDef {
-        id: SymbolId(102),
+        id: SymbolId(101),
         name: "Thyristor-Omnia-TRIAC-Pkg-M1GM2",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8697,7 +8524,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_ART,
     },
     SymbolDef {
-        id: SymbolId(103),
+        id: SymbolId(102),
         name: "Diode-COM-Standard-Pkg-SOT23",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8714,7 +8541,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &DIODE_COM_STANDARD_PKG_SOT23_ART,
     },
     SymbolDef {
-        id: SymbolId(104),
+        id: SymbolId(103),
         name: "Diode-COM-Shottky-Pkg-SOT23",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8731,7 +8558,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &DIODE_COM_SHOTTKY_PKG_SOT23_ART,
     },
     SymbolDef {
-        id: SymbolId(105),
+        id: SymbolId(104),
         name: "IC-COM-OpAmp-Pkg-Quad14",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8748,7 +8575,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_OPAMP_PKG_QUAD14_ART,
     },
     SymbolDef {
-        id: SymbolId(106),
+        id: SymbolId(105),
         name: "IC-COM-OpAmp-Pkg-Single8",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8765,7 +8592,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_OPAMP_PKG_SINGLE8_ART,
     },
     SymbolDef {
-        id: SymbolId(107),
+        id: SymbolId(106),
         name: "IC-COM-OpAmp-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8782,7 +8609,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_OPAMP_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(108),
+        id: SymbolId(107),
         name: "IC-Omnia-Comparator-Pkg-Quad14",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8799,7 +8626,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_OMNIA_COMPARATOR_PKG_QUAD14_ART,
     },
     SymbolDef {
-        id: SymbolId(109),
+        id: SymbolId(108),
         name: "IC-Omnia-Comparator-Pkg-Single8",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8816,7 +8643,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_OMNIA_COMPARATOR_PKG_SINGLE8_ART,
     },
     SymbolDef {
-        id: SymbolId(110),
+        id: SymbolId(109),
         name: "IC-COM-Logic-AND-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8833,7 +8660,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_LOGIC_AND_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(111),
+        id: SymbolId(110),
         name: "IC-COM-Logic-OR-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8850,7 +8677,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_LOGIC_OR_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(112),
+        id: SymbolId(111),
         name: "IC-COM-Logic-NAND-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8867,7 +8694,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_LOGIC_NAND_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(113),
+        id: SymbolId(112),
         name: "IC-COM-Logic-XOR-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8884,7 +8711,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_LOGIC_XOR_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(114),
+        id: SymbolId(113),
         name: "IC-COM-Logic-NOR-Pkg-CD4001",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8901,7 +8728,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_LOGIC_NOR_PKG_CD4001_ART,
     },
     SymbolDef {
-        id: SymbolId(115),
+        id: SymbolId(114),
         name: "IC-COM-Logic-Inverter-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8918,7 +8745,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_LOGIC_INVERTER_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(116),
+        id: SymbolId(115),
         name: "IC-COM-FlipFlop-ClockedD-Pkg-CD4013",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8935,7 +8762,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_ART,
     },
     SymbolDef {
-        id: SymbolId(117),
+        id: SymbolId(116),
         name: "Buffer-Omnia-EnableLow-Pkg-SOT23-5",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8952,24 +8779,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_ART,
     },
     SymbolDef {
-        id: SymbolId(118),
-        name: "IC-Omnia-Timer555-Pkg-Dual14",
-        class: SymbolClass::Component,
-        bounds: Rect {
-            min: Pt {
-                x: -11_430_000,
-                y: -11_430_000,
-            },
-            max: Pt {
-                x: 11_430_000,
-                y: 11_430_000,
-            },
-        },
-        pins: IC_OMNIA_TIMER555_PKG_DUAL14_PINS,
-        art: &IC_OMNIA_TIMER555_PKG_DUAL14_ART,
-    },
-    SymbolDef {
-        id: SymbolId(119),
+        id: SymbolId(117),
         name: "Regulator-Omnia-3Pin-Pkg-OGI",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -8986,7 +8796,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &REGULATOR_OMNIA_3PIN_PKG_OGI_ART,
     },
     SymbolDef {
-        id: SymbolId(120),
+        id: SymbolId(118),
         name: "Regulator-Omnia-3Pin-Pkg-GIO",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9003,7 +8813,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &REGULATOR_OMNIA_3PIN_PKG_GIO_ART,
     },
     SymbolDef {
-        id: SymbolId(121),
+        id: SymbolId(119),
         name: "Regulator-Omnia-3Pin-Pkg-GOI",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9020,7 +8830,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &REGULATOR_OMNIA_3PIN_PKG_GOI_ART,
     },
     SymbolDef {
-        id: SymbolId(122),
+        id: SymbolId(120),
         name: "Sensor-Omnia-3Pin-Pkg-VGO",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9037,7 +8847,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &SENSOR_OMNIA_3PIN_PKG_VGO_ART,
     },
     SymbolDef {
-        id: SymbolId(123),
+        id: SymbolId(121),
         name: "Relay-IEEE-SPDT-Pkg-G5LE",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9054,7 +8864,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &RELAY_IEEE_SPDT_PKG_G5LE_ART,
     },
     SymbolDef {
-        id: SymbolId(124),
+        id: SymbolId(122),
         name: "Relay-IEEE-SPDT-Pkg-G2R",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9071,7 +8881,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &RELAY_IEEE_SPDT_PKG_G2R_ART,
     },
     SymbolDef {
-        id: SymbolId(125),
+        id: SymbolId(123),
         name: "Diode-COM-Standard-Pkg-KA",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9088,7 +8898,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &DIODE_COM_STANDARD_PKG_KA_ART,
     },
     SymbolDef {
-        id: SymbolId(126),
+        id: SymbolId(124),
         name: "Diode-COM-Varicap-Pkg-AK",
         class: SymbolClass::Component,
         bounds: Rect {
@@ -9105,7 +8915,7 @@ pub static SYMBOLS: &[SymbolDef] = &[
         art: &DIODE_COM_VARICAP_PKG_AK_ART,
     },
     SymbolDef {
-        id: SymbolId(127),
+        id: SymbolId(125),
         name: "Diode-COM-Photodiode-Pkg-AK",
         class: SymbolClass::Component,
         bounds: Rect {

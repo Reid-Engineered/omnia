@@ -716,7 +716,7 @@ amended decision:
   and the gain group where needed. Names identify approximate simulation bindings. Device
   metadata and independently authored models are reviewed separately under `PK11`.
 - **Expanded CC0 built-in catalog** (added 2026-12-31, PR #426). `scripts/generate-cc0-catalog.py`
-  writes 494 parts, which bring the built-in catalog to 550 definitions in 24 families over 128
+  writes 486 parts, which bring the built-in catalog to 542 definitions in 23 families over 126
   symbols. Symbols are vendored MIT artwork (`vendor/electronic-symbols/SVG/`) or original Omnia
   artwork (`crates/omnia-symbols/svg/`); models are original `CC0-1.0` SPICE under
   `library/models/`. 26 parts have no model (switching regulators, two bridge drivers, digital and
@@ -726,6 +726,8 @@ amended decision:
     variant named `<base>-Pkg-<package>` that reuses the base artwork. A device whose pins no symbol
     can show is left out of the catalog until it has one. That is why there are no
     microcontrollers, displays, counters, shift registers, decoders or multiplexers.
+    There are no 555 timers either: their model could trip at the wrong moment in `ngspice`. The
+    model and its parts are on the branch `fix/timer-555-model` until that is solved.
     A two-lead diode numbers its cathode 1 and its anode 2, as its makers do. The exceptions are
     `MV209` and `SFH203`, whose makers number the anode 1, and the generic `diode-signal`.
     `crates/omnia-parts/tests/pinouts.rs` compares every diode and every device of three or more
@@ -740,11 +742,11 @@ amended decision:
   - *Every model has a behaviour test.* `crates/omnia-sim/tests/support/catalog_behaviour.rs` wires
     each modelled part by package pin number into a small circuit and checks what it does: an
     amplifier's gain and output swing, a gate's truth table, a regulator's output, line and
-    current limit, a 555's period, a relay's pull-in, a flip-flop on a slow clock, a TRIAC on a mains
+    current limit, a relay's pull-in, a flip-flop on a slow clock, a TRIAC on a mains
     cycle. Data-sheet test points (Zener voltage, gate trigger current, quiescent current) are checked
     against the data sheet's limits. `omnia-sim-risc` and `omnia-sim-ngspice` run
     the same table with the same limits, and a modelled part without a case fails the test.
-    Amplifiers, comparators, regulators, timers, drivers and powered sensors also run at 0 to 3 V
+    Amplifiers, comparators, regulators, drivers and powered sensors also run at 0 to 3 V
     of supply and, sample by sample, while the supply rises to its normal value and
     falls: the output stays within 5 mV of the range between the supply pins, and the part never
     feeds its supply. Every diode and transistor blocks the voltage its description rates it for. Logic and driver inputs switch between
@@ -762,10 +764,9 @@ amended decision:
     shows no fault; bipolar transistors, JFETs and thyristors have no breakdown. The ACS712's
     sensitivity is the one at a 5 V supply and does not follow the supply as the real part's does.
     The 74LS flip-flop loses output swing above about 15 MHz. Op-amps have their own bandwidth and
-    supply current, but no slew rate, offset or noise. An operating point of a 555
-    shows its power-up reset state, with the output low, and one of an SCR or TRIAC shows it blocking
-    unless its gate is driven; they latch in a transient run, and a fast-rising voltage does not
-    trigger them. `RIS-C` can fail to find the operating
+    supply current, but no slew rate, offset or noise. An operating point of an
+    SCR or TRIAC shows it blocking unless its gate is driven; it latches in a transient run, and a
+    fast-rising voltage does not trigger it. `RIS-C` can fail to find the operating
     point of a network of many cascaded gates (about 1 in 60 random networks of 4 to 12 gates in
     development); `ngspice` solved the ones that were compared.
   - *Browser* (`Place > Browse Components…`). Three columns: family, component (under the search

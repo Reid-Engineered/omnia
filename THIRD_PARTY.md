@@ -108,8 +108,8 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   voltage regulator and shunt reference macromodels).
 - `library/models/power/drivers.lib` — `CC0-1.0` (authored for Omnia; behavioural motor, relay and
   MOSFET gate driver macromodels).
-- `library/models/logic/gates-timers.lib` — `CC0-1.0` (authored for Omnia; behavioural 555 timer,
-  logic gate and flip-flop macromodels).
+- `library/models/logic/gates-timers.lib` — `CC0-1.0` (authored for Omnia; behavioural logic
+  gate and flip-flop macromodels).
 - `library/models/optoelectronics/opto-families.lib` — `CC0-1.0` (authored for Omnia; generic
   four-pin and six-pin optocoupler models across CTR grades).
 - `library/models/sensors/sensor-families.lib` — `CC0-1.0` (authored for Omnia; behavioural

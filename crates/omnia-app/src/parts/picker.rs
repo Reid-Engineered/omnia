@@ -374,13 +374,6 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Compares two analog input voltages",
     ),
     part(
-        "IC-Omnia-Timer555",
-        "analog",
-        "555 timer",
-        None,
-        "Astable or monostable timer IC",
-    ),
-    part(
         "Optocoupler-Omnia-NPN",
         "analog",
         "Optocoupler (NPN)",

@@ -703,25 +703,9 @@ pins = [
   { number = "3", at = [75.0, 150.0] },
 ]
 
-[symbols.IC-Omnia-Timer555]
-id = 69
-class = "component"
-size_px = 180
-svg = "crates/omnia-symbols/svg/IC-Omnia-Timer555.svg"
-pins = [
-  { number = "8", at = [0.0, 25.0] },
-  { number = "4", at = [0.0, 50.0] },
-  { number = "6", at = [0.0, 100.0] },
-  { number = "2", at = [0.0, 125.0] },
-  { number = "7", at = [150.0, 25.0] },
-  { number = "3", at = [150.0, 50.0] },
-  { number = "5", at = [150.0, 100.0] },
-  { number = "1", at = [150.0, 125.0] },
-]
-
 # Pins are cathode 1, gate 2, anode 3 (TO-92 2N5060 family).
 [symbols.Thyristor-Omnia-SCR]
-id = 70
+id = 69
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Thyristor-Omnia-SCR.svg"
@@ -733,7 +717,7 @@ pins = [
 
 # Pins are main terminal 1, main terminal 2, gate 3 (TO-220 BT136 family).
 [symbols.Thyristor-Omnia-TRIAC]
-id = 71
+id = 70
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Thyristor-Omnia-TRIAC.svg"
@@ -745,7 +729,7 @@ pins = [
 
 # Pins are supply 1, output 2, ground 3 (TO-92 LM35 and TMP36).
 [symbols.Sensor-Omnia-3Pin]
-id = 72
+id = 71
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Sensor-Omnia-3Pin.svg"
@@ -757,7 +741,7 @@ pins = [
 
 # Dual gate driver in an 8-pin package (TC4427): inputs 2 and 4, outputs 7 and 5, VDD 6, GND 3.
 [symbols.IC-Omnia-Driver]
-id = 73
+id = 72
 class = "component"
 size_px = 180
 svg = "crates/omnia-symbols/svg/IC-Omnia-Driver.svg"
@@ -771,7 +755,7 @@ pins = [
 ]
 
 [symbols.Connector-Omnia-2Pin]
-id = 74
+id = 73
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Connector-Omnia-2Pin.svg"
@@ -781,7 +765,7 @@ pins = [
 ]
 
 [symbols.Connector-Omnia-4Pin]
-id = 75
+id = 74
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Connector-Omnia-4Pin.svg"
@@ -793,7 +777,7 @@ pins = [
 ]
 
 [symbols.Capacitor-IEC-NonPolarized]
-id = 76
+id = 75
 class = "component"
 size_px = 80
 pins = [
@@ -803,7 +787,7 @@ pins = [
 
 # TO-92 TL431: reference 1, anode 2, cathode 3.
 [symbols.Reference-Omnia-Shunt]
-id = 77
+id = 76
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Reference-Omnia-Shunt.svg"
@@ -815,7 +799,7 @@ pins = [
 
 # SOT-23-5 regulator with enable (AP2112K): input 1, ground 2, enable 3, output 5.
 [symbols.Regulator-Omnia-Enable]
-id = 78
+id = 77
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Regulator-Omnia-Enable.svg"
@@ -828,7 +812,7 @@ pins = [
 
 # Unit A of the 74x125 pinout: active-low enable 1, input 2, output 3.
 [symbols.Buffer-Omnia-EnableLow]
-id = 79
+id = 78
 class = "component"
 size_px = 80
 svg = "crates/omnia-symbols/svg/Buffer-Omnia-EnableLow.svg"
@@ -840,7 +824,7 @@ pins = [
 
 # Unit A of the 74x126 pinout: active-high enable 1, input 2, output 3.
 [symbols.Buffer-Omnia-EnableHigh]
-id = 80
+id = 79
 class = "component"
 size_px = 80
 svg = "crates/omnia-symbols/svg/Buffer-Omnia-EnableHigh.svg"
@@ -852,7 +836,7 @@ pins = [
 
 # Six-pin 4N25/4N35 family: anode 1, cathode 2, emitter 4, collector 5, base 6.
 [symbols.Optocoupler-Omnia-NPN-Base]
-id = 81
+id = 80
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Optocoupler-Omnia-NPN-Base.svg"
@@ -866,7 +850,7 @@ pins = [
 
 # SOT-23 series pair (BAV99): anode 1, cathode 2, common 3.
 [symbols.Diode-Omnia-SeriesPair]
-id = 82
+id = 81
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Diode-Omnia-SeriesPair.svg"
@@ -878,7 +862,7 @@ pins = [
 
 # Whole 8-pin package seen from above: pins 1 to 4 down the left, 5 to 8 up the right.
 [symbols.IC-Omnia-DIP8]
-id = 83
+id = 82
 class = "component"
 size_px = 180
 svg = "crates/omnia-symbols/svg/IC-Omnia-DIP8.svg"
@@ -895,7 +879,7 @@ pins = [
 
 # Whole 16-pin package seen from above: pins 1 to 8 down the left, 9 to 16 up the right.
 [symbols.IC-Omnia-DIP16]
-id = 84
+id = 83
 class = "component"
 size_px = 180
 svg = "crates/omnia-symbols/svg/IC-Omnia-DIP16.svg"
@@ -927,7 +911,7 @@ pins = [
 # placed from the component browser.
 
 [symbols.Transistor-COM-BJT-NPN-Pkg-EBC]
-id = 85
+id = 84
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
@@ -938,7 +922,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-NPN-Pkg-ECB]
-id = 86
+id = 85
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
@@ -949,7 +933,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-NPN-Pkg-BCE]
-id = 87
+id = 86
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
@@ -960,7 +944,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-NPN-Pkg-BEC]
-id = 88
+id = 87
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
@@ -971,7 +955,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-PNP-Pkg-EBC]
-id = 89
+id = 88
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
@@ -982,7 +966,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-PNP-Pkg-ECB]
-id = 90
+id = 89
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
@@ -993,7 +977,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-PNP-Pkg-BCE]
-id = 91
+id = 90
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
@@ -1004,7 +988,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-BJT-PNP-Pkg-BEC]
-id = 92
+id = 91
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
@@ -1015,7 +999,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD]
-id = 93
+id = 92
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-N-Enhancement.svg"
@@ -1026,7 +1010,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD]
-id = 94
+id = 93
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-N-Enhancement.svg"
@@ -1037,7 +1021,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS]
-id = 95
+id = 94
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-N-Enhancement.svg"
@@ -1048,7 +1032,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD]
-id = 96
+id = 95
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-P-Enhancement.svg"
@@ -1059,7 +1043,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS]
-id = 97
+id = 96
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-P-Enhancement.svg"
@@ -1070,7 +1054,7 @@ pins = [
 ]
 
 [symbols.Transistor-Omnia-JFET-N-Pkg-DGS]
-id = 98
+id = 97
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Transistor-Omnia-JFET-N.svg"
@@ -1081,7 +1065,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-Darlington-NPN-Pkg-EBC]
-id = 99
+id = 98
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-Darlington-NPN.svg"
@@ -1092,7 +1076,7 @@ pins = [
 ]
 
 [symbols.Transistor-COM-Darlington-NPN-Pkg-CBE]
-id = 100
+id = 99
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Transistor-COM-Darlington-NPN.svg"
@@ -1103,7 +1087,7 @@ pins = [
 ]
 
 [symbols.Thyristor-Omnia-SCR-Pkg-KAG]
-id = 101
+id = 100
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Thyristor-Omnia-SCR.svg"
@@ -1115,7 +1099,7 @@ pins = [
 
 # Main terminal 1, gate 2, main terminal 2 (TO-92 MAC97).
 [symbols.Thyristor-Omnia-TRIAC-Pkg-M1GM2]
-id = 102
+id = 101
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Thyristor-Omnia-TRIAC.svg"
@@ -1127,7 +1111,7 @@ pins = [
 
 # Anode 1, cathode 3; pin 2 is not connected.
 [symbols.Diode-COM-Standard-Pkg-SOT23]
-id = 103
+id = 102
 class = "component"
 size_px = 80
 svg = "vendor/electronic-symbols/SVG/Diode-COM-Standard.svg"
@@ -1138,7 +1122,7 @@ pins = [
 
 # Anode 1, cathode 3; pin 2 is not connected.
 [symbols.Diode-COM-Shottky-Pkg-SOT23]
-id = 104
+id = 103
 class = "component"
 size_px = 80
 svg = "vendor/electronic-symbols/SVG/Diode-COM-Shottky.svg"
@@ -1149,7 +1133,7 @@ pins = [
 
 # Unit A of a quad op-amp in a 14-pin package (LM324 pinout).
 [symbols.IC-COM-OpAmp-Pkg-Quad14]
-id = 105
+id = 104
 class = "component"
 size_px = 180
 svg = "vendor/electronic-symbols/SVG/IC-COM-OpAmp.svg"
@@ -1163,7 +1147,7 @@ pins = [
 
 # Single op-amp in an 8-pin package (uA741 pinout).
 [symbols.IC-COM-OpAmp-Pkg-Single8]
-id = 106
+id = 105
 class = "component"
 size_px = 180
 svg = "vendor/electronic-symbols/SVG/IC-COM-OpAmp.svg"
@@ -1177,7 +1161,7 @@ pins = [
 
 # Single op-amp in SOT-23-5 (MCP6001 pinout).
 [symbols.IC-COM-OpAmp-Pkg-SOT23-5]
-id = 107
+id = 106
 class = "component"
 size_px = 180
 svg = "vendor/electronic-symbols/SVG/IC-COM-OpAmp.svg"
@@ -1191,7 +1175,7 @@ pins = [
 
 # Unit A of a quad comparator in a 14-pin package (LM339 pinout).
 [symbols.IC-Omnia-Comparator-Pkg-Quad14]
-id = 108
+id = 107
 class = "component"
 size_px = 180
 svg = "crates/omnia-symbols/svg/IC-Omnia-Comparator.svg"
@@ -1205,7 +1189,7 @@ pins = [
 
 # Single comparator in an 8-pin package (TLV3701 and MCP6541).
 [symbols.IC-Omnia-Comparator-Pkg-Single8]
-id = 109
+id = 108
 class = "component"
 size_px = 180
 svg = "crates/omnia-symbols/svg/IC-Omnia-Comparator.svg"
@@ -1218,7 +1202,7 @@ pins = [
 ]
 
 [symbols.IC-COM-Logic-AND-Pkg-SOT23-5]
-id = 110
+id = 109
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-AND.svg"
@@ -1229,7 +1213,7 @@ pins = [
 ]
 
 [symbols.IC-COM-Logic-OR-Pkg-SOT23-5]
-id = 111
+id = 110
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-OR.svg"
@@ -1240,7 +1224,7 @@ pins = [
 ]
 
 [symbols.IC-COM-Logic-NAND-Pkg-SOT23-5]
-id = 112
+id = 111
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-NAND.svg"
@@ -1251,7 +1235,7 @@ pins = [
 ]
 
 [symbols.IC-COM-Logic-XOR-Pkg-SOT23-5]
-id = 113
+id = 112
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-XOR.svg"
@@ -1263,7 +1247,7 @@ pins = [
 
 # Unit A of the CD4001 pinout: inputs 1 and 2, output 3.
 [symbols.IC-COM-Logic-NOR-Pkg-CD4001]
-id = 114
+id = 113
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-NOR.svg"
@@ -1274,7 +1258,7 @@ pins = [
 ]
 
 [symbols.IC-COM-Logic-Inverter-Pkg-SOT23-5]
-id = 115
+id = 114
 class = "component"
 size_px = 80
 svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-Inverter.svg"
@@ -1285,7 +1269,7 @@ pins = [
 
 # Unit A of the CD4013 pinout: Q 1, Q-bar 2, CLK 3, reset 4, D 5, set 6.
 [symbols.IC-COM-FlipFlop-ClockedD-Pkg-CD4013]
-id = 116
+id = 115
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/IC-COM-FlipFlop-ClockedD.svg"
@@ -1299,7 +1283,7 @@ pins = [
 ]
 
 [symbols.Buffer-Omnia-EnableLow-Pkg-SOT23-5]
-id = 117
+id = 116
 class = "component"
 size_px = 80
 svg = "crates/omnia-symbols/svg/Buffer-Omnia-EnableLow.svg"
@@ -1309,26 +1293,9 @@ pins = [
   { number = "1", at = [75.0, 0.0] },
 ]
 
-# Timer 1 of the 14-pin NE556.
-[symbols.IC-Omnia-Timer555-Pkg-Dual14]
-id = 118
-class = "component"
-size_px = 180
-svg = "crates/omnia-symbols/svg/IC-Omnia-Timer555.svg"
-pins = [
-  { number = "14", at = [0.0, 25.0] },
-  { number = "4", at = [0.0, 50.0] },
-  { number = "2", at = [0.0, 100.0] },
-  { number = "6", at = [0.0, 125.0] },
-  { number = "1", at = [150.0, 25.0] },
-  { number = "5", at = [150.0, 50.0] },
-  { number = "3", at = [150.0, 100.0] },
-  { number = "7", at = [150.0, 125.0] },
-]
-
 # Output 1, ground 2, input 3 (TO-92 78L05 and LP2950).
 [symbols.Regulator-Omnia-3Pin-Pkg-OGI]
-id = 119
+id = 117
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
@@ -1340,7 +1307,7 @@ pins = [
 
 # Ground or adjust 1, input 2, output 3 (TO-220 79xx and LM337, TO-92 MCP1700).
 [symbols.Regulator-Omnia-3Pin-Pkg-GIO]
-id = 120
+id = 118
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
@@ -1352,7 +1319,7 @@ pins = [
 
 # Ground or adjust 1, output 2, input 3 (LM317 and the 1117 family).
 [symbols.Regulator-Omnia-3Pin-Pkg-GOI]
-id = 121
+id = 119
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
@@ -1364,7 +1331,7 @@ pins = [
 
 # Supply 1, ground 2, output 3 (SS49E and A3144).
 [symbols.Sensor-Omnia-3Pin-Pkg-VGO]
-id = 122
+id = 120
 class = "component"
 size_px = 120
 svg = "crates/omnia-symbols/svg/Sensor-Omnia-3Pin.svg"
@@ -1376,7 +1343,7 @@ pins = [
 
 # Coil 2 and 5, common 1, normally closed 4, normally open 3.
 [symbols.Relay-IEEE-SPDT-Pkg-G5LE]
-id = 123
+id = 121
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Relay-IEEE-SPDT.svg"
@@ -1390,7 +1357,7 @@ pins = [
 
 # Coil 1 and 5, common 4, normally closed 2, normally open 3.
 [symbols.Relay-IEEE-SPDT-Pkg-G2R]
-id = 124
+id = 122
 class = "component"
 size_px = 120
 svg = "vendor/electronic-symbols/SVG/Relay-IEEE-SPDT.svg"
@@ -1404,7 +1371,7 @@ pins = [
 
 # Two-lead diode packages (DO-41, DO-35, SMA, SMB, SMC, SOD): cathode 1, anode 2.
 [symbols.Diode-COM-Standard-Pkg-KA]
-id = 125
+id = 123
 class = "component"
 size_px = 80
 svg = "vendor/electronic-symbols/SVG/Diode-COM-Standard.svg"
@@ -1415,7 +1382,7 @@ pins = [
 
 # MV209 (TO-92, two leads): anode 1, cathode 2.
 [symbols.Diode-COM-Varicap-Pkg-AK]
-id = 126
+id = 124
 class = "component"
 size_px = 80
 svg = "vendor/electronic-symbols/SVG/Diode-COM-Varicap.svg"
@@ -1426,7 +1393,7 @@ pins = [
 
 # SFH203: anode 1, cathode 2.
 [symbols.Diode-COM-Photodiode-Pkg-AK]
-id = 127
+id = 125
 class = "component"
 size_px = 80
 svg = "vendor/electronic-symbols/SVG/Diode-COM-Photodiode.svg"

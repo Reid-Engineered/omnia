@@ -207,17 +207,6 @@ pub const PINOUTS: &[(&str, &str, &str)] = &[
         "1:sw_c 2:sw_e 3:ct 4:gnd 5:fb 6:vcc 7:ipk 8:drv_c",
         "mc34063",
     ),
-    // Timers
-    (
-        "8-pin single",
-        "1:gnd 2:trig 3:out 4:rst 5:ctrl 6:thr 7:dis 8:vcc",
-        "ne555 lm555 sa555 se555 tlc555 lmc555 icm7555",
-    ),
-    (
-        "14-pin dual, timer 1",
-        "1:dis 2:thr 3:ctrl 4:rst 5:out 6:trig 7:gnd 14:vcc",
-        "ne556",
-    ),
     // Logic, unit 1 of each package
     (
         "14-pin quad 2-input gate, inputs 1 and 2",
