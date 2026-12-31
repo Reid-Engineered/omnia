@@ -1,0 +1,252 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural motor, relay and gate driver macromodels (authored for Omnia).
+* Built from R, C, D, Q, G and level-1 M primitives supported by both ngspice and RIS-C. Ports
+* follow the whole package, pin 1 first. Load current flows between the supply, ground and
+* output pins. High-side gate drive rides on the output, so outputs reach their supply.
+.model OM_DRV_D D(IS=1e-9 N=1.3 RS=0.15)
+* Output stage: 3 V of gate drive, split between the two switches of a bridge. The threshold is half
+* of it, so both are never on together.
+.model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)
+* Input stage: threshold near 1.9 V, inside every part's guaranteed levels (low to 1.5 V and high
+* from 2.3 V for the L293D), internal levels of 0 V and 1 V, inverting
+.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)
+.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)
+
+* L293D: four half-bridges, enabled in pairs, with bipolar output drops and clamp diodes
+.subckt OM_DRV_L293D en12 a1 y1 g4 g5 y2 a2 vs en34 a3 y3 g12 g13 y4 a4 vcc
+Rg1 g5 g4 20m
+Rg2 g12 g4 20m
+Rg3 g13 g4 20m
+Rq vcc g4 500
+Rqs vs g4 5k
+V1 v1 g4 1.0
+* nv is low while the logic supply is present
+Rnv v1 nv 20k
+Mnv nv vcc g4 g4 OM_DRV_IN W=4u L=1u
+* The 1 GOhm links from the input stages to the outputs carry no useful current. They keep a
+* settled input stage in proportion to the rest of the circuit when the solver checks its result.
+Rnl nv y1 1e9
+* ne1 is low while en12 is high
+Re1 en12 g4 100k
+Rp1 v1 ne1 20k
+Mne1 ne1 en12 g4 g4 OM_DRV_IN W=4u L=1u
+Rnl1 ne1 y1 1e9
+* ne2 is low while en34 is high
+Re2 en34 g4 100k
+Rp2 v1 ne2 20k
+Mne2 ne2 en34 g4 g4 OM_DRV_IN W=4u L=1u
+Rnl2 ne2 y3 1e9
+* Half-bridge 1
+Ra1 a1 g4 100k
+Mpna1 na1 a1 v1 v1 OM_DRV_IP W=1u L=1u
+Mnna1 na1 a1 g4 g4 OM_DRV_IN W=1u L=1u
+Rna1 na1 y1 1e9
+Gh1 hs1 gh1 v1 na1 3m
+Ge1 gh1 hs1 ne1 g4 3m
+Gv1 gh1 hs1 nv g4 3m
+Gw1 gl1 g4 nv g4 3m
+Rh1 gh1 hs1 1k
+Gl1 g4 gl1 na1 ne1 3m
+Rl1 gl1 g4 1k
+Mh1 vs gh1 hs1 hs1 OM_DRV_N W=500u L=1u
+Rx1 hs1 g4 1e6
+Dh1 hs1 y1 OM_DRV_D
+Dl1 y1 ls1 OM_DRV_D
+Ml1 ls1 gl1 g4 g4 OM_DRV_N W=500u L=1u
+Rw1 ls1 g4 1e6
+Dc1 y1 vs OM_DRV_D
+Dg1 g4 y1 OM_DRV_D
+Ry1 y1 g4 1e7
+* Half-bridge 2
+Ra2 a2 g4 100k
+Mpna2 na2 a2 v1 v1 OM_DRV_IP W=1u L=1u
+Mnna2 na2 a2 g4 g4 OM_DRV_IN W=1u L=1u
+Rna2 na2 y2 1e9
+Gh2 hs2 gh2 v1 na2 3m
+Ge2 gh2 hs2 ne1 g4 3m
+Gv2 gh2 hs2 nv g4 3m
+Gw2 gl2 g4 nv g4 3m
+Rh2 gh2 hs2 1k
+Gl2 g4 gl2 na2 ne1 3m
+Rl2 gl2 g4 1k
+Mh2 vs gh2 hs2 hs2 OM_DRV_N W=500u L=1u
+Rx2 hs2 g4 1e6
+Dh2 hs2 y2 OM_DRV_D
+Dl2 y2 ls2 OM_DRV_D
+Ml2 ls2 gl2 g4 g4 OM_DRV_N W=500u L=1u
+Rw2 ls2 g4 1e6
+Dc2 y2 vs OM_DRV_D
+Dg2 g4 y2 OM_DRV_D
+Ry2 y2 g4 1e7
+* Half-bridge 3
+Ra3 a3 g4 100k
+Mpna3 na3 a3 v1 v1 OM_DRV_IP W=1u L=1u
+Mnna3 na3 a3 g4 g4 OM_DRV_IN W=1u L=1u
+Rna3 na3 y3 1e9
+Gh3 hs3 gh3 v1 na3 3m
+Ge3 gh3 hs3 ne2 g4 3m
+Gv3 gh3 hs3 nv g4 3m
+Gw3 gl3 g4 nv g4 3m
+Rh3 gh3 hs3 1k
+Gl3 g4 gl3 na3 ne2 3m
+Rl3 gl3 g4 1k
+Mh3 vs gh3 hs3 hs3 OM_DRV_N W=500u L=1u
+Rx3 hs3 g4 1e6
+Dh3 hs3 y3 OM_DRV_D
+Dl3 y3 ls3 OM_DRV_D
+Ml3 ls3 gl3 g4 g4 OM_DRV_N W=500u L=1u
+Rw3 ls3 g4 1e6
+Dc3 y3 vs OM_DRV_D
+Dg3 g4 y3 OM_DRV_D
+Ry3 y3 g4 1e7
+* Half-bridge 4
+Ra4 a4 g4 100k
+Mpna4 na4 a4 v1 v1 OM_DRV_IP W=1u L=1u
+Mnna4 na4 a4 g4 g4 OM_DRV_IN W=1u L=1u
+Rna4 na4 y4 1e9
+Gh4 hs4 gh4 v1 na4 3m
+Ge4 gh4 hs4 ne2 g4 3m
+Gv4 gh4 hs4 nv g4 3m
+Gw4 gl4 g4 nv g4 3m
+Rh4 gh4 hs4 1k
+Gl4 g4 gl4 na4 ne2 3m
+Rl4 gl4 g4 1k
+Mh4 vs gh4 hs4 hs4 OM_DRV_N W=500u L=1u
+Rx4 hs4 g4 1e6
+Dh4 hs4 y4 OM_DRV_D
+Dl4 y4 ls4 OM_DRV_D
+Ml4 ls4 gl4 g4 g4 OM_DRV_N W=500u L=1u
+Rw4 ls4 g4 1e6
+Dc4 y4 vs OM_DRV_D
+Dg4 g4 y4 OM_DRV_D
+Ry4 y4 g4 1e7
+.ends OM_DRV_L293D
+
+* L9110S: two half-bridges, each following its own input. The output body diodes clamp the load.
+.subckt OM_DRV_L9110S oa vcc2 vcc3 ob g5 ia ib g8
+Rv vcc3 vcc2 5m
+Rg g8 g5 5m
+Rq vcc2 g5 10k
+Ria ia g5 100k
+Rib ib g5 100k
+V1 v1 g5 1.0
+Mpna na ia v1 v1 OM_DRV_IP W=1u L=1u
+Mnna na ia g5 g5 OM_DRV_IN W=1u L=1u
+Mpnb nb ib v1 v1 OM_DRV_IP W=1u L=1u
+Mnnb nb ib g5 g5 OM_DRV_IN W=1u L=1u
+Gha oa gha v1 na 3m
+Rha gha oa 1k
+Gla g5 gla na g5 3m
+Rla gla g5 1k
+Mha vcc2 gha oa oa OM_DRV_N W=555.6u L=1u
+Mla oa gla g5 g5 OM_DRV_N W=1250u L=1u
+Coa oa g5 1n
+Ghb ob ghb v1 nb 3m
+Rhb ghb ob 1k
+Glb g5 glb nb g5 3m
+Rlb glb g5 1k
+Mhb vcc2 ghb ob ob OM_DRV_N W=555.6u L=1u
+Mlb ob glb g5 g5 OM_DRV_N W=1250u L=1u
+Cob ob g5 1n
+.ends OM_DRV_L9110S
+
+* ULN2003A: seven Darlington sinks with 2.7 kOhm inputs and clamp diodes to COM
+.model OM_ULN_Q NPN(IS=1e-13 BF=80 VAF=80 RC=0.8 RE=0.1 CJE=20p CJC=10p)
+.subckt OM_DRV_ULN2003A b1 b2 b3 b4 b5 b6 b7 gndp com c7 c6 c5 c4 c3 c2 c1
+Rcom com gndp 1e8
+Rb1 b1 x1 2.7k
+Q1a c1 x1 z1 OM_ULN_Q
+Q1b c1 z1 gndp OM_ULN_Q
+Rx1 x1 z1 7.2k
+Rz1 z1 gndp 3k
+Dc1 c1 com OM_DRV_D
+Rl1 c1 gndp 1e8
+Rb2 b2 x2 2.7k
+Q2a c2 x2 z2 OM_ULN_Q
+Q2b c2 z2 gndp OM_ULN_Q
+Rx2 x2 z2 7.2k
+Rz2 z2 gndp 3k
+Dc2 c2 com OM_DRV_D
+Rl2 c2 gndp 1e8
+Rb3 b3 x3 2.7k
+Q3a c3 x3 z3 OM_ULN_Q
+Q3b c3 z3 gndp OM_ULN_Q
+Rx3 x3 z3 7.2k
+Rz3 z3 gndp 3k
+Dc3 c3 com OM_DRV_D
+Rl3 c3 gndp 1e8
+Rb4 b4 x4 2.7k
+Q4a c4 x4 z4 OM_ULN_Q
+Q4b c4 z4 gndp OM_ULN_Q
+Rx4 x4 z4 7.2k
+Rz4 z4 gndp 3k
+Dc4 c4 com OM_DRV_D
+Rl4 c4 gndp 1e8
+Rb5 b5 x5 2.7k
+Q5a c5 x5 z5 OM_ULN_Q
+Q5b c5 z5 gndp OM_ULN_Q
+Rx5 x5 z5 7.2k
+Rz5 z5 gndp 3k
+Dc5 c5 com OM_DRV_D
+Rl5 c5 gndp 1e8
+Rb6 b6 x6 2.7k
+Q6a c6 x6 z6 OM_ULN_Q
+Q6b c6 z6 gndp OM_ULN_Q
+Rx6 x6 z6 7.2k
+Rz6 z6 gndp 3k
+Dc6 c6 com OM_DRV_D
+Rl6 c6 gndp 1e8
+Rb7 b7 x7 2.7k
+Q7a c7 x7 z7 OM_ULN_Q
+Q7b c7 z7 gndp OM_ULN_Q
+Rx7 x7 z7 7.2k
+Rz7 z7 gndp 3k
+Dc7 c7 com OM_DRV_D
+Rl7 c7 gndp 1e8
+.ends OM_DRV_ULN2003A
+
+* TC4427: two non-inverting gate drivers. Pins (ina, gnd, inb, outb, vdd, outa)
+.subckt OM_DRV_TC4427 ina gndp inb outb vdd outa
+Rina ina gndp 1e6
+Rinb inb gndp 1e6
+Rq vdd gndp 10k
+V1 v1 gndp 1.0
+Mpna na ina v1 v1 OM_DRV_IP W=1u L=1u
+Mnna na ina gndp gndp OM_DRV_IN W=1u L=1u
+Mpnb nb inb v1 v1 OM_DRV_IP W=1u L=1u
+Mnnb nb inb gndp gndp OM_DRV_IN W=1u L=1u
+Gha outa gha v1 na 3m
+Rha gha outa 1k
+Gla gndp gla na gndp 3m
+Rla gla gndp 1k
+Mha vdd gha outa outa OM_DRV_N W=71.43u L=1u
+Mla outa gla gndp gndp OM_DRV_N W=71.43u L=1u
+Coa outa gndp 1n
+Ghb outb ghb v1 nb 3m
+Rhb ghb outb 1k
+Glb gndp glb nb gndp 3m
+Rlb glb gndp 1k
+Mhb vdd ghb outb outb OM_DRV_N W=71.43u L=1u
+Mlb outb glb gndp gndp OM_DRV_N W=71.43u L=1u
+Cob outb gndp 1n
+.ends OM_DRV_TC4427
+
+* TC4420 / MCP1407: one 6 A non-inverting gate driver. Pin 3 is not connected.
+* Pins (vdd1, in, gnd4, gnd5, out6, out7, vdd8)
+.subckt OM_DRV_TC4420 vdd1 in g4 g5 o6 o7 vdd8
+Rv vdd8 vdd1 5m
+Rg g5 g4 5m
+Ro o7 o6 5m
+Rin in g4 1e6
+Rq vdd1 g4 20k
+V1 v1 g4 1.0
+Mpna na in v1 v1 OM_DRV_IP W=1u L=1u
+Mnna na in g4 g4 OM_DRV_IN W=1u L=1u
+Gha o6 gha v1 na 3m
+Rha gha o6 1k
+Gla g4 gla na g4 3m
+Rla gla g4 1k
+Mha vdd1 gha o6 o6 OM_DRV_N W=238.1u L=1u
+Mla o6 gla g4 g4 OM_DRV_N W=333.3u L=1u
+Coa o6 g4 1n
+.ends OM_DRV_TC4420

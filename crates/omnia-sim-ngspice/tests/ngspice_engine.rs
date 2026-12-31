@@ -24,6 +24,9 @@ use omnia_sim_ngspice::protocol::{
 use omnia_sim_ngspice::{NgspiceConfig, NgspiceEngine, pid_is_alive};
 use omnia_symbols::SymbolLibrary;
 
+#[path = "../../omnia-sim/tests/support/catalog_behaviour.rs"]
+mod catalog_behaviour;
+
 const G: i32 = PIN_LATTICE_NM;
 
 fn workspace_root() -> &'static Path {
@@ -1385,4 +1388,45 @@ fn pd11_optocoupler_placed_by_symbol_is_modelled_and_transfers_current() {
     assert!((9e-3..11e-3).contains(&i_f), "I_F = {i_f}");
     let ctr = i_c / i_f;
     assert!((0.8..1.2).contains(&ctr), "CTR = {ctr} (I_C = {i_c})");
+}
+
+// ---------------------------------------------------------------------------------------------
+// `SD1`, `PINV3`, `PINV11`: every modelled part in the built-in catalog, with the table and
+// limits that `omnia-sim-risc` uses. It is split so that it runs in parallel.
+// ---------------------------------------------------------------------------------------------
+
+fn run_catalog(shard: usize) {
+    catalog_behaviour::assert_every_modelled_part_has_a_case();
+    if let Some(engine) = live_engine(SolverOptions::default()) {
+        catalog_behaviour::run(&engine, shard, 4);
+    }
+}
+
+#[test]
+fn sd1_modelled_catalog_parts_behave_in_ngspice_1_of_4() {
+    run_catalog(0);
+}
+
+#[test]
+fn sd1_modelled_catalog_parts_behave_in_ngspice_2_of_4() {
+    run_catalog(1);
+}
+
+#[test]
+fn sd1_modelled_catalog_parts_behave_in_ngspice_3_of_4() {
+    run_catalog(2);
+}
+
+#[test]
+fn sd1_modelled_catalog_parts_behave_in_ngspice_4_of_4() {
+    run_catalog(3);
+}
+
+/// ngspice reads a node named `gnd` as node 0 even inside a subcircuit, so a model that uses the
+/// name for its own ground pin passes every grounded circuit and fails here.
+#[test]
+fn sd1_catalog_models_measure_from_their_own_ground_pin() {
+    if let Some(engine) = live_engine(SolverOptions::default()) {
+        catalog_behaviour::run_raised(&engine, 0, 1, 3.0);
+    }
 }

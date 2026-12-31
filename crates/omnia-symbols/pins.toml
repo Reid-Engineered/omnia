@@ -237,3 +237,1167 @@ pins = [
   { number = "3", at = [150.0, 125.0] },
   { number = "4", at = [150.0, 25.0] },
 ]
+
+# Two-lead diodes of named devices number the cathode 1 and the anode 2, as their makers do.
+[symbols.Diode-COM-Shottky]
+id = 23
+class = "component"
+size_px = 80
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-Zener]
+id = 24
+class = "component"
+size_px = 80
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-LED]
+id = 25
+class = "component"
+size_px = 80
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-Photodiode]
+id = 26
+class = "component"
+size_px = 80
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.Diode-COM-Varicap]
+id = 27
+class = "component"
+size_px = 80
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.Capacitor-IEEE-Polarized]
+id = 28
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Fuse-IEC]
+id = 29
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Miscellaneous-COM-Crystal_Oscillator]
+id = 30
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Resistor-IEEE-Thermistor]
+id = 31
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Resistor-IEEE-Photoresistor]
+id = 32
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Resistor-IEEE-Varistor]
+id = 33
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Inductor-COM-Ferrite-Bead]
+id = 34
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+# Pins are drain 1, source 2, gate 3 (TO-92 J201, J309, 2N5457, MPF102 families).
+[symbols.Transistor-Omnia-JFET-N]
+id = 35
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Transistor-Omnia-JFET-N.svg"
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "3", at = [0.0, 75.0] },
+  { number = "2", at = [100.0, 150.0] },
+]
+
+# Pins are source 1, gate 2, drain 3 (TO-92 J174 to J177).
+[symbols.Transistor-Omnia-JFET-P]
+id = 36
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Transistor-Omnia-JFET-P.svg"
+pins = [
+  { number = "3", at = [100.0, 150.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 0.0] },
+]
+
+# Pins are base 1, collector 2, emitter 3 (TO-220 TIP120 family).
+[symbols.Transistor-COM-Darlington-NPN]
+id = 37
+class = "component"
+size_px = 120
+pins = [
+  { number = "2", at = [100.0, 0.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+# Pins are base 1, collector 2, emitter 3 (TO-220 TIP125 family).
+[symbols.Transistor-COM-Darlington-PNP]
+id = 38
+class = "component"
+size_px = 120
+pins = [
+  { number = "3", at = [100.0, 150.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [100.0, 0.0] },
+]
+
+# Pins are emitter 1, base 2, collector 3 (TO-18).
+[symbols.Transistor-COM-Phototransitor]
+id = 39
+class = "component"
+size_px = 120
+pins = [
+  { number = "3", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 150.0] },
+]
+
+# Unit A of a dual comparator in an 8-pin package (LM393 pinout), with its supply pins.
+[symbols.IC-Omnia-Comparator]
+id = 40
+class = "component"
+size_px = 180
+svg = "crates/omnia-symbols/svg/IC-Omnia-Comparator.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "8", at = [75.0, 0.0] },
+  { number = "4", at = [75.0, 150.0] },
+]
+
+[symbols.IC-COM-Logic-AND]
+id = 41
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-OR]
+id = 42
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-NAND]
+id = 43
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+# Unit A of the 74x02 pinout: output 1, inputs 2 and 3.
+[symbols.IC-COM-Logic-NOR]
+id = 44
+class = "component"
+size_px = 120
+pins = [
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-XOR]
+id = 45
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-XNOR]
+id = 46
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-Inverter]
+id = 47
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-Buffer]
+id = 48
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Schmitt-Inverted]
+id = 49
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+# Single-gate SOT-23-5 pinout (SN74LVC1G17): input 2, output 4.
+[symbols.IC-COM-Schmitt]
+id = 50
+class = "component"
+size_px = 80
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "4", at = [150.0, 75.0] },
+]
+
+# Unit A of the 74x74 pinout: D 2, CLK 3, Q 5, Q-bar 6, set 4 (top), reset 1 (bottom).
+[symbols.IC-COM-FlipFlop-ClockedD]
+id = 51
+class = "component"
+size_px = 120
+pins = [
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "5", at = [150.0, 50.0] },
+  { number = "6", at = [150.0, 100.0] },
+  { number = "4", at = [75.0, 0.0] },
+  { number = "1", at = [75.0, 150.0] },
+]
+
+[symbols.Switch-COM-SPST]
+id = 52
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Switch-COM-SPDT]
+id = 53
+class = "component"
+size_px = 160
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 37.5] },
+  { number = "3", at = [150.0, 112.5] },
+]
+
+[symbols.Switch-COM-Pushbutton-NO]
+id = 54
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Switch-COM-Pushbutton-NC]
+id = 55
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Relay-IEEE-SPST-NO]
+id = 56
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [150.0, 25.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 100.0] },
+]
+
+# Coil 1 and 2, common 3, normally closed 4 (the contact the arm rests on), normally open 5.
+[symbols.Relay-IEEE-SPDT]
+id = 57
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [150.0, 25.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "5", at = [150.0, 75.0] },
+  { number = "4", at = [150.0, 125.0] },
+]
+
+[symbols.Transformer-COM-Standard]
+id = 58
+class = "component"
+size_px = 240
+pins = [
+  { number = "1", at = [0.0, 12.5] },
+  { number = "2", at = [0.0, 137.5] },
+  { number = "3", at = [150.0, 12.5] },
+  { number = "4", at = [150.0, 137.5] },
+]
+
+[symbols.Transformer-COM-Center]
+id = 59
+class = "component"
+size_px = 240
+pins = [
+  { number = "1", at = [0.0, 12.5] },
+  { number = "2", at = [0.0, 137.5] },
+  { number = "3", at = [150.0, 12.5] },
+  { number = "4", at = [150.0, 75.0] },
+  { number = "5", at = [150.0, 137.5] },
+]
+
+[symbols.Source-COM-Battery-Single]
+id = 60
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Source-COM-Battery-Multiple]
+id = 61
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Source-COM-Photovoltaic]
+id = 62
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+]
+
+[symbols.Audio-COM-Buzzer]
+id = 63
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+[symbols.Audio-COM-Loudspeaker]
+id = 64
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+]
+
+[symbols.Audio-IEEE-Microphone]
+id = 65
+class = "component"
+size_px = 120
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+]
+
+[symbols.Miscellaneous-COM-Lamp-Indicator]
+id = 66
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+# Pins are input 1, ground 2, output 3 (TO-220 78xx family).
+[symbols.Regulator-Omnia-3Pin]
+id = 67
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [75.0, 150.0] },
+  { number = "3", at = [150.0, 50.0] },
+]
+
+# Five-lead TO-220 LM2576/LM2596: input 1, output 2, ground 3, feedback 4, on/off 5.
+[symbols.IC-Omnia-Switcher]
+id = 68
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/IC-Omnia-Switcher.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "5", at = [0.0, 100.0] },
+  { number = "2", at = [150.0, 50.0] },
+  { number = "4", at = [150.0, 100.0] },
+  { number = "3", at = [75.0, 150.0] },
+]
+
+# Pins are cathode 1, gate 2, anode 3 (TO-92 2N5060 family).
+[symbols.Thyristor-Omnia-SCR]
+id = 69
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Thyristor-Omnia-SCR.svg"
+pins = [
+  { number = "3", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [100.0, 150.0] },
+]
+
+# Pins are main terminal 1, main terminal 2, gate 3 (TO-220 BT136 family).
+[symbols.Thyristor-Omnia-TRIAC]
+id = 70
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Thyristor-Omnia-TRIAC.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+# Pins are supply 1, output 2, ground 3 (TO-92 LM35 and TMP36).
+[symbols.Sensor-Omnia-3Pin]
+id = 71
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Sensor-Omnia-3Pin.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [150.0, 50.0] },
+  { number = "3", at = [75.0, 150.0] },
+]
+
+# Dual gate driver in an 8-pin package (TC4427): inputs 2 and 4, outputs 7 and 5, VDD 6, GND 3.
+[symbols.IC-Omnia-Driver]
+id = 72
+class = "component"
+size_px = 180
+svg = "crates/omnia-symbols/svg/IC-Omnia-Driver.svg"
+pins = [
+  { number = "2", at = [0.0, 50.0] },
+  { number = "4", at = [0.0, 100.0] },
+  { number = "6", at = [75.0, 0.0] },
+  { number = "3", at = [75.0, 150.0] },
+  { number = "7", at = [150.0, 50.0] },
+  { number = "5", at = [150.0, 100.0] },
+]
+
+[symbols.Connector-Omnia-2Pin]
+id = 73
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Connector-Omnia-2Pin.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+]
+
+[symbols.Connector-Omnia-4Pin]
+id = 74
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Connector-Omnia-4Pin.svg"
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "4", at = [0.0, 125.0] },
+]
+
+[symbols.Capacitor-IEC-NonPolarized]
+id = 75
+class = "component"
+size_px = 80
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+# TO-92 TL431: reference 1, anode 2, cathode 3.
+[symbols.Reference-Omnia-Shunt]
+id = 76
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Reference-Omnia-Shunt.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [150.0, 75.0] },
+  { number = "1", at = [75.0, 150.0] },
+]
+
+# SOT-23-5 regulator with enable (AP2112K): input 1, ground 2, enable 3, output 5.
+[symbols.Regulator-Omnia-Enable]
+id = 77
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Regulator-Omnia-Enable.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "5", at = [150.0, 50.0] },
+  { number = "2", at = [75.0, 150.0] },
+]
+
+# Unit A of the 74x125 pinout: active-low enable 1, input 2, output 3.
+[symbols.Buffer-Omnia-EnableLow]
+id = 78
+class = "component"
+size_px = 80
+svg = "crates/omnia-symbols/svg/Buffer-Omnia-EnableLow.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [150.0, 75.0] },
+  { number = "1", at = [75.0, 0.0] },
+]
+
+# Unit A of the 74x126 pinout: active-high enable 1, input 2, output 3.
+[symbols.Buffer-Omnia-EnableHigh]
+id = 79
+class = "component"
+size_px = 80
+svg = "crates/omnia-symbols/svg/Buffer-Omnia-EnableHigh.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [150.0, 75.0] },
+  { number = "1", at = [75.0, 0.0] },
+]
+
+# Six-pin 4N25/4N35 family: anode 1, cathode 2, emitter 4, collector 5, base 6.
+[symbols.Optocoupler-Omnia-NPN-Base]
+id = 80
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Optocoupler-Omnia-NPN-Base.svg"
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 125.0] },
+  { number = "4", at = [150.0, 125.0] },
+  { number = "5", at = [150.0, 25.0] },
+  { number = "6", at = [100.0, 0.0] },
+]
+
+# SOT-23 series pair (BAV99): anode 1, cathode 2, common 3.
+[symbols.Diode-Omnia-SeriesPair]
+id = 81
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Diode-Omnia-SeriesPair.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+  { number = "3", at = [75.0, 150.0] },
+]
+
+# Whole 8-pin package seen from above: pins 1 to 4 down the left, 5 to 8 up the right.
+[symbols.IC-Omnia-DIP8]
+id = 82
+class = "component"
+size_px = 180
+svg = "crates/omnia-symbols/svg/IC-Omnia-DIP8.svg"
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "2", at = [0.0, 58.3333333333] },
+  { number = "3", at = [0.0, 91.6666666667] },
+  { number = "4", at = [0.0, 125.0] },
+  { number = "8", at = [150.0, 25.0] },
+  { number = "7", at = [150.0, 58.3333333333] },
+  { number = "6", at = [150.0, 91.6666666667] },
+  { number = "5", at = [150.0, 125.0] },
+]
+
+# Whole 16-pin package seen from above: pins 1 to 8 down the left, 9 to 16 up the right.
+[symbols.IC-Omnia-DIP16]
+id = 83
+class = "component"
+size_px = 180
+svg = "crates/omnia-symbols/svg/IC-Omnia-DIP16.svg"
+pins = [
+  { number = "1", at = [0.0, 16.6666666667] },
+  { number = "2", at = [0.0, 33.3333333333] },
+  { number = "3", at = [0.0, 50.0] },
+  { number = "4", at = [0.0, 66.6666666667] },
+  { number = "5", at = [0.0, 83.3333333333] },
+  { number = "6", at = [0.0, 100.0] },
+  { number = "7", at = [0.0, 116.6666666667] },
+  { number = "8", at = [0.0, 133.3333333333] },
+  { number = "16", at = [150.0, 16.6666666667] },
+  { number = "15", at = [150.0, 33.3333333333] },
+  { number = "14", at = [150.0, 50.0] },
+  { number = "13", at = [150.0, 66.6666666667] },
+  { number = "12", at = [150.0, 83.3333333333] },
+  { number = "11", at = [150.0, 100.0] },
+  { number = "10", at = [150.0, 116.6666666667] },
+  { number = "9", at = [150.0, 133.3333333333] },
+]
+
+# Package variants (PD5, PINV3).
+#
+# A part's pin numbers are its symbol's pin numbers, so a device whose package numbers its
+# leads differently needs its own symbol. `<Base>-Pkg-<package>` reuses the artwork of `<Base>`
+# with that package's numbers. The suffix names leads 1, 2, 3 in order (`EBC` is emitter 1,
+# base 2, collector 3) or the package. The part picker offers `<Base>` only; variants are
+# placed from the component browser.
+
+[symbols.Transistor-COM-BJT-NPN-Pkg-EBC]
+id = 84
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
+pins = [
+  { number = "3", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-BJT-NPN-Pkg-ECB]
+id = 85
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
+pins = [
+  { number = "2", at = [100.0, 0.0] },
+  { number = "3", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-BJT-NPN-Pkg-BCE]
+id = 86
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
+pins = [
+  { number = "2", at = [100.0, 0.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-BJT-NPN-Pkg-BEC]
+id = 87
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-NPN.svg"
+pins = [
+  { number = "3", at = [100.0, 0.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-BJT-PNP-Pkg-EBC]
+id = 88
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
+pins = [
+  { number = "3", at = [100.0, 150.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-BJT-PNP-Pkg-ECB]
+id = 89
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
+pins = [
+  { number = "2", at = [100.0, 150.0] },
+  { number = "3", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-BJT-PNP-Pkg-BCE]
+id = 90
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
+pins = [
+  { number = "2", at = [100.0, 150.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-BJT-PNP-Pkg-BEC]
+id = 91
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-BJT-PNP.svg"
+pins = [
+  { number = "3", at = [100.0, 150.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD]
+id = 92
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-N-Enhancement.svg"
+pins = [
+  { number = "3", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD]
+id = 93
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-N-Enhancement.svg"
+pins = [
+  { number = "3", at = [100.0, 0.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS]
+id = 94
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-N-Enhancement.svg"
+pins = [
+  { number = "2", at = [100.0, 0.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD]
+id = 95
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-P-Enhancement.svg"
+pins = [
+  { number = "3", at = [100.0, 150.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS]
+id = 96
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-MOSFET-P-Enhancement.svg"
+pins = [
+  { number = "2", at = [100.0, 150.0] },
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 0.0] },
+]
+
+[symbols.Transistor-Omnia-JFET-N-Pkg-DGS]
+id = 97
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Transistor-Omnia-JFET-N.svg"
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-Darlington-NPN-Pkg-EBC]
+id = 98
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-Darlington-NPN.svg"
+pins = [
+  { number = "3", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [100.0, 150.0] },
+]
+
+[symbols.Transistor-COM-Darlington-NPN-Pkg-CBE]
+id = 99
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Transistor-COM-Darlington-NPN.svg"
+pins = [
+  { number = "1", at = [100.0, 0.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+[symbols.Thyristor-Omnia-SCR-Pkg-KAG]
+id = 100
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Thyristor-Omnia-SCR.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "3", at = [100.0, 150.0] },
+]
+
+# Main terminal 1, gate 2, main terminal 2 (TO-92 MAC97).
+[symbols.Thyristor-Omnia-TRIAC-Pkg-M1GM2]
+id = 101
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Thyristor-Omnia-TRIAC.svg"
+pins = [
+  { number = "3", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "2", at = [100.0, 150.0] },
+]
+
+# Anode 1, cathode 3; pin 2 is not connected.
+[symbols.Diode-COM-Standard-Pkg-SOT23]
+id = 102
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Standard.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+# Anode 1, cathode 3; pin 2 is not connected.
+[symbols.Diode-COM-Shottky-Pkg-SOT23]
+id = 103
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Shottky.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+# Unit A of a quad op-amp in a 14-pin package (LM324 pinout).
+[symbols.IC-COM-OpAmp-Pkg-Quad14]
+id = 104
+class = "component"
+size_px = 180
+svg = "vendor/electronic-symbols/SVG/IC-COM-OpAmp.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "4", at = [75.0, 0.0] },
+  { number = "11", at = [75.0, 150.0] },
+]
+
+# Single op-amp in an 8-pin package (uA741 pinout).
+[symbols.IC-COM-OpAmp-Pkg-Single8]
+id = 105
+class = "component"
+size_px = 180
+svg = "vendor/electronic-symbols/SVG/IC-COM-OpAmp.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "6", at = [150.0, 75.0] },
+  { number = "7", at = [75.0, 0.0] },
+  { number = "4", at = [75.0, 150.0] },
+]
+
+# Single op-amp in SOT-23-5 (MCP6001 pinout).
+[symbols.IC-COM-OpAmp-Pkg-SOT23-5]
+id = 106
+class = "component"
+size_px = 180
+svg = "vendor/electronic-symbols/SVG/IC-COM-OpAmp.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "4", at = [0.0, 100.0] },
+  { number = "1", at = [150.0, 75.0] },
+  { number = "5", at = [75.0, 0.0] },
+  { number = "2", at = [75.0, 150.0] },
+]
+
+# Unit A of a quad comparator in a 14-pin package (LM339 pinout).
+[symbols.IC-Omnia-Comparator-Pkg-Quad14]
+id = 107
+class = "component"
+size_px = 180
+svg = "crates/omnia-symbols/svg/IC-Omnia-Comparator.svg"
+pins = [
+  { number = "5", at = [0.0, 50.0] },
+  { number = "4", at = [0.0, 100.0] },
+  { number = "2", at = [150.0, 75.0] },
+  { number = "3", at = [75.0, 0.0] },
+  { number = "12", at = [75.0, 150.0] },
+]
+
+# Single comparator in an 8-pin package (TLV3701 and MCP6541).
+[symbols.IC-Omnia-Comparator-Pkg-Single8]
+id = 108
+class = "component"
+size_px = 180
+svg = "crates/omnia-symbols/svg/IC-Omnia-Comparator.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "6", at = [150.0, 75.0] },
+  { number = "7", at = [75.0, 0.0] },
+  { number = "4", at = [75.0, 150.0] },
+]
+
+[symbols.IC-COM-Logic-AND-Pkg-SOT23-5]
+id = 109
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-AND.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-OR-Pkg-SOT23-5]
+id = 110
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-OR.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-NAND-Pkg-SOT23-5]
+id = 111
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-NAND.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-XOR-Pkg-SOT23-5]
+id = 112
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-XOR.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "4", at = [150.0, 75.0] },
+]
+
+# Unit A of the CD4001 pinout: inputs 1 and 2, output 3.
+[symbols.IC-COM-Logic-NOR-Pkg-CD4001]
+id = 113
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-NOR.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "2", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+]
+
+[symbols.IC-COM-Logic-Inverter-Pkg-SOT23-5]
+id = 114
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/IC-COM-Logic-Inverter.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "4", at = [150.0, 75.0] },
+]
+
+# Unit A of the CD4013 pinout: Q 1, Q-bar 2, CLK 3, reset 4, D 5, set 6.
+[symbols.IC-COM-FlipFlop-ClockedD-Pkg-CD4013]
+id = 115
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/IC-COM-FlipFlop-ClockedD.svg"
+pins = [
+  { number = "5", at = [0.0, 50.0] },
+  { number = "3", at = [0.0, 100.0] },
+  { number = "1", at = [150.0, 50.0] },
+  { number = "2", at = [150.0, 100.0] },
+  { number = "6", at = [75.0, 0.0] },
+  { number = "4", at = [75.0, 150.0] },
+]
+
+[symbols.Buffer-Omnia-EnableLow-Pkg-SOT23-5]
+id = 116
+class = "component"
+size_px = 80
+svg = "crates/omnia-symbols/svg/Buffer-Omnia-EnableLow.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "4", at = [150.0, 75.0] },
+  { number = "1", at = [75.0, 0.0] },
+]
+
+# Output 1, ground 2, input 3 (TO-92 78L05 and LP2950).
+[symbols.Regulator-Omnia-3Pin-Pkg-OGI]
+id = 117
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "2", at = [75.0, 150.0] },
+  { number = "1", at = [150.0, 50.0] },
+]
+
+# Ground or adjust 1, input 2, output 3 (TO-220 79xx and LM337, TO-92 MCP1700).
+[symbols.Regulator-Omnia-3Pin-Pkg-GIO]
+id = 118
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
+pins = [
+  { number = "2", at = [0.0, 50.0] },
+  { number = "1", at = [75.0, 150.0] },
+  { number = "3", at = [150.0, 50.0] },
+]
+
+# Ground or adjust 1, output 2, input 3 (LM317 and the 1117 family).
+[symbols.Regulator-Omnia-3Pin-Pkg-GOI]
+id = 119
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Regulator-Omnia-3Pin.svg"
+pins = [
+  { number = "3", at = [0.0, 50.0] },
+  { number = "1", at = [75.0, 150.0] },
+  { number = "2", at = [150.0, 50.0] },
+]
+
+# Supply 1, ground 2, output 3 (SS49E and A3144).
+[symbols.Sensor-Omnia-3Pin-Pkg-VGO]
+id = 120
+class = "component"
+size_px = 120
+svg = "crates/omnia-symbols/svg/Sensor-Omnia-3Pin.svg"
+pins = [
+  { number = "1", at = [0.0, 50.0] },
+  { number = "3", at = [150.0, 50.0] },
+  { number = "2", at = [75.0, 150.0] },
+]
+
+# Coil 2 and 5, common 1, normally closed 4, normally open 3.
+[symbols.Relay-IEEE-SPDT-Pkg-G5LE]
+id = 121
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Relay-IEEE-SPDT.svg"
+pins = [
+  { number = "2", at = [0.0, 25.0] },
+  { number = "5", at = [150.0, 25.0] },
+  { number = "1", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+  { number = "4", at = [150.0, 125.0] },
+]
+
+# Coil 1 and 5, common 4, normally closed 2, normally open 3.
+[symbols.Relay-IEEE-SPDT-Pkg-G2R]
+id = 122
+class = "component"
+size_px = 120
+svg = "vendor/electronic-symbols/SVG/Relay-IEEE-SPDT.svg"
+pins = [
+  { number = "1", at = [0.0, 25.0] },
+  { number = "5", at = [150.0, 25.0] },
+  { number = "4", at = [0.0, 100.0] },
+  { number = "3", at = [150.0, 75.0] },
+  { number = "2", at = [150.0, 125.0] },
+]
+
+# Two-lead diode packages (DO-41, DO-35, SMA, SMB, SMC, SOD): cathode 1, anode 2.
+[symbols.Diode-COM-Standard-Pkg-KA]
+id = 123
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Standard.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
+]
+
+# MV209 (TO-92, two leads): anode 1, cathode 2.
+[symbols.Diode-COM-Varicap-Pkg-AK]
+id = 124
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Varicap.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+# SFH203: anode 1, cathode 2.
+[symbols.Diode-COM-Photodiode-Pkg-AK]
+id = 125
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Photodiode.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]

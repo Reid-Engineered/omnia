@@ -1,0 +1,85 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original generic BJT, Darlington and phototransistor models (authored for Omnia).
+* Generic approximations for schematic simulation; compatible with ngspice and RIS-C.
+
+* General-purpose small-signal NPN (2N3904 / MMBT3904 class, Ic max 200 mA, hFE ~180)
+.model OM_NPN_SS_GP NPN(IS=1e-14 BF=180 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)
+
+* Switching small-signal NPN (2N2222A / PN2222A / MMBT2222A / S8050 class, Ic max 600-800 mA, hFE ~200)
+.model OM_NPN_SS_SW NPN(IS=1.5e-14 BF=200 BR=4 VAF=90 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)
+
+* High-gain low-noise NPN (BC549C / 2N5088 / 2SC1815 / SS9014 class, hFE ~420)
+.model OM_NPN_LN NPN(IS=1e-14 BF=420 BR=5 VAF=110 IKF=0.1 RB=15 RC=2.0 RE=0.5 CJE=9p CJC=4p TF=0.35n TR=45n)
+
+* High-voltage NPN (2N5551 / MPSA42 class, Vceo 160-300 V, hFE ~120)
+.model OM_NPN_HV NPN(IS=8e-15 BF=120 BR=3 VAF=150 IKF=0.2 RB=12 RC=2.5 RE=0.5 CJE=15p CJC=5p TF=0.6n TR=90n)
+
+* RF / fast switching NPN (2N2369 / MPSH10 / 2N5179 class, fT ~500 MHz)
+.model OM_NPN_RF NPN(IS=1e-14 BF=100 BR=3 VAF=80 IKF=0.05 RB=10 RC=2.0 RE=0.5 CJE=3p CJC=1.5p TF=0.15n TR=10n)
+
+* Medium-power NPN (BD139 / TIP31C / TIP41C / MJE340 class, Ic 1.5-6 A, hFE ~85)
+.model OM_NPN_MED NPN(IS=5e-13 BF=85 BR=3 VAF=80 IKF=1.5 RB=2.5 RC=0.25 RE=0.08 CJE=80p CJC=30p TF=12n TR=300n)
+
+* High-power NPN (2N3055 / MJ2955-pair / MJE3055 / 2SC5200 class, Ic 10-15 A, hFE ~55)
+.model OM_NPN_PWR NPN(IS=2e-12 BF=55 BR=3 VAF=70 IKF=5.0 RB=1.0 RC=0.10 RE=0.03 CJE=300p CJC=120p TF=35n TR=800n)
+
+* General-purpose small-signal PNP (2N3906 / MMBT3906 class, hFE ~180)
+.model OM_PNP_SS_GP PNP(IS=1e-14 BF=180 BR=4 VAF=90 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=10p CJC=5p TF=0.45n TR=60n)
+
+* Switching small-signal PNP (2N2907A / PN2907A / S8550 class, hFE ~200)
+.model OM_PNP_SS_SW PNP(IS=1.5e-14 BF=200 BR=4 VAF=85 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)
+
+* High-gain low-noise PNP (2N5087 / 2SA1015 / SS9015 class, hFE ~400)
+.model OM_PNP_LN PNP(IS=1e-14 BF=400 BR=5 VAF=100 IKF=0.1 RB=15 RC=2.0 RE=0.5 CJE=10p CJC=5p TF=0.45n TR=55n)
+
+* High-voltage PNP (2N5401 / MPSA92 class, hFE ~110)
+.model OM_PNP_HV PNP(IS=8e-15 BF=110 BR=3 VAF=140 IKF=0.2 RB=12 RC=2.5 RE=0.5 CJE=16p CJC=6p TF=0.7n TR=100n)
+
+* Medium-power PNP (BD140 / TIP32C / TIP42C class, hFE ~80)
+.model OM_PNP_MED PNP(IS=5e-13 BF=80 BR=3 VAF=75 IKF=1.5 RB=2.5 RC=0.25 RE=0.08 CJE=90p CJC=35p TF=15n TR=350n)
+
+* High-power PNP (MJ2955 / MJE2955 / 2SA1943 class, hFE ~50)
+.model OM_PNP_PWR PNP(IS=2e-12 BF=50 BR=3 VAF=65 IKF=5.0 RB=1.0 RC=0.10 RE=0.03 CJE=320p CJC=130p TF=40n TR=900n)
+
+* Gain groups: BC548B (200-450) and BC548C (420-800) at 2 mA, BC337 and BC327 -25 (160-400) and
+* -40 (250-630) at 100 mA
+.model OM_NPN_SS_B NPN(IS=1e-14 BF=310 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)
+.model OM_NPN_SS_C NPN(IS=1e-14 BF=600 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)
+.model OM_NPN_SW_25 NPN(IS=1.5e-14 BF=300 BR=4 VAF=90 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)
+.model OM_NPN_SW_40 NPN(IS=1.5e-14 BF=500 BR=4 VAF=90 IKF=0.6 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)
+.model OM_PNP_SW_25 PNP(IS=1.5e-14 BF=300 BR=4 VAF=85 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)
+.model OM_PNP_SW_40 PNP(IS=1.5e-14 BF=500 BR=4 VAF=85 IKF=0.6 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)
+
+* Small-signal NPN Darlington (MPSA13 / MPSA14 / BC517 class, hFE ~10000)
+.subckt OM_DARL_NPN_SS c b e
+Q1 c b n1 OM_NPN_SS_GP
+Q2 c n1 e OM_NPN_SS_SW
+R1 b n1 25k
+R2 n1 e 5k
+.ends OM_DARL_NPN_SS
+
+* Power NPN Darlington (TIP120 / TIP121 / TIP122 / BD679 class, hFE ~1500, built-in diode)
+.model OM_DARL_DIODE D(IS=1e-11 N=1.5 RS=0.2)
+.subckt OM_DARL_NPN_PWR c b e
+Q1 c b n1 OM_NPN_SS_SW
+Q2 c n1 e OM_NPN_MED
+R1 b n1 8k
+R2 n1 e 120
+D1 e c OM_DARL_DIODE
+.ends OM_DARL_NPN_PWR
+
+* Power PNP Darlington (TIP125 / TIP126 / TIP127 / BD680 class, hFE ~1500)
+.subckt OM_DARL_PNP_PWR c b e
+Q1 c b n1 OM_PNP_SS_SW
+Q2 c n1 e OM_PNP_MED
+R1 b n1 8k
+R2 n1 e 120
+D1 c e OM_DARL_DIODE
+.ends OM_DARL_PNP_PWR
+
+* Phototransistor (TEMT6000 / BPW77 / L14G2 class, nominal ambient photocurrent bias)
+.subckt OM_PHOTOTRANS c b e
+Q1 c b e OM_NPN_LN
+Iph c b 10u
+Rbe b e 100k
+.ends OM_PHOTOTRANS

@@ -1031,6 +1031,5766 @@ static OPTOCOUPLER_OMNIA_NPN_ART: SymbolArt = SymbolArt {
 #[allow(dead_code)]
 pub const OPTOCOUPLER_OMNIA_NPN: SymbolId = SymbolId(22);
 
+static DIODE_COM_SHOTTKY_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_SHOTTKY_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 50 75 L 0 75 M 100 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 87.5 97 L 87.5 109.5 L 100 109.5 L 100 40.5 L 112.5 40.5 L 112.5 53",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static DIODE_COM_SHOTTKY_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_SHOTTKY_PATHS,
+};
+
+/// `Diode-COM-Shottky` (`SymbolId(23)`).
+#[allow(dead_code)]
+pub const DIODE_COM_SHOTTKY: SymbolId = SymbolId(23);
+
+static DIODE_COM_ZENER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_ZENER_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 50 75 L 0 75 M 100 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 112.5 109.5 L 100 100 L 100 50 L 87.5 40.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static DIODE_COM_ZENER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_ZENER_PATHS,
+};
+
+/// `Diode-COM-Zener` (`SymbolId(24)`).
+#[allow(dead_code)]
+pub const DIODE_COM_ZENER: SymbolId = SymbolId(24);
+
+static DIODE_COM_LED_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_LED_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75 M 100 31.25 L 118.75 12.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 122.49 19.34 L 126.36 4.89 L 111.91 8.76 L 122.49 19.34 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 118.75 50 L 137.5 31.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 141.24 38.09 L 145.11 23.64 L 130.66 27.51 L 141.24 38.09 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static DIODE_COM_LED_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_LED_PATHS,
+};
+
+/// `Diode-COM-LED` (`SymbolId(25)`).
+#[allow(dead_code)]
+pub const DIODE_COM_LED: SymbolId = SymbolId(25);
+
+static DIODE_COM_PHOTODIODE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_PHOTODIODE_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75 M 137.5 31.25 L 118.75 50",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 115.01 43.16 L 111.14 57.61 L 125.59 53.74 L 115.01 43.16 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 118.75 12.5 L 100 31.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 96.26 24.41 L 92.39 38.86 L 106.84 34.99 L 96.26 24.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static DIODE_COM_PHOTODIODE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_PHOTODIODE_PATHS,
+};
+
+/// `Diode-COM-Photodiode` (`SymbolId(26)`).
+#[allow(dead_code)]
+pub const DIODE_COM_PHOTODIODE: SymbolId = SymbolId(26);
+
+static DIODE_COM_VARICAP_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_VARICAP_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 92.75 75 L 42.75 106.25 L 42.75 43.75 L 92.75 75 Z M 42.75 75 L 0 75 M 108.25 75 L 150 75 M 95.75 112.5 L 95.75 37.5 M 108.25 112.5 L 108.25 37.5",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_COM_VARICAP_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_VARICAP_PATHS,
+};
+
+/// `Diode-COM-Varicap` (`SymbolId(27)`).
+#[allow(dead_code)]
+pub const DIODE_COM_VARICAP: SymbolId = SymbolId(27);
+
+static CAPACITOR_IEEE_POLARIZED_PINS: &[Pin] = &[
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+];
+
+static CAPACITOR_IEEE_POLARIZED_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 150 75 L 84.5 75 M 0 75 L 66.5 75 M 54 44 C 54 44 66.5 56.25 66.5 75 C 66.5 93.75 54 106 54 106 M 84.5 44 L 84.5 106 M 131.25 50 L 106.25 50 M 118.75 37.5 L 118.75 62.5",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static CAPACITOR_IEEE_POLARIZED_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: CAPACITOR_IEEE_POLARIZED_PATHS,
+};
+
+/// `Capacitor-IEEE-Polarized` (`SymbolId(28)`).
+#[allow(dead_code)]
+pub const CAPACITOR_IEEE_POLARIZED: SymbolId = SymbolId(28);
+
+static FUSE_IEC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static FUSE_IEC_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 0 75 L 25 75 M 25 50 L 125 50 L 125 100 L 25 100 Z M 125 75 L 150 75 M 43.75 50 L 43.75 100 M 106.25 50 L 106.25 100",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static FUSE_IEC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: FUSE_IEC_PATHS,
+};
+
+/// `Fuse-IEC` (`SymbolId(29)`).
+#[allow(dead_code)]
+pub const FUSE_IEC: SymbolId = SymbolId(29);
+
+static MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 50 25 L 100 25 L 100 125 L 50 125 Z M 37.5 43.75 L 37.5 106.25 M 112.5 43.75 L 112.5 106.25 M 0 75 L 37.5 75 M 112.5 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR_PATHS,
+};
+
+/// `Miscellaneous-COM-Crystal_Oscillator` (`SymbolId(30)`).
+#[allow(dead_code)]
+pub const MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR: SymbolId = SymbolId(30);
+
+static RESISTOR_IEEE_THERMISTOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static RESISTOR_IEEE_THERMISTOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 75 L 31.25 75 L 41.54 49.97 L 54.92 100 L 68.31 50 L 81.69 100 L 95.08 50.38 L 108.46 100 L 118.75 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Bevel,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 12.5 112.5 L 43.75 112.5 L 109.25 34.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 111.59 118.11 L 111.59 122.11 L 108.25 122.11 L 108.25 129.71 C 108.2213 130.611 108.2514 131.5129 108.34 132.41 C 108.4093 132.6646 108.5648 132.8873 108.78 133.04 C 109.0199 133.2083 109.3071 133.2958 109.6 133.29 C 110.4385 133.2106 111.2626 133.0189 112.05 132.72 L 112.05 136.6 C 110.8109 137.1437 109.4731 137.4262 108.12 137.43 C 107.3033 137.4436 106.4928 137.287 105.74 136.97 C 105.1186 136.7376 104.5771 136.3315 104.18 135.8 C 103.8093 135.2087 103.5736 134.5429 103.49 133.85 C 103.36 132.6848 103.3098 131.5121 103.34 130.34 L 103.34 122.11 L 100 122.11 L 100 118.11 L 103.31 118.11 L 103.31 111.11 L 108.22 111.11 L 108.22 118.11 Z M 113.92 111.83 C 113.8986 110.3308 114.4869 108.8872 115.55 107.83 C 116.5735 106.7574 117.9975 106.1595 119.48 106.18 C 120.962 106.1575 122.3849 106.7601 123.4 107.84 C 125.5643 110.0675 125.5643 113.6125 123.4 115.84 C 122.3727 116.9064 120.9557 117.5089 119.475 117.5089 C 117.9943 117.5089 116.5773 116.9064 115.55 115.84 C 114.4834 114.781 113.8947 113.3328 113.92 111.83 Z M 116.81 111.83 C 116.8001 112.551 117.0855 113.2448 117.6 113.75 C 118.0948 114.2558 118.7725 114.5408 119.48 114.5408 C 120.1875 114.5408 120.8652 114.2558 121.36 113.75 C 121.8679 113.2411 122.1491 112.5489 122.14 111.83 C 122.1526 111.1104 121.8708 110.4169 121.36 109.91 C 120.868 109.3991 120.1893 109.1104 119.48 109.1104 C 118.7707 109.1104 118.092 109.3991 117.6 109.91 C 117.0825 110.4132 116.7965 111.1083 116.81 111.83 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static RESISTOR_IEEE_THERMISTOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RESISTOR_IEEE_THERMISTOR_PATHS,
+};
+
+/// `Resistor-IEEE-Thermistor` (`SymbolId(31)`).
+#[allow(dead_code)]
+pub const RESISTOR_IEEE_THERMISTOR: SymbolId = SymbolId(31);
+
+static RESISTOR_IEEE_PHOTORESISTOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static RESISTOR_IEEE_PHOTORESISTOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 75 L 31.25 75 L 41.54 49.97 L 54.92 100 L 68.31 50 L 81.69 100 L 95.08 50.38 L 108.46 100 L 118.75 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Bevel,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 6.25 L 43.75 25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 36.91 28.74 L 51.36 32.61 L 47.49 18.16 L 36.91 28.74 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 6.25 25 L 25 43.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 18.16 47.49 L 32.61 51.36 L 28.74 36.91 L 18.16 47.49 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static RESISTOR_IEEE_PHOTORESISTOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RESISTOR_IEEE_PHOTORESISTOR_PATHS,
+};
+
+/// `Resistor-IEEE-Photoresistor` (`SymbolId(32)`).
+#[allow(dead_code)]
+pub const RESISTOR_IEEE_PHOTORESISTOR: SymbolId = SymbolId(32);
+
+static RESISTOR_IEEE_VARISTOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static RESISTOR_IEEE_VARISTOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 75 L 31.25 75 L 41.54 49.97 L 54.92 100 L 68.31 50 L 81.69 100 L 95.08 50.38 L 108.46 100 L 118.75 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Bevel,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 12.5 112.5 L 43.75 112.5 L 106.25 37.5 L 137.5 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 125 112.5 L 115.67 137.5 L 109.32 137.5 L 100 112.5 L 105.88 112.5 L 111 127.38 C 111.09 127.63 111.24 128.1 111.44 128.79 L 112.05 130.98 C 112.26 131.75 112.39 132.38 112.47 132.88 C 112.54 132.38 112.68 131.75 112.87 130.98 C 113.06 130.21 113.26 129.49 113.46 128.8 C 113.66 128.11 113.79 127.64 113.88 127.38 L 119.08 112.5 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static RESISTOR_IEEE_VARISTOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RESISTOR_IEEE_VARISTOR_PATHS,
+};
+
+/// `Resistor-IEEE-Varistor` (`SymbolId(33)`).
+#[allow(dead_code)]
+pub const RESISTOR_IEEE_VARISTOR: SymbolId = SymbolId(33);
+
+static INDUCTOR_COM_FERRITE_BEAD_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static INDUCTOR_COM_FERRITE_BEAD_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 78.35 19.2 L 121.65 44.2 L 71.65 130.8 L 28.35 105.8 Z M 0 75 L 45.75 75 M 150 75 L 104.25 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static INDUCTOR_COM_FERRITE_BEAD_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: INDUCTOR_COM_FERRITE_BEAD_PATHS,
+};
+
+/// `Inductor-COM-Ferrite-Bead` (`SymbolId(34)`).
+#[allow(dead_code)]
+pub const INDUCTOR_COM_FERRITE_BEAD: SymbolId = SymbolId(34);
+
+static TRANSISTOR_OMNIA_JFET_N_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static TRANSISTOR_OMNIA_JFET_N_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 56.25 75 M 56.25 43.75 L 56.25 106.25 M 100 0 L 100 56.25 L 56.25 56.25 M 100 150 L 100 93.75 L 56.25 93.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 56.25 75 L 37.5 87.5 L 37.5 62.5 L 56.25 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_OMNIA_JFET_N_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_OMNIA_JFET_N_PATHS,
+};
+
+/// `Transistor-Omnia-JFET-N` (`SymbolId(35)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_OMNIA_JFET_N: SymbolId = SymbolId(35);
+
+static TRANSISTOR_OMNIA_JFET_P_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_OMNIA_JFET_P_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 56.25 75 M 56.25 43.75 L 56.25 106.25 M 100 0 L 100 56.25 L 56.25 56.25 M 100 150 L 100 93.75 L 56.25 93.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 31.25 75 L 50 62.5 L 50 87.5 L 31.25 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_OMNIA_JFET_P_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_OMNIA_JFET_P_PATHS,
+};
+
+/// `Transistor-Omnia-JFET-P` (`SymbolId(36)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_OMNIA_JFET_P: SymbolId = SymbolId(36);
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 43.75 L 25 106.25 M 75 131.25 L 75 68.75 M 100 0 L 100 75 L 75 87.5 M 0 75 L 25 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 25 62.5 L 50 37.5 L 100 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 85.15 129.46 L 100 131.25 L 94.13 117.5 L 85.15 129.46 Z M 35.07 100.9 L 50 100 L 41.76 87.52 L 35.07 100.9 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 87.5 L 50 100 L 75 100 M 75 112.5 L 100 131.25 L 100 150",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_NPN_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_DARLINGTON_NPN_PATHS,
+};
+
+/// `Transistor-COM-Darlington-NPN` (`SymbolId(37)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_DARLINGTON_NPN: SymbolId = SymbolId(37);
+
+static TRANSISTOR_COM_DARLINGTON_PNP_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_PNP_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 43.75 L 25 106.25 M 75 131.25 L 75 68.75 M 100 0 L 100 75 L 75 87.5 M 0 75 L 25 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 25 62.5 L 50 37.5 L 100 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 99 121.28 L 84.15 119.5 L 90.03 133.25 L 99 121.28 Z M 48 90.87 L 33.07 91.77 L 41.31 104.25 L 48 90.87 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 87.5 L 50 100 L 75 100 M 75 112.5 L 100 131.25 L 100 150",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_PNP_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_DARLINGTON_PNP_PATHS,
+};
+
+/// `Transistor-COM-Darlington-PNP` (`SymbolId(38)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_DARLINGTON_PNP: SymbolId = SymbolId(38);
+
+static TRANSISTOR_COM_PHOTOTRANSITOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_PHOTOTRANSITOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 100 150 L 100 118.75 M 0 75 L 50 75 M 50 43.75 L 50 106.25 M 100 0 L 100 40.5 L 50 62.5 M 50 87.5 L 87.52 109.97",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81.8 115.26 L 96.75 115.5 L 89.48 102.43 L 81.8 115.26 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 20.75 2 L 39.5 20.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 32.66 24.49 L 47.11 28.36 L 43.24 13.91 L 32.66 24.49 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 2 20.75 L 20.75 39.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 13.91 43.24 L 28.36 47.11 L 24.49 32.66 L 13.91 43.24 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_PHOTOTRANSITOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_PHOTOTRANSITOR_PATHS,
+};
+
+/// `Transistor-COM-Phototransitor` (`SymbolId(39)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_PHOTOTRANSITOR: SymbolId = SymbolId(39);
+
+static IC_OMNIA_COMPARATOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "8",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "4",
+    },
+];
+
+static IC_OMNIA_COMPARATOR_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 0 50 L 25 50 M 0 100 L 25 100 M 125 75 L 150 75 M 75 0 L 75 50 M 75 100 L 75 150 M 35 53 L 53 53 M 44 44 L 44 62 M 35 97 L 53 97 M 62 82 L 72 82 L 72 68 L 82 68",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_COMPARATOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_OMNIA_COMPARATOR_PATHS,
+};
+
+/// `IC-Omnia-Comparator` (`SymbolId(40)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_COMPARATOR: SymbolId = SymbolId(40);
+
+static IC_COM_LOGIC_AND_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+];
+
+static IC_COM_LOGIC_AND_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 31.25 37.5 L 56.25 37.5 C 75 37.5 112.5 37.5 112.5 75 C 112.5 112.5 75 112.5 56.25 112.5 L 31.25 112.5 Z M 0 50 L 31.25 50 M 0 100 L 31.25 100 M 112.5 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_LOGIC_AND_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_AND_PATHS,
+};
+
+/// `IC-COM-Logic-AND` (`SymbolId(41)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_AND: SymbolId = SymbolId(41);
+
+static IC_COM_LOGIC_OR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+];
+
+static IC_COM_LOGIC_OR_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 112.5 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_LOGIC_OR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_OR_PATHS,
+};
+
+/// `IC-COM-Logic-OR` (`SymbolId(42)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_OR: SymbolId = SymbolId(42);
+
+static IC_COM_LOGIC_NAND_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+];
+
+static IC_COM_LOGIC_NAND_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 75 37.5 112.5 37.5 112.5 75 C 112.5 112.5 75 112.5 56.25 112.5 L 31.25 112.5 Z M 0 50 L 31.25 50 M 0 100 L 31.25 100 M 134.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 134.26 74.88 C 134.26 80.0604 130.0604 84.26 124.88 84.26 C 119.6996 84.26 115.5 80.0604 115.5 74.88 C 115.5 69.6996 119.6996 65.5 124.88 65.5 C 130.0604 65.5 134.26 69.6996 134.26 74.88 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_NAND_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_NAND_PATHS,
+};
+
+/// `IC-COM-Logic-NAND` (`SymbolId(43)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_NAND: SymbolId = SymbolId(43);
+
+static IC_COM_LOGIC_NOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "1",
+    },
+];
+
+static IC_COM_LOGIC_NOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 134.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 134.26 75 C 134.26 80.1804 130.0604 84.38 124.88 84.38 C 119.6996 84.38 115.5 80.1804 115.5 75 C 115.5 69.8196 119.6996 65.62 124.88 65.62 C 130.0604 65.62 134.26 69.8196 134.26 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_NOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_NOR_PATHS,
+};
+
+/// `IC-COM-Logic-NOR` (`SymbolId(44)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_NOR: SymbolId = SymbolId(44);
+
+static IC_COM_LOGIC_XOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+];
+
+static IC_COM_LOGIC_XOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 112.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 18.75 113 C 18.75 113 31.25 94.25 31.25 75.5 C 31.25 56.75 18.75 37.5 18.75 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_XOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_XOR_PATHS,
+};
+
+/// `IC-COM-Logic-XOR` (`SymbolId(45)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_XOR: SymbolId = SymbolId(45);
+
+static IC_COM_LOGIC_XNOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+];
+
+static IC_COM_LOGIC_XNOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 134.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 134.26 75 C 134.26 80.1804 130.0604 84.38 124.88 84.38 C 119.6996 84.38 115.5 80.1804 115.5 75 C 115.5 69.8196 119.6996 65.62 124.88 65.62 C 130.0604 65.62 134.26 69.8196 134.26 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 18.75 112.5 C 18.75 112.5 31.25 93.75 31.25 75 C 31.25 56.25 18.75 37.05 18.75 37.05",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_XNOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_XNOR_PATHS,
+};
+
+/// `IC-COM-Logic-XNOR` (`SymbolId(46)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_XNOR: SymbolId = SymbolId(46);
+
+static IC_COM_LOGIC_INVERTER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static IC_COM_LOGIC_INVERTER_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 22 37.5 L 22 112.5 L 112.5 75 L 22 37.5 Z M 22 75 L 0 75 M 137.75 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 137.51 74.88 C 137.51 80.0604 133.3104 84.26 128.13 84.26 C 122.9496 84.26 118.75 80.0604 118.75 74.88 C 118.75 69.6996 122.9496 65.5 128.13 65.5 C 133.3104 65.5 137.51 69.6996 137.51 74.88 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_INVERTER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_INVERTER_PATHS,
+};
+
+/// `IC-COM-Logic-Inverter` (`SymbolId(47)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_INVERTER: SymbolId = SymbolId(47);
+
+static IC_COM_LOGIC_BUFFER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static IC_COM_LOGIC_BUFFER_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 37.5 L 25 112.5 L 112.5 75 L 25 37.5 Z M 25 75 L 0 75 M 112.5 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_LOGIC_BUFFER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_BUFFER_PATHS,
+};
+
+/// `IC-COM-Logic-Buffer` (`SymbolId(48)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_BUFFER: SymbolId = SymbolId(48);
+
+static IC_COM_SCHMITT_INVERTED_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static IC_COM_SCHMITT_INVERTED_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 19 25 L 19 125 L 119 75 L 19 25 Z M 19 75 L 0 75 M 137.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 31.5 65.75 L 62.75 65.75 L 62.75 84.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 78.5 84.5 L 47 84.5 L 47 65.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 137.75 75 C 137.75 78.4518 134.9518 81.25 131.5 81.25 C 128.0482 81.25 125.25 78.4518 125.25 75 C 125.25 71.5482 128.0482 68.75 131.5 68.75 C 134.9518 68.75 137.75 71.5482 137.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_SCHMITT_INVERTED_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_SCHMITT_INVERTED_PATHS,
+};
+
+/// `IC-COM-Schmitt-Inverted` (`SymbolId(49)`).
+#[allow(dead_code)]
+pub const IC_COM_SCHMITT_INVERTED: SymbolId = SymbolId(49);
+
+static IC_COM_SCHMITT_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "4",
+    },
+];
+
+static IC_COM_SCHMITT_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 25 75 L 0 75 M 125 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 37.5 84.5 L 68.75 84.5 L 68.75 65.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 84.5 65.75 L 53 65.75 L 53 84.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_SCHMITT_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_SCHMITT_PATHS,
+};
+
+/// `IC-COM-Schmitt` (`SymbolId(50)`).
+#[allow(dead_code)]
+pub const IC_COM_SCHMITT: SymbolId = SymbolId(50);
+
+static IC_COM_FLIPFLOP_CLOCKEDD_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 2_540_000,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -7_620_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "1",
+    },
+];
+
+static IC_COM_FLIPFLOP_CLOCKEDD_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 12.5 L 125 12.5 L 125 137.5 L 25 137.5 Z M 25 50 L 0 50 M 25 100 L 0 100 M 125 50 L 150 50 M 125 100 L 150 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 111.57 53.9 L 113.57 55.19 L 112.21 58.35 L 110.21 56.91 C 109.3692 58.3274 107.8576 59.2117 106.21 59.25 C 104.3829 59.2956 102.6721 58.3562 101.73 56.79 C 100.4964 54.7028 99.8954 52.3023 100 49.88 C 99.8669 47.4786 100.4294 45.0897 101.62 43 C 102.5554 41.4686 104.2205 40.5345 106.015 40.5345 C 107.8095 40.5345 109.4746 41.4686 110.41 43 C 111.5902 45.0929 112.1422 47.4815 112 49.88 C 112 53.06 111.57 53.9 111.57 53.9 Z M 109.2 52.57 C 109.3697 51.6836 109.4501 50.7824 109.44 49.88 C 109.5451 48.258 109.2208 46.6369 108.5 45.18 C 108.046 44.2095 107.0714 43.5894 106 43.5894 C 104.9286 43.5894 103.954 44.2095 103.5 45.18 C 102.7588 46.6278 102.4138 48.2458 102.5 49.87 C 102.4136 51.5134 102.7583 53.1509 103.5 54.62 C 103.9566 55.5454 104.8793 56.1503 105.91 56.2 C 106.6393 56.2189 107.338 55.9063 107.81 55.35 L 105.81 53.91 L 107.33 51.25 M 111.57 103.9 L 113.57 105.19 L 112.21 108.35 L 110.21 106.91 C 109.3692 108.3274 107.8576 109.2117 106.21 109.25 C 104.3829 109.2956 102.6721 108.3562 101.73 106.79 C 100.4964 104.7028 99.8954 102.3023 100 99.88 C 99.8669 97.4786 100.4294 95.0897 101.62 93 C 102.5554 91.4686 104.2205 90.5345 106.015 90.5345 C 107.8095 90.5345 109.4746 91.4686 110.41 93 C 111.5902 95.0929 112.1422 97.4815 112 99.88 C 112 103.06 111.57 103.9 111.57 103.9 Z M 109.2 102.57 C 109.3697 101.6836 109.4501 100.7824 109.44 99.88 C 109.5451 98.258 109.2208 96.6369 108.5 95.18 C 108.046 94.2095 107.0714 93.5895 106 93.5895 C 104.9286 93.5895 103.954 94.2095 103.5 95.18 C 102.7588 96.6278 102.4138 98.2458 102.5 99.87 C 102.4136 101.5134 102.7583 103.1509 103.5 104.62 C 103.9566 105.5454 104.8793 106.1503 105.91 106.2 C 106.6393 106.2189 107.338 105.9063 107.81 105.35 L 105.81 103.91 L 107.33 101.25",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 97 84.25 L 115.75 84.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 37.5 40.79 L 43 40.79 C 43.9595 40.7486 44.9193 40.8668 45.84 41.14 C 46.7376 41.479 47.5186 42.0692 48.09 42.84 C 48.7545 43.7378 49.2369 44.7569 49.51 45.84 C 49.8666 47.2617 50.0314 48.7246 50 50.19 C 50.0255 51.5148 49.8707 52.8369 49.54 54.12 C 49.2615 55.3059 48.7369 56.42 48 57.39 C 47.4289 58.0513 46.6995 58.557 45.88 58.86 C 45.0244 59.1505 44.123 59.2826 43.22 59.25 L 37.5 59.25 Z M 40.5 43.91 L 40.5 56.14 L 42.75 56.14 C 43.3635 56.1797 43.9796 56.1326 44.58 56 C 45.0492 55.8654 45.4694 55.598 45.79 55.23 C 46.1938 54.7095 46.465 54.0986 46.58 53.45 C 46.8227 52.3168 46.9267 51.1583 46.89 50 C 46.9249 48.8947 46.8207 47.7894 46.58 46.71 C 46.4229 46.0855 46.1329 45.5023 45.73 45 C 45.3654 44.5712 44.8759 44.267 44.33 44.13 C 43.5163 43.9757 42.6875 43.9153 41.86 43.95 Z M 68.25 37.53 L 71.39 37.19 C 71.4809 38.1674 71.8842 39.0896 72.54 39.82 C 73.1767 40.401 74.0192 40.7034 74.88 40.66 C 75.7308 40.7232 76.5731 40.4544 77.23 39.91 C 77.7263 39.4645 78.0068 38.8269 78 38.16 C 78.0116 37.7704 77.8957 37.3877 77.67 37.07 C 77.3597 36.709 76.9595 36.4365 76.51 36.28 C 76.13 36.14 75.27 35.87 73.92 35.49 C 72.5835 35.2028 71.3395 34.5877 70.3 33.7 C 69.3343 32.7378 68.8033 31.423 68.83 30.06 C 68.825 29.1506 69.0632 28.2564 69.52 27.47 C 69.9806 26.6648 70.6793 26.022 71.52 25.63 C 72.506 25.1866 73.5793 24.9713 74.66 25 C 76.3098 24.8745 77.9412 25.4147 79.19 26.5 C 80.2402 27.5635 80.817 29.0056 80.79 30.5 L 77.56 30.66 C 77.5077 29.9094 77.1926 29.2013 76.67 28.66 C 76.1006 28.2185 75.3889 28.0014 74.67 28.05 C 73.8834 28.0044 73.1055 28.2343 72.47 28.7 C 72.1258 28.9717 71.9325 29.3918 71.95 29.83 C 71.9462 30.2483 72.1208 30.6483 72.43 30.93 C 73.336 31.5357 74.3573 31.9476 75.43 32.14 C 76.6415 32.4204 77.8114 32.8574 78.91 33.44 C 79.6572 33.8799 80.2694 34.5163 80.68 35.28 C 81.1338 36.1739 81.354 37.1681 81.32 38.17 C 81.3259 39.193 81.0639 40.1997 80.56 41.09 C 80.0672 41.9664 79.3117 42.666 78.4 43.09 C 77.3027 43.5634 76.1144 43.7888 74.92 43.75 C 73.2166 43.8638 71.5386 43.2912 70.26 42.16 C 69.0615 40.9043 68.349 39.263 68.25 37.53 Z M 68.75 125 L 68.75 106.54 L 74.66 106.54 C 75.7624 106.4745 76.8663 106.6414 77.9 107.03 C 78.6203 107.4223 79.1875 108.0459 79.51 108.8 C 79.9314 109.7112 80.1399 110.7063 80.12 111.71 C 80.1665 112.92 79.8458 114.1157 79.2 115.14 C 78.5654 116.0722 77.5667 116.6931 76.45 116.85 C 77.0442 117.2828 77.5672 117.8058 78 118.4 C 78.6133 119.3553 79.1484 120.3585 79.6 121.4 L 81.3 125 L 77.89 125 L 75.89 121 C 75.4509 120.0681 74.9567 119.1632 74.41 118.29 C 74.2047 117.9621 73.9144 117.696 73.57 117.52 C 73.1192 117.3548 72.6394 117.2834 72.16 117.31 L 71.59 117.31 L 71.59 125 Z M 71.56 114.34 L 73.63 114.34 C 74.4796 114.3961 75.3328 114.3219 76.16 114.12 C 76.5023 113.9579 76.7779 113.6823 76.94 113.34 C 77.1465 112.9066 77.246 112.4299 77.23 111.95 C 77.253 111.4236 77.1208 110.902 76.85 110.45 C 76.6273 110.0831 76.2673 109.8203 75.85 109.72 C 75.1849 109.6644 74.5173 109.6444 73.85 109.66 L 71.56 109.66 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 75 0 L 75 12.5 M 75 150 L 75 137.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 87.5 L 50 100 L 25 112.5 L 25 87.5 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_FLIPFLOP_CLOCKEDD_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_FLIPFLOP_CLOCKEDD_PATHS,
+};
+
+/// `IC-COM-FlipFlop-ClockedD` (`SymbolId(51)`).
+#[allow(dead_code)]
+pub const IC_COM_FLIPFLOP_CLOCKEDD: SymbolId = SymbolId(51);
+
+static SWITCH_COM_SPST_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static SWITCH_COM_SPST_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 43.75 75 C 43.75 78.4518 40.9518 81.25 37.5 81.25 C 34.0482 81.25 31.25 78.4518 31.25 75 C 31.25 71.5482 34.0482 68.75 37.5 68.75 C 40.9518 68.75 43.75 71.5482 43.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 31.25 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 75 C 118.75 78.4518 115.9518 81.25 112.5 81.25 C 109.0482 81.25 106.25 78.4518 106.25 75 C 106.25 71.5482 109.0482 68.75 112.5 68.75 C 115.9518 68.75 118.75 71.5482 118.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 75 L 118.75 75 M 43.75 71.75 L 102 36.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static SWITCH_COM_SPST_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SWITCH_COM_SPST_PATHS,
+};
+
+/// `Switch-COM-SPST` (`SymbolId(52)`).
+#[allow(dead_code)]
+pub const SWITCH_COM_SPST: SymbolId = SymbolId(52);
+
+static SWITCH_COM_SPDT_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -10_160_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 10_160_000,
+            y: -5_080_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 10_160_000,
+            y: 5_080_000,
+        },
+        number: "3",
+    },
+];
+
+static SWITCH_COM_SPDT_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 43.75 75 C 43.75 78.4518 40.9518 81.25 37.5 81.25 C 34.0482 81.25 31.25 78.4518 31.25 75 C 31.25 71.5482 34.0482 68.75 37.5 68.75 C 40.9518 68.75 43.75 71.5482 43.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 31.25 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 37.5 C 118.75 40.9518 115.9518 43.75 112.5 43.75 C 109.0482 43.75 106.25 40.9518 106.25 37.5 C 106.25 34.0482 109.0482 31.25 112.5 31.25 C 115.9518 31.25 118.75 34.0482 118.75 37.5 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 37.5 L 118.75 37.5 M 43.75 71.75 L 125 46.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 112.5 C 118.75 115.9518 115.9518 118.75 112.5 118.75 C 109.0482 118.75 106.25 115.9518 106.25 112.5 C 106.25 109.0482 109.0482 106.25 112.5 106.25 C 115.9518 106.25 118.75 109.0482 118.75 112.5 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 112.5 L 118.75 112.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static SWITCH_COM_SPDT_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SWITCH_COM_SPDT_PATHS,
+};
+
+/// `Switch-COM-SPDT` (`SymbolId(53)`).
+#[allow(dead_code)]
+pub const SWITCH_COM_SPDT: SymbolId = SymbolId(53);
+
+static SWITCH_COM_PUSHBUTTON_NO_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static SWITCH_COM_PUSHBUTTON_NO_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 56.25 75 C 56.25 78.4518 53.4518 81.25 50 81.25 C 46.5482 81.25 43.75 78.4518 43.75 75 C 43.75 71.5482 46.5482 68.75 50 68.75 C 53.4518 68.75 56.25 71.5482 56.25 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 43.75 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 106.25 75 C 106.25 78.4518 103.4518 81.25 100 81.25 C 96.5482 81.25 93.75 78.4518 93.75 75 C 93.75 71.5482 96.5482 68.75 100 68.75 C 103.4518 68.75 106.25 71.5482 106.25 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 75 L 106.25 75 M 37.5 50 L 112.5 50 M 75 31.25 L 75 50 M 62.5 31.25 L 87.5 31.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static SWITCH_COM_PUSHBUTTON_NO_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SWITCH_COM_PUSHBUTTON_NO_PATHS,
+};
+
+/// `Switch-COM-Pushbutton-NO` (`SymbolId(54)`).
+#[allow(dead_code)]
+pub const SWITCH_COM_PUSHBUTTON_NO: SymbolId = SymbolId(54);
+
+static SWITCH_COM_PUSHBUTTON_NC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static SWITCH_COM_PUSHBUTTON_NC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 56.25 75 C 56.25 78.4518 53.4518 81.25 50 81.25 C 46.5482 81.25 43.75 78.4518 43.75 75 C 43.75 71.5482 46.5482 68.75 50 68.75 C 53.4518 68.75 56.25 71.5482 56.25 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 43.75 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 106.25 75 C 106.25 78.4518 103.4518 81.25 100 81.25 C 96.5482 81.25 93.75 78.4518 93.75 75 C 93.75 71.5482 96.5482 68.75 100 68.75 C 103.4518 68.75 106.25 71.5482 106.25 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 75 L 106.25 75 M 37.5 87.5 L 112.5 87.5 M 75 68.75 L 75 87.5 M 62.5 68.75 L 87.5 68.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static SWITCH_COM_PUSHBUTTON_NC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SWITCH_COM_PUSHBUTTON_NC_PATHS,
+};
+
+/// `Switch-COM-Pushbutton-NC` (`SymbolId(55)`).
+#[allow(dead_code)]
+pub const SWITCH_COM_PUSHBUTTON_NC: SymbolId = SymbolId(55);
+
+static RELAY_IEEE_SPST_NO_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -5_080_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 2_540_000,
+        },
+        number: "4",
+    },
+];
+
+static RELAY_IEEE_SPST_NO_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 25 L 12.5 25 C 12.5 25 12.5 43.81 28.13 43.81 C 43.76 43.81 43.75 25.13 43.75 25.13 C 43.75 25.13 43.75 43.88 59.38 43.88 C 75.01 43.88 75 25.13 75 25.13 C 75 25.13 75 43.88 90.63 43.88 C 106.26 43.88 106.25 25.13 106.25 25.13 C 106.25 25.13 106.25 43.88 121.88 43.88 C 137.51 43.88 137.5 25.13 137.5 25 L 150 25 M 12.5 56.25 L 137.5 56.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 43.75 99 C 43.75 102.4518 40.9518 105.25 37.5 105.25 C 34.0482 105.25 31.25 102.4518 31.25 99 C 31.25 95.5482 34.0482 92.75 37.5 92.75 C 40.9518 92.75 43.75 95.5482 43.75 99 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 100 L 31.25 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 99 C 118.75 102.4518 115.9518 105.25 112.5 105.25 C 109.0482 105.25 106.25 102.4518 106.25 99 C 106.25 95.5482 109.0482 92.75 112.5 92.75 C 115.9518 92.75 118.75 95.5482 118.75 99 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 98.94 L 118.75 98.94 M 43.75 102.25 L 125 131.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static RELAY_IEEE_SPST_NO_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RELAY_IEEE_SPST_NO_PATHS,
+};
+
+/// `Relay-IEEE-SPST-NO` (`SymbolId(56)`).
+#[allow(dead_code)]
+pub const RELAY_IEEE_SPST_NO: SymbolId = SymbolId(56);
+
+static RELAY_IEEE_SPDT_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -5_080_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 5_080_000,
+        },
+        number: "4",
+    },
+];
+
+static RELAY_IEEE_SPDT_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 25 L 12.5 25 C 12.5 25 12.5 43.81 28.13 43.81 C 43.76 43.81 43.75 25.13 43.75 25.13 C 43.75 25.13 43.75 43.88 59.38 43.88 C 75.01 43.88 75 25.13 75 25.13 C 75 25.13 75 43.88 90.63 43.88 C 106.26 43.88 106.25 25.13 106.25 25.13 C 106.25 25.13 106.25 43.88 121.88 43.88 C 137.51 43.88 137.5 25.13 137.5 25 L 150 25 M 12.5 56.25 L 137.5 56.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 43.75 99 C 43.75 102.4518 40.9518 105.25 37.5 105.25 C 34.0482 105.25 31.25 102.4518 31.25 99 C 31.25 95.5482 34.0482 92.75 37.5 92.75 C 40.9518 92.75 43.75 95.5482 43.75 99 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 100 L 31.25 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 75 C 118.75 78.4518 115.9518 81.25 112.5 81.25 C 109.0482 81.25 106.25 78.4518 106.25 75 C 106.25 71.5482 109.0482 68.75 112.5 68.75 C 115.9518 68.75 118.75 71.5482 118.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 75 L 118.75 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 43.75 102.25 L 131.25 118.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 125 C 118.75 128.4518 115.9518 131.25 112.5 131.25 C 109.0482 131.25 106.25 128.4518 106.25 125 C 106.25 121.5482 109.0482 118.75 112.5 118.75 C 115.9518 118.75 118.75 121.5482 118.75 125 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 125 L 118.75 125",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static RELAY_IEEE_SPDT_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RELAY_IEEE_SPDT_PATHS,
+};
+
+/// `Relay-IEEE-SPDT` (`SymbolId(57)`).
+#[allow(dead_code)]
+pub const RELAY_IEEE_SPDT: SymbolId = SymbolId(57);
+
+static TRANSFORMER_COM_STANDARD_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -15_240_000,
+            y: -12_700_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -15_240_000,
+            y: 12_700_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 15_240_000,
+            y: -12_700_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 15_240_000,
+            y: 12_700_000,
+        },
+        number: "4",
+    },
+];
+
+static TRANSFORMER_COM_STANDARD_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 12.5 L 37.5 12.5 C 37.5 12.5 56.31 12.5 56.31 28.13 C 56.31 43.76 37.63 43.75 37.63 43.75 C 37.63 43.75 56.38 43.75 56.38 59.38 C 56.38 75.01 37.63 75 37.63 75 C 37.63 75 56.38 75 56.38 90.63 C 56.38 106.26 37.63 106.25 37.63 106.25 C 37.63 106.25 56.38 106.25 56.38 121.88 C 56.38 137.51 37.63 137.5 37.63 137.5 L 0 137.5 M 68.75 6.25 L 68.75 143.75 M 81.25 143.75 L 81.25 6.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 150 137.5 L 112.63 137.5 C 112.63 137.5 93.81 137.5 93.81 121.88 C 93.81 106.26 112.5 106.25 112.5 106.25 C 112.5 106.25 93.75 106.25 93.75 90.63 C 93.75 75.01 112.5 75 112.5 75 C 112.5 75 93.75 75 93.75 59.38 C 93.75 43.76 112.5 43.75 112.5 43.75 C 112.5 43.75 93.75 43.75 93.75 28.13 C 93.75 12.51 112.5 12.5 112.5 12.5 L 150 12.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSFORMER_COM_STANDARD_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSFORMER_COM_STANDARD_PATHS,
+};
+
+/// `Transformer-COM-Standard` (`SymbolId(58)`).
+#[allow(dead_code)]
+pub const TRANSFORMER_COM_STANDARD: SymbolId = SymbolId(58);
+
+static TRANSFORMER_COM_CENTER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -15_240_000,
+            y: -12_700_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -15_240_000,
+            y: 12_700_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 15_240_000,
+            y: -12_700_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 15_240_000,
+            y: 0,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 15_240_000,
+            y: 12_700_000,
+        },
+        number: "5",
+    },
+];
+
+static TRANSFORMER_COM_CENTER_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 12.5 L 37.5 12.5 C 37.5 12.5 56.31 12.5 56.31 28.13 C 56.31 43.76 37.63 43.75 37.63 43.75 C 37.63 43.75 56.38 43.75 56.38 59.38 C 56.38 75.01 37.63 75 37.63 75 C 37.63 75 56.38 75 56.38 90.63 C 56.38 106.26 37.63 106.25 37.63 106.25 C 37.63 106.25 56.38 106.25 56.38 121.88 C 56.38 137.51 37.63 137.5 37.63 137.5 L 0 137.5 M 68.75 6.25 L 68.75 143.75 M 81.25 143.75 L 81.25 6.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 150 137.5 L 112.63 137.5 C 112.63 137.5 93.81 137.5 93.81 121.88 C 93.81 106.26 112.5 106.25 112.5 106.25 C 112.5 106.25 93.75 106.25 93.75 90.63 C 93.75 75.01 112.5 75 112.5 75 C 112.5 75 93.75 75 93.75 59.38 C 93.75 43.76 112.5 43.75 112.5 43.75 C 112.5 43.75 93.75 43.75 93.75 28.13 C 93.75 12.51 112.5 12.5 112.5 12.5 L 150 12.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 112.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSFORMER_COM_CENTER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSFORMER_COM_CENTER_PATHS,
+};
+
+/// `Transformer-COM-Center` (`SymbolId(59)`).
+#[allow(dead_code)]
+pub const TRANSFORMER_COM_CENTER: SymbolId = SymbolId(59);
+
+static SOURCE_COM_BATTERY_SINGLE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+];
+
+static SOURCE_COM_BATTERY_SINGLE_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 84.25 50 L 84.25 100 M 65.75 62.5 L 65.75 87.5 M 84.25 75 L 150 75 M 65.75 75 L 0 75 M 125 37.5 L 100 37.5 M 112.5 25 L 112.5 50 M 25 37.5 L 50 37.5",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static SOURCE_COM_BATTERY_SINGLE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SOURCE_COM_BATTERY_SINGLE_PATHS,
+};
+
+/// `Source-COM-Battery-Single` (`SymbolId(60)`).
+#[allow(dead_code)]
+pub const SOURCE_COM_BATTERY_SINGLE: SymbolId = SymbolId(60);
+
+static SOURCE_COM_BATTERY_MULTIPLE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+];
+
+static SOURCE_COM_BATTERY_MULTIPLE_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 84.25 62.5 L 84.25 87.5 M 103 50 L 103 100 M 65.5 50 L 65.5 100 M 46.75 62.5 L 46.75 87.5 M 103 75 L 150 75 M 46.75 75 L 0 75 M 137.5 37.5 L 112.5 37.5 M 125 25 L 125 50 M 12.5 37.5 L 37.5 37.5",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static SOURCE_COM_BATTERY_MULTIPLE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SOURCE_COM_BATTERY_MULTIPLE_PATHS,
+};
+
+/// `Source-COM-Battery-Multiple` (`SymbolId(61)`).
+#[allow(dead_code)]
+pub const SOURCE_COM_BATTERY_MULTIPLE: SymbolId = SymbolId(61);
+
+static SOURCE_COM_PHOTOVOLTAIC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+];
+
+static SOURCE_COM_PHOTOVOLTAIC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 84.25 50 L 84.25 100 M 65.75 62.5 L 65.75 87.5 M 84.25 75 L 150 75 M 65.75 75 L 0 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 75 C 118.75 99.1625 99.1625 118.75 75 118.75 C 50.8375 118.75 31.25 99.1625 31.25 75 C 31.25 50.8375 50.8375 31.25 75 31.25 C 99.1625 31.25 118.75 50.8375 118.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 25 6.25 L 43.75 25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 36.91 28.74 L 51.36 32.61 L 47.49 18.16 L 36.91 28.74 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 6.25 25 L 25 43.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 18.16 47.49 L 32.61 51.36 L 28.74 36.91 L 18.16 47.49 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static SOURCE_COM_PHOTOVOLTAIC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SOURCE_COM_PHOTOVOLTAIC_PATHS,
+};
+
+/// `Source-COM-Photovoltaic` (`SymbolId(62)`).
+#[allow(dead_code)]
+pub const SOURCE_COM_PHOTOVOLTAIC: SymbolId = SymbolId(62);
+
+static AUDIO_COM_BUZZER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static AUDIO_COM_BUZZER_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 12.5 L 125 12.5 C 125 12.5 125 62.5 75 62.5 C 25 62.5 25 12.5 25 12.5 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 L 50 56.25 M 100 56.25 L 100 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static AUDIO_COM_BUZZER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: AUDIO_COM_BUZZER_PATHS,
+};
+
+/// `Audio-COM-Buzzer` (`SymbolId(63)`).
+#[allow(dead_code)]
+pub const AUDIO_COM_BUZZER: SymbolId = SymbolId(63);
+
+static AUDIO_COM_LOUDSPEAKER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+];
+
+static AUDIO_COM_LOUDSPEAKER_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 37.5 37.5 L 75 37.5 L 125 6.25 L 125 143.75 L 75 112.5 L 37.5 112.5 L 37.5 37.5 Z M 75 37.5 L 75 112.5 M 0 50 L 37.5 50 M 0 100 L 37.5 100",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static AUDIO_COM_LOUDSPEAKER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: AUDIO_COM_LOUDSPEAKER_PATHS,
+};
+
+/// `Audio-COM-Loudspeaker` (`SymbolId(64)`).
+#[allow(dead_code)]
+pub const AUDIO_COM_LOUDSPEAKER: SymbolId = SymbolId(64);
+
+static AUDIO_IEEE_MICROPHONE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+];
+
+static AUDIO_IEEE_MICROPHONE_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 118.75 12.5 L 118.75 137.5 C 118.75 137.5 50 137.5 50 75 C 50 12.5 118.75 12.5 118.75 12.5 Z M 0 50 L 56.25 50 M 0 100 L 56.25 100",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static AUDIO_IEEE_MICROPHONE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: AUDIO_IEEE_MICROPHONE_PATHS,
+};
+
+/// `Audio-IEEE-Microphone` (`SymbolId(65)`).
+#[allow(dead_code)]
+pub const AUDIO_IEEE_MICROPHONE: SymbolId = SymbolId(65);
+
+static MISCELLANEOUS_COM_LAMP_INDICATOR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static MISCELLANEOUS_COM_LAMP_INDICATOR_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 25 75 M 125 75 L 150 75 M 39.5 39.5 L 110.5 110.5 M 39.5 110.5 L 110.5 39.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static MISCELLANEOUS_COM_LAMP_INDICATOR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: MISCELLANEOUS_COM_LAMP_INDICATOR_PATHS,
+};
+
+/// `Miscellaneous-COM-Lamp-Indicator` (`SymbolId(66)`).
+#[allow(dead_code)]
+pub const MISCELLANEOUS_COM_LAMP_INDICATOR: SymbolId = SymbolId(66);
+
+static REGULATOR_OMNIA_3PIN_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "3",
+    },
+];
+
+static REGULATOR_OMNIA_3PIN_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 105 L 25 105 Z M 0 50 L 25 50 M 125 50 L 150 50 M 75 105 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static REGULATOR_OMNIA_3PIN_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: REGULATOR_OMNIA_3PIN_PATHS,
+};
+
+/// `Regulator-Omnia-3Pin` (`SymbolId(67)`).
+#[allow(dead_code)]
+pub const REGULATOR_OMNIA_3PIN: SymbolId = SymbolId(67);
+
+static IC_OMNIA_SWITCHER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 2_540_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "3",
+    },
+];
+
+static IC_OMNIA_SWITCHER_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 120 L 25 120 Z M 0 50 L 25 50 M 0 100 L 25 100 M 125 50 L 150 50 M 125 100 L 150 100 M 75 120 L 75 150 M 60 82 L 80 58 L 68 58 L 84 38",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_SWITCHER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_OMNIA_SWITCHER_PATHS,
+};
+
+/// `IC-Omnia-Switcher` (`SymbolId(68)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_SWITCHER: SymbolId = SymbolId(68);
+
+static THYRISTOR_OMNIA_SCR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static THYRISTOR_OMNIA_SCR_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75 M 80 95 L 100 115 L 100 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static THYRISTOR_OMNIA_SCR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: THYRISTOR_OMNIA_SCR_PATHS,
+};
+
+/// `Thyristor-Omnia-SCR` (`SymbolId(69)`).
+#[allow(dead_code)]
+pub const THYRISTOR_OMNIA_SCR: SymbolId = SymbolId(69);
+
+static THYRISTOR_OMNIA_TRIAC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static THYRISTOR_OMNIA_TRIAC_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 50 40 L 50 110 M 100 40 L 100 110 M 50 57.5 L 100 40 L 100 75 L 50 57.5 Z M 100 92.5 L 50 75 L 50 110 L 100 92.5 Z M 0 75 L 50 75 M 100 75 L 150 75 M 100 110 L 100 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static THYRISTOR_OMNIA_TRIAC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: THYRISTOR_OMNIA_TRIAC_PATHS,
+};
+
+/// `Thyristor-Omnia-TRIAC` (`SymbolId(70)`).
+#[allow(dead_code)]
+pub const THYRISTOR_OMNIA_TRIAC: SymbolId = SymbolId(70);
+
+static SENSOR_OMNIA_3PIN_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "3",
+    },
+];
+
+static SENSOR_OMNIA_3PIN_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 25 L 125 25 L 125 105 L 25 105 Z M 0 50 L 25 50 M 125 50 L 150 50 M 75 105 L 75 150",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 93 65 C 93 74.9411 84.9411 83 75 83 C 65.0589 83 57 74.9411 57 65 C 57 55.0589 65.0589 47 75 47 C 84.9411 47 93 55.0589 93 65 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static SENSOR_OMNIA_3PIN_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SENSOR_OMNIA_3PIN_PATHS,
+};
+
+/// `Sensor-Omnia-3Pin` (`SymbolId(71)`).
+#[allow(dead_code)]
+pub const SENSOR_OMNIA_3PIN: SymbolId = SymbolId(71);
+
+static IC_OMNIA_DRIVER_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -3_810_000,
+        },
+        number: "7",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 3_810_000,
+        },
+        number: "5",
+    },
+];
+
+static IC_OMNIA_DRIVER_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 125 L 25 125 Z M 0 50 L 25 50 M 0 100 L 25 100 M 125 50 L 150 50 M 125 100 L 150 100 M 75 0 L 75 25 M 75 125 L 75 150 M 55 55 L 95 75 L 55 95 Z",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_DRIVER_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 4.0,
+    paths: IC_OMNIA_DRIVER_PATHS,
+};
+
+/// `IC-Omnia-Driver` (`SymbolId(72)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_DRIVER: SymbolId = SymbolId(72);
+
+static CONNECTOR_OMNIA_2PIN_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+];
+
+static CONNECTOR_OMNIA_2PIN_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 40 25 L 110 25 L 110 125 L 40 125 Z M 0 50 L 40 50 M 0 100 L 40 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 83 50 C 83 54.4183 79.4183 58 75 58 C 70.5817 58 67 54.4183 67 50 C 67 45.5817 70.5817 42 75 42 C 79.4183 42 83 45.5817 83 50 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 83 100 C 83 104.4183 79.4183 108 75 108 C 70.5817 108 67 104.4183 67 100 C 67 95.5817 70.5817 92 75 92 C 79.4183 92 83 95.5817 83 100 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static CONNECTOR_OMNIA_2PIN_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: CONNECTOR_OMNIA_2PIN_PATHS,
+};
+
+/// `Connector-Omnia-2Pin` (`SymbolId(73)`).
+#[allow(dead_code)]
+pub const CONNECTOR_OMNIA_2PIN: SymbolId = SymbolId(73);
+
+static CONNECTOR_OMNIA_4PIN_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 5_080_000,
+        },
+        number: "4",
+    },
+];
+
+static CONNECTOR_OMNIA_4PIN_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 40 12 L 110 12 L 110 138 L 40 138 Z M 0 25 L 40 25 M 0 50 L 40 50 M 0 100 L 40 100 M 0 125 L 40 125",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 82 25 C 82 28.866 78.866 32 75 32 C 71.134 32 68 28.866 68 25 C 68 21.134 71.134 18 75 18 C 78.866 18 82 21.134 82 25 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 82 50 C 82 53.866 78.866 57 75 57 C 71.134 57 68 53.866 68 50 C 68 46.134 71.134 43 75 43 C 78.866 43 82 46.134 82 50 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 82 100 C 82 103.866 78.866 107 75 107 C 71.134 107 68 103.866 68 100 C 68 96.134 71.134 93 75 93 C 78.866 93 82 96.134 82 100 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 82 125 C 82 128.866 78.866 132 75 132 C 71.134 132 68 128.866 68 125 C 68 121.134 71.134 118 75 118 C 78.866 118 82 121.134 82 125 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static CONNECTOR_OMNIA_4PIN_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 4.0,
+    paths: CONNECTOR_OMNIA_4PIN_PATHS,
+};
+
+/// `Connector-Omnia-4Pin` (`SymbolId(74)`).
+#[allow(dead_code)]
+pub const CONNECTOR_OMNIA_4PIN: SymbolId = SymbolId(74);
+
+static CAPACITOR_IEC_NONPOLARIZED_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static CAPACITOR_IEC_NONPOLARIZED_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 0 75 L 65.5 75 M 150 75 L 84.5 75 M 84.5 44 L 84.5 106 M 65.5 44 L 65.5 106",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static CAPACITOR_IEC_NONPOLARIZED_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: CAPACITOR_IEC_NONPOLARIZED_PATHS,
+};
+
+/// `Capacitor-IEC-NonPolarized` (`SymbolId(75)`).
+#[allow(dead_code)]
+pub const CAPACITOR_IEC_NONPOLARIZED: SymbolId = SymbolId(75);
+
+static REFERENCE_OMNIA_SHUNT_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "1",
+    },
+];
+
+static REFERENCE_OMNIA_SHUNT_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 0 75 L 50 75 M 50 44 L 50 106 L 100 75 Z M 100 41 L 100 109 M 100 41 L 88 31 M 100 109 L 112 119 M 100 75 L 150 75 M 75 91 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static REFERENCE_OMNIA_SHUNT_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: REFERENCE_OMNIA_SHUNT_PATHS,
+};
+
+/// `Reference-Omnia-Shunt` (`SymbolId(76)`).
+#[allow(dead_code)]
+pub const REFERENCE_OMNIA_SHUNT: SymbolId = SymbolId(76);
+
+static REGULATOR_OMNIA_ENABLE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "2",
+    },
+];
+
+static REGULATOR_OMNIA_ENABLE_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 120 L 25 120 Z M 0 50 L 25 50 M 0 100 L 25 100 M 125 50 L 150 50 M 75 120 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static REGULATOR_OMNIA_ENABLE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: REGULATOR_OMNIA_ENABLE_PATHS,
+};
+
+/// `Regulator-Omnia-Enable` (`SymbolId(77)`).
+#[allow(dead_code)]
+pub const REGULATOR_OMNIA_ENABLE: SymbolId = SymbolId(77);
+
+static BUFFER_OMNIA_ENABLELOW_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+];
+
+static BUFFER_OMNIA_ENABLELOW_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 31 L 25 119 L 125 75 Z M 0 75 L 25 75 M 125 75 L 150 75 M 75 0 L 75 41",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81 47 C 81 50.3137 78.3137 53 75 53 C 71.6863 53 69 50.3137 69 47 C 69 43.6863 71.6863 41 75 41 C 78.3137 41 81 43.6863 81 47 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static BUFFER_OMNIA_ENABLELOW_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: BUFFER_OMNIA_ENABLELOW_PATHS,
+};
+
+/// `Buffer-Omnia-EnableLow` (`SymbolId(78)`).
+#[allow(dead_code)]
+pub const BUFFER_OMNIA_ENABLELOW: SymbolId = SymbolId(78);
+
+static BUFFER_OMNIA_ENABLEHIGH_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+];
+
+static BUFFER_OMNIA_ENABLEHIGH_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 31 L 25 119 L 125 75 Z M 0 75 L 25 75 M 125 75 L 150 75 M 75 0 L 75 53",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static BUFFER_OMNIA_ENABLEHIGH_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: BUFFER_OMNIA_ENABLEHIGH_PATHS,
+};
+
+/// `Buffer-Omnia-EnableHigh` (`SymbolId(79)`).
+#[allow(dead_code)]
+pub const BUFFER_OMNIA_ENABLEHIGH: SymbolId = SymbolId(79);
+
+static OPTOCOUPLER_OMNIA_NPN_BASE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 5_080_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 5_080_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -5_080_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "6",
+    },
+];
+
+static OPTOCOUPLER_OMNIA_NPN_BASE_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 19 10 L 131 10 L 131 140 L 19 140 Z M 0 25 L 44 25 L 44 61 M 31 61 L 57 61 L 44 85 Z M 30 85 L 58 85 M 44 85 L 44 125 L 0 125 M 150 25 L 114 25 L 114 48 L 91 65 M 91 49 L 91 101 M 91 85 L 114 102 L 114 125 L 150 125 M 91 49 L 91 31 L 100 31 L 100 0 M 62 67 L 78 57 M 62 85 L 78 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 82 55 L 73 67 L 67 57 Z M 82 73 L 73 85 L 67 75 Z M 115 103 L 97 98 L 105 87 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static OPTOCOUPLER_OMNIA_NPN_BASE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 4.0,
+    paths: OPTOCOUPLER_OMNIA_NPN_BASE_PATHS,
+};
+
+/// `Optocoupler-Omnia-NPN-Base` (`SymbolId(80)`).
+#[allow(dead_code)]
+pub const OPTOCOUPLER_OMNIA_NPN_BASE: SymbolId = SymbolId(80);
+
+static DIODE_OMNIA_SERIESPAIR_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "3",
+    },
+];
+
+static DIODE_OMNIA_SERIESPAIR_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 0 75 L 22 75 M 22 53 L 22 97 L 54 75 Z M 54 53 L 54 97 M 54 75 L 96 75 M 96 53 L 96 97 L 128 75 Z M 128 53 L 128 97 M 128 75 L 150 75 M 75 75 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_OMNIA_SERIESPAIR_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_OMNIA_SERIESPAIR_PATHS,
+};
+
+/// `Diode-Omnia-SeriesPair` (`SymbolId(81)`).
+#[allow(dead_code)]
+pub const DIODE_OMNIA_SERIESPAIR: SymbolId = SymbolId(81);
+
+static IC_OMNIA_DIP8_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 7_620_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -7_620_000,
+        },
+        number: "8",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -2_540_000,
+        },
+        number: "7",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 2_540_000,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 7_620_000,
+        },
+        number: "5",
+    },
+];
+
+static IC_OMNIA_DIP8_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 8 L 125 8 L 125 142 L 25 142 Z M 0 25 L 25 25 M 0 58.3333 L 25 58.3333 M 0 91.6667 L 25 91.6667 M 0 125 L 25 125 M 125 25 L 150 25 M 125 58.3333 L 150 58.3333 M 125 91.6667 L 150 91.6667 M 125 125 L 150 125 M 65 8 C 65 21 85 21 85 8",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_DIP8_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 4.0,
+    paths: IC_OMNIA_DIP8_PATHS,
+};
+
+/// `IC-Omnia-DIP8` (`SymbolId(82)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_DIP8: SymbolId = SymbolId(82);
+
+static IC_OMNIA_DIP16_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -8_890_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -6_350_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -1_270_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 1_270_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 6_350_000,
+        },
+        number: "7",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 8_890_000,
+        },
+        number: "8",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -8_890_000,
+        },
+        number: "16",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -6_350_000,
+        },
+        number: "15",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -3_810_000,
+        },
+        number: "14",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: -1_270_000,
+        },
+        number: "13",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 1_270_000,
+        },
+        number: "12",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 3_810_000,
+        },
+        number: "11",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 6_350_000,
+        },
+        number: "10",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 8_890_000,
+        },
+        number: "9",
+    },
+];
+
+static IC_OMNIA_DIP16_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 4 L 125 4 L 125 146 L 25 146 Z M 0 16.6667 L 25 16.6667 M 0 33.3333 L 25 33.3333 M 0 50 L 25 50 M 0 66.6667 L 25 66.6667 M 0 83.3333 L 25 83.3333 M 0 100 L 25 100 M 0 116.6667 L 25 116.6667 M 0 133.3333 L 25 133.3333 M 125 16.6667 L 150 16.6667 M 125 33.3333 L 150 33.3333 M 125 50 L 150 50 M 125 66.6667 L 150 66.6667 M 125 83.3333 L 150 83.3333 M 125 100 L 150 100 M 125 116.6667 L 150 116.6667 M 125 133.3333 L 150 133.3333 M 65 4 C 65 17 85 17 85 4",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_DIP16_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 4.0,
+    paths: IC_OMNIA_DIP16_PATHS,
+};
+
+/// `IC-Omnia-DIP16` (`SymbolId(83)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_DIP16: SymbolId = SymbolId(83);
+
+static TRANSISTOR_COM_BJT_NPN_PKG_EBC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_EBC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 100 150 L 100 118.75 M 0 75 L 50 75 M 50 43.75 L 50 106.25 M 100 0 L 100 40.5 L 50 62.5 M 50 87.5 L 87.52 109.97",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81.8 115.26 L 96.75 115.5 L 89.48 102.43 L 81.8 115.26 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_EBC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_NPN_PKG_EBC_PATHS,
+};
+
+/// `Transistor-COM-BJT-NPN-Pkg-EBC` (`SymbolId(84)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_NPN_PKG_EBC: SymbolId = SymbolId(84);
+
+static TRANSISTOR_COM_BJT_NPN_PKG_ECB_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_ECB_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 100 150 L 100 118.75 M 0 75 L 50 75 M 50 43.75 L 50 106.25 M 100 0 L 100 40.5 L 50 62.5 M 50 87.5 L 87.52 109.97",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81.8 115.26 L 96.75 115.5 L 89.48 102.43 L 81.8 115.26 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_ECB_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_NPN_PKG_ECB_PATHS,
+};
+
+/// `Transistor-COM-BJT-NPN-Pkg-ECB` (`SymbolId(85)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_NPN_PKG_ECB: SymbolId = SymbolId(85);
+
+static TRANSISTOR_COM_BJT_NPN_PKG_BCE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_BCE_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 100 150 L 100 118.75 M 0 75 L 50 75 M 50 43.75 L 50 106.25 M 100 0 L 100 40.5 L 50 62.5 M 50 87.5 L 87.52 109.97",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81.8 115.26 L 96.75 115.5 L 89.48 102.43 L 81.8 115.26 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_BCE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_NPN_PKG_BCE_PATHS,
+};
+
+/// `Transistor-COM-BJT-NPN-Pkg-BCE` (`SymbolId(86)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_NPN_PKG_BCE: SymbolId = SymbolId(86);
+
+static TRANSISTOR_COM_BJT_NPN_PKG_BEC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_BEC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 100 150 L 100 118.75 M 0 75 L 50 75 M 50 43.75 L 50 106.25 M 100 0 L 100 40.5 L 50 62.5 M 50 87.5 L 87.52 109.97",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81.8 115.26 L 96.75 115.5 L 89.48 102.43 L 81.8 115.26 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_NPN_PKG_BEC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_NPN_PKG_BEC_PATHS,
+};
+
+/// `Transistor-COM-BJT-NPN-Pkg-BEC` (`SymbolId(87)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_NPN_PKG_BEC: SymbolId = SymbolId(87);
+
+static TRANSISTOR_COM_BJT_PNP_PKG_EBC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_EBC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 106.25 L 50 43.75 M 100 150 L 100 109.5 L 50 87.5 M 100 0 L 100 31.25 L 62.22 53.94",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 60.23 46.41 L 53 59.5 L 67.95 59.22 L 60.23 46.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_EBC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_PNP_PKG_EBC_PATHS,
+};
+
+/// `Transistor-COM-BJT-PNP-Pkg-EBC` (`SymbolId(88)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_PNP_PKG_EBC: SymbolId = SymbolId(88);
+
+static TRANSISTOR_COM_BJT_PNP_PKG_ECB_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_ECB_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 106.25 L 50 43.75 M 100 150 L 100 109.5 L 50 87.5 M 100 0 L 100 31.25 L 62.22 53.94",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 60.23 46.41 L 53 59.5 L 67.95 59.22 L 60.23 46.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_ECB_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_PNP_PKG_ECB_PATHS,
+};
+
+/// `Transistor-COM-BJT-PNP-Pkg-ECB` (`SymbolId(89)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_PNP_PKG_ECB: SymbolId = SymbolId(89);
+
+static TRANSISTOR_COM_BJT_PNP_PKG_BCE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_BCE_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 106.25 L 50 43.75 M 100 150 L 100 109.5 L 50 87.5 M 100 0 L 100 31.25 L 62.22 53.94",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 60.23 46.41 L 53 59.5 L 67.95 59.22 L 60.23 46.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_BCE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_PNP_PKG_BCE_PATHS,
+};
+
+/// `Transistor-COM-BJT-PNP-Pkg-BCE` (`SymbolId(90)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_PNP_PKG_BCE: SymbolId = SymbolId(90);
+
+static TRANSISTOR_COM_BJT_PNP_PKG_BEC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_BEC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 106.25 L 50 43.75 M 100 150 L 100 109.5 L 50 87.5 M 100 0 L 100 31.25 L 62.22 53.94",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 60.23 46.41 L 53 59.5 L 67.95 59.22 L 60.23 46.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_BJT_PNP_PKG_BEC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_BJT_PNP_PKG_BEC_PATHS,
+};
+
+/// `Transistor-COM-BJT-PNP-Pkg-BEC` (`SymbolId(91)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_BJT_PNP_PKG_BEC: SymbolId = SymbolId(91);
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 50 L 50 100 M 62.5 40.75 L 62.5 59.25 M 62.5 109.25 L 62.5 90.75 M 62.5 65.75 L 62.5 84.25 M 100 0 L 100 50 L 62.5 50 M 100 150 L 100 75 L 62.5 75 M 100 100 L 62.5 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 68.75 75 L 87.5 62.5 L 87.5 87.5 L 68.75 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_PATHS,
+};
+
+/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD` (`SymbolId(92)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD: SymbolId = SymbolId(92);
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 50 L 50 100 M 62.5 40.75 L 62.5 59.25 M 62.5 109.25 L 62.5 90.75 M 62.5 65.75 L 62.5 84.25 M 100 0 L 100 50 L 62.5 50 M 100 150 L 100 75 L 62.5 75 M 100 100 L 62.5 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 68.75 75 L 87.5 62.5 L 87.5 87.5 L 68.75 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_PATHS,
+};
+
+/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD` (`SymbolId(93)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD: SymbolId = SymbolId(93);
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 50 L 50 100 M 62.5 40.75 L 62.5 59.25 M 62.5 109.25 L 62.5 90.75 M 62.5 65.75 L 62.5 84.25 M 100 0 L 100 50 L 62.5 50 M 100 150 L 100 75 L 62.5 75 M 100 100 L 62.5 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 68.75 75 L 87.5 62.5 L 87.5 87.5 L 68.75 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_PATHS,
+};
+
+/// `Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS` (`SymbolId(94)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS: SymbolId = SymbolId(94);
+
+static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 50 L 50 100 M 62.5 40.75 L 62.5 59.25 M 62.5 109.25 L 62.5 90.75 M 62.5 65.75 L 62.5 84.25 M 100 0 L 100 75 L 62.5 75 M 100 150 L 100 100 L 62.5 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 93.75 75 L 75 87.5 L 75 62.5 L 93.75 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 100 50 L 62.5 50",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_PATHS,
+};
+
+/// `Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD` (`SymbolId(95)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD: SymbolId = SymbolId(95);
+
+static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 50 75 M 50 50 L 50 100 M 62.5 40.75 L 62.5 59.25 M 62.5 109.25 L 62.5 90.75 M 62.5 65.75 L 62.5 84.25 M 100 0 L 100 75 L 62.5 75 M 100 150 L 100 100 L 62.5 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 93.75 75 L 75 87.5 L 75 62.5 L 93.75 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 100 50 L 62.5 50",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_PATHS,
+};
+
+/// `Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS` (`SymbolId(96)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS: SymbolId = SymbolId(96);
+
+static TRANSISTOR_OMNIA_JFET_N_PKG_DGS_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_OMNIA_JFET_N_PKG_DGS_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 125 75 C 125 102.6142 102.6142 125 75 125 C 47.3858 125 25 102.6142 25 75 C 25 47.3858 47.3858 25 75 25 C 102.6142 25 125 47.3858 125 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 75 L 56.25 75 M 56.25 43.75 L 56.25 106.25 M 100 0 L 100 56.25 L 56.25 56.25 M 100 150 L 100 93.75 L 56.25 93.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 56.25 75 L 37.5 87.5 L 37.5 62.5 L 56.25 75 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static TRANSISTOR_OMNIA_JFET_N_PKG_DGS_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_OMNIA_JFET_N_PKG_DGS_PATHS,
+};
+
+/// `Transistor-Omnia-JFET-N-Pkg-DGS` (`SymbolId(97)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_OMNIA_JFET_N_PKG_DGS: SymbolId = SymbolId(97);
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "1",
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 43.75 L 25 106.25 M 75 131.25 L 75 68.75 M 100 0 L 100 75 L 75 87.5 M 0 75 L 25 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 25 62.5 L 50 37.5 L 100 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 85.15 129.46 L 100 131.25 L 94.13 117.5 L 85.15 129.46 Z M 35.07 100.9 L 50 100 L 41.76 87.52 L 35.07 100.9 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 87.5 L 50 100 L 75 100 M 75 112.5 L 100 131.25 L 100 150",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_PATHS,
+};
+
+/// `Transistor-COM-Darlington-NPN-Pkg-EBC` (`SymbolId(98)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC: SymbolId = SymbolId(98);
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: -7_620_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 43.75 L 25 106.25 M 75 131.25 L 75 68.75 M 100 0 L 100 75 L 75 87.5 M 0 75 L 25 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 25 62.5 L 50 37.5 L 100 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 85.15 129.46 L 100 131.25 L 94.13 117.5 L 85.15 129.46 Z M 35.07 100.9 L 50 100 L 41.76 87.52 L 35.07 100.9 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 87.5 L 50 100 L 75 100 M 75 112.5 L 100 131.25 L 100 150",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_PATHS,
+};
+
+/// `Transistor-COM-Darlington-NPN-Pkg-CBE` (`SymbolId(99)`).
+#[allow(dead_code)]
+pub const TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE: SymbolId = SymbolId(99);
+
+static THYRISTOR_OMNIA_SCR_PKG_KAG_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "3",
+    },
+];
+
+static THYRISTOR_OMNIA_SCR_PKG_KAG_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75 M 80 95 L 100 115 L 100 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static THYRISTOR_OMNIA_SCR_PKG_KAG_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: THYRISTOR_OMNIA_SCR_PKG_KAG_PATHS,
+};
+
+/// `Thyristor-Omnia-SCR-Pkg-KAG` (`SymbolId(100)`).
+#[allow(dead_code)]
+pub const THYRISTOR_OMNIA_SCR_PKG_KAG: SymbolId = SymbolId(100);
+
+static THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 0,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 2_540_000,
+            y: 7_620_000,
+        },
+        number: "2",
+    },
+];
+
+static THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 50 40 L 50 110 M 100 40 L 100 110 M 50 57.5 L 100 40 L 100 75 L 50 57.5 Z M 100 92.5 L 50 75 L 50 110 L 100 92.5 Z M 0 75 L 50 75 M 100 75 L 150 75 M 100 110 L 100 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_PATHS,
+};
+
+/// `Thyristor-Omnia-TRIAC-Pkg-M1GM2` (`SymbolId(101)`).
+#[allow(dead_code)]
+pub const THYRISTOR_OMNIA_TRIAC_PKG_M1GM2: SymbolId = SymbolId(101);
+
+static DIODE_COM_STANDARD_PKG_SOT23_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "3",
+    },
+];
+
+static DIODE_COM_STANDARD_PKG_SOT23_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_COM_STANDARD_PKG_SOT23_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_STANDARD_PKG_SOT23_PATHS,
+};
+
+/// `Diode-COM-Standard-Pkg-SOT23` (`SymbolId(102)`).
+#[allow(dead_code)]
+pub const DIODE_COM_STANDARD_PKG_SOT23: SymbolId = SymbolId(102);
+
+static DIODE_COM_SHOTTKY_PKG_SOT23_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "3",
+    },
+];
+
+static DIODE_COM_SHOTTKY_PKG_SOT23_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 50 75 L 0 75 M 100 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 87.5 97 L 87.5 109.5 L 100 109.5 L 100 40.5 L 112.5 40.5 L 112.5 53",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static DIODE_COM_SHOTTKY_PKG_SOT23_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_SHOTTKY_PKG_SOT23_PATHS,
+};
+
+/// `Diode-COM-Shottky-Pkg-SOT23` (`SymbolId(103)`).
+#[allow(dead_code)]
+pub const DIODE_COM_SHOTTKY_PKG_SOT23: SymbolId = SymbolId(103);
+
+static IC_COM_OPAMP_PKG_QUAD14_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "11",
+    },
+];
+
+static IC_COM_OPAMP_PKG_QUAD14_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 25 50 L 0 50 M 125 75 L 150 75 M 0 100 L 25 100 M 34.5 53 L 53 53 M 43.75 43.75 L 43.75 62.25 M 34.5 97 L 53 97 M 75 0 L 75 50 M 75 150 L 75 100",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_OPAMP_PKG_QUAD14_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_OPAMP_PKG_QUAD14_PATHS,
+};
+
+/// `IC-COM-OpAmp-Pkg-Quad14` (`SymbolId(104)`).
+#[allow(dead_code)]
+pub const IC_COM_OPAMP_PKG_QUAD14: SymbolId = SymbolId(104);
+
+static IC_COM_OPAMP_PKG_SINGLE8_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 0,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "7",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "4",
+    },
+];
+
+static IC_COM_OPAMP_PKG_SINGLE8_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 25 50 L 0 50 M 125 75 L 150 75 M 0 100 L 25 100 M 34.5 53 L 53 53 M 43.75 43.75 L 43.75 62.25 M 34.5 97 L 53 97 M 75 0 L 75 50 M 75 150 L 75 100",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_OPAMP_PKG_SINGLE8_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_OPAMP_PKG_SINGLE8_PATHS,
+};
+
+/// `IC-COM-OpAmp-Pkg-Single8` (`SymbolId(105)`).
+#[allow(dead_code)]
+pub const IC_COM_OPAMP_PKG_SINGLE8: SymbolId = SymbolId(105);
+
+static IC_COM_OPAMP_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "2",
+    },
+];
+
+static IC_COM_OPAMP_PKG_SOT23_5_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 25 50 L 0 50 M 125 75 L 150 75 M 0 100 L 25 100 M 34.5 53 L 53 53 M 43.75 43.75 L 43.75 62.25 M 34.5 97 L 53 97 M 75 0 L 75 50 M 75 150 L 75 100",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_OPAMP_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_OPAMP_PKG_SOT23_5_PATHS,
+};
+
+/// `IC-COM-OpAmp-Pkg-SOT23-5` (`SymbolId(106)`).
+#[allow(dead_code)]
+pub const IC_COM_OPAMP_PKG_SOT23_5: SymbolId = SymbolId(106);
+
+static IC_OMNIA_COMPARATOR_PKG_QUAD14_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "12",
+    },
+];
+
+static IC_OMNIA_COMPARATOR_PKG_QUAD14_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 0 50 L 25 50 M 0 100 L 25 100 M 125 75 L 150 75 M 75 0 L 75 50 M 75 100 L 75 150 M 35 53 L 53 53 M 44 44 L 44 62 M 35 97 L 53 97 M 62 82 L 72 82 L 72 68 L 82 68",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_COMPARATOR_PKG_QUAD14_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_OMNIA_COMPARATOR_PKG_QUAD14_PATHS,
+};
+
+/// `IC-Omnia-Comparator-Pkg-Quad14` (`SymbolId(107)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_COMPARATOR_PKG_QUAD14: SymbolId = SymbolId(107);
+
+static IC_OMNIA_COMPARATOR_PKG_SINGLE8_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: -3_810_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: -11_430_000,
+            y: 3_810_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 11_430_000,
+            y: 0,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -11_430_000,
+        },
+        number: "7",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: 11_430_000,
+        },
+        number: "4",
+    },
+];
+
+static IC_OMNIA_COMPARATOR_PKG_SINGLE8_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 25 125 L 125 75 L 25 25 Z M 0 50 L 25 50 M 0 100 L 25 100 M 125 75 L 150 75 M 75 0 L 75 50 M 75 100 L 75 150 M 35 53 L 53 53 M 44 44 L 44 62 M 35 97 L 53 97 M 62 82 L 72 82 L 72 68 L 82 68",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_OMNIA_COMPARATOR_PKG_SINGLE8_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_OMNIA_COMPARATOR_PKG_SINGLE8_PATHS,
+};
+
+/// `IC-Omnia-Comparator-Pkg-Single8` (`SymbolId(108)`).
+#[allow(dead_code)]
+pub const IC_OMNIA_COMPARATOR_PKG_SINGLE8: SymbolId = SymbolId(108);
+
+static IC_COM_LOGIC_AND_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "4",
+    },
+];
+
+static IC_COM_LOGIC_AND_PKG_SOT23_5_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 31.25 37.5 L 56.25 37.5 C 75 37.5 112.5 37.5 112.5 75 C 112.5 112.5 75 112.5 56.25 112.5 L 31.25 112.5 Z M 0 50 L 31.25 50 M 0 100 L 31.25 100 M 112.5 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_LOGIC_AND_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_AND_PKG_SOT23_5_PATHS,
+};
+
+/// `IC-COM-Logic-AND-Pkg-SOT23-5` (`SymbolId(109)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_AND_PKG_SOT23_5: SymbolId = SymbolId(109);
+
+static IC_COM_LOGIC_OR_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "4",
+    },
+];
+
+static IC_COM_LOGIC_OR_PKG_SOT23_5_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 112.5 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static IC_COM_LOGIC_OR_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_OR_PKG_SOT23_5_PATHS,
+};
+
+/// `IC-COM-Logic-OR-Pkg-SOT23-5` (`SymbolId(110)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_OR_PKG_SOT23_5: SymbolId = SymbolId(110);
+
+static IC_COM_LOGIC_NAND_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "4",
+    },
+];
+
+static IC_COM_LOGIC_NAND_PKG_SOT23_5_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 75 37.5 112.5 37.5 112.5 75 C 112.5 112.5 75 112.5 56.25 112.5 L 31.25 112.5 Z M 0 50 L 31.25 50 M 0 100 L 31.25 100 M 134.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 134.26 74.88 C 134.26 80.0604 130.0604 84.26 124.88 84.26 C 119.6996 84.26 115.5 80.0604 115.5 74.88 C 115.5 69.6996 119.6996 65.5 124.88 65.5 C 130.0604 65.5 134.26 69.6996 134.26 74.88 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_NAND_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_NAND_PKG_SOT23_5_PATHS,
+};
+
+/// `IC-COM-Logic-NAND-Pkg-SOT23-5` (`SymbolId(111)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_NAND_PKG_SOT23_5: SymbolId = SymbolId(111);
+
+static IC_COM_LOGIC_XOR_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "4",
+    },
+];
+
+static IC_COM_LOGIC_XOR_PKG_SOT23_5_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 112.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 18.75 113 C 18.75 113 31.25 94.25 31.25 75.5 C 31.25 56.75 18.75 37.5 18.75 37.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_XOR_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_XOR_PKG_SOT23_5_PATHS,
+};
+
+/// `IC-COM-Logic-XOR-Pkg-SOT23-5` (`SymbolId(112)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_XOR_PKG_SOT23_5: SymbolId = SymbolId(112);
+
+static IC_COM_LOGIC_NOR_PKG_CD4001_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+];
+
+static IC_COM_LOGIC_NOR_PKG_CD4001_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 31.25 37.5 L 56.25 37.5 C 93.75 37.5 112.5 75 112.5 75 C 112.5 75 93.75 112.5 56.25 112.5 L 31.25 112.5 C 31.25 112.5 43.75 93.75 43.75 75 C 43.75 56.25 31.25 37.5 31.25 37.5 Z M 0 50 L 37.5 50 M 0 100 L 37.5 100 M 134.5 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 134.26 75 C 134.26 80.1804 130.0604 84.38 124.88 84.38 C 119.6996 84.38 115.5 80.1804 115.5 75 C 115.5 69.8196 119.6996 65.62 124.88 65.62 C 130.0604 65.62 134.26 69.8196 134.26 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_NOR_PKG_CD4001_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_NOR_PKG_CD4001_PATHS,
+};
+
+/// `IC-COM-Logic-NOR-Pkg-CD4001` (`SymbolId(113)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_NOR_PKG_CD4001: SymbolId = SymbolId(113);
+
+static IC_COM_LOGIC_INVERTER_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "4",
+    },
+];
+
+static IC_COM_LOGIC_INVERTER_PKG_SOT23_5_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 22 37.5 L 22 112.5 L 112.5 75 L 22 37.5 Z M 22 75 L 0 75 M 137.75 75 L 150 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 137.51 74.88 C 137.51 80.0604 133.3104 84.26 128.13 84.26 C 122.9496 84.26 118.75 80.0604 118.75 74.88 C 118.75 69.6996 122.9496 65.5 128.13 65.5 C 133.3104 65.5 137.51 69.6996 137.51 74.88 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_LOGIC_INVERTER_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_LOGIC_INVERTER_PKG_SOT23_5_PATHS,
+};
+
+/// `IC-COM-Logic-Inverter-Pkg-SOT23-5` (`SymbolId(114)`).
+#[allow(dead_code)]
+pub const IC_COM_LOGIC_INVERTER_PKG_SOT23_5: SymbolId = SymbolId(114);
+
+static IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -7_620_000,
+        },
+        number: "6",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "4",
+    },
+];
+
+static IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 12.5 L 125 12.5 L 125 137.5 L 25 137.5 Z M 25 50 L 0 50 M 25 100 L 0 100 M 125 50 L 150 50 M 125 100 L 150 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 111.57 53.9 L 113.57 55.19 L 112.21 58.35 L 110.21 56.91 C 109.3692 58.3274 107.8576 59.2117 106.21 59.25 C 104.3829 59.2956 102.6721 58.3562 101.73 56.79 C 100.4964 54.7028 99.8954 52.3023 100 49.88 C 99.8669 47.4786 100.4294 45.0897 101.62 43 C 102.5554 41.4686 104.2205 40.5345 106.015 40.5345 C 107.8095 40.5345 109.4746 41.4686 110.41 43 C 111.5902 45.0929 112.1422 47.4815 112 49.88 C 112 53.06 111.57 53.9 111.57 53.9 Z M 109.2 52.57 C 109.3697 51.6836 109.4501 50.7824 109.44 49.88 C 109.5451 48.258 109.2208 46.6369 108.5 45.18 C 108.046 44.2095 107.0714 43.5894 106 43.5894 C 104.9286 43.5894 103.954 44.2095 103.5 45.18 C 102.7588 46.6278 102.4138 48.2458 102.5 49.87 C 102.4136 51.5134 102.7583 53.1509 103.5 54.62 C 103.9566 55.5454 104.8793 56.1503 105.91 56.2 C 106.6393 56.2189 107.338 55.9063 107.81 55.35 L 105.81 53.91 L 107.33 51.25 M 111.57 103.9 L 113.57 105.19 L 112.21 108.35 L 110.21 106.91 C 109.3692 108.3274 107.8576 109.2117 106.21 109.25 C 104.3829 109.2956 102.6721 108.3562 101.73 106.79 C 100.4964 104.7028 99.8954 102.3023 100 99.88 C 99.8669 97.4786 100.4294 95.0897 101.62 93 C 102.5554 91.4686 104.2205 90.5345 106.015 90.5345 C 107.8095 90.5345 109.4746 91.4686 110.41 93 C 111.5902 95.0929 112.1422 97.4815 112 99.88 C 112 103.06 111.57 103.9 111.57 103.9 Z M 109.2 102.57 C 109.3697 101.6836 109.4501 100.7824 109.44 99.88 C 109.5451 98.258 109.2208 96.6369 108.5 95.18 C 108.046 94.2095 107.0714 93.5895 106 93.5895 C 104.9286 93.5895 103.954 94.2095 103.5 95.18 C 102.7588 96.6278 102.4138 98.2458 102.5 99.87 C 102.4136 101.5134 102.7583 103.1509 103.5 104.62 C 103.9566 105.5454 104.8793 106.1503 105.91 106.2 C 106.6393 106.2189 107.338 105.9063 107.81 105.35 L 105.81 103.91 L 107.33 101.25",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 97 84.25 L 115.75 84.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 37.5 40.79 L 43 40.79 C 43.9595 40.7486 44.9193 40.8668 45.84 41.14 C 46.7376 41.479 47.5186 42.0692 48.09 42.84 C 48.7545 43.7378 49.2369 44.7569 49.51 45.84 C 49.8666 47.2617 50.0314 48.7246 50 50.19 C 50.0255 51.5148 49.8707 52.8369 49.54 54.12 C 49.2615 55.3059 48.7369 56.42 48 57.39 C 47.4289 58.0513 46.6995 58.557 45.88 58.86 C 45.0244 59.1505 44.123 59.2826 43.22 59.25 L 37.5 59.25 Z M 40.5 43.91 L 40.5 56.14 L 42.75 56.14 C 43.3635 56.1797 43.9796 56.1326 44.58 56 C 45.0492 55.8654 45.4694 55.598 45.79 55.23 C 46.1938 54.7095 46.465 54.0986 46.58 53.45 C 46.8227 52.3168 46.9267 51.1583 46.89 50 C 46.9249 48.8947 46.8207 47.7894 46.58 46.71 C 46.4229 46.0855 46.1329 45.5023 45.73 45 C 45.3654 44.5712 44.8759 44.267 44.33 44.13 C 43.5163 43.9757 42.6875 43.9153 41.86 43.95 Z M 68.25 37.53 L 71.39 37.19 C 71.4809 38.1674 71.8842 39.0896 72.54 39.82 C 73.1767 40.401 74.0192 40.7034 74.88 40.66 C 75.7308 40.7232 76.5731 40.4544 77.23 39.91 C 77.7263 39.4645 78.0068 38.8269 78 38.16 C 78.0116 37.7704 77.8957 37.3877 77.67 37.07 C 77.3597 36.709 76.9595 36.4365 76.51 36.28 C 76.13 36.14 75.27 35.87 73.92 35.49 C 72.5835 35.2028 71.3395 34.5877 70.3 33.7 C 69.3343 32.7378 68.8033 31.423 68.83 30.06 C 68.825 29.1506 69.0632 28.2564 69.52 27.47 C 69.9806 26.6648 70.6793 26.022 71.52 25.63 C 72.506 25.1866 73.5793 24.9713 74.66 25 C 76.3098 24.8745 77.9412 25.4147 79.19 26.5 C 80.2402 27.5635 80.817 29.0056 80.79 30.5 L 77.56 30.66 C 77.5077 29.9094 77.1926 29.2013 76.67 28.66 C 76.1006 28.2185 75.3889 28.0014 74.67 28.05 C 73.8834 28.0044 73.1055 28.2343 72.47 28.7 C 72.1258 28.9717 71.9325 29.3918 71.95 29.83 C 71.9462 30.2483 72.1208 30.6483 72.43 30.93 C 73.336 31.5357 74.3573 31.9476 75.43 32.14 C 76.6415 32.4204 77.8114 32.8574 78.91 33.44 C 79.6572 33.8799 80.2694 34.5163 80.68 35.28 C 81.1338 36.1739 81.354 37.1681 81.32 38.17 C 81.3259 39.193 81.0639 40.1997 80.56 41.09 C 80.0672 41.9664 79.3117 42.666 78.4 43.09 C 77.3027 43.5634 76.1144 43.7888 74.92 43.75 C 73.2166 43.8638 71.5386 43.2912 70.26 42.16 C 69.0615 40.9043 68.349 39.263 68.25 37.53 Z M 68.75 125 L 68.75 106.54 L 74.66 106.54 C 75.7624 106.4745 76.8663 106.6414 77.9 107.03 C 78.6203 107.4223 79.1875 108.0459 79.51 108.8 C 79.9314 109.7112 80.1399 110.7063 80.12 111.71 C 80.1665 112.92 79.8458 114.1157 79.2 115.14 C 78.5654 116.0722 77.5667 116.6931 76.45 116.85 C 77.0442 117.2828 77.5672 117.8058 78 118.4 C 78.6133 119.3553 79.1484 120.3585 79.6 121.4 L 81.3 125 L 77.89 125 L 75.89 121 C 75.4509 120.0681 74.9567 119.1632 74.41 118.29 C 74.2047 117.9621 73.9144 117.696 73.57 117.52 C 73.1192 117.3548 72.6394 117.2834 72.16 117.31 L 71.59 117.31 L 71.59 125 Z M 71.56 114.34 L 73.63 114.34 C 74.4796 114.3961 75.3328 114.3219 76.16 114.12 C 76.5023 113.9579 76.7779 113.6823 76.94 113.34 C 77.1465 112.9066 77.246 112.4299 77.23 111.95 C 77.253 111.4236 77.1208 110.902 76.85 110.45 C 76.6273 110.0831 76.2673 109.8203 75.85 109.72 C 75.1849 109.6644 74.5173 109.6444 73.85 109.66 L 71.56 109.66 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 75 0 L 75 12.5 M 75 150 L 75 137.5",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 25 87.5 L 50 100 L 25 112.5 L 25 87.5 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_PATHS,
+};
+
+/// `IC-COM-FlipFlop-ClockedD-Pkg-CD4013` (`SymbolId(115)`).
+#[allow(dead_code)]
+pub const IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013: SymbolId = SymbolId(115);
+
+static BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "4",
+    },
+    Pin {
+        at: Pt {
+            x: 0,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+];
+
+static BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 31 L 25 119 L 125 75 Z M 0 75 L 25 75 M 125 75 L 150 75 M 75 0 L 75 41",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 81 47 C 81 50.3137 78.3137 53 75 53 C 71.6863 53 69 50.3137 69 47 C 69 43.6863 71.6863 41 75 41 C 78.3137 41 81 43.6863 81 47 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_PATHS,
+};
+
+/// `Buffer-Omnia-EnableLow-Pkg-SOT23-5` (`SymbolId(116)`).
+#[allow(dead_code)]
+pub const BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5: SymbolId = SymbolId(116);
+
+static REGULATOR_OMNIA_3PIN_PKG_OGI_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+];
+
+static REGULATOR_OMNIA_3PIN_PKG_OGI_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 105 L 25 105 Z M 0 50 L 25 50 M 125 50 L 150 50 M 75 105 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static REGULATOR_OMNIA_3PIN_PKG_OGI_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: REGULATOR_OMNIA_3PIN_PKG_OGI_PATHS,
+};
+
+/// `Regulator-Omnia-3Pin-Pkg-OGI` (`SymbolId(117)`).
+#[allow(dead_code)]
+pub const REGULATOR_OMNIA_3PIN_PKG_OGI: SymbolId = SymbolId(117);
+
+static REGULATOR_OMNIA_3PIN_PKG_GIO_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "3",
+    },
+];
+
+static REGULATOR_OMNIA_3PIN_PKG_GIO_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 105 L 25 105 Z M 0 50 L 25 50 M 125 50 L 150 50 M 75 105 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static REGULATOR_OMNIA_3PIN_PKG_GIO_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: REGULATOR_OMNIA_3PIN_PKG_GIO_PATHS,
+};
+
+/// `Regulator-Omnia-3Pin-Pkg-GIO` (`SymbolId(118)`).
+#[allow(dead_code)]
+pub const REGULATOR_OMNIA_3PIN_PKG_GIO: SymbolId = SymbolId(118);
+
+static REGULATOR_OMNIA_3PIN_PKG_GOI_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "2",
+    },
+];
+
+static REGULATOR_OMNIA_3PIN_PKG_GOI_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 25 25 L 125 25 L 125 105 L 25 105 Z M 0 50 L 25 50 M 125 50 L 150 50 M 75 105 L 75 150",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static REGULATOR_OMNIA_3PIN_PKG_GOI_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: REGULATOR_OMNIA_3PIN_PKG_GOI_PATHS,
+};
+
+/// `Regulator-Omnia-3Pin-Pkg-GOI` (`SymbolId(119)`).
+#[allow(dead_code)]
+pub const REGULATOR_OMNIA_3PIN_PKG_GOI: SymbolId = SymbolId(119);
+
+static SENSOR_OMNIA_3PIN_PKG_VGO_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -2_540_000,
+        },
+        number: "3",
+    },
+    Pin {
+        at: Pt { x: 0, y: 7_620_000 },
+        number: "2",
+    },
+];
+
+static SENSOR_OMNIA_3PIN_PKG_VGO_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 25 25 L 125 25 L 125 105 L 25 105 Z M 0 50 L 25 50 M 125 50 L 150 50 M 75 105 L 75 150",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 93 65 C 93 74.9411 84.9411 83 75 83 C 65.0589 83 57 74.9411 57 65 C 57 55.0589 65.0589 47 75 47 C 84.9411 47 93 55.0589 93 65 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static SENSOR_OMNIA_3PIN_PKG_VGO_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: SENSOR_OMNIA_3PIN_PKG_VGO_PATHS,
+};
+
+/// `Sensor-Omnia-3Pin-Pkg-VGO` (`SymbolId(120)`).
+#[allow(dead_code)]
+pub const SENSOR_OMNIA_3PIN_PKG_VGO: SymbolId = SymbolId(120);
+
+static RELAY_IEEE_SPDT_PKG_G5LE_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -5_080_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 5_080_000,
+        },
+        number: "4",
+    },
+];
+
+static RELAY_IEEE_SPDT_PKG_G5LE_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 25 L 12.5 25 C 12.5 25 12.5 43.81 28.13 43.81 C 43.76 43.81 43.75 25.13 43.75 25.13 C 43.75 25.13 43.75 43.88 59.38 43.88 C 75.01 43.88 75 25.13 75 25.13 C 75 25.13 75 43.88 90.63 43.88 C 106.26 43.88 106.25 25.13 106.25 25.13 C 106.25 25.13 106.25 43.88 121.88 43.88 C 137.51 43.88 137.5 25.13 137.5 25 L 150 25 M 12.5 56.25 L 137.5 56.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 43.75 99 C 43.75 102.4518 40.9518 105.25 37.5 105.25 C 34.0482 105.25 31.25 102.4518 31.25 99 C 31.25 95.5482 34.0482 92.75 37.5 92.75 C 40.9518 92.75 43.75 95.5482 43.75 99 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 100 L 31.25 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 75 C 118.75 78.4518 115.9518 81.25 112.5 81.25 C 109.0482 81.25 106.25 78.4518 106.25 75 C 106.25 71.5482 109.0482 68.75 112.5 68.75 C 115.9518 68.75 118.75 71.5482 118.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 75 L 118.75 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 43.75 102.25 L 131.25 118.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 125 C 118.75 128.4518 115.9518 131.25 112.5 131.25 C 109.0482 131.25 106.25 128.4518 106.25 125 C 106.25 121.5482 109.0482 118.75 112.5 118.75 C 115.9518 118.75 118.75 121.5482 118.75 125 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 125 L 118.75 125",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static RELAY_IEEE_SPDT_PKG_G5LE_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RELAY_IEEE_SPDT_PKG_G5LE_PATHS,
+};
+
+/// `Relay-IEEE-SPDT-Pkg-G5LE` (`SymbolId(121)`).
+#[allow(dead_code)]
+pub const RELAY_IEEE_SPDT_PKG_G5LE: SymbolId = SymbolId(121);
+
+static RELAY_IEEE_SPDT_PKG_G2R_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: -5_080_000,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: -5_080_000,
+        },
+        number: "5",
+    },
+    Pin {
+        at: Pt {
+            x: -7_620_000,
+            y: 2_540_000,
+        },
+        number: "4",
+    },
+    Pin {
+        at: Pt { x: 7_620_000, y: 0 },
+        number: "3",
+    },
+    Pin {
+        at: Pt {
+            x: 7_620_000,
+            y: 5_080_000,
+        },
+        number: "2",
+    },
+];
+
+static RELAY_IEEE_SPDT_PKG_G2R_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 0 25 L 12.5 25 C 12.5 25 12.5 43.81 28.13 43.81 C 43.76 43.81 43.75 25.13 43.75 25.13 C 43.75 25.13 43.75 43.88 59.38 43.88 C 75.01 43.88 75 25.13 75 25.13 C 75 25.13 75 43.88 90.63 43.88 C 106.26 43.88 106.25 25.13 106.25 25.13 C 106.25 25.13 106.25 43.88 121.88 43.88 C 137.51 43.88 137.5 25.13 137.5 25 L 150 25 M 12.5 56.25 L 137.5 56.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Round,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 43.75 99 C 43.75 102.4518 40.9518 105.25 37.5 105.25 C 34.0482 105.25 31.25 102.4518 31.25 99 C 31.25 95.5482 34.0482 92.75 37.5 92.75 C 40.9518 92.75 43.75 95.5482 43.75 99 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 0 100 L 31.25 100",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 75 C 118.75 78.4518 115.9518 81.25 112.5 81.25 C 109.0482 81.25 106.25 78.4518 106.25 75 C 106.25 71.5482 109.0482 68.75 112.5 68.75 C 115.9518 68.75 118.75 71.5482 118.75 75 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 75 L 118.75 75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 43.75 102.25 L 131.25 118.75",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 118.75 125 C 118.75 128.4518 115.9518 131.25 112.5 131.25 C 109.0482 131.25 106.25 128.4518 106.25 125 C 106.25 121.5482 109.0482 118.75 112.5 118.75 C 115.9518 118.75 118.75 121.5482 118.75 125 Z",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 150 125 L 118.75 125",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+];
+
+static RELAY_IEEE_SPDT_PKG_G2R_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: RELAY_IEEE_SPDT_PKG_G2R_PATHS,
+};
+
+/// `Relay-IEEE-SPDT-Pkg-G2R` (`SymbolId(122)`).
+#[allow(dead_code)]
+pub const RELAY_IEEE_SPDT_PKG_G2R: SymbolId = SymbolId(122);
+
+static DIODE_COM_STANDARD_PKG_KA_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_STANDARD_PKG_KA_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_COM_STANDARD_PKG_KA_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_STANDARD_PKG_KA_PATHS,
+};
+
+/// `Diode-COM-Standard-Pkg-KA` (`SymbolId(123)`).
+#[allow(dead_code)]
+pub const DIODE_COM_STANDARD_PKG_KA: SymbolId = SymbolId(123);
+
+static DIODE_COM_VARICAP_PKG_AK_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static DIODE_COM_VARICAP_PKG_AK_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 92.75 75 L 42.75 106.25 L 42.75 43.75 L 92.75 75 Z M 42.75 75 L 0 75 M 108.25 75 L 150 75 M 95.75 112.5 L 95.75 37.5 M 108.25 112.5 L 108.25 37.5",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_COM_VARICAP_PKG_AK_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_VARICAP_PKG_AK_PATHS,
+};
+
+/// `Diode-COM-Varicap-Pkg-AK` (`SymbolId(124)`).
+#[allow(dead_code)]
+pub const DIODE_COM_VARICAP_PKG_AK: SymbolId = SymbolId(124);
+
+static DIODE_COM_PHOTODIODE_PKG_AK_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static DIODE_COM_PHOTODIODE_PKG_AK_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75 M 137.5 31.25 L 118.75 50",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 115.01 43.16 L 111.14 57.61 L 125.59 53.74 L 115.01 43.16 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 118.75 12.5 L 100 31.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 96.26 24.41 L 92.39 38.86 L 106.84 34.99 L 96.26 24.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static DIODE_COM_PHOTODIODE_PKG_AK_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_PHOTODIODE_PKG_AK_PATHS,
+};
+
+/// `Diode-COM-Photodiode-Pkg-AK` (`SymbolId(125)`).
+#[allow(dead_code)]
+pub const DIODE_COM_PHOTODIODE_PKG_AK: SymbolId = SymbolId(125);
+
 pub static SYMBOLS: &[SymbolDef] = &[
     SymbolDef {
         id: SymbolId(0),
@@ -1419,5 +7179,1756 @@ pub static SYMBOLS: &[SymbolDef] = &[
         },
         pins: OPTOCOUPLER_OMNIA_NPN_PINS,
         art: &OPTOCOUPLER_OMNIA_NPN_ART,
+    },
+    SymbolDef {
+        id: SymbolId(23),
+        name: "Diode-COM-Shottky",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_SHOTTKY_PINS,
+        art: &DIODE_COM_SHOTTKY_ART,
+    },
+    SymbolDef {
+        id: SymbolId(24),
+        name: "Diode-COM-Zener",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_ZENER_PINS,
+        art: &DIODE_COM_ZENER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(25),
+        name: "Diode-COM-LED",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_LED_PINS,
+        art: &DIODE_COM_LED_ART,
+    },
+    SymbolDef {
+        id: SymbolId(26),
+        name: "Diode-COM-Photodiode",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_PHOTODIODE_PINS,
+        art: &DIODE_COM_PHOTODIODE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(27),
+        name: "Diode-COM-Varicap",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_VARICAP_PINS,
+        art: &DIODE_COM_VARICAP_ART,
+    },
+    SymbolDef {
+        id: SymbolId(28),
+        name: "Capacitor-IEEE-Polarized",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: CAPACITOR_IEEE_POLARIZED_PINS,
+        art: &CAPACITOR_IEEE_POLARIZED_ART,
+    },
+    SymbolDef {
+        id: SymbolId(29),
+        name: "Fuse-IEC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: FUSE_IEC_PINS,
+        art: &FUSE_IEC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(30),
+        name: "Miscellaneous-COM-Crystal_Oscillator",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR_PINS,
+        art: &MISCELLANEOUS_COM_CRYSTAL_OSCILLATOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(31),
+        name: "Resistor-IEEE-Thermistor",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: RESISTOR_IEEE_THERMISTOR_PINS,
+        art: &RESISTOR_IEEE_THERMISTOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(32),
+        name: "Resistor-IEEE-Photoresistor",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: RESISTOR_IEEE_PHOTORESISTOR_PINS,
+        art: &RESISTOR_IEEE_PHOTORESISTOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(33),
+        name: "Resistor-IEEE-Varistor",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: RESISTOR_IEEE_VARISTOR_PINS,
+        art: &RESISTOR_IEEE_VARISTOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(34),
+        name: "Inductor-COM-Ferrite-Bead",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: INDUCTOR_COM_FERRITE_BEAD_PINS,
+        art: &INDUCTOR_COM_FERRITE_BEAD_ART,
+    },
+    SymbolDef {
+        id: SymbolId(35),
+        name: "Transistor-Omnia-JFET-N",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_OMNIA_JFET_N_PINS,
+        art: &TRANSISTOR_OMNIA_JFET_N_ART,
+    },
+    SymbolDef {
+        id: SymbolId(36),
+        name: "Transistor-Omnia-JFET-P",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_OMNIA_JFET_P_PINS,
+        art: &TRANSISTOR_OMNIA_JFET_P_ART,
+    },
+    SymbolDef {
+        id: SymbolId(37),
+        name: "Transistor-COM-Darlington-NPN",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_DARLINGTON_NPN_PINS,
+        art: &TRANSISTOR_COM_DARLINGTON_NPN_ART,
+    },
+    SymbolDef {
+        id: SymbolId(38),
+        name: "Transistor-COM-Darlington-PNP",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_DARLINGTON_PNP_PINS,
+        art: &TRANSISTOR_COM_DARLINGTON_PNP_ART,
+    },
+    SymbolDef {
+        id: SymbolId(39),
+        name: "Transistor-COM-Phototransitor",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_PHOTOTRANSITOR_PINS,
+        art: &TRANSISTOR_COM_PHOTOTRANSITOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(40),
+        name: "IC-Omnia-Comparator",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_OMNIA_COMPARATOR_PINS,
+        art: &IC_OMNIA_COMPARATOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(41),
+        name: "IC-COM-Logic-AND",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_AND_PINS,
+        art: &IC_COM_LOGIC_AND_ART,
+    },
+    SymbolDef {
+        id: SymbolId(42),
+        name: "IC-COM-Logic-OR",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_OR_PINS,
+        art: &IC_COM_LOGIC_OR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(43),
+        name: "IC-COM-Logic-NAND",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_NAND_PINS,
+        art: &IC_COM_LOGIC_NAND_ART,
+    },
+    SymbolDef {
+        id: SymbolId(44),
+        name: "IC-COM-Logic-NOR",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_NOR_PINS,
+        art: &IC_COM_LOGIC_NOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(45),
+        name: "IC-COM-Logic-XOR",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_XOR_PINS,
+        art: &IC_COM_LOGIC_XOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(46),
+        name: "IC-COM-Logic-XNOR",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_XNOR_PINS,
+        art: &IC_COM_LOGIC_XNOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(47),
+        name: "IC-COM-Logic-Inverter",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: IC_COM_LOGIC_INVERTER_PINS,
+        art: &IC_COM_LOGIC_INVERTER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(48),
+        name: "IC-COM-Logic-Buffer",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: IC_COM_LOGIC_BUFFER_PINS,
+        art: &IC_COM_LOGIC_BUFFER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(49),
+        name: "IC-COM-Schmitt-Inverted",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: IC_COM_SCHMITT_INVERTED_PINS,
+        art: &IC_COM_SCHMITT_INVERTED_ART,
+    },
+    SymbolDef {
+        id: SymbolId(50),
+        name: "IC-COM-Schmitt",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: IC_COM_SCHMITT_PINS,
+        art: &IC_COM_SCHMITT_ART,
+    },
+    SymbolDef {
+        id: SymbolId(51),
+        name: "IC-COM-FlipFlop-ClockedD",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_FLIPFLOP_CLOCKEDD_PINS,
+        art: &IC_COM_FLIPFLOP_CLOCKEDD_ART,
+    },
+    SymbolDef {
+        id: SymbolId(52),
+        name: "Switch-COM-SPST",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: SWITCH_COM_SPST_PINS,
+        art: &SWITCH_COM_SPST_ART,
+    },
+    SymbolDef {
+        id: SymbolId(53),
+        name: "Switch-COM-SPDT",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -10_160_000,
+                y: -10_160_000,
+            },
+            max: Pt {
+                x: 10_160_000,
+                y: 10_160_000,
+            },
+        },
+        pins: SWITCH_COM_SPDT_PINS,
+        art: &SWITCH_COM_SPDT_ART,
+    },
+    SymbolDef {
+        id: SymbolId(54),
+        name: "Switch-COM-Pushbutton-NO",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: SWITCH_COM_PUSHBUTTON_NO_PINS,
+        art: &SWITCH_COM_PUSHBUTTON_NO_ART,
+    },
+    SymbolDef {
+        id: SymbolId(55),
+        name: "Switch-COM-Pushbutton-NC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: SWITCH_COM_PUSHBUTTON_NC_PINS,
+        art: &SWITCH_COM_PUSHBUTTON_NC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(56),
+        name: "Relay-IEEE-SPST-NO",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: RELAY_IEEE_SPST_NO_PINS,
+        art: &RELAY_IEEE_SPST_NO_ART,
+    },
+    SymbolDef {
+        id: SymbolId(57),
+        name: "Relay-IEEE-SPDT",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: RELAY_IEEE_SPDT_PINS,
+        art: &RELAY_IEEE_SPDT_ART,
+    },
+    SymbolDef {
+        id: SymbolId(58),
+        name: "Transformer-COM-Standard",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -15_240_000,
+                y: -15_240_000,
+            },
+            max: Pt {
+                x: 15_240_000,
+                y: 15_240_000,
+            },
+        },
+        pins: TRANSFORMER_COM_STANDARD_PINS,
+        art: &TRANSFORMER_COM_STANDARD_ART,
+    },
+    SymbolDef {
+        id: SymbolId(59),
+        name: "Transformer-COM-Center",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -15_240_000,
+                y: -15_240_000,
+            },
+            max: Pt {
+                x: 15_240_000,
+                y: 15_240_000,
+            },
+        },
+        pins: TRANSFORMER_COM_CENTER_PINS,
+        art: &TRANSFORMER_COM_CENTER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(60),
+        name: "Source-COM-Battery-Single",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: SOURCE_COM_BATTERY_SINGLE_PINS,
+        art: &SOURCE_COM_BATTERY_SINGLE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(61),
+        name: "Source-COM-Battery-Multiple",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: SOURCE_COM_BATTERY_MULTIPLE_PINS,
+        art: &SOURCE_COM_BATTERY_MULTIPLE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(62),
+        name: "Source-COM-Photovoltaic",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: SOURCE_COM_PHOTOVOLTAIC_PINS,
+        art: &SOURCE_COM_PHOTOVOLTAIC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(63),
+        name: "Audio-COM-Buzzer",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: AUDIO_COM_BUZZER_PINS,
+        art: &AUDIO_COM_BUZZER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(64),
+        name: "Audio-COM-Loudspeaker",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: AUDIO_COM_LOUDSPEAKER_PINS,
+        art: &AUDIO_COM_LOUDSPEAKER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(65),
+        name: "Audio-IEEE-Microphone",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: AUDIO_IEEE_MICROPHONE_PINS,
+        art: &AUDIO_IEEE_MICROPHONE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(66),
+        name: "Miscellaneous-COM-Lamp-Indicator",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: MISCELLANEOUS_COM_LAMP_INDICATOR_PINS,
+        art: &MISCELLANEOUS_COM_LAMP_INDICATOR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(67),
+        name: "Regulator-Omnia-3Pin",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: REGULATOR_OMNIA_3PIN_PINS,
+        art: &REGULATOR_OMNIA_3PIN_ART,
+    },
+    SymbolDef {
+        id: SymbolId(68),
+        name: "IC-Omnia-Switcher",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_OMNIA_SWITCHER_PINS,
+        art: &IC_OMNIA_SWITCHER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(69),
+        name: "Thyristor-Omnia-SCR",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: THYRISTOR_OMNIA_SCR_PINS,
+        art: &THYRISTOR_OMNIA_SCR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(70),
+        name: "Thyristor-Omnia-TRIAC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: THYRISTOR_OMNIA_TRIAC_PINS,
+        art: &THYRISTOR_OMNIA_TRIAC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(71),
+        name: "Sensor-Omnia-3Pin",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: SENSOR_OMNIA_3PIN_PINS,
+        art: &SENSOR_OMNIA_3PIN_ART,
+    },
+    SymbolDef {
+        id: SymbolId(72),
+        name: "IC-Omnia-Driver",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_OMNIA_DRIVER_PINS,
+        art: &IC_OMNIA_DRIVER_ART,
+    },
+    SymbolDef {
+        id: SymbolId(73),
+        name: "Connector-Omnia-2Pin",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: CONNECTOR_OMNIA_2PIN_PINS,
+        art: &CONNECTOR_OMNIA_2PIN_ART,
+    },
+    SymbolDef {
+        id: SymbolId(74),
+        name: "Connector-Omnia-4Pin",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: CONNECTOR_OMNIA_4PIN_PINS,
+        art: &CONNECTOR_OMNIA_4PIN_ART,
+    },
+    SymbolDef {
+        id: SymbolId(75),
+        name: "Capacitor-IEC-NonPolarized",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: CAPACITOR_IEC_NONPOLARIZED_PINS,
+        art: &CAPACITOR_IEC_NONPOLARIZED_ART,
+    },
+    SymbolDef {
+        id: SymbolId(76),
+        name: "Reference-Omnia-Shunt",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: REFERENCE_OMNIA_SHUNT_PINS,
+        art: &REFERENCE_OMNIA_SHUNT_ART,
+    },
+    SymbolDef {
+        id: SymbolId(77),
+        name: "Regulator-Omnia-Enable",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: REGULATOR_OMNIA_ENABLE_PINS,
+        art: &REGULATOR_OMNIA_ENABLE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(78),
+        name: "Buffer-Omnia-EnableLow",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: BUFFER_OMNIA_ENABLELOW_PINS,
+        art: &BUFFER_OMNIA_ENABLELOW_ART,
+    },
+    SymbolDef {
+        id: SymbolId(79),
+        name: "Buffer-Omnia-EnableHigh",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: BUFFER_OMNIA_ENABLEHIGH_PINS,
+        art: &BUFFER_OMNIA_ENABLEHIGH_ART,
+    },
+    SymbolDef {
+        id: SymbolId(80),
+        name: "Optocoupler-Omnia-NPN-Base",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: OPTOCOUPLER_OMNIA_NPN_BASE_PINS,
+        art: &OPTOCOUPLER_OMNIA_NPN_BASE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(81),
+        name: "Diode-Omnia-SeriesPair",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: DIODE_OMNIA_SERIESPAIR_PINS,
+        art: &DIODE_OMNIA_SERIESPAIR_ART,
+    },
+    SymbolDef {
+        id: SymbolId(82),
+        name: "IC-Omnia-DIP8",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_OMNIA_DIP8_PINS,
+        art: &IC_OMNIA_DIP8_ART,
+    },
+    SymbolDef {
+        id: SymbolId(83),
+        name: "IC-Omnia-DIP16",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_OMNIA_DIP16_PINS,
+        art: &IC_OMNIA_DIP16_ART,
+    },
+    SymbolDef {
+        id: SymbolId(84),
+        name: "Transistor-COM-BJT-NPN-Pkg-EBC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_NPN_PKG_EBC_PINS,
+        art: &TRANSISTOR_COM_BJT_NPN_PKG_EBC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(85),
+        name: "Transistor-COM-BJT-NPN-Pkg-ECB",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_NPN_PKG_ECB_PINS,
+        art: &TRANSISTOR_COM_BJT_NPN_PKG_ECB_ART,
+    },
+    SymbolDef {
+        id: SymbolId(86),
+        name: "Transistor-COM-BJT-NPN-Pkg-BCE",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_NPN_PKG_BCE_PINS,
+        art: &TRANSISTOR_COM_BJT_NPN_PKG_BCE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(87),
+        name: "Transistor-COM-BJT-NPN-Pkg-BEC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_NPN_PKG_BEC_PINS,
+        art: &TRANSISTOR_COM_BJT_NPN_PKG_BEC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(88),
+        name: "Transistor-COM-BJT-PNP-Pkg-EBC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_PNP_PKG_EBC_PINS,
+        art: &TRANSISTOR_COM_BJT_PNP_PKG_EBC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(89),
+        name: "Transistor-COM-BJT-PNP-Pkg-ECB",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_PNP_PKG_ECB_PINS,
+        art: &TRANSISTOR_COM_BJT_PNP_PKG_ECB_ART,
+    },
+    SymbolDef {
+        id: SymbolId(90),
+        name: "Transistor-COM-BJT-PNP-Pkg-BCE",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_PNP_PKG_BCE_PINS,
+        art: &TRANSISTOR_COM_BJT_PNP_PKG_BCE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(91),
+        name: "Transistor-COM-BJT-PNP-Pkg-BEC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_BJT_PNP_PKG_BEC_PINS,
+        art: &TRANSISTOR_COM_BJT_PNP_PKG_BEC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(92),
+        name: "Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_PINS,
+        art: &TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_SGD_ART,
+    },
+    SymbolDef {
+        id: SymbolId(93),
+        name: "Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_PINS,
+        art: &TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GSD_ART,
+    },
+    SymbolDef {
+        id: SymbolId(94),
+        name: "Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_PINS,
+        art: &TRANSISTOR_COM_MOSFET_N_ENHANCEMENT_PKG_GDS_ART,
+    },
+    SymbolDef {
+        id: SymbolId(95),
+        name: "Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_PINS,
+        art: &TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GSD_ART,
+    },
+    SymbolDef {
+        id: SymbolId(96),
+        name: "Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_PINS,
+        art: &TRANSISTOR_COM_MOSFET_P_ENHANCEMENT_PKG_GDS_ART,
+    },
+    SymbolDef {
+        id: SymbolId(97),
+        name: "Transistor-Omnia-JFET-N-Pkg-DGS",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_OMNIA_JFET_N_PKG_DGS_PINS,
+        art: &TRANSISTOR_OMNIA_JFET_N_PKG_DGS_ART,
+    },
+    SymbolDef {
+        id: SymbolId(98),
+        name: "Transistor-COM-Darlington-NPN-Pkg-EBC",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_PINS,
+        art: &TRANSISTOR_COM_DARLINGTON_NPN_PKG_EBC_ART,
+    },
+    SymbolDef {
+        id: SymbolId(99),
+        name: "Transistor-COM-Darlington-NPN-Pkg-CBE",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_PINS,
+        art: &TRANSISTOR_COM_DARLINGTON_NPN_PKG_CBE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(100),
+        name: "Thyristor-Omnia-SCR-Pkg-KAG",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: THYRISTOR_OMNIA_SCR_PKG_KAG_PINS,
+        art: &THYRISTOR_OMNIA_SCR_PKG_KAG_ART,
+    },
+    SymbolDef {
+        id: SymbolId(101),
+        name: "Thyristor-Omnia-TRIAC-Pkg-M1GM2",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_PINS,
+        art: &THYRISTOR_OMNIA_TRIAC_PKG_M1GM2_ART,
+    },
+    SymbolDef {
+        id: SymbolId(102),
+        name: "Diode-COM-Standard-Pkg-SOT23",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_STANDARD_PKG_SOT23_PINS,
+        art: &DIODE_COM_STANDARD_PKG_SOT23_ART,
+    },
+    SymbolDef {
+        id: SymbolId(103),
+        name: "Diode-COM-Shottky-Pkg-SOT23",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_SHOTTKY_PKG_SOT23_PINS,
+        art: &DIODE_COM_SHOTTKY_PKG_SOT23_ART,
+    },
+    SymbolDef {
+        id: SymbolId(104),
+        name: "IC-COM-OpAmp-Pkg-Quad14",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_COM_OPAMP_PKG_QUAD14_PINS,
+        art: &IC_COM_OPAMP_PKG_QUAD14_ART,
+    },
+    SymbolDef {
+        id: SymbolId(105),
+        name: "IC-COM-OpAmp-Pkg-Single8",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_COM_OPAMP_PKG_SINGLE8_PINS,
+        art: &IC_COM_OPAMP_PKG_SINGLE8_ART,
+    },
+    SymbolDef {
+        id: SymbolId(106),
+        name: "IC-COM-OpAmp-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_COM_OPAMP_PKG_SOT23_5_PINS,
+        art: &IC_COM_OPAMP_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(107),
+        name: "IC-Omnia-Comparator-Pkg-Quad14",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_OMNIA_COMPARATOR_PKG_QUAD14_PINS,
+        art: &IC_OMNIA_COMPARATOR_PKG_QUAD14_ART,
+    },
+    SymbolDef {
+        id: SymbolId(108),
+        name: "IC-Omnia-Comparator-Pkg-Single8",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -11_430_000,
+                y: -11_430_000,
+            },
+            max: Pt {
+                x: 11_430_000,
+                y: 11_430_000,
+            },
+        },
+        pins: IC_OMNIA_COMPARATOR_PKG_SINGLE8_PINS,
+        art: &IC_OMNIA_COMPARATOR_PKG_SINGLE8_ART,
+    },
+    SymbolDef {
+        id: SymbolId(109),
+        name: "IC-COM-Logic-AND-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_AND_PKG_SOT23_5_PINS,
+        art: &IC_COM_LOGIC_AND_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(110),
+        name: "IC-COM-Logic-OR-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_OR_PKG_SOT23_5_PINS,
+        art: &IC_COM_LOGIC_OR_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(111),
+        name: "IC-COM-Logic-NAND-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_NAND_PKG_SOT23_5_PINS,
+        art: &IC_COM_LOGIC_NAND_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(112),
+        name: "IC-COM-Logic-XOR-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_XOR_PKG_SOT23_5_PINS,
+        art: &IC_COM_LOGIC_XOR_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(113),
+        name: "IC-COM-Logic-NOR-Pkg-CD4001",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_LOGIC_NOR_PKG_CD4001_PINS,
+        art: &IC_COM_LOGIC_NOR_PKG_CD4001_ART,
+    },
+    SymbolDef {
+        id: SymbolId(114),
+        name: "IC-COM-Logic-Inverter-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: IC_COM_LOGIC_INVERTER_PKG_SOT23_5_PINS,
+        art: &IC_COM_LOGIC_INVERTER_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(115),
+        name: "IC-COM-FlipFlop-ClockedD-Pkg-CD4013",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_PINS,
+        art: &IC_COM_FLIPFLOP_CLOCKEDD_PKG_CD4013_ART,
+    },
+    SymbolDef {
+        id: SymbolId(116),
+        name: "Buffer-Omnia-EnableLow-Pkg-SOT23-5",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_PINS,
+        art: &BUFFER_OMNIA_ENABLELOW_PKG_SOT23_5_ART,
+    },
+    SymbolDef {
+        id: SymbolId(117),
+        name: "Regulator-Omnia-3Pin-Pkg-OGI",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: REGULATOR_OMNIA_3PIN_PKG_OGI_PINS,
+        art: &REGULATOR_OMNIA_3PIN_PKG_OGI_ART,
+    },
+    SymbolDef {
+        id: SymbolId(118),
+        name: "Regulator-Omnia-3Pin-Pkg-GIO",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: REGULATOR_OMNIA_3PIN_PKG_GIO_PINS,
+        art: &REGULATOR_OMNIA_3PIN_PKG_GIO_ART,
+    },
+    SymbolDef {
+        id: SymbolId(119),
+        name: "Regulator-Omnia-3Pin-Pkg-GOI",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: REGULATOR_OMNIA_3PIN_PKG_GOI_PINS,
+        art: &REGULATOR_OMNIA_3PIN_PKG_GOI_ART,
+    },
+    SymbolDef {
+        id: SymbolId(120),
+        name: "Sensor-Omnia-3Pin-Pkg-VGO",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: SENSOR_OMNIA_3PIN_PKG_VGO_PINS,
+        art: &SENSOR_OMNIA_3PIN_PKG_VGO_ART,
+    },
+    SymbolDef {
+        id: SymbolId(121),
+        name: "Relay-IEEE-SPDT-Pkg-G5LE",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: RELAY_IEEE_SPDT_PKG_G5LE_PINS,
+        art: &RELAY_IEEE_SPDT_PKG_G5LE_ART,
+    },
+    SymbolDef {
+        id: SymbolId(122),
+        name: "Relay-IEEE-SPDT-Pkg-G2R",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: RELAY_IEEE_SPDT_PKG_G2R_PINS,
+        art: &RELAY_IEEE_SPDT_PKG_G2R_ART,
+    },
+    SymbolDef {
+        id: SymbolId(123),
+        name: "Diode-COM-Standard-Pkg-KA",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_STANDARD_PKG_KA_PINS,
+        art: &DIODE_COM_STANDARD_PKG_KA_ART,
+    },
+    SymbolDef {
+        id: SymbolId(124),
+        name: "Diode-COM-Varicap-Pkg-AK",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_VARICAP_PKG_AK_PINS,
+        art: &DIODE_COM_VARICAP_PKG_AK_ART,
+    },
+    SymbolDef {
+        id: SymbolId(125),
+        name: "Diode-COM-Photodiode-Pkg-AK",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_PHOTODIODE_PKG_AK_PINS,
+        art: &DIODE_COM_PHOTODIODE_PKG_AK_ART,
     },
 ];

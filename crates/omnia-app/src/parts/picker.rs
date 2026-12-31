@@ -38,6 +38,7 @@ use crate::chrome::toolbar::{
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{ICON_BUTTON_SIZE, no_pointer_focus};
+use crate::widgets::popover::{keep_in_view, scrolled_out};
 use crate::widgets::{Icon, Popover, PopoverCloseEvent, PopoverCloseReason};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
@@ -45,6 +46,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, svg,
 };
 use omnia_doc::{Doc, SymbolId};
+use omnia_parts::Catalog;
 use omnia_symbols::{SymbolClass, SymbolDef, SymbolLibrary};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -197,11 +199,88 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Stores energy in a magnetic field",
     ),
     part(
+        "Capacitor-IEEE-Polarized",
+        "basic",
+        "Electrolytic capacitor",
+        Some("Specialized"),
+        "Polarized bulk capacitance with ESR",
+    ),
+    part(
+        "Capacitor-IEC-NonPolarized",
+        "basic",
+        "Ceramic MLCC capacitor",
+        Some("Specialized"),
+        "Non-polarized decoupling cap with ESR",
+    ),
+    part(
+        "Inductor-COM-Ferrite-Bead",
+        "basic",
+        "Ferrite bead",
+        Some("Specialized"),
+        "Suppresses high-frequency EMI noise",
+    ),
+    part(
+        "Fuse-IEC",
+        "basic",
+        "Fuse",
+        Some("Protection"),
+        "Protects against overcurrent",
+    ),
+    part(
+        "Resistor-IEEE-Varistor",
+        "basic",
+        "Varistor (MOV)",
+        Some("Protection"),
+        "Clamps high-voltage transients",
+    ),
+    part(
+        "Miscellaneous-COM-Crystal_Oscillator",
+        "basic",
+        "Quartz crystal",
+        Some("Timing"),
+        "Precision resonant frequency reference",
+    ),
+    part(
         "Diode-COM-Standard",
         "diodes",
         "Diode",
         None,
         "Conducts in one direction",
+    ),
+    part(
+        "Diode-COM-Shottky",
+        "diodes",
+        "Schottky diode",
+        None,
+        "Low forward-voltage fast diode",
+    ),
+    part(
+        "Diode-COM-Zener",
+        "diodes",
+        "Zener / TVS diode",
+        None,
+        "Regulates or clamps reverse voltage",
+    ),
+    part(
+        "Diode-Omnia-SeriesPair",
+        "diodes",
+        "Dual diode (series)",
+        None,
+        "Two diodes in series with a centre tap",
+    ),
+    part(
+        "Diode-COM-Photodiode",
+        "diodes",
+        "Photodiode",
+        Some("Opto & Tuning"),
+        "Senses optical power as photocurrent",
+    ),
+    part(
+        "Diode-COM-Varicap",
+        "diodes",
+        "Varactor diode",
+        Some("Opto & Tuning"),
+        "Voltage-controlled tuning capacitance",
     ),
     part(
         "Transistor-COM-BJT-NPN",
@@ -218,6 +297,27 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Current-controlled switch or amplifier",
     ),
     part(
+        "Transistor-COM-Darlington-NPN",
+        "transistors",
+        "Darlington (NPN)",
+        Some("Bipolar"),
+        "High-gain cascaded NPN pair",
+    ),
+    part(
+        "Transistor-COM-Darlington-PNP",
+        "transistors",
+        "Darlington (PNP)",
+        Some("Bipolar"),
+        "High-gain cascaded PNP pair",
+    ),
+    part(
+        "Transistor-COM-Phototransitor",
+        "transistors",
+        "Phototransistor",
+        Some("Bipolar"),
+        "Light-sensitive NPN transistor",
+    ),
+    part(
         "Transistor-COM-MOSFET-N-Enhancement",
         "transistors",
         "MOSFET (N-channel)",
@@ -232,6 +332,34 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Voltage-controlled switch or amplifier",
     ),
     part(
+        "Transistor-Omnia-JFET-N",
+        "transistors",
+        "JFET (N-channel)",
+        Some("JFET"),
+        "Depletion-mode low-noise FET",
+    ),
+    part(
+        "Transistor-Omnia-JFET-P",
+        "transistors",
+        "JFET (P-channel)",
+        Some("JFET"),
+        "Depletion-mode P-channel FET",
+    ),
+    part(
+        "Thyristor-Omnia-SCR",
+        "transistors",
+        "SCR thyristor",
+        Some("Thyristors"),
+        "Latching silicon-controlled rectifier",
+    ),
+    part(
+        "Thyristor-Omnia-TRIAC",
+        "transistors",
+        "TRIAC",
+        Some("Thyristors"),
+        "Bidirectional AC power switch",
+    ),
+    part(
         "IC-COM-OpAmp",
         "analog",
         "Op-amp",
@@ -239,11 +367,158 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Amplifies the difference of its inputs",
     ),
     part(
+        "IC-Omnia-Comparator",
+        "analog",
+        "Comparator",
+        None,
+        "Compares two analog input voltages",
+    ),
+    part(
         "Optocoupler-Omnia-NPN",
         "analog",
         "Optocoupler (NPN)",
         None,
         "Uses light to isolate input and output",
+    ),
+    part(
+        "Optocoupler-Omnia-NPN-Base",
+        "analog",
+        "Optocoupler (6-pin)",
+        None,
+        "Isolator with a phototransistor base pin",
+    ),
+    part(
+        "Reference-Omnia-Shunt",
+        "analog",
+        "Shunt reference",
+        None,
+        "Adjustable precision voltage reference",
+    ),
+    part(
+        "IC-COM-Logic-AND",
+        "logic",
+        "AND gate",
+        Some("Gates"),
+        "Outputs high when all inputs are high",
+    ),
+    part(
+        "IC-COM-Logic-OR",
+        "logic",
+        "OR gate",
+        Some("Gates"),
+        "Outputs high when any input is high",
+    ),
+    part(
+        "IC-COM-Logic-NAND",
+        "logic",
+        "NAND gate",
+        Some("Gates"),
+        "Inverted AND logic gate",
+    ),
+    part(
+        "IC-COM-Logic-NOR",
+        "logic",
+        "NOR gate",
+        Some("Gates"),
+        "Inverted OR logic gate",
+    ),
+    part(
+        "IC-COM-Logic-XOR",
+        "logic",
+        "XOR gate",
+        Some("Gates"),
+        "Outputs high when inputs differ",
+    ),
+    part(
+        "IC-COM-Logic-XNOR",
+        "logic",
+        "XNOR gate",
+        Some("Gates"),
+        "Outputs high when inputs match",
+    ),
+    part(
+        "IC-COM-Logic-Inverter",
+        "logic",
+        "Inverter (NOT)",
+        Some("Single-input"),
+        "Inverts a digital logic level",
+    ),
+    part(
+        "IC-COM-Logic-Buffer",
+        "logic",
+        "Buffer",
+        Some("Single-input"),
+        "Strengthens a digital logic drive",
+    ),
+    part(
+        "IC-COM-Schmitt-Inverted",
+        "logic",
+        "Schmitt inverter",
+        Some("Single-input"),
+        "Inverting gate with input hysteresis",
+    ),
+    part(
+        "IC-COM-Schmitt",
+        "logic",
+        "Schmitt buffer",
+        Some("Single-input"),
+        "Non-inverting gate with hysteresis",
+    ),
+    part(
+        "Buffer-Omnia-EnableLow",
+        "logic",
+        "Tri-state buffer (/OE)",
+        Some("Single-input"),
+        "Buffer enabled by a low level",
+    ),
+    part(
+        "Buffer-Omnia-EnableHigh",
+        "logic",
+        "Tri-state buffer (OE)",
+        Some("Single-input"),
+        "Buffer enabled by a high level",
+    ),
+    part(
+        "IC-COM-FlipFlop-ClockedD",
+        "logic",
+        "D flip-flop",
+        Some("Sequential"),
+        "Edge-triggered 1-bit storage latch",
+    ),
+    part(
+        "Diode-COM-LED",
+        "indicators",
+        "LED",
+        Some("Light"),
+        "Emits light when forward-biased",
+    ),
+    part(
+        "Miscellaneous-COM-Lamp-Indicator",
+        "indicators",
+        "Indicator lamp",
+        Some("Light"),
+        "Incandescent panel indicator lamp",
+    ),
+    part(
+        "Audio-COM-Buzzer",
+        "indicators",
+        "Buzzer",
+        Some("Audio"),
+        "Piezo or magnetic sounder",
+    ),
+    part(
+        "Audio-COM-Loudspeaker",
+        "indicators",
+        "Loudspeaker",
+        Some("Audio"),
+        "Dynamic electro-acoustic speaker",
+    ),
+    part(
+        "Audio-IEEE-Microphone",
+        "indicators",
+        "Microphone",
+        Some("Audio"),
+        "Electret acoustic transducer",
     ),
     part(
         "Power-Omnia-RailPos",
@@ -259,18 +534,191 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         None,
         "Labels a negative supply net",
     ),
+    part(
+        "Regulator-Omnia-3Pin",
+        "power",
+        "Linear regulator",
+        Some("Regulators"),
+        "Fixed or adjustable voltage regulator",
+    ),
+    part(
+        "Regulator-Omnia-Enable",
+        "power",
+        "Regulator with enable",
+        Some("Regulators"),
+        "Linear regulator with an enable pin",
+    ),
+    part(
+        "IC-Omnia-Switcher",
+        "power",
+        "Switching regulator",
+        Some("Regulators"),
+        "Buck or boost DC-DC converter",
+    ),
+    part(
+        "IC-Omnia-Driver",
+        "power",
+        "Motor / gate driver",
+        Some("Drivers"),
+        "H-bridge, sink or MOSFET gate driver",
+    ),
+    part(
+        "Source-COM-Battery-Single",
+        "power",
+        "Battery cell",
+        Some("Batteries"),
+        "Single electrochemical cell with Rint",
+    ),
+    part(
+        "Source-COM-Battery-Multiple",
+        "power",
+        "Battery pack",
+        Some("Batteries"),
+        "Multi-cell battery pack with Rint",
+    ),
+    part(
+        "Source-COM-Photovoltaic",
+        "power",
+        "Solar cell",
+        Some("Batteries"),
+        "Photovoltaic energy source",
+    ),
+    part(
+        "Resistor-IEEE-Thermistor",
+        "misc",
+        "Thermistor / RTD",
+        Some("Sensors"),
+        "Temperature-sensitive resistance",
+    ),
+    part(
+        "Resistor-IEEE-Photoresistor",
+        "misc",
+        "Photoresistor (LDR)",
+        Some("Sensors"),
+        "Light-dependent resistance",
+    ),
+    part(
+        "Sensor-Omnia-3Pin",
+        "misc",
+        "Active sensor (3-pin)",
+        Some("Sensors"),
+        "Temperature, Hall or current sensor",
+    ),
+    part(
+        "Connector-Omnia-2Pin",
+        "misc",
+        "2-pin connector",
+        Some("Connectors"),
+        "2-pin header, terminal or power jack",
+    ),
+    part(
+        "Connector-Omnia-4Pin",
+        "misc",
+        "4-pin connector",
+        Some("Connectors"),
+        "Multi-pin header, USB or bus jack",
+    ),
+    part(
+        "Relay-IEEE-SPST-NO",
+        "electromech",
+        "Relay (SPST-NO)",
+        Some("Relays"),
+        "Coil-actuated single-pole relay",
+    ),
+    part(
+        "Relay-IEEE-SPDT",
+        "electromech",
+        "Relay (SPDT)",
+        Some("Relays"),
+        "Coil-actuated changeover relay",
+    ),
+    part(
+        "Transformer-COM-Standard",
+        "electromech",
+        "Transformer",
+        Some("Magnetics"),
+        "Magnetically coupled dual winding",
+    ),
+    part(
+        "Transformer-COM-Center",
+        "electromech",
+        "Center-tap transformer",
+        Some("Magnetics"),
+        "Split-secondary coupled transformer",
+    ),
+    part(
+        "Switch-COM-SPST",
+        "switches",
+        "SPST switch",
+        None,
+        "Single-pole single-throw switch",
+    ),
+    part(
+        "Switch-COM-SPDT",
+        "switches",
+        "SPDT switch",
+        None,
+        "Single-pole changeover switch",
+    ),
+    part(
+        "Switch-COM-Pushbutton-NO",
+        "switches",
+        "Pushbutton",
+        None,
+        "Momentary tactile switch",
+    ),
+    part(
+        "Switch-COM-Pushbutton-NC",
+        "switches",
+        "Pushbutton (NC)",
+        None,
+        "Opens its contact while pressed",
+    ),
 ];
 
+/// Symbols whose pins carry package numbers of one device rather than a function, so there is no
+/// generic part to place. They are listed for their display names only.
+const PACKAGE_SYMBOLS: &[CatalogPart] = &[
+    part(
+        "IC-Omnia-DIP8",
+        "analog",
+        "8-pin IC",
+        None,
+        "Numbered 8-pin package",
+    ),
+    part(
+        "IC-Omnia-DIP16",
+        "power",
+        "16-pin IC",
+        None,
+        "Numbered 16-pin package",
+    ),
+];
+
+/// The base symbol's name of a package variant (`<base>-Pkg-<package>`: the same drawing with
+/// that package's pin numbers, `PINV3`), or `name` itself.
+fn base_symbol_name(name: &str) -> &str {
+    name.split_once("-Pkg-").map_or(name, |(base, _)| base)
+}
+
+/// Whether `def` is placed only as a named catalog part, from the component browser, and not
+/// from the place strip or the Place menu.
+pub fn browser_only(def: &SymbolDef) -> bool {
+    base_symbol_name(def.name) != def.name
+        || PACKAGE_SYMBOLS.iter().any(|part| part.name == def.name)
+}
+
 /// The catalog row of `def` ([`SYMBOL_CATALOG`], else a "Miscellaneous" row under its
-/// library name), with its index for ordering.
+/// library name), with its index for ordering. A package variant has its base symbol's row.
 fn catalog_part(def: &SymbolDef) -> (usize, CatalogPart) {
     SYMBOL_CATALOG
         .iter()
+        .chain(PACKAGE_SYMBOLS)
         .enumerate()
-        .find(|(_, part)| part.name == def.name)
+        .find(|(_, part)| part.name == base_symbol_name(def.name))
         .map_or(
             (
-                SYMBOL_CATALOG.len(),
+                SYMBOL_CATALOG.len() + PACKAGE_SYMBOLS.len(),
                 CatalogPart {
                     name: def.name,
                     category: FALLBACK_CATEGORY,
@@ -313,13 +761,16 @@ pub struct PickerEntry {
     pub description: &'static str,
 }
 
-/// One row of the "In use" picker: a symbol and how many parts of it the document holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One row of the "In use" picker: a component and how many of it the document holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InUseEntry {
     pub symbol: SymbolId,
-    pub label: &'static str,
+    /// The catalog part the row counts and places, or `None` for the symbol's own row. Parts
+    /// that share a drawing can be different devices, so the symbol alone does not name one.
+    pub source: Option<Arc<str>>,
+    pub label: SharedString,
     pub name: &'static str,
-    pub description: &'static str,
+    pub description: SharedString,
     pub count: usize,
 }
 
@@ -340,7 +791,7 @@ fn by_label_then_id(a: (&str, SymbolId), b: (&str, SymbolId)) -> std::cmp::Order
 pub fn category_entries(library: &SymbolLibrary, category_id: &str) -> Vec<PickerEntry> {
     let mut entries: Vec<(usize, PickerEntry)> = library
         .iter()
-        .filter(|def| def.class != SymbolClass::Instrument)
+        .filter(|def| def.class != SymbolClass::Instrument && !browser_only(def))
         .filter_map(|def| {
             let (order, part) = catalog_part(def);
             (part.category == category_id).then_some((
@@ -384,18 +835,37 @@ pub fn part_menu(library: &SymbolLibrary) -> Vec<PartMenuGroup> {
         .collect()
 }
 
-/// The symbols already in `doc` with their part counts, by display name then id.
+/// The components already in `doc` with their part counts, by display name, then symbol id, then
+/// catalog id.
+///
+/// The parts the place strip offers, and definitions the built-in catalog does not hold, count
+/// under their symbol. Every other catalog part has its own row, so choosing a row places that
+/// part again.
 ///
 /// The counts sum to [`Doc::part_count`]. A part whose symbol is not in `library` is listed
 /// as "Unknown symbol" rather than dropped, so the sum still holds.
 pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
-    let mut counts: BTreeMap<SymbolId, usize> = BTreeMap::new();
-    for (_, part) in doc.parts() {
-        *counts.entry(part.symbol).or_default() += 1;
+    let catalog = Catalog::builtin();
+    // Looked up once per definition, however many parts share it.
+    let named: BTreeMap<_, _> = doc
+        .part_defs()
+        .filter(|(_, def)| {
+            catalog
+                .is_symbol_default(&def.source_id, def.symbol)
+                .is_some_and(|default| {
+                    !default || library.try_get(def.symbol).is_some_and(browser_only)
+                })
+        })
+        .collect();
+    let mut counts: BTreeMap<(SymbolId, Option<Arc<str>>), (usize, _)> = BTreeMap::new();
+    for (id, part) in doc.parts() {
+        let own = doc.part_def_id(id).and_then(|def| named.get(&def).copied());
+        let key = (part.symbol, own.map(|def| Arc::clone(&def.source_id)));
+        counts.entry(key).or_insert((0, own)).0 += 1;
     }
     let mut entries: Vec<InUseEntry> = counts
         .into_iter()
-        .map(|(symbol, count)| {
+        .map(|((symbol, source), (count, own))| {
             let (label, name, description) = if symbol.index() < library.len() {
                 let def = library.get(symbol);
                 let (_, part) = catalog_part(def);
@@ -403,8 +873,16 @@ pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
             } else {
                 ("Unknown symbol", "", "")
             };
+            let (label, description) = match own {
+                Some(def) => (
+                    Arc::clone(&def.name).into(),
+                    Arc::clone(&def.description).into(),
+                ),
+                None => (label.into(), description.into()),
+            };
             InUseEntry {
                 symbol,
+                source,
                 label,
                 name,
                 description,
@@ -412,7 +890,9 @@ pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
             }
         })
         .collect();
-    entries.sort_by(|a, b| by_label_then_id((a.label, a.symbol), (b.label, b.symbol)));
+    entries.sort_by(|a, b| {
+        by_label_then_id((&a.label, a.symbol), (&b.label, b.symbol)).then(a.source.cmp(&b.source))
+    });
     entries
 }
 
@@ -463,6 +943,12 @@ pub struct PartPicker {
     pressed_row: Option<usize>,
     /// The open popover's row list, scrolled to keep the keyboard highlight in view.
     scroll: ScrollHandle,
+    /// The list child the keyboard last scrolled to, kept in view as the window changes size. The
+    /// wheel lets go of it.
+    follow: Option<usize>,
+    /// A key moved to, or asked for, a row outside the list's view. Enter chooses nothing until
+    /// the next frame shows it.
+    revealing: bool,
     renders: u64,
     _state_subscription: Subscription,
     theme_observer: ThemeObserver,
@@ -518,6 +1004,8 @@ impl PartPicker {
             show_descriptions: crate::workspace::part_descriptions_pref(cx),
             pressed_row: None,
             scroll: ScrollHandle::new(),
+            follow: None,
+            revealing: false,
             renders: 0,
             _state_subscription: subscription,
         }
@@ -549,6 +1037,7 @@ impl PartPicker {
                 self.dismiss(cx);
             } else if self.open == Some(PickerPopover::InUse) {
                 self.highlight = None;
+                self.follow = None;
             }
             cx.notify();
         }
@@ -561,9 +1050,7 @@ impl PartPicker {
             self.show_descriptions = show;
             if self.open.is_some() {
                 // Row heights change, so keep the keyboard highlight in view.
-                if let Some(row) = self.highlight {
-                    self.scroll.scroll_to_item(self.row_child_index(row));
-                }
+                self.follow = self.highlight.map(|row| self.row_child_index(row));
                 cx.notify();
             }
         }
@@ -604,13 +1091,24 @@ impl PartPicker {
         self.highlight
     }
 
-    /// The symbols of the open popover's rows, in display order.
-    fn open_rows(&self) -> Vec<SymbolId> {
+    /// What each of the open popover's rows places, in display order.
+    fn open_rows(&self) -> Vec<PlacePart> {
         match self.open {
-            Some(PickerPopover::Category(index)) => {
-                self.categories[index].iter().map(|e| e.symbol).collect()
-            }
-            Some(PickerPopover::InUse) => self.in_use.iter().map(|e| e.symbol).collect(),
+            Some(PickerPopover::Category(index)) => self.categories[index]
+                .iter()
+                .map(|e| PlacePart {
+                    symbol: e.symbol,
+                    source: None,
+                })
+                .collect(),
+            Some(PickerPopover::InUse) => self
+                .in_use
+                .iter()
+                .map(|e| PlacePart {
+                    symbol: e.symbol,
+                    source: e.source.clone(),
+                })
+                .collect(),
             None => Vec::new(),
         }
     }
@@ -669,6 +1167,7 @@ impl PartPicker {
         self.highlight = None;
         self.pressed_row = None;
         self.scroll = ScrollHandle::new();
+        self.follow = None;
     }
 
     /// The list child to scroll into view for row `row`. Moving back onto the first row of a
@@ -686,6 +1185,18 @@ impl PartPicker {
         } else {
             child
         }
+    }
+
+    /// Whether the highlighted row is outside the list's view as last drawn.
+    fn highlight_hidden(&self) -> bool {
+        self.highlight
+            .is_some_and(|row| scrolled_out(&self.scroll, self.row_child_index(row)))
+    }
+
+    /// Holds Enter until the next frame shows the highlighted row.
+    fn hold_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealing = true;
+        cx.on_next_frame(window, |this, _, _| this.revealing = false);
     }
 
     /// A navigation key while a popover is the key target (UD3, UQ14).
@@ -706,17 +1217,27 @@ impl PartPicker {
                 let next = step_highlight(self.highlight, rows, forward);
                 if next != self.highlight {
                     self.highlight = next;
-                    if let Some(row) = next {
-                        self.scroll
-                            .scroll_to_item(self.scroll_child_for(row, forward));
+                    self.follow = next.map(|row| self.scroll_child_for(row, forward));
+                    if self.highlight_hidden() {
+                        self.hold_confirm(window, cx);
                     }
                     cx.notify();
                 }
             }
             Nav::Confirm => {
+                // Enter acts on a row the user can see; a hidden one is shown first.
+                if self.revealing {
+                    return;
+                }
+                if self.highlight_hidden() {
+                    self.follow = self.highlight.map(|row| self.row_child_index(row));
+                    self.hold_confirm(window, cx);
+                    cx.notify();
+                    return;
+                }
                 let rows = self.open_rows();
-                if let Some(symbol) = self.highlight.and_then(|row| rows.get(row).copied()) {
-                    self.choose(symbol, window, cx);
+                if let Some(part) = self.highlight.and_then(|row| rows.get(row)) {
+                    self.choose(part, window, cx);
                 }
             }
             Nav::Left | Nav::Right => {}
@@ -760,9 +1281,9 @@ impl PartPicker {
         }
     }
 
-    /// Chooses `symbol`: closes any open popover and dispatches [`PlacePart`] when placing is
-    /// enabled, else does nothing.
-    fn choose(&mut self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Chooses `part`: closes any open popover and dispatches it when placing is enabled, else
+    /// does nothing.
+    fn choose(&mut self, part: &PlacePart, window: &mut Window, cx: &mut Context<Self>) {
         // Re-check `enabled` first (UINV5): a disabled row never reaches here, but the flag
         // may have flipped since the frame was drawn.
         if !place_part_enabled(self.state.read(cx)) {
@@ -771,7 +1292,7 @@ impl PartPicker {
         if self.open.is_some() {
             self.dismiss(cx);
         }
-        window.dispatch_action(Box::new(PlacePart { symbol }), cx);
+        window.dispatch_action(Box::new(part.clone()), cx);
     }
 
     /// One part row (concept E, `docs/omnia-5-review.md` item 7): the part's own symbol, its
@@ -785,7 +1306,7 @@ impl PartPicker {
             description,
             trailing,
             aria,
-            symbol,
+            part,
         } = spec;
         let t = theme::theme(cx);
         let enabled = self.place_enabled;
@@ -819,7 +1340,7 @@ impl PartPicker {
                     .font_family("Inter")
                     .text_size(px(11.5))
                     .text_color(theme::color(t.text_secondary))
-                    .child(description),
+                    .child(description.clone()),
             );
         }
         let row_el = no_pointer_focus(div().id(SharedString::from(id)))
@@ -827,7 +1348,7 @@ impl PartPicker {
             .role(Role::MenuItem)
             .aria_label(aria)
             .when(!description.is_empty(), |row| {
-                row.aria_description(description)
+                row.aria_description(description.clone())
             })
             .when(!enabled, |row| row.aria_description("unavailable"))
             .flex_none()
@@ -865,7 +1386,7 @@ impl PartPicker {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             if this.pressed_row.take() == Some(row) {
-                                this.choose(symbol, window, cx);
+                                this.choose(&part, window, cx);
                             }
                         }),
                     )
@@ -937,6 +1458,9 @@ impl PartPicker {
         let viewport = f32::from(window.viewport_size().height);
         let list_max = (viewport - PICKER_LIST_WINDOW_RESERVE)
             .clamp(PICKER_ROW_HEIGHT * 2.0, PICKER_LIST_MAX_HEIGHT);
+        if let Some(child) = self.follow {
+            keep_in_view(&self.scroll, child, px(list_max));
+        }
         Popover::new(id)
             .aria_label(title)
             .role(Role::Menu)
@@ -986,6 +1510,7 @@ impl PartPicker {
                     .max_h(px(list_max))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    .on_scroll(cx.listener(|this, _, _, _| this.follow = None))
                     .py(px(6.0))
                     .children(rows),
             )
@@ -1031,11 +1556,14 @@ impl PartPicker {
                     row,
                     id: format!("picker-place-{}", entry.symbol.0),
                     name: entry.name,
-                    label: entry.label,
-                    description: entry.description,
+                    label: entry.label.into(),
+                    description: entry.description.into(),
                     trailing: None,
                     aria: entry.label.to_owned(),
-                    symbol: entry.symbol,
+                    part: PlacePart {
+                        symbol: entry.symbol,
+                        source: None,
+                    },
                 },
                 cx,
             ));
@@ -1207,13 +1735,19 @@ impl PartPicker {
                     self.part_row(
                         RowSpec {
                             row,
-                            id: format!("picker-in-use-{}", entry.symbol.0),
+                            id: match &entry.source {
+                                Some(source) => format!("picker-in-use-{source}"),
+                                None => format!("picker-in-use-{}", entry.symbol.0),
+                            },
                             name: entry.name,
+                            aria: format!("{}, {} in use", entry.label, entry.count),
                             label: entry.label,
                             description: entry.description,
                             trailing: Some(format!("× {}", entry.count)),
-                            aria: format!("{}, {} in use", entry.label, entry.count),
-                            symbol: entry.symbol,
+                            part: PlacePart {
+                                symbol: entry.symbol,
+                                source: entry.source,
+                            },
                         },
                         cx,
                     )
@@ -1233,12 +1767,12 @@ struct RowSpec {
     id: String,
     /// The library symbol's name, for its thumbnail; empty for an unknown symbol.
     name: &'static str,
-    label: &'static str,
-    description: &'static str,
+    label: SharedString,
+    description: SharedString,
     /// Right-aligned text: the "In use" count.
     trailing: Option<String>,
     aria: String,
-    symbol: SymbolId,
+    part: PlacePart,
 }
 
 /// Moves a row highlight one step through `rows` rows, wrapping; `None` with no rows.
@@ -1342,8 +1876,17 @@ mod tests {
                 .iter()
                 .filter(|part| part.name == def.name)
                 .count();
-            let expected = usize::from(def.class != SymbolClass::Instrument);
-            assert_eq!(rows, expected, "component-strip rows for {}", def.name);
+            let listed = def.class != SymbolClass::Instrument && !browser_only(def);
+            assert_eq!(
+                rows,
+                usize::from(listed),
+                "component-strip rows for {}",
+                def.name
+            );
+            // Every symbol has a display name, package variants their base symbol's.
+            if def.class != SymbolClass::Instrument {
+                assert_ne!(symbol_category(def).1, def.name);
+            }
         }
         for part in SYMBOL_CATALOG {
             let name = part.name;
@@ -1401,7 +1944,7 @@ mod tests {
             listed,
             library
                 .iter()
-                .filter(|def| def.class != SymbolClass::Instrument)
+                .filter(|def| def.class != SymbolClass::Instrument && !browser_only(def))
                 .count(),
         );
         let basic = &menu[1];
@@ -1409,24 +1952,25 @@ mod tests {
         let labels: Vec<_> = basic.entries.iter().map(|e| e.label).collect();
         assert_eq!(
             labels,
-            ["Resistor", "Potentiometer", "Capacitor", "Inductor"]
+            [
+                "Resistor",
+                "Potentiometer",
+                "Capacitor",
+                "Inductor",
+                "Electrolytic capacitor",
+                "Ceramic MLCC capacitor",
+                "Ferrite bead",
+                "Fuse",
+                "Varistor (MOV)",
+                "Quartz crystal",
+            ]
         );
         let empty: Vec<_> = menu
             .iter()
             .filter(|group| group.entries.is_empty())
             .map(|group| group.category.id)
             .collect();
-        assert_eq!(
-            empty,
-            [
-                "logic",
-                "mcu",
-                "indicators",
-                "misc",
-                "electromech",
-                "switches"
-            ]
-        );
+        assert_eq!(empty, ["mcu"], "every other category has a symbol");
     }
 
     #[test]
@@ -1459,23 +2003,26 @@ mod tests {
             [
                 InUseEntry {
                     symbol: capacitor,
-                    label: "Capacitor",
+                    source: None,
+                    label: "Capacitor".into(),
                     name: library.get(capacitor).name,
-                    description: catalog_part(library.get(capacitor)).1.description,
+                    description: catalog_part(library.get(capacitor)).1.description.into(),
                     count: 2
                 },
                 InUseEntry {
                     symbol: ground,
-                    label: "Ground",
+                    source: None,
+                    label: "Ground".into(),
                     name: library.get(ground).name,
-                    description: catalog_part(library.get(ground)).1.description,
+                    description: catalog_part(library.get(ground)).1.description.into(),
                     count: 1
                 },
                 InUseEntry {
                     symbol: resistor,
-                    label: "Resistor",
+                    source: None,
+                    label: "Resistor".into(),
                     name: library.get(resistor).name,
-                    description: catalog_part(library.get(resistor)).1.description,
+                    description: catalog_part(library.get(resistor)).1.description.into(),
                     count: 3
                 },
             ]
@@ -1486,6 +2033,48 @@ mod tests {
         assert_eq!(in_use_label(0), "In use · 0 parts");
         assert_eq!(in_use_label(1), "In use · 1 part");
         assert_eq!(in_use_label(11), "In use · 11 parts");
+    }
+
+    /// Parts that share a package drawing are different devices: each has its own row, and a row
+    /// names the part it places (`PINV3`).
+    #[test]
+    fn in_use_rows_name_the_catalog_part_not_its_drawing() {
+        let library = SymbolLibrary::builtin();
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        for (slot, id) in ["ir2104", "lm311", "tc4420", "ir2104", "resistor"]
+            .into_iter()
+            .enumerate()
+        {
+            let at = Pt {
+                x: slot as i32 * 64 * omnia_doc::PIN_LATTICE_NM,
+                y: 0,
+            };
+            let name = format!("X{slot}").as_str().into();
+            let source = format!("omnia:{id}");
+            doc.apply(
+                catalog
+                    .place_command(&source, at, Orient::IDENTITY, name)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+        let rows: Vec<_> = in_use_entries(&doc, &library)
+            .into_iter()
+            .map(|e| (e.label.to_string(), e.source, e.count))
+            .collect();
+        let row = |label: &str, source: Option<&str>, count| {
+            (label.to_owned(), source.map(Arc::from), count)
+        };
+        assert_eq!(
+            rows,
+            [
+                row("IR2104", Some("omnia:ir2104"), 2),
+                row("LM311", Some("omnia:lm311"), 1),
+                row("Resistor", None, 1),
+                row("TC4420", Some("omnia:tc4420"), 1),
+            ]
+        );
     }
 
     struct SiblingView {
@@ -1676,32 +2265,15 @@ mod tests {
 
     /// Debug selector of a symbol row in a category popover.
     fn row_selector(symbol: SymbolId) -> &'static str {
-        const ROWS: [&str; 23] = [
-            "picker-place-0",
-            "picker-place-1",
-            "picker-place-2",
-            "picker-place-3",
-            "picker-place-4",
-            "picker-place-5",
-            "picker-place-6",
-            "picker-place-7",
-            "picker-place-8",
-            "picker-place-9",
-            "picker-place-10",
-            "picker-place-11",
-            "picker-place-12",
-            "picker-place-13",
-            "picker-place-14",
-            "picker-place-15",
-            "picker-place-16",
-            "picker-place-17",
-            "picker-place-18",
-            "picker-place-19",
-            "picker-place-20",
-            "picker-place-21",
-            "picker-place-22",
-        ];
-        ROWS[symbol.index()]
+        static ROWS: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+        let rows = ROWS.get_or_init(|| {
+            (0..SymbolLibrary::builtin().len())
+                .map(|i| -> &'static str {
+                    Box::leak(format!("picker-place-{i}").into_boxed_str())
+                })
+                .collect()
+        });
+        rows[symbol.index()]
     }
 
     #[gpui::test]
@@ -1922,8 +2494,13 @@ mod tests {
         );
         // Even a direct call re-checks `enabled` first.
         cx.update(|window, cx| {
-            h.picker
-                .update(cx, |picker, cx| picker.choose(resistor, window, cx))
+            h.picker.update(cx, |picker, cx| {
+                let part = PlacePart {
+                    symbol: resistor,
+                    source: None,
+                };
+                picker.choose(&part, window, cx)
+            })
         });
         cx.run_until_parked();
         assert!(h.placed.borrow().is_empty());

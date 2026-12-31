@@ -1,0 +1,4 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original generic silicon rectifier for Omnia, nominal forward operation.
+* No avalanche model. Never use this approximation to determine voltage ratings.
+.model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)

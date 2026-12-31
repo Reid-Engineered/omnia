@@ -1,0 +1,176 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural specialized passive models (authored for Omnia).
+* Includes ESR capacitors, BVD quartz crystals, fuses and MOV varistors.
+
+* Polarized / MLCC capacitors with realistic ESR and leakage resistance: pins (pos, neg)
+.subckt OM_CAP_10U_ESR pos neg
+Resr pos n1 0.8
+C1 n1 neg 10u
+Rleak pos neg 1e7
+.ends OM_CAP_10U_ESR
+
+.subckt OM_CAP_47U_ESR pos neg
+Resr pos n1 0.45
+C1 n1 neg 47u
+Rleak pos neg 1e7
+.ends OM_CAP_47U_ESR
+
+.subckt OM_CAP_100U_ESR pos neg
+Resr pos n1 0.25
+C1 n1 neg 100u
+Rleak pos neg 1e7
+.ends OM_CAP_100U_ESR
+
+.subckt OM_CAP_220U_ESR pos neg
+Resr pos n1 0.15
+C1 n1 neg 220u
+Rleak pos neg 1e7
+.ends OM_CAP_220U_ESR
+
+.subckt OM_CAP_470U_ESR pos neg
+Resr pos n1 0.10
+C1 n1 neg 470u
+Rleak pos neg 1e7
+.ends OM_CAP_470U_ESR
+
+.subckt OM_CAP_1000U_ESR pos neg
+Resr pos n1 0.06
+C1 n1 neg 1000u
+Rleak pos neg 5e6
+.ends OM_CAP_1000U_ESR
+
+.subckt OM_CAP_2200U_ESR pos neg
+Resr pos n1 0.04
+C1 n1 neg 2200u
+Rleak pos neg 5e6
+.ends OM_CAP_2200U_ESR
+
+.subckt OM_CAP_TANT_10U pos neg
+Resr pos n1 1.5
+C1 n1 neg 10u
+Rleak pos neg 2e7
+.ends OM_CAP_TANT_10U
+
+.subckt OM_CAP_MLCC_100N pos neg
+Resr pos n1 0.02
+C1 n1 neg 100n
+Rleak pos neg 1e9
+.ends OM_CAP_MLCC_100N
+
+.subckt OM_CAP_MLCC_1U pos neg
+Resr pos n1 0.015
+C1 n1 neg 1u
+Rleak pos neg 1e8
+.ends OM_CAP_MLCC_1U
+
+.subckt OM_CAP_MLCC_10U pos neg
+Resr pos n1 0.01
+C1 n1 neg 10u
+Rleak pos neg 1e8
+.ends OM_CAP_MLCC_10U
+
+.subckt OM_SUPERCAP_1F pos neg
+Resr pos n1 0.35
+C1 n1 neg 1.0
+Rleak pos neg 1e5
+.ends OM_SUPERCAP_1F
+
+* Quartz crystals (Butterworth-Van Dyke RLC + parallel C0): pins (a, b)
+.subckt OM_XTAL_32K768 a b
+Rm a n1 35k
+Lm n1 n2 4720
+Cm n2 b 5f
+C0 a b 1.5p
+Rdc a b 1e10
+.ends OM_XTAL_32K768
+
+.subckt OM_XTAL_4M a b
+Rm a n1 60
+Lm n1 n2 105m
+Cm n2 b 15f
+C0 a b 4p
+Rdc a b 1e10
+.ends OM_XTAL_4M
+
+.subckt OM_XTAL_8M a b
+Rm a n1 40
+Lm n1 n2 26.4m
+Cm n2 b 15f
+C0 a b 4.5p
+Rdc a b 1e10
+.ends OM_XTAL_8M
+
+.subckt OM_XTAL_12M a b
+Rm a n1 35
+Lm n1 n2 11.7m
+Cm n2 b 15f
+C0 a b 5p
+Rdc a b 1e10
+.ends OM_XTAL_12M
+
+.subckt OM_XTAL_16M a b
+Rm a n1 30
+Lm n1 n2 6.6m
+Cm n2 b 15f
+C0 a b 5p
+Rdc a b 1e10
+.ends OM_XTAL_16M
+
+.subckt OM_XTAL_20M a b
+Rm a n1 25
+Lm n1 n2 4.2m
+Cm n2 b 15f
+C0 a b 5p
+Rdc a b 1e10
+.ends OM_XTAL_20M
+
+.subckt OM_XTAL_25M a b
+Rm a n1 25
+Lm n1 n2 2.7m
+Cm n2 b 15f
+C0 a b 5p
+Rdc a b 1e10
+.ends OM_XTAL_25M
+
+* Fuses and PTC: the resistance of an intact link. They never open, whatever the current.
+.subckt OM_FUSE_250MA a b
+Rf a b 0.80
+.ends OM_FUSE_250MA
+
+.subckt OM_FUSE_500MA a b
+Rf a b 0.35
+.ends OM_FUSE_500MA
+
+.subckt OM_FUSE_1A a b
+Rf a b 0.15
+.ends OM_FUSE_1A
+
+.subckt OM_FUSE_2A a b
+Rf a b 0.06
+.ends OM_FUSE_2A
+
+.subckt OM_FUSE_5A a b
+Rf a b 0.02
+.ends OM_FUSE_5A
+
+.subckt OM_PTC_FUSE_500MA a b
+Rf a b 0.45
+.ends OM_PTC_FUSE_500MA
+
+* MOV varistors (back-to-back high-voltage avalanche clamp)
+.model OM_MOV_22V D(IS=1e-10 N=1.5 RS=0.5 CJO=400p BV=22 IBV=1m)
+.model OM_MOV_470V D(IS=1e-10 N=1.5 RS=0.8 CJO=250p BV=470 IBV=1m)
+
+.subckt OM_VARISTOR_22V a b
+D1 a mid OM_MOV_22V
+D2 b mid OM_MOV_22V
+R1 mid a 1e9
+R2 mid b 1e9
+.ends OM_VARISTOR_22V
+
+.subckt OM_VARISTOR_470V a b
+D1 a mid OM_MOV_470V
+D2 b mid OM_MOV_470V
+R1 mid a 1e9
+R2 mid b 1e9
+.ends OM_VARISTOR_470V

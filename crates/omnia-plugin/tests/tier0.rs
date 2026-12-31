@@ -413,12 +413,22 @@ fn assert_starter_bundle_lifecycle(source_path: &Path, expected_kind: PluginSour
     // 1. Parts appear in omnia-parts::Catalog and resolve cleanly.
     let baseline_len = Catalog::builtin().len();
     assert_eq!(registry.catalog().len(), baseline_len + 3);
+    let baseline_schottky = Catalog::builtin()
+        .search(&PartQuery {
+            text: Some("schottky".to_owned()),
+            ..PartQuery::default()
+        })
+        .len();
     let hits = registry.catalog().search(&PartQuery {
         text: Some("schottky".to_owned()),
         ..PartQuery::default()
     });
-    assert_eq!(hits.len(), 1);
-    assert_eq!(&*hits[0].source_id, "starter/diode-schottky");
+    assert_eq!(hits.len(), baseline_schottky + 1);
+    assert!(
+        hits.iter()
+            .any(|hit| &*hit.source_id == "starter/diode-schottky"),
+        "starter/diode-schottky must appear in search hits"
+    );
     for source_id in [
         "starter/resistor-precision",
         "starter/capacitor-film",

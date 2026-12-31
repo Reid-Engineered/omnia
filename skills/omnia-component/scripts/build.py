@@ -18,6 +18,7 @@ IDEAL = {
 }
 DEVICES = {
     "Diode-COM-Standard": ("D", ["a", "k"]),
+    "Diode-COM-Standard-Pkg-KA": ("D", ["a", "k"]),
     "Transistor-COM-BJT-NPN": ("NPN", ["c", "b", "e"]),
     "Transistor-COM-BJT-PNP": ("PNP", ["c", "b", "e"]),
 }

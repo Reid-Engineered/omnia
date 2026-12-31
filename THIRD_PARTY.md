@@ -72,6 +72,8 @@ and shaped-line caching. [Apache License 2.0](https://github.com/zed-industries/
 Every model file under `library/models/` carries an explicit SPDX licence from the `PK11`
 allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
 
+- `library/models/diodes/rectifier.lib` — `CC0-1.0` (original generic rectifier).
+- `library/models/transistors/gain-classes.lib` — `CC0-1.0` (original generic BJT gain classes).
 - `library/models/diodes/diode-signal.lib` — `CC0-1.0` (authored for Omnia; generic small-signal
   silicon diode model).
 - `library/models/opamps/opamp-generic.lib` — `CC0-1.0` (authored for Omnia; behavioural
@@ -86,6 +88,46 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   NPN and PNP silicon BJT models).
 - `library/models/transistors/mosfet-enh.lib` — `CC0-1.0` (authored for Omnia; generic
   small-signal enhancement NMOS and PMOS MOSFET models).
+- `library/models/diodes/power-rectifiers.lib` — `CC0-1.0` (authored for Omnia; generic power and
+  fast-recovery silicon rectifier diode models).
+- `library/models/diodes/schottky-signal.lib` — `CC0-1.0` (authored for Omnia; generic signal and
+  Schottky barrier diode models).
+- `library/models/diodes/zener-tvs.lib` — `CC0-1.0` (authored for Omnia; generic E24 Zener and
+  TVS clamp diode models).
+- `library/models/diodes/leds-opto.lib` — `CC0-1.0` (authored for Omnia; generic LED, photodiode
+  and varactor diode models).
+- `library/models/transistors/bjt-families.lib` — `CC0-1.0` (authored for Omnia; generic BJT,
+  Darlington and phototransistor models).
+- `library/models/transistors/mosfet-families.lib` — `CC0-1.0` (authored for Omnia; generic
+  enhancement NMOS and PMOS MOSFET models with body diodes).
+- `library/models/transistors/jfet-thyristor.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  JFET, SCR and TRIAC macromodels).
+- `library/models/opamps/opamp-families.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  operational amplifier and comparator macromodels).
+- `library/models/power/regulators.lib` — `CC0-1.0` (authored for Omnia; behavioural linear
+  voltage regulator and shunt reference macromodels).
+- `library/models/power/drivers.lib` — `CC0-1.0` (authored for Omnia; behavioural motor, relay and
+  MOSFET gate driver macromodels).
+- `library/models/logic/gates-timers.lib` — `CC0-1.0` (authored for Omnia; behavioural logic
+  gate and flip-flop macromodels).
+- `library/models/optoelectronics/opto-families.lib` — `CC0-1.0` (authored for Omnia; generic
+  four-pin and six-pin optocoupler models across CTR grades).
+- `library/models/sensors/sensor-families.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  sensor, lamp and audio transducer models).
+- `library/models/electromech/switches-relays-magnetics.lib` — `CC0-1.0` (authored for Omnia;
+  behavioural switch, relay, transformer and ferrite-bead models).
+- `library/models/passives/specialized-passives.lib` — `CC0-1.0` (authored for Omnia; behavioural
+  ESR capacitor, BVD quartz crystal, fuse and varistor models).
+- `library/models/sources/batteries.lib` — `CC0-1.0` (authored for Omnia; behavioural battery and
+  photovoltaic cell models).
+
+## LibrePCB Base device data
+
+Ordering codes and pad mappings for the additional axial diodes and TO-92 transistors
+come from [LibrePCB Base](https://github.com/LibrePCB-Libraries/LibrePCB_Base.lplib/tree/e0c23b51a6551ac42cda4fce27c2ed087f68d69e)
+under [CC0-1.0](https://github.com/LibrePCB-Libraries/LibrePCB_Base.lplib/blob/e0c23b51a6551ac42cda4fce27c2ed087f68d69e/LICENSE.txt).
+Omnia maps them to its own schematic terminals and generic simulation bindings.
+Manufacturer documents are linked for identification. No vendor decks or drawings are bundled.
 
 ## ngspice (bundled `libngspice`)
 

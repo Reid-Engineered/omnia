@@ -1211,7 +1211,7 @@ mod tests {
             project::ROW_FILL_HEIGHT,
             toolbox::{ToolboxPanel, ToolboxTab},
         },
-        parts::picker::category_entries,
+        parts::picker::{browser_only, category_entries},
         shell::test_support::*,
         widgets::text_field::tests::{alloc_count, reset_alloc_count, with_paint_scope},
     };
@@ -1347,7 +1347,9 @@ mod tests {
         );
     }
 
-    /// UD24: a part is listed where the place strip offers it, for every library symbol.
+    /// UD24: a part is listed where the place strip offers it, for every library symbol. A symbol
+    /// placed only from the component browser is on no strip; a package variant of a symbol is
+    /// listed where that symbol is.
     #[test]
     fn ud24_categories_agree_with_the_place_strip() {
         let library = SymbolLibrary::builtin();
@@ -1360,7 +1362,16 @@ mod tests {
                 })
                 .collect();
             let listed: Vec<usize> = place_category(def).into_iter().collect();
-            assert_eq!(listed, offered, "{}", def.name);
+            if browser_only(def) {
+                assert!(offered.is_empty(), "{}", def.name);
+                assert_eq!(listed.len(), 1, "{}", def.name);
+                if let Some((base, _)) = def.name.split_once("-Pkg-") {
+                    let base = library.get(library.by_name(base).expect("base symbol"));
+                    assert_eq!(listed, Vec::from_iter(place_category(base)), "{}", def.name);
+                }
+            } else {
+                assert_eq!(listed, offered, "{}", def.name);
+            }
         }
     }
 

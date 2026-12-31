@@ -7,6 +7,7 @@
 use crate::theme::ThemeChoice;
 pub use omnia_canvas::keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate};
 use omnia_doc::SymbolId;
+use std::sync::Arc;
 
 gpui::actions!(
     omnia,
@@ -39,6 +40,7 @@ gpui::actions!(
         PlaceNetLabel,
         PlaceGlobalLabel,
         PlaceGround,
+        BrowseComponents,
         SelectTool,
         TransientAnalysis,
         AcSweepAnalysis,
@@ -120,6 +122,8 @@ pub struct ToggleInstrument {
 #[action(namespace = omnia, no_json)]
 pub struct PlacePart {
     pub symbol: SymbolId,
+    /// The catalog part to place, or `None` for the symbol's default part.
+    pub source: Option<Arc<str>>,
 }
 
 /// Top-level menu bar entries in UK2 order.
@@ -1010,13 +1014,31 @@ pub static ACTIONS: &[ActionSpec] = &[
     },
     // ---- Place ----
     action_spec! {
+        id: "place.browse_components",
+        label: "Browse Components…",
+        icon: Some("search"),
+        menu: MenuPlace::At {
+            menu: TopMenu::Place,
+            group: 0,
+            order: 0,
+        },
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Component,
+            order: 0,
+        },
+        bindings: &[b("ctrl-shift-p", KeyContext::Workspace)],
+        action: BrowseComponents,
+        enabled: place_part_enabled,
+        checked: never,
+    },
+    action_spec! {
         id: "place.select",
         label: "Select",
         icon: Some("pointer"),
         menu: MenuPlace::At {
             menu: TopMenu::Place,
             group: 0,
-            order: 0,
+            order: 1,
         },
         toolbar: ToolbarPlace::At {
             group: ToolbarGroup::Draw,
@@ -1248,7 +1270,10 @@ pub static ACTIONS: &[ActionSpec] = &[
             group: 0,
             order: 0,
         },
-        toolbar: ToolbarPlace::At {group: ToolbarGroup::Component, order: 0},
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Component,
+            order: 1,
+        },
         bindings: &[],
         action: CreateComponent,
         enabled: ready_doc,
@@ -2167,6 +2192,10 @@ mod tests {
                 [false, false, false, false, true, true, true, true, true],
             ),
             (
+                "place.browse_components",
+                [false, false, false, false, false, false, false, true, false],
+            ),
+            (
                 "reports.unavailable",
                 [
                     false, false, false, false, false, false, false, false, false,
@@ -2343,15 +2372,13 @@ mod tests {
         assert!(r0.partial_eq(&OpenRecent { index: 0 }));
         assert!(!r0.partial_eq(&r1));
 
-        let p0 = PlacePart {
-            symbol: SymbolId(0),
+        let place = |symbol, source: Option<&str>| PlacePart {
+            symbol: SymbolId(symbol),
+            source: source.map(Arc::from),
         };
-        let p1 = PlacePart {
-            symbol: SymbolId(1),
-        };
-        assert!(p0.partial_eq(&PlacePart {
-            symbol: SymbolId(0)
-        }));
-        assert!(!p0.partial_eq(&p1));
+        let p0 = place(0, None);
+        assert!(p0.partial_eq(&place(0, None)));
+        assert!(!p0.partial_eq(&place(1, None)));
+        assert!(!p0.partial_eq(&place(0, Some("omnia:ir2104"))));
     }
 }

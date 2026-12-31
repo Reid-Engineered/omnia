@@ -55,6 +55,82 @@ pub struct PartQuery {
     pub symbol: Option<SymbolId>,
 }
 
+/// Simulation fidelity classification for a catalog part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SimClassification {
+    /// Ideal built-in primitive or model validated against documented electrical specifications.
+    Verified,
+    /// Original behavioural macromodel reproducing core device functionality.
+    Behavioural,
+    /// Generic electrical approximation with documented limitations.
+    Approximate,
+    /// Symbol and pinout only; skipped by simulation.
+    SchematicOnly,
+}
+
+impl SimClassification {
+    pub const ALL: [Self; 4] = [
+        Self::Verified,
+        Self::Behavioural,
+        Self::Approximate,
+        Self::SchematicOnly,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Verified => "Verified",
+            Self::Behavioural => "Behavioural",
+            Self::Approximate => "Approximate",
+            Self::SchematicOnly => "Schematic only",
+        }
+    }
+
+    pub const fn is_simulatable(self) -> bool {
+        !matches!(self, Self::SchematicOnly)
+    }
+
+    pub(crate) fn from_builtin(sim: BuiltinSimBinding, tags: &[&str]) -> Self {
+        match sim {
+            BuiltinSimBinding::None => Self::SchematicOnly,
+            BuiltinSimBinding::Primitive { .. } => Self::Verified,
+            BuiltinSimBinding::Model { .. } | BuiltinSimBinding::Subckt { .. } => {
+                classify_by_tags(tags.iter().copied())
+            }
+        }
+    }
+
+    pub(crate) fn from_toml(sim: &SimToml, tags: &[Arc<str>]) -> Self {
+        match sim {
+            SimToml::None => Self::SchematicOnly,
+            SimToml::Primitive { .. } => Self::Verified,
+            SimToml::Model { .. } | SimToml::Subckt { .. } => {
+                classify_by_tags(tags.iter().map(Arc::as_ref))
+            }
+        }
+    }
+}
+
+fn classify_by_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> SimClassification {
+    let mut behavioural = false;
+    let mut verified = false;
+    for tag in tags {
+        if tag.eq_ignore_ascii_case("verified-model") {
+            verified = true;
+        } else if tag.eq_ignore_ascii_case("behavioural-model")
+            || tag.eq_ignore_ascii_case("behavioral-model")
+        {
+            behavioural = true;
+        }
+    }
+    if verified {
+        SimClassification::Verified
+    } else if behavioural {
+        SimClassification::Behavioural
+    } else {
+        SimClassification::Approximate
+    }
+}
+
 /// Lightweight metadata summary returned by [`Catalog::search`] without reading model files or
 /// computing `PK5` hashes (`PB3`, `PD9`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +143,8 @@ pub struct PartSummary {
     pub tags: Vec<Arc<str>>,
     pub symbol: Option<SymbolId>,
     pub symbol_name: Arc<str>,
+    /// Simulation fidelity classification for UI badges and filtering.
+    pub sim_classification: SimClassification,
     /// `true` for compiled built-ins, mounted `.opart` archives, and mounted pack entries whose
     /// first [`Catalog::resolve`] has completed and verified `PK5` (`PD9`).
     pub verified: bool,
@@ -388,6 +466,7 @@ impl MountedEntry {
             tags: self.tags.clone(),
             symbol: self.symbol,
             symbol_name: Arc::clone(&self.symbol_name),
+            sim_classification: SimClassification::from_toml(&self.part.sim, &self.tags),
             verified: self.is_verified(),
         }
     }
@@ -647,6 +726,7 @@ impl Catalog {
                     tags: builtin.tags.iter().copied().map(Arc::from).collect(),
                     symbol: Some(builtin.symbol),
                     symbol_name: Arc::from(symbol_name),
+                    sim_classification: SimClassification::from_builtin(builtin.sim, builtin.tags),
                     verified: true,
                 };
                 matches.push((rank, builtin.name.to_lowercase(), summary));
@@ -769,6 +849,15 @@ impl Catalog {
             .iter()
             .find(|entry| entry.symbol == symbol && entry.symbol_default)
             .map(|entry| Arc::new(entry.to_part_def()))
+    }
+
+    /// Whether the built-in part `source_id` is the default of `symbol` (`PD11`); `None` when no
+    /// built-in part of that id uses the symbol. Reads metadata only.
+    pub fn is_symbol_default(&self, source_id: &str, symbol: SymbolId) -> Option<bool> {
+        self.builtins
+            .iter()
+            .find(|entry| entry.source_id == source_id && entry.symbol == symbol)
+            .map(|entry| entry.symbol_default)
     }
 
     /// Resolves `source_id` and returns its validated [`EmbeddedPartDef`] anchored to the built-in
@@ -1351,8 +1440,8 @@ mod tests {
         let catalog = STATIC_BUILTIN;
         assert_eq!(
             catalog.len(),
-            30,
-            "built-in library has 8 starter parts, 19 analog/rail definitions, and 3 instruments"
+            542,
+            "30 originals, 26 LibrePCB variants and 486 CC0 parts from the generator"
         );
         let symbols = SymbolLibrary::builtin();
 
@@ -1450,15 +1539,15 @@ mod tests {
 
         // PD11 / PTC-builtin-load / S1.1 / S3.6: each symbol default is the only default for its symbol.
         let expected_defaults = [
-            ("Resistor-IEEE-Standard", "resistor"),
-            ("Resistor-IEEE-Potentiometer", "potentiometer"),
             ("Capacitor-IEEE-NonPolarized", "capacitor"),
-            ("Inductor-COM-Air", "inductor"),
-            ("Ground-COM-General", "ground"),
             ("Diode-COM-Standard", "diode-signal"),
+            ("Ground-COM-General", "ground"),
             ("IC-COM-OpAmp", "opamp-generic"),
+            ("Resistor-IEEE-Potentiometer", "potentiometer"),
+            ("Resistor-IEEE-Standard", "resistor"),
             ("Source-COM-AC", "vsource-ac"),
             ("Source-COM-DC", "vsource-dc"),
+            ("Inductor-COM-Air", "inductor"),
             ("Source-COM-Square", "vsource-pulse"),
             ("Source-COM-Current", "isource-dc"),
             ("Source-Omnia-VCVS", "vcvs"),
@@ -1467,12 +1556,115 @@ mod tests {
             ("Transistor-COM-BJT-PNP", "bjt-pnp-gp"),
             ("Transistor-COM-MOSFET-N-Enhancement", "mosfet-nmos-enh"),
             ("Transistor-COM-MOSFET-P-Enhancement", "mosfet-pmos-enh"),
-            ("Optocoupler-Omnia-NPN", "optocoupler-npn"),
             ("Power-Omnia-RailPos", "rail-pos-5v"),
             ("Power-Omnia-RailNeg", "rail-neg-12v"),
             ("Instrument-Omnia-XSC", "oscilloscope"),
             ("Instrument-Omnia-XMM", "multimeter"),
             ("Instrument-Omnia-XBP", "bode-plotter"),
+            ("Optocoupler-Omnia-NPN", "optocoupler-npn"),
+            ("Diode-COM-Shottky", "1n5819"),
+            ("Diode-COM-Zener", "bzx55c5v1"),
+            ("Diode-COM-LED", "led-red-5mm"),
+            ("Diode-COM-Photodiode", "bpw34"),
+            ("Diode-COM-Varicap", "bb910"),
+            ("Capacitor-IEEE-Polarized", "cap-elec-10u"),
+            ("Fuse-IEC", "fuse-1a"),
+            ("Miscellaneous-COM-Crystal_Oscillator", "xtal-16mhz"),
+            ("Resistor-IEEE-Thermistor", "ntc-10k-b3950"),
+            ("Resistor-IEEE-Photoresistor", "ldr-gl5528"),
+            ("Resistor-IEEE-Varistor", "mov-14d471k"),
+            ("Inductor-COM-Ferrite-Bead", "ferrite-120r"),
+            ("Transistor-Omnia-JFET-N", "j201"),
+            ("Transistor-Omnia-JFET-P", "j174"),
+            ("Transistor-COM-Darlington-NPN", "tip120"),
+            ("Transistor-COM-Darlington-PNP", "tip125"),
+            ("Transistor-COM-Phototransitor", "bpw77nb"),
+            ("IC-Omnia-Comparator", "lm393"),
+            ("IC-COM-Logic-AND", "74hc08"),
+            ("IC-COM-Logic-OR", "74hc32"),
+            ("IC-COM-Logic-NAND", "74hc00"),
+            ("IC-COM-Logic-NOR", "74hc02"),
+            ("IC-COM-Logic-XOR", "74hc86"),
+            ("IC-COM-Logic-XNOR", "74hc266"),
+            ("IC-COM-Logic-Inverter", "74hc04"),
+            ("IC-COM-Logic-Buffer", "74hc34"),
+            ("IC-COM-Schmitt-Inverted", "74hc14"),
+            ("IC-COM-Schmitt", "sn74lvc1g17"),
+            ("IC-COM-FlipFlop-ClockedD", "74hc74"),
+            ("Switch-COM-SPST", "sw-spst-closed"),
+            ("Switch-COM-SPDT", "sw-spdt-a"),
+            ("Switch-COM-Pushbutton-NO", "sw-tact-no"),
+            ("Switch-COM-Pushbutton-NC", "sw-tact-nc"),
+            ("Relay-IEEE-SPST-NO", "relay-spst-5v"),
+            ("Relay-IEEE-SPDT", "srd-05vdc-sl-c"),
+            ("Transformer-COM-Standard", "xfmr-1-1"),
+            ("Transformer-COM-Center", "xfmr-ct-10-1"),
+            ("Source-COM-Battery-Single", "batt-aa-1v5"),
+            ("Source-COM-Battery-Multiple", "batt-9v-pp3"),
+            ("Source-COM-Photovoltaic", "solar-5v-100ma"),
+            ("Audio-COM-Buzzer", "buzzer-piezo"),
+            ("Audio-COM-Loudspeaker", "speaker-8r"),
+            ("Audio-IEEE-Microphone", "mic-electret"),
+            ("Miscellaneous-COM-Lamp-Indicator", "lamp-5v"),
+            ("Regulator-Omnia-3Pin", "lm7805"),
+            ("IC-Omnia-Switcher", "lm2596-5.0"),
+            ("Thyristor-Omnia-SCR", "2n5060"),
+            ("Thyristor-Omnia-TRIAC", "bt136-600"),
+            ("Sensor-Omnia-3Pin", "lm35"),
+            ("IC-Omnia-Driver", "tc4427"),
+            ("Connector-Omnia-2Pin", "hdr-1x2"),
+            ("Connector-Omnia-4Pin", "hdr-1x4"),
+            ("Capacitor-IEC-NonPolarized", "cap-mlcc-100n"),
+            ("Reference-Omnia-Shunt", "tl431"),
+            ("Regulator-Omnia-Enable", "ap2112k-3.3"),
+            ("Buffer-Omnia-EnableLow", "74hc125"),
+            ("Buffer-Omnia-EnableHigh", "74hc126"),
+            ("Optocoupler-Omnia-NPN-Base", "4n25"),
+            ("Diode-Omnia-SeriesPair", "bav99"),
+            ("IC-Omnia-DIP8", "lm311"),
+            ("IC-Omnia-DIP16", "l293d"),
+            ("Transistor-COM-BJT-NPN-Pkg-EBC", "2n3904"),
+            ("Transistor-COM-BJT-NPN-Pkg-ECB", "2sc1815"),
+            ("Transistor-COM-BJT-NPN-Pkg-BCE", "tip31c"),
+            ("Transistor-COM-BJT-NPN-Pkg-BEC", "mmbt3904"),
+            ("Transistor-COM-BJT-PNP-Pkg-EBC", "2n3906"),
+            ("Transistor-COM-BJT-PNP-Pkg-ECB", "2sa1015"),
+            ("Transistor-COM-BJT-PNP-Pkg-BCE", "tip32c"),
+            ("Transistor-COM-BJT-PNP-Pkg-BEC", "mmbt3906"),
+            ("Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD", "2n7000"),
+            ("Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD", "2n7002"),
+            ("Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS", "irlz44n"),
+            ("Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD", "bss84"),
+            ("Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS", "irf9540n"),
+            ("Transistor-Omnia-JFET-N-Pkg-DGS", "2n3819"),
+            ("Transistor-COM-Darlington-NPN-Pkg-EBC", "mpsa13"),
+            ("Transistor-COM-Darlington-NPN-Pkg-CBE", "bc517"),
+            ("Thyristor-Omnia-SCR-Pkg-KAG", "c106d"),
+            ("Thyristor-Omnia-TRIAC-Pkg-M1GM2", "mac97a6"),
+            ("Diode-COM-Standard-Pkg-SOT23", "bas16"),
+            ("Diode-COM-Shottky-Pkg-SOT23", "bat54"),
+            ("IC-COM-OpAmp-Pkg-Quad14", "lm324"),
+            ("IC-COM-OpAmp-Pkg-Single8", "lm741"),
+            ("IC-COM-OpAmp-Pkg-SOT23-5", "mcp6001"),
+            ("IC-Omnia-Comparator-Pkg-Quad14", "lm339"),
+            ("IC-Omnia-Comparator-Pkg-Single8", "tlv3701"),
+            ("IC-COM-Logic-AND-Pkg-SOT23-5", "sn74lvc1g08"),
+            ("IC-COM-Logic-OR-Pkg-SOT23-5", "sn74lvc1g32"),
+            ("IC-COM-Logic-NAND-Pkg-SOT23-5", "sn74lvc1g00"),
+            ("IC-COM-Logic-XOR-Pkg-SOT23-5", "sn74lvc1g86"),
+            ("IC-COM-Logic-NOR-Pkg-CD4001", "cd4001"),
+            ("IC-COM-Logic-Inverter-Pkg-SOT23-5", "sn74lvc1g04"),
+            ("IC-COM-FlipFlop-ClockedD-Pkg-CD4013", "cd4013"),
+            ("Buffer-Omnia-EnableLow-Pkg-SOT23-5", "sn74lvc1g125"),
+            ("Regulator-Omnia-3Pin-Pkg-OGI", "78l05"),
+            ("Regulator-Omnia-3Pin-Pkg-GIO", "lm7905"),
+            ("Regulator-Omnia-3Pin-Pkg-GOI", "lm317"),
+            ("Sensor-Omnia-3Pin-Pkg-VGO", "ss49e"),
+            ("Relay-IEEE-SPDT-Pkg-G5LE", "g5le-1-5v"),
+            ("Relay-IEEE-SPDT-Pkg-G2R", "g2r-1-24v"),
+            ("Diode-COM-Standard-Pkg-KA", "1n4001g"),
+            ("Diode-COM-Varicap-Pkg-AK", "mv209"),
+            ("Diode-COM-Photodiode-Pkg-AK", "sfh203"),
         ];
         assert_eq!(defaults_by_symbol.len(), expected_defaults.len());
         for (sym_name, expected_part_id) in expected_defaults {

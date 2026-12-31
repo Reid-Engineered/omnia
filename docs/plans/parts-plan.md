@@ -711,6 +711,71 @@ amended decision:
   join the same way; `optocoupler-npn` (added 2026-12-17, `fix/optocoupler-model`) is the
   default for `Optocoupler-Omnia-NPN`, a `CC0-1.0` `.subckt` of an LED, a `F` current-controlled
   photocurrent and an NPN phototransistor, with passive LED pins like `diode-signal`.
+- The [additional discrete variants](../librepcb-parts.md) use the existing diode and BJT
+  symbols without changing defaults. Their source ids derive from upstream device UUIDs
+  and the gain group where needed. Names identify approximate simulation bindings. Device
+  metadata and independently authored models are reviewed separately under `PK11`.
+- **Expanded CC0 built-in catalog** (added 2026-12-31, PR #426). `scripts/generate-cc0-catalog.py`
+  writes 486 parts, which bring the built-in catalog to 542 definitions in 23 families over 126
+  symbols. Symbols are vendored MIT artwork (`vendor/electronic-symbols/SVG/`) or original Omnia
+  artwork (`crates/omnia-symbols/svg/`); models are original `CC0-1.0` SPICE under
+  `library/models/`. 26 parts have no model (switching regulators, two bridge drivers, digital and
+  linear Hall sensors, connectors and instruments) and are classified `SchematicOnly`.
+  - *Pin numbers are the device's* (`PD5`, `PINV3`). A named device uses a symbol that carries its
+    package's pin numbers. Where a package numbers the same drawing differently, `pins.toml` has a
+    variant named `<base>-Pkg-<package>` that reuses the base artwork. A device whose pins no symbol
+    can show is left out of the catalog until it has one. That is why there are no
+    microcontrollers, displays, counters, shift registers, decoders or multiplexers.
+    There are no 555 timers either: their model could trip at the wrong moment in `ngspice`. The
+    model and its parts are on the branch `fix/timer-555-model` until that is solved.
+    A two-lead diode numbers its cathode 1 and its anode 2, as its makers do. The exceptions are
+    `MV209` and `SFH203`, whose makers number the anode 1, and the generic `diode-signal`.
+    `crates/omnia-parts/tests/pinouts.rs` compares every diode and every device of three or more
+    pins with a pinout table recorded from data sheets, separately from the generator. Makers order the leads
+    of TO-92 transistors differently (`2N3819`, `J201`, `BF245` and `J174` are known cases), so
+    those descriptions name the order used and say that others exist. The JFET descriptions also
+    name the maker whose data sheet gives that order.
+  - *A placed part is placed again as itself.* "In use" rows count and place the catalog part, not
+    its symbol's default, because parts that share a package drawing are different devices.
+  - *One unit per symbol.* A part with several gates, comparators or amplifiers draws and simulates
+    the unit on its lowest pins.
+  - *Every model has a behaviour test.* `crates/omnia-sim/tests/support/catalog_behaviour.rs` wires
+    each modelled part by package pin number into a small circuit and checks what it does: an
+    amplifier's gain and output swing, a gate's truth table, a regulator's output, line and
+    current limit, a relay's pull-in, a flip-flop on a slow clock, a TRIAC on a mains
+    cycle. Data-sheet test points (Zener voltage, gate trigger current, quiescent current) are checked
+    against the data sheet's limits. `omnia-sim-risc` and `omnia-sim-ngspice` run
+    the same table with the same limits, and a modelled part without a case fails the test.
+    Amplifiers, comparators, regulators, drivers and powered sensors also run at 0 to 3 V
+    of supply and, sample by sample, while the supply rises to its normal value and
+    falls: the output stays within 5 mV of the range between the supply pins, and the part never
+    feeds its supply. Every diode and transistor blocks the voltage its description rates it for. Logic and driver inputs switch between
+    the worst-case levels their data sheets guarantee.
+    `ngspice` also runs it with the circuit's ground 3 V above node 0, because it reads any node
+    named `gnd` as node 0, even inside a subcircuit; models name their ground pin `gndp`.
+  - *Known limits.* The models are generic for a device class. Logic gates have no supply pins and
+    run from a fixed internal rail above node 0 (5 V for 74HC, 74HCT and CD4000, 3.3 V for LVC,
+    3.5 V high level for 74LS), so a gate needs its circuit's ground at node 0. Op-amp load current
+    is not drawn from the supply pins. Sensors read a fixed ambient, and fuses never open on an overload; those parts
+    are classified `Approximate` and their descriptions say so. Each MOSFET and JFET has its own
+    model, fitted to data-sheet on-resistance, threshold or zero-bias current, but not to gate charge
+    or switching times. A MOSFET breaks down a fifth above its rating. A diode family breaks down at
+    one voltage, above the highest rating in the family, so a circuit that exceeds a lower rating
+    shows no fault; bipolar transistors, JFETs and thyristors have no breakdown. The ACS712's
+    sensitivity is the one at a 5 V supply and does not follow the supply as the real part's does.
+    The 74LS flip-flop loses output swing above about 15 MHz. Op-amps have their own bandwidth and
+    supply current, but no slew rate, offset or noise. An operating point of an
+    SCR or TRIAC shows it blocking unless its gate is driven; it latches in a transient run, and a
+    fast-rising voltage does not trigger it. `RIS-C` can fail to find the operating
+    point of a network of many cascaded gates (about 1 in 60 random networks of 4 to 12 gates in
+    development); `ngspice` solved the ones that were compared.
+  - *Browser* (`Place > Browse Components…`). Three columns: family, component (under the search
+    field), and the selected part's symbol, function and model. It shows only what every definition
+    carries, so it has no footprint, manufacturer or link field. Tab cycles the fidelity filter, the
+    families, the search field, its Clear button and Place, and never leaves the browser
+    (`UINV12`, `UINV13`). A package-variant symbol is first placed from here; the category lists of the
+    place strip and the Place menu show each base symbol once. After that, both "In use" lists
+    offer the placed part again.
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress

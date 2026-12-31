@@ -312,12 +312,25 @@ pub fn symbol_thumb_path(name: &str) -> SharedString {
     SharedString::from(format!("{SYMBOL_THUMB_PREFIX}{name}.svg"))
 }
 
-/// The thumbnail SVG of library symbol `name`, written from its compiled art.
-fn symbol_thumb_bytes(name: &str) -> Option<Vec<u8>> {
+/// Asset-path prefix of the same symbols drawn large, for the component browser's preview.
+pub const SYMBOL_PREVIEW_PREFIX: &str = "symbol-previews/";
+/// Side the preview is drawn at, in logical pixels.
+pub const SYMBOL_PREVIEW_SIZE: f32 = 88.0;
+/// Stroke of a symbol preview in the symbols' 150-unit `viewBox` (K7): 1.5 px at
+/// [`SYMBOL_PREVIEW_SIZE`], where the thumbnail stroke would be 6.6 px.
+pub const SYMBOL_PREVIEW_STROKE_UNITS: f32 = 1.5 * 150.0 / SYMBOL_PREVIEW_SIZE;
+
+/// The asset path of library symbol `name`'s preview (`"symbol-previews/<name>.svg"`).
+pub fn symbol_preview_path(name: &str) -> SharedString {
+    SharedString::from(format!("{SYMBOL_PREVIEW_PREFIX}{name}.svg"))
+}
+
+/// The SVG of library symbol `name`, written from its compiled art with the given stroke.
+fn symbol_svg_bytes(name: &str, stroke_units: f32) -> Option<Vec<u8>> {
     let library = omnia_symbols::SymbolLibrary::builtin();
     let def = library.get(library.by_name(name)?);
     let mut out = Vec::new();
-    def.art.write_svg(SYMBOL_THUMB_STROKE_UNITS, &mut out);
+    def.art.write_svg(stroke_units, &mut out);
     Some(out)
 }
 
@@ -330,11 +343,16 @@ impl AssetSource for Assets {
         if let Some(entry) = find_named(path) {
             return Ok(Some(Cow::Borrowed(entry.bytes)));
         }
-        if let Some(name) = path
-            .strip_prefix(SYMBOL_THUMB_PREFIX)
-            .and_then(|rest| rest.strip_suffix(".svg"))
-        {
-            return Ok(symbol_thumb_bytes(name).map(Cow::Owned));
+        for (prefix, stroke_units) in [
+            (SYMBOL_THUMB_PREFIX, SYMBOL_THUMB_STROKE_UNITS),
+            (SYMBOL_PREVIEW_PREFIX, SYMBOL_PREVIEW_STROKE_UNITS),
+        ] {
+            if let Some(name) = path
+                .strip_prefix(prefix)
+                .and_then(|rest| rest.strip_suffix(".svg"))
+            {
+                return Ok(symbol_svg_bytes(name, stroke_units).map(Cow::Owned));
+            }
         }
         let Some(name) = path
             .strip_prefix("icons/")

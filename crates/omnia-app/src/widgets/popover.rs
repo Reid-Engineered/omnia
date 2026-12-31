@@ -6,8 +6,8 @@
 use crate::theme;
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, Bounds, BoxShadow, Edges, ElementId,
-    FocusHandle, IntoElement, ParentElement, Pixels, Point, RenderOnce, Role, SharedString, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    FocusHandle, IntoElement, ParentElement, Pixels, Point, RenderOnce, Role, ScrollHandle,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -30,6 +30,35 @@ pub const POPOVER_RADIUS: f32 = 8.0;
 pub const POPOVER_WINDOW_MARGIN: f32 = 8.0;
 /// Default `deferred` draw priority for popovers.
 pub const POPOVER_DEFAULT_PRIORITY: usize = 1;
+
+/// Whether the middle of child `item` of a list scrolled by `scroll` is outside the list's view.
+/// `false` before the list's first layout.
+pub(crate) fn scrolled_out(scroll: &ScrollHandle, item: usize) -> bool {
+    let view = scroll.bounds();
+    scroll.bounds_for_item(item).is_some_and(|item| {
+        let middle = item.center().y + scroll.offset().y;
+        middle < view.top() || middle > view.bottom()
+    })
+}
+
+/// Scrolls the least that shows child `item` of a list drawn at most `max_height` high.
+///
+/// `ScrollHandle::scroll_to_item` alone measures against the last frame's height, so in the frame
+/// where a window shrinks it would leave the item below the list's new end.
+pub(crate) fn keep_in_view(scroll: &ScrollHandle, item: usize, max_height: Pixels) {
+    let view = scroll.bounds();
+    if let Some(child) = scroll.bounds_for_item(item) {
+        let mut offset = scroll.offset();
+        let bottom = view.top() + view.size.height.min(max_height);
+        offset.y = offset
+            .y
+            .min(bottom - child.bottom())
+            .max(view.top() - child.top());
+        scroll.set_offset(offset);
+    }
+    // Before the first layout, and when the rows change height, the handle has the last word.
+    scroll.scroll_to_item(item);
+}
 
 type CloseHandler = Rc<dyn Fn(&PopoverCloseEvent, &mut Window, &mut App)>;
 

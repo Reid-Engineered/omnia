@@ -15,7 +15,7 @@ Deliver a new `.opart` and the evidence record used to build it. Work in a fresh
 
 ## Map the pins
 
-Read [symbols.json](references/symbols.json). Each logical terminal maps to an Omnia symbol number and an electrical role. This snapshot comes from Omnia's component-class symbols and default part definitions at ef59f3ef (PD4, PD5). Select by function and polarity. Matching pin count alone is insufficient.
+Read [symbols.json](references/symbols.json). Each logical terminal maps to an Omnia symbol number and an electrical role. This snapshot comes from Omnia's component-class symbols and default part definitions at ef59f3ef (PD4, PD5), plus `Diode-COM-Standard-Pkg-KA`, which numbers the cathode 1 and the anode 2 as two-lead diode packages do; use it for a named diode. Select by function and polarity. Matching pin count alone is insufficient.
 
 Make a JSON record following [the worked example](references/2n3904.json). Use all its fields. Use a lowercase ASCII ID matching `[a-z0-9][a-z0-9._-]{0,63}`. For a local PDF, use its filename as `datasheet` unless a public URL is verified. Put the manufacturer, revision and page in `pin_evidence`. Map each logical key to the **physical** lead or pad identifier as a string. The helper separately assigns the built-in symbol numbers. The 2N3904 example maps collector to package lead 3 and symbol pin 1.
 

@@ -1,0 +1,169 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original behavioural sensor and audio transducer models (authored for Omnia).
+* Temperature and light sensors sit at a fixed 25 C or room-light operating point; current
+* sensors follow the current through them. Models for schematic simulation.
+
+* Resistive sensors (nominal 25 C / ambient operating point)
+.subckt OM_NTC_4K7 a b
+R1 a b 4.7k
+.ends OM_NTC_4K7
+
+.subckt OM_NTC_10K a b
+R1 a b 10k
+.ends OM_NTC_10K
+
+.subckt OM_NTC_100K a b
+R1 a b 100k
+.ends OM_NTC_100K
+
+.subckt OM_PTC_1K a b
+R1 a b 1k
+.ends OM_PTC_1K
+
+.subckt OM_RTD_PT100 a b
+R1 a b 109.73
+.ends OM_RTD_PT100
+
+.subckt OM_RTD_PT1000 a b
+R1 a b 1097.3
+.ends OM_RTD_PT1000
+
+.subckt OM_LDR_10K a b
+R1 a b 10k
+.ends OM_LDR_10K
+
+.subckt OM_LDR_50K a b
+R1 a b 50k
+.ends OM_LDR_50K
+
+* 3-pin analog temperature sensors at a fixed 25 C: pins (vcc, out, gnd)
+* The output is only driven while the part is powered.
+.model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)
+
+* LM35: 10 mV/C -> 250 mV at 25 C
+.subckt OM_SENS_LM35 vcc out gndp
+Rq vcc gndp 80k
+Vout n1 gndp 0.25
+M1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u
+Rout n2 out 10
+Rpd out gndp 1e6
+.ends OM_SENS_LM35
+
+* TMP36: 500 mV + 10 mV/C -> 750 mV at 25 C
+.subckt OM_SENS_TMP36 vcc out gndp
+Rq vcc gndp 100k
+Vout n1 gndp 0.75
+M1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u
+Rout n2 out 50
+Rpd out gndp 1e6
+.ends OM_SENS_TMP36
+
+* MCP9700: the same with 6 uA of supply current
+.subckt OM_SENS_MCP9700 vcc out gndp
+Rq vcc gndp 820k
+Vout n1 gndp 0.75
+M1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u
+Rout n2 out 50
+Rpd out gndp 1e7
+.ends OM_SENS_MCP9700
+
+* ACS712 current sensor: pins (ip1, ip2, im3, im4, gnd, filter, viout, vcc)
+* Output is half the supply plus the sensitivity times the current from IP+ to IP-. The
+* conductor is 1.2 mOhm and isolated from the output side. The signal is clamped between ground and
+* the supply before FILTER and again at the output buffer, so that neither primary current nor a
+* charged filter capacitor drives the output of an unpowered part. The clamp diodes drop about
+* 0.036 V, which Vch and Vcl take back. FILTER is behind 1.7 kOhm, and the capacitor fitted there
+* sets the bandwidth.
+* Epri attenuates before Esens amplifies, and both refer to the supply. A high-gain equation next
+* to the milliohm conductor, or one that is all zeros, would leave a matrix that RIS-C rejects
+* while the primary is idle.
+.model OM_SENS_CLAMP D(IS=1e-12 N=0.1)
+.subckt OM_SENS_ACS712_05B ip1 ip2 im3 im4 gndp filt out vcc
+R1 ip1 np 0.2m
+R2 ip2 np 0.2m
+Rc np nm 1.0m
+Epri sn vcc np nm 0.01
+R3 nm im3 0.2m
+R4 nm im4 0.2m
+Riso nm gndp 1e9
+Rq vcc gndp 500
+Emid n1 gndp vcc gndp 0.5
+Esens n2 n1 sn vcc 18500
+Rlim n2 lim 1meg
+Ehi hb gndp vcc gndp 1.0
+Vch hb vhi 0.036
+Dcp lim vhi OM_SENS_CLAMP
+Vcl vlo gndp 0.036
+Dcn vlo lim OM_SENS_CLAMP
+Elim n4 gndp lim gndp 1.0
+Rfilt n4 filt 1.7k
+Efilt n5 gndp filt gndp 1.0
+Rbuf n5 buf 1meg
+Dbp buf vhi OM_SENS_CLAMP
+Dbn vlo buf OM_SENS_CLAMP
+Ebuf n3 gndp buf gndp 1.0
+Rout n3 out 2
+.ends OM_SENS_ACS712_05B
+
+.subckt OM_SENS_ACS712_20A ip1 ip2 im3 im4 gndp filt out vcc
+R1 ip1 np 0.2m
+R2 ip2 np 0.2m
+Rc np nm 1.0m
+Epri sn vcc np nm 0.01
+R3 nm im3 0.2m
+R4 nm im4 0.2m
+Riso nm gndp 1e9
+Rq vcc gndp 500
+Emid n1 gndp vcc gndp 0.5
+Esens n2 n1 sn vcc 10000
+Rlim n2 lim 1meg
+Ehi hb gndp vcc gndp 1.0
+Vch hb vhi 0.036
+Dcp lim vhi OM_SENS_CLAMP
+Vcl vlo gndp 0.036
+Dcn vlo lim OM_SENS_CLAMP
+Elim n4 gndp lim gndp 1.0
+Rfilt n4 filt 1.7k
+Efilt n5 gndp filt gndp 1.0
+Rbuf n5 buf 1meg
+Dbp buf vhi OM_SENS_CLAMP
+Dbn vlo buf OM_SENS_CLAMP
+Ebuf n3 gndp buf gndp 1.0
+Rout n3 out 2
+.ends OM_SENS_ACS712_20A
+
+* Audio transducers
+.subckt OM_SPEAKER_8R p n
+Rvc p n1 7.2
+Lvc n1 n 0.6m
+.ends OM_SPEAKER_8R
+
+.subckt OM_SPEAKER_4R p n
+Rvc p n1 3.6
+Lvc n1 n 0.4m
+.ends OM_SPEAKER_4R
+
+.subckt OM_BUZZER_PIEZO p n
+Cp p n 20n
+Rp p n 100k
+.ends OM_BUZZER_PIEZO
+
+.subckt OM_BUZZER_ACTIVE p n
+Rcoil p n1 160
+Lcoil n1 n 2m
+.ends OM_BUZZER_ACTIVE
+
+.subckt OM_MIC_ELECTRET p n
+Mmic p n n n OM_MIC_JFET
+Cmic p n 100p
+.ends OM_MIC_ELECTRET
+* The capsule's internal JFET with its gate at the source: a 0.3 mA sink above about 0.6 V.
+.model OM_MIC_JFET NMOS(LEVEL=1 VTO=-0.6 KP=1.67m LAMBDA=0.01)
+
+.subckt OM_LAMP_5V a b
+Rfil a b 50
+.ends OM_LAMP_5V
+
+.subckt OM_LAMP_12V a b
+Rfil a b 120
+.ends OM_LAMP_12V

@@ -1,6 +1,7 @@
 {
   "Capacitor-IEEE-NonPolarized": {"prefix": "C", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"]}},
   "Diode-COM-Standard": {"prefix": "D", "category": "Diodes", "pins": {"a": ["1", "passive"], "k": ["2", "passive"]}},
+  "Diode-COM-Standard-Pkg-KA": {"prefix": "D", "category": "Diodes", "pins": {"a": ["2", "passive"], "k": ["1", "passive"]}},
   "IC-COM-OpAmp": {"prefix": "U", "category": "Op-Amps", "pins": {"in+": ["3", "input"], "in-": ["2", "input"], "v+": ["8", "power"], "v-": ["4", "power"], "out": ["1", "output"]}},
   "Inductor-COM-Air": {"prefix": "L", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"]}},
   "Resistor-IEEE-Potentiometer": {"prefix": "R", "category": "Passives", "pins": {"a": ["1", "passive"], "b": ["2", "passive"], "wiper": ["3", "passive"]}},

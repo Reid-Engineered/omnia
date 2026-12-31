@@ -3681,6 +3681,37 @@ impl Workspace {
         if sheet.library.try_get(symbol).is_none() {
             return;
         }
+        if let Some(doc) = self.active_document() {
+            doc.read(cx).set_pending_place_source(None);
+        }
+        self.start_place_tool(symbol, window, cx);
+    }
+
+    /// Starts interactive placement for a specific catalog part `source_id` chosen from the
+    /// Component Library Browser or an "In use" row (`PD7`, `U5.2`, `UINV5`).
+    pub fn place_catalog_part(
+        &mut self,
+        source_id: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let state = *sheet.state.read(cx);
+        if !place_part_enabled(&state) {
+            return;
+        }
+        let Ok(def) = omnia_parts::Catalog::builtin().resolve(&source_id) else {
+            return;
+        };
+        let symbol = def.embedded.symbol;
+        if sheet.library.try_get(symbol).is_none() {
+            return;
+        }
+        if let Some(doc) = self.active_document() {
+            doc.read(cx).set_pending_place_source(Some(source_id));
+        }
         self.start_place_tool(symbol, window, cx);
     }
 
@@ -5658,9 +5689,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CycleSimEngine, _, cx| {
                 this.sim_cycle_engine(cx);
             }))
-            .on_action(cx.listener(|this, action: &PlacePart, window, cx| {
-                this.place_part(action.symbol, window, cx);
-            }))
+            .on_action(cx.listener(
+                |this, action: &PlacePart, window, cx| match &action.source {
+                    Some(source) => this.place_catalog_part(Arc::clone(source), window, cx),
+                    None => this.place_part(action.symbol, window, cx),
+                },
+            ))
             .on_action(cx.listener(|this, _: &PlaceNetLabel, window, cx| {
                 this.place_net_label(window, cx);
             }))
