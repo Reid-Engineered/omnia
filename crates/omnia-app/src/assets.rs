@@ -146,6 +146,8 @@ pub const UI_CHIP_WIZARD: &str = "ui/chip-wizard.svg";
 
 /// Toolbar wire tool glyph (UK3, Study A `Tool · Wire (W)`), 20 px grid.
 pub const UI_WIRE_TOOL: &str = "ui/wire-tool.svg";
+/// Toolbar global label tool glyph (KiCad-style directional flag), 20 px grid.
+pub const UI_GLOBAL_LABEL: &str = "ui/global-label.svg";
 
 /// Top toolbar place-strip schematic category glyphs (UK3, Study A `Place parts`), 20 px grid.
 pub const UI_PLACE_SOURCES: &str = "ui/place-sources.svg";
@@ -210,6 +212,10 @@ const NAMED_SVGS: &[NamedSvg] = &[
     NamedSvg {
         path: UI_WIRE_TOOL,
         bytes: include_bytes!("../assets/ui/wire-tool.svg"),
+    },
+    NamedSvg {
+        path: UI_GLOBAL_LABEL,
+        bytes: include_bytes!("../assets/ui/global-label.svg"),
     },
     NamedSvg {
         path: UI_PLACE_SOURCES,
@@ -608,6 +614,7 @@ mod tests {
                 UI_BODE_PLOTTER,
                 UI_CHIP_WIZARD,
                 UI_WIRE_TOOL,
+                UI_GLOBAL_LABEL,
                 UI_PLACE_SOURCES,
                 UI_PLACE_BASIC,
                 UI_PLACE_DIODES,

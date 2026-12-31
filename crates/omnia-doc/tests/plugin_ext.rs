@@ -527,12 +527,12 @@ fn eq3_version_selection_and_golden_compat() {
         assert_eq!(Doc::load(saved.as_slice()).unwrap(), gdoc);
     }
 
-    // `PTC-version-refuse` (doc half): v1 and v5+ return `UnsupportedVersionError`.
+    // `PTC-version-refuse` (doc half): v1 and v6+ return `UnsupportedVersionError`.
     for (ver, text) in [
         (1u32, "(version:1,parts:[],wires:[],labels:[])"),
         (
-            5u32,
-            "(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{})",
+            6u32,
+            "(version:6,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{})",
         ),
         (
             99u32,

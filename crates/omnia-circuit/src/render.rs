@@ -3312,7 +3312,7 @@ fn fit_net_display_for_json_into(
     let raw = circuit.net_display_name(net_row);
     match circuit.net_key(net_row) {
         CircuitKey::Label(_) => {
-            if let Some(lid) = circuit.net_labels(net_row).first().copied() {
+            if let Some(lid) = circuit.net_display_label(net_row) {
                 fit_document_string_into(raw, TextTarget::LabelText(lid), field_budget, out)
             } else {
                 out.push_str(raw);

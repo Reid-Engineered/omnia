@@ -25,7 +25,7 @@ use crate::{
     tool::{Commit, DocStamp},
 };
 use omnia_doc::{
-    Command, Doc, GRID_NM, ItemId, Pt, SHEET_LIMIT_NM, Snap, Wire, l_route,
+    Command, Doc, GRID_NM, ItemId, Pt, Rect, SHEET_LIMIT_NM, Snap, Wire, l_route,
     route::{Axis, Blocker, check_new_wires_in},
     snap,
 };
@@ -262,6 +262,55 @@ pub struct WireGesture {
     /// W5.2: why the shown route is refused (straight path blocked, or both bends blocked). The
     /// anchor stays; a click commits nothing.
     pub blocker: Option<Blocker>,
+    /// Standalone global label anchor snapped under the cursor (terminates the wire like a pin).
+    pub snapped_global_label: Option<Pt>,
+}
+
+/// Finds the nearest standalone global label anchor within `snap_radius` of `raw_at`, breaking
+/// ties by distance then lowest `LabelId`. Allocates nothing once `scratch` has capacity (`B10`).
+fn find_global_label_anchor(
+    doc: &Doc,
+    raw_at: Pt,
+    snap_radius: i32,
+    scratch: &mut Vec<ItemId>,
+) -> Option<Pt> {
+    if !doc.has_global_labels() {
+        return None;
+    }
+    let at = clamp_in_bounds(raw_at);
+    let r = i64::from(snap_radius.max(0));
+    let limit = i64::from(SHEET_LIMIT_NM);
+    let coord = |v: i32, delta: i64| (i64::from(v) + delta).clamp(-limit, limit) as i32;
+    let area = Rect {
+        min: Pt {
+            x: coord(at.x, -r),
+            y: coord(at.y, -r),
+        },
+        max: Pt {
+            x: coord(at.x, r),
+            y: coord(at.y, r),
+        },
+    };
+    let max_dist_sq = r * r;
+    doc.query(area, scratch);
+    scratch
+        .iter()
+        .filter_map(|&item| {
+            let ItemId::Label(id) = item else {
+                return None;
+            };
+            if !doc
+                .label_kind(id)
+                .is_some_and(omnia_doc::LabelKind::is_global)
+            {
+                return None;
+            }
+            let pos = doc.label(id)?.at;
+            let dist_sq = at.distance_sq(pos);
+            (dist_sq <= max_dist_sq).then_some((dist_sq, id.0, pos))
+        })
+        .min_by_key(|&(d, id, _)| (d, id))
+        .map(|(_, _, pos)| pos)
 }
 
 impl WireGesture {
@@ -284,6 +333,7 @@ impl WireGesture {
             first_leg,
             bend: None,
             blocker: None,
+            snapped_global_label: None,
         }
     }
 
@@ -346,7 +396,7 @@ impl WireGesture {
         scratch: &mut Vec<ItemId>,
     ) -> bool {
         let prev = *self;
-        let (next_snap, next_pt) = match doc {
+        let (next_snap, next_pt, snapped_global) = match doc {
             Some(doc) => {
                 let s = snap(
                     doc,
@@ -355,12 +405,19 @@ impl WireGesture {
                     snap_radius.max(0),
                     scratch,
                 );
-                (Some(s), s.at())
+                if matches!(s, Snap::Grid(_))
+                    && let Some(g_at) = find_global_label_anchor(doc, raw_at, snap_radius, scratch)
+                {
+                    (Some(Snap::Grid(g_at)), g_at, Some(g_at))
+                } else {
+                    (Some(s), s.at(), None)
+                }
             }
-            None => (None, raw_at),
+            None => (None, raw_at, None),
         };
         self.snap = next_snap;
         self.cursor = Some(next_pt);
+        self.snapped_global_label = snapped_global;
         if let Some(start) = self.start
             && self.first_leg.is_none()
         {
@@ -422,16 +479,24 @@ impl WireGesture {
         scratch: &mut Vec<ItemId>,
     ) -> (Option<Commit>, bool) {
         let prev = *self;
-        let target = snap(
+        let raw_snap = snap(
             doc,
             clamp_in_bounds(raw_at),
             GRID_NM,
             snap_radius.max(0),
             scratch,
         );
+        let (target, snapped_global) = if matches!(raw_snap, Snap::Grid(_))
+            && let Some(g_at) = find_global_label_anchor(doc, raw_at, snap_radius, scratch)
+        {
+            (Snap::Grid(g_at), Some(g_at))
+        } else {
+            (raw_snap, None)
+        };
         let target_pt = target.at();
         self.snap = Some(target);
         self.cursor = Some(target_pt);
+        self.snapped_global_label = snapped_global;
 
         let Some(start) = self.start else {
             self.start = Some(target_pt);
@@ -464,7 +529,7 @@ impl WireGesture {
             },
         });
 
-        if is_terminating_snap(target) {
+        if is_terminating_snap(target) || snapped_global.is_some() {
             self.start = None;
             self.first_leg = None;
             self.bend = None;

@@ -35,9 +35,9 @@ use gpui::{
     transparent_black,
 };
 use omnia_doc::{
-    Command, DocLineage, EmbeddedPartDef, EmbeddedSimBinding, ItemId, ParamKind, ParamValue,
-    Params, PartDefId, PartId, PrimitiveKind, TextField as DocTextField, parse_value,
-    part_def::MAX_PARAM_STRING_BYTES,
+    Command, DocLineage, EmbeddedPartDef, EmbeddedSimBinding, GlobalLabelShape, ItemId, LabelId,
+    LabelKind, Orient, ParamKind, ParamValue, Params, PartDefId, PartId, PrimitiveKind,
+    TextField as DocTextField, parse_value, part_def::MAX_PARAM_STRING_BYTES,
 };
 use omnia_parts::{Catalog, PartQuery, rail_default_name};
 use omnia_symbols::{SymbolId, SymbolLibrary};
@@ -62,10 +62,12 @@ struct SyncKey {
 pub enum InspectorMode {
     /// No document, or nothing selected.
     Empty,
-    /// Several items, or one wire or label.
+    /// Several items, or one wire.
     Summary { count: usize },
     /// One part.
     Part(PartId),
+    /// One local net label or global label.
+    Label(LabelId),
 }
 
 /// A field the inspector owns.
@@ -164,10 +166,31 @@ struct PartSnapshot {
     params: Params,
 }
 
+struct LabelSnapshot {
+    document: Entity<Document>,
+    label: LabelId,
+    lineage: DocLineage,
+    text: Arc<str>,
+    kind: LabelKind,
+}
+
+struct LabelPanel {
+    id: u64,
+    document: Entity<Document>,
+    label: LabelId,
+    lineage: DocLineage,
+    kind: LabelKind,
+    name: FieldState,
+    kind_focus: [FocusHandle; 2],
+    shape_focus: [FocusHandle; 5],
+    orient_focus: [FocusHandle; 4],
+}
+
 enum Snapshot {
     Empty,
     Summary(usize),
     Part(Box<PartSnapshot>),
+    Label(LabelSnapshot),
 }
 
 /// The Toolbox inspector view.
@@ -178,6 +201,7 @@ pub struct PartInspector {
     stale: bool,
     mode: InspectorMode,
     panel: Option<PartPanel>,
+    label_panel: Option<LabelPanel>,
     next_panel_id: u64,
     /// Suppresses blur-triggered commits while an unsaved-changes modal owns focus (`UINV7`).
     defer_blur_commit: bool,
@@ -252,6 +276,7 @@ impl PartInspector {
             stale: false,
             mode: InspectorMode::Empty,
             panel: None,
+            label_panel: None,
             next_panel_id: 1,
             defer_blur_commit: false,
             toggle: None,
@@ -276,6 +301,26 @@ impl PartInspector {
     /// Whether the inspector holds at least one valid, uncommitted field draft targeting
     /// `document_id` (`UINV7`).
     pub fn has_pending_valid_draft(&self, document_id: EntityId, cx: &App) -> bool {
+        if let Some(lp) = self
+            .label_panel
+            .as_ref()
+            .filter(|lp| lp.document.entity_id() == document_id)
+        {
+            let d = lp.document.read(cx);
+            let doc = d.doc().read(cx);
+            if d.state() == DocState::Loading
+                || doc.lineage() != lp.lineage
+                || doc.label(lp.label).is_none()
+            {
+                return false;
+            }
+            let raw = lp.name.field.read(cx).text();
+            if raw == lp.name.displayed.as_ref() {
+                return false;
+            }
+            let trimmed = raw.trim();
+            return !trimmed.is_empty() && trimmed != lp.name.committed.as_ref();
+        }
         let Some(panel) = self
             .panel
             .as_ref()
@@ -323,11 +368,15 @@ impl PartInspector {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if self
+        let matches_part = self
             .panel
             .as_ref()
-            .is_some_and(|panel| panel.document.entity_id() == document_id)
-        {
+            .is_some_and(|panel| panel.document.entity_id() == document_id);
+        let matches_label = self
+            .label_panel
+            .as_ref()
+            .is_some_and(|lp| lp.document.entity_id() == document_id);
+        if matches_part || matches_label {
             self.flush_valid_drafts(window, cx);
         }
     }
@@ -353,6 +402,14 @@ impl PartInspector {
             self.panel = None;
             released = true;
         }
+        if self
+            .label_panel
+            .as_ref()
+            .is_some_and(|panel| panel.document.entity_id() == id)
+        {
+            self.label_panel = None;
+            released = true;
+        }
         if released {
             self.key = None;
             self.stale = true;
@@ -373,6 +430,14 @@ impl PartInspector {
         {
             self.release_document(id);
         }
+        if let Some(id) = self
+            .label_panel
+            .as_ref()
+            .map(|panel| panel.document.entity_id())
+            && !live.iter().any(|doc| doc.entity_id() == id)
+        {
+            self.release_document(id);
+        }
     }
 
     /// How many times this view has rendered.
@@ -384,6 +449,12 @@ impl PartInspector {
     /// pill, a reset button, the `Advanced` toggle or a variant pill. The Toolbox asks before
     /// it hides this pane, so no hidden control keeps focus (UD22 Hidden focus, UINV15).
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
+        if let Some(lp) = self.label_panel.as_ref() {
+            return lp.name.field.read(cx).focus_handle(cx).is_focused(window)
+                || lp.kind_focus.iter().any(|f| f.is_focused(window))
+                || lp.shape_focus.iter().any(|f| f.is_focused(window))
+                || lp.orient_focus.iter().any(|f| f.is_focused(window));
+        }
         let Some(panel) = self.panel.as_ref() else {
             return false;
         };
@@ -455,6 +526,57 @@ impl PartInspector {
     /// produced those fields, normalizing each committed widget to its canonical text. Invalid
     /// or refused drafts are skipped and leave the widget and document untouched.
     pub fn flush_valid_drafts(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(lp) = self.label_panel.as_ref() {
+            let panel_id = lp.id;
+            let document = lp.document.clone();
+            let lineage = lp.lineage;
+            let label = lp.label;
+            let still_valid = {
+                let d = document.read(cx);
+                let doc = d.doc().read(cx);
+                d.state() != DocState::Loading
+                    && doc.lineage() == lineage
+                    && doc.label(label).is_some()
+            };
+            if !still_valid {
+                return;
+            }
+            let raw = lp.name.field.read(cx).text().to_owned();
+            if raw == lp.name.displayed.as_ref() {
+                return;
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let canonical: SharedString = trimmed.to_owned().into();
+            let command = Command::SetText {
+                item: ItemId::Label(label),
+                field: DocTextField::Label,
+                text: Arc::from(trimmed),
+            };
+            if let Ok(applied) = self.commit_command_to(&document, lineage, command, cx)
+                && let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id)
+                && (applied || canonical == lp.name.committed)
+            {
+                let displayed: SharedString = single_line(&canonical).into_owned().into();
+                lp.name.committed = canonical;
+                lp.name.displayed = displayed.clone();
+                let had_error = lp.name.error.take().is_some();
+                let field = lp.name.field.clone();
+                let win_ref = window.as_deref();
+                field.update(cx, |field, cx| {
+                    if field.text() != displayed.as_ref() {
+                        field.set_text_in(&displayed, win_ref, cx);
+                    }
+                    field.set_invalid(false, cx);
+                });
+                if had_error {
+                    cx.notify();
+                }
+            }
+            return;
+        }
         let Some(panel) = self.panel.as_ref() else {
             return;
         };
@@ -526,6 +648,13 @@ impl PartInspector {
         cx: &mut Context<Self>,
     ) {
         self.flush_valid_drafts(window.as_deref_mut(), cx);
+        if let Some(lp) = self.label_panel.as_mut() {
+            let win_ref = window.as_deref();
+            if discard_draft_in(&mut lp.name, win_ref, cx) {
+                cx.notify();
+            }
+            return;
+        }
         let Some(panel) = self.panel.as_mut() else {
             return;
         };
@@ -578,24 +707,64 @@ impl PartInspector {
                 self.flush_valid_drafts(Some(window), cx);
                 self.mode = InspectorMode::Empty;
                 self.panel = None;
+                self.label_panel = None;
             }
             Snapshot::Summary(count) => {
                 self.flush_valid_drafts(Some(window), cx);
                 self.mode = InspectorMode::Summary { count };
                 self.panel = None;
+                self.label_panel = None;
+            }
+            Snapshot::Label(snap) => {
+                let reuse = self.label_panel.as_ref().is_some_and(|lp| {
+                    lp.document.entity_id() == snap.document.entity_id()
+                        && lp.label == snap.label
+                        && lp.lineage == snap.lineage
+                });
+                if !reuse {
+                    self.flush_valid_drafts(Some(window), cx);
+                }
+                self.mode = InspectorMode::Label(snap.label);
+                self.panel = None;
+                if reuse {
+                    if let Some(lp) = self.label_panel.as_mut() {
+                        lp.kind = snap.kind;
+                        let committed: SharedString = snap.text.to_string().into();
+                        if lp.name.committed != committed {
+                            let is_focused =
+                                lp.name.field.read(cx).focus_handle(cx).is_focused(window);
+                            let unchanged =
+                                lp.name.field.read(cx).text() == lp.name.displayed.as_ref();
+                            lp.name.committed = committed.clone();
+                            if !is_focused || unchanged {
+                                lp.name.field.update(cx, |f, cx| {
+                                    f.set_text(&committed, window, cx);
+                                    f.set_invalid(false, cx);
+                                });
+                                lp.name.displayed = lp.name.field.read(cx).text().to_owned().into();
+                                lp.name.error = None;
+                            }
+                        }
+                    }
+                } else {
+                    self.label_panel = Some(self.build_label_panel(snap, window, cx));
+                }
             }
             Snapshot::Part(snapshot) => {
-                self.mode = InspectorMode::Part(snapshot.part);
                 let reuse = self.panel.as_ref().is_some_and(|panel| {
                     panel.document.entity_id() == snapshot.document.entity_id()
                         && panel.part == snapshot.part
                         && panel.def_id == snapshot.def_id
                         && panel.lineage == snapshot.lineage
                 });
+                if !reuse {
+                    self.flush_valid_drafts(Some(window), cx);
+                }
+                self.label_panel = None;
+                self.mode = InspectorMode::Part(snapshot.part);
                 if reuse {
                     self.refresh_panel(&snapshot, window, cx);
                 } else {
-                    self.flush_valid_drafts(Some(window), cx);
                     // When rebuilding for the same part after a definition change (e.g. Undo
                     // of SetPartDef or a keyboard model switch), preserve keyboard focus and
                     // any unsubmitted field drafts on matching slots (`UINV12`, `ui-plan.md`).
@@ -735,9 +904,9 @@ impl PartInspector {
         }
         let target = d.selection_target(cx);
         let doc = d.doc().read(cx);
-        match (target.count, target.part) {
-            (0, _) => Snapshot::Empty,
-            (_, Some(part)) => {
+        match (target.count, target.part, target.label) {
+            (0, _, _) => Snapshot::Empty,
+            (_, Some(part), _) => {
                 let (Some(p), Some(def_id), Some(params)) =
                     (doc.part(part), doc.part_def_id(part), doc.part_params(part))
                 else {
@@ -758,8 +927,471 @@ impl PartInspector {
                     params: params.clone(),
                 }))
             }
-            (count, None) => Snapshot::Summary(count),
+            (_, None, Some(label)) => {
+                let (Some(l), Some(kind)) = (doc.label(label), doc.label_kind(label)) else {
+                    return Snapshot::Empty;
+                };
+                Snapshot::Label(LabelSnapshot {
+                    document: document.clone(),
+                    label,
+                    lineage: doc.lineage(),
+                    text: l.text.clone(),
+                    kind,
+                })
+            }
+            (count, None, None) => Snapshot::Summary(count),
         }
+    }
+
+    fn build_label_panel(
+        &mut self,
+        snap: LabelSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> LabelPanel {
+        let panel_id = self.next_panel_id;
+        self.next_panel_id = self.next_panel_id.wrapping_add(1);
+        let text: SharedString = snap.text.to_string().into();
+        let field = cx.new(|cx| TextField::new("Net name", "", cx));
+        field.update(cx, |field, cx| field.set_text(&text, window, cx));
+        let displayed: SharedString = field.read(cx).text().to_owned().into();
+        let events = cx.subscribe_in(
+            &field,
+            window,
+            move |this, _, event: &TextFieldEvent, window, cx| match event {
+                TextFieldEvent::Changed => {}
+                TextFieldEvent::Submit => this.commit_label_name(panel_id, window, cx),
+                TextFieldEvent::Cancel => this.revert_label_name(panel_id, window, cx),
+            },
+        );
+        let focus = field.read(cx).focus_handle(cx);
+        let blur = cx.on_blur(&focus, window, move |this, window, cx| {
+            if !this.defer_blur_commit {
+                this.commit_label_name(panel_id, window, cx);
+            }
+        });
+        let name = FieldState {
+            field,
+            committed: text,
+            displayed,
+            error: None,
+            _subscriptions: [events, blur],
+        };
+        LabelPanel {
+            id: panel_id,
+            document: snap.document,
+            label: snap.label,
+            lineage: snap.lineage,
+            kind: snap.kind,
+            name,
+            kind_focus: [cx.focus_handle(), cx.focus_handle()],
+            shape_focus: [
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+            ],
+            orient_focus: [
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+                cx.focus_handle(),
+            ],
+        }
+    }
+
+    fn commit_label_name(&mut self, panel_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id) else {
+            return;
+        };
+        let raw = lp.name.field.read(cx).text().to_owned();
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            lp.name.error = Some("Label name cannot be empty.".into());
+            lp.name.field.update(cx, |f, cx| f.set_invalid(true, cx));
+            cx.notify();
+            return;
+        }
+        if trimmed == lp.name.committed.as_ref() {
+            lp.name.error = None;
+            lp.name.field.update(cx, |f, cx| f.set_invalid(false, cx));
+            cx.notify();
+            return;
+        }
+        let document = lp.document.clone();
+        let lineage = lp.lineage;
+        let label = lp.label;
+        match self.commit_command_to(
+            &document,
+            lineage,
+            Command::SetText {
+                item: ItemId::Label(label),
+                field: DocTextField::Label,
+                text: Arc::from(trimmed),
+            },
+            cx,
+        ) {
+            Ok(_) => {
+                if let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id) {
+                    let committed: SharedString = trimmed.to_owned().into();
+                    lp.name.committed = committed.clone();
+                    lp.name.error = None;
+                    lp.name.field.update(cx, |f, cx| {
+                        f.set_text(&committed, window, cx);
+                        f.set_invalid(false, cx);
+                    });
+                    lp.name.displayed = lp.name.field.read(cx).text().to_owned().into();
+                    cx.notify();
+                }
+            }
+            Err(message) => {
+                if let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id) {
+                    lp.name.error = Some(message.into());
+                    lp.name.field.update(cx, |f, cx| f.set_invalid(true, cx));
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn revert_label_name(&mut self, panel_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id) else {
+            return;
+        };
+        let committed = lp.name.committed.clone();
+        lp.name.error = None;
+        lp.name.field.update(cx, |f, cx| {
+            f.set_text(&committed, window, cx);
+            f.set_invalid(false, cx);
+        });
+        lp.name.displayed = lp.name.field.read(cx).text().to_owned().into();
+        cx.notify();
+    }
+
+    fn set_label_kind(&mut self, panel_id: u64, kind: LabelKind, cx: &mut Context<Self>) {
+        let Some(lp) = self.label_panel.as_ref().filter(|lp| lp.id == panel_id) else {
+            return;
+        };
+        if lp.kind == kind {
+            return;
+        }
+        let document = lp.document.clone();
+        let lineage = lp.lineage;
+        let label = lp.label;
+        if self
+            .commit_command_to(
+                &document,
+                lineage,
+                Command::SetLabelKind { label, kind },
+                cx,
+            )
+            .is_ok()
+            && let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id)
+        {
+            lp.kind = kind;
+            cx.notify();
+        }
+    }
+
+    fn render_label(
+        &self,
+        lp: &LabelPanel,
+        active: &'static Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let panel_id = lp.id;
+        let is_global = lp.kind.is_global();
+        let cur_shape = lp.kind.shape().unwrap_or_default();
+        let cur_orient = lp.kind.orient().unwrap_or(Orient::IDENTITY);
+
+        let heading = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .font_family("Inter")
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.0))
+                    .text_color(theme::color(active.text_primary))
+                    .child(if is_global {
+                        "Global Label"
+                    } else {
+                        "Net Label"
+                    }),
+            )
+            .child(
+                div()
+                    .font_family("Inter")
+                    .text_size(px(10.5))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(if is_global {
+                        "Connects matching nets across the sheet with a directional flag."
+                    } else {
+                        "Names and connects matching nets on this sheet."
+                    }),
+            );
+
+        let name_row = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(row_label("Net name".into(), active))
+                    .child(div().flex_1().min_w_0().child(lp.name.field.clone())),
+            )
+            .when_some(lp.name.error.clone(), |col, msg| {
+                col.child(error_banner(
+                    "inspector-label-name-error".to_owned(),
+                    msg,
+                    active,
+                ))
+            });
+
+        let kind_options: [(&str, LabelKind, &FocusHandle); 2] = [
+            ("Local", LabelKind::Local, &lp.kind_focus[0]),
+            (
+                "Global",
+                LabelKind::Global {
+                    shape: cur_shape,
+                    orient: cur_orient,
+                },
+                &lp.kind_focus[1],
+            ),
+        ];
+        let mut kind_pills = div()
+            .id("inspector-label-kind")
+            .role(Role::RadioGroup)
+            .aria_label("Label kind")
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(6.0))
+            .bg(theme::color(active.bg_inset));
+        for (i, (title, target_kind, focus)) in kind_options.into_iter().enumerate() {
+            let selected = target_kind.is_global() == is_global;
+            let kind_selector = format!("inspector-label-kind-{}", title.to_ascii_lowercase());
+            let pill = div()
+                .id(("inspector-label-kind-opt", i))
+                .debug_selector(move || kind_selector.clone())
+                .role(Role::RadioButton)
+                .aria_label(title)
+                .aria_toggled(selected.into())
+                .track_focus(focus)
+                .flex_1()
+                .flex()
+                .justify_center()
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .font_family("Inter")
+                .text_size(px(11.0))
+                .text_color(theme::color(active.text_primary))
+                .border_1()
+                .when(selected, |p| {
+                    p.font_weight(FontWeight::SEMIBOLD)
+                        .bg(theme::color(active.bg_raised))
+                        .border_color(theme::color(active.rule))
+                })
+                .when(!selected, |p| p.border_color(transparent_black()))
+                .focus_visible(|s| s.border_color(theme::color(active.focus_ring)))
+                .child(title)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_label_kind(panel_id, target_kind, cx);
+                }))
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    if !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    {
+                        cx.stop_propagation();
+                        this.set_label_kind(panel_id, target_kind, cx);
+                    }
+                }));
+            kind_pills = kind_pills.child(no_pointer_focus(pill));
+        }
+        let kind_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .w_full()
+            .child(row_label("Kind".into(), active))
+            .child(kind_pills);
+
+        let global_controls = is_global.then(|| {
+            let mut shape_list = div()
+                .id("inspector-global-shape")
+                .role(Role::RadioGroup)
+                .aria_label("Global label shape")
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(4.0));
+            for (i, shape) in GlobalLabelShape::ALL.into_iter().enumerate() {
+                let selected = shape == cur_shape;
+                let target_kind = LabelKind::Global {
+                    shape,
+                    orient: cur_orient,
+                };
+                let shape_selector = format!(
+                    "inspector-global-shape-{}",
+                    shape.display_name().to_ascii_lowercase()
+                );
+                let pill = div()
+                    .id(("inspector-global-shape-opt", i))
+                    .debug_selector(move || shape_selector.clone())
+                    .role(Role::RadioButton)
+                    .aria_label(shape.display_name())
+                    .aria_toggled(selected.into())
+                    .track_focus(&lp.shape_focus[i])
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .font_family("Inter")
+                    .text_size(px(11.0))
+                    .text_color(theme::color(active.text_primary))
+                    .border_1()
+                    .when(selected, |p| {
+                        p.font_weight(FontWeight::SEMIBOLD)
+                            .bg(theme::color(active.bg_raised))
+                            .border_color(theme::color(active.focus_ring))
+                    })
+                    .when(!selected, |p| {
+                        p.bg(theme::color(active.bg_inset))
+                            .border_color(theme::color(active.rule))
+                    })
+                    .child(shape.display_name())
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_label_kind(panel_id, target_kind, cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if !event.is_held
+                            && !event.keystroke.modifiers.modified()
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            cx.stop_propagation();
+                            this.set_label_kind(panel_id, target_kind, cx);
+                        }
+                    }));
+                shape_list = shape_list.child(no_pointer_focus(pill));
+            }
+
+            let cur_u = Orient::apply(cur_orient, omnia_doc::Pt { x: 1, y: 0 });
+            let cur_dir_idx = if cur_u.x > 0 {
+                0
+            } else if cur_u.y > 0 {
+                1
+            } else if cur_u.x < 0 {
+                2
+            } else {
+                3
+            };
+            let dirs = [
+                ("Right", Orient::IDENTITY),
+                ("Down", Orient::ROT_90),
+                ("Left", Orient::ROT_180),
+                ("Up", Orient::ROT_270),
+            ];
+            let mut dir_pills = div()
+                .id("inspector-global-orient")
+                .role(Role::RadioGroup)
+                .aria_label("Global label direction")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .gap(px(2.0))
+                .p(px(2.0))
+                .rounded(px(6.0))
+                .bg(theme::color(active.bg_inset));
+            for (i, (title, orient)) in dirs.into_iter().enumerate() {
+                let selected = i == cur_dir_idx;
+                let target_kind = LabelKind::Global {
+                    shape: cur_shape,
+                    orient,
+                };
+                let orient_selector =
+                    format!("inspector-global-orient-{}", title.to_ascii_lowercase());
+                let pill = div()
+                    .id(("inspector-global-orient-opt", i))
+                    .debug_selector(move || orient_selector.clone())
+                    .role(Role::RadioButton)
+                    .aria_label(title)
+                    .aria_toggled(selected.into())
+                    .track_focus(&lp.orient_focus[i])
+                    .flex_1()
+                    .flex()
+                    .justify_center()
+                    .py(px(3.0))
+                    .rounded(px(5.0))
+                    .cursor_pointer()
+                    .font_family("Inter")
+                    .text_size(px(11.0))
+                    .text_color(theme::color(active.text_primary))
+                    .border_1()
+                    .when(selected, |p| {
+                        p.font_weight(FontWeight::SEMIBOLD)
+                            .bg(theme::color(active.bg_raised))
+                            .border_color(theme::color(active.rule))
+                    })
+                    .when(!selected, |p| p.border_color(transparent_black()))
+                    .focus_visible(|s| s.border_color(theme::color(active.focus_ring)))
+                    .child(title)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.set_label_kind(panel_id, target_kind, cx);
+                    }))
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                        if !event.is_held
+                            && !event.keystroke.modifiers.modified()
+                            && matches!(event.keystroke.key.as_str(), "enter" | "space")
+                        {
+                            cx.stop_propagation();
+                            this.set_label_kind(panel_id, target_kind, cx);
+                        }
+                    }));
+                dir_pills = dir_pills.child(no_pointer_focus(pill));
+            }
+
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(rule(active))
+                .child(section_label("SHAPE", active))
+                .child(shape_list)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .w_full()
+                        .child(row_label("Direction".into(), active))
+                        .child(dir_pills),
+                )
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .w_full()
+            .child(heading)
+            .child(rule(active))
+            .child(name_row)
+            .child(kind_row)
+            .children(global_controls)
     }
 
     fn new_field(
@@ -2474,29 +3106,35 @@ impl Render for PartInspector {
                         .child(hint),
                 )
         };
-        let body = match (self.mode, self.panel.as_ref()) {
-            (InspectorMode::Part(_), Some(panel)) => self
+        let body = match (self.mode, self.panel.as_ref(), self.label_panel.as_ref()) {
+            (InspectorMode::Part(_), Some(panel), _) => self
                 .reveal
                 .area("inspector-scroll")
                 .child(self.render_part(panel, active, cx))
                 .into_any_element(),
-            (InspectorMode::Summary { count }, _) => centred(
+            (InspectorMode::Label(_), _, Some(lp)) => self
+                .reveal
+                .area("inspector-scroll")
+                .child(self.render_label(lp, active, cx))
+                .into_any_element(),
+            (InspectorMode::Summary { count }, _, _) => centred(
                 if count == 1 {
                     "1 item selected".into()
                 } else {
                     format!("{count} items selected").into()
                 },
-                "Select a single part to inspect it.",
+                "Select a single part or label to inspect it.",
             )
             .into_any_element(),
             _ => centred(
-                "Select a part to edit its properties".into(),
-                "Double-click a part on the sheet to jump here.",
+                "Select a part or label to edit its properties".into(),
+                "Double-click a part or label on the sheet to edit it.",
             )
             .into_any_element(),
         };
-        let designator = match (self.mode, self.panel.as_ref()) {
-            (InspectorMode::Part(_), Some(panel)) => Some(panel.designator.committed.clone()),
+        let designator = match (self.mode, self.panel.as_ref(), self.label_panel.as_ref()) {
+            (InspectorMode::Part(_), Some(panel), _) => Some(panel.designator.committed.clone()),
+            (InspectorMode::Label(_), _, Some(lp)) => Some(lp.name.committed.clone()),
             _ => None,
         };
         let header = self
@@ -4664,5 +5302,235 @@ mod workspace_tests {
         assert!(cx.debug_bounds("inspector-param-freq").is_some());
         assert_eq!(text(&freq, cx), before);
         assert!(cx.update(|_, cx| insp.read(cx).error(&freq_slot).is_none()));
+    }
+
+    #[gpui::test]
+    fn global_label_inspector_edits_name_kind_shape_and_direction(cx: &mut TestAppContext) {
+        let (h, cx) = open(cx);
+        let fx = fixture(&h, cx);
+        let label_id = cx.update(|_, cx| {
+            fx.doc.update(cx, |doc, cx| {
+                let change = doc
+                    .apply(Command::AddGlobalLabel {
+                        at: Pt { x: 4 * G, y: 2 * G },
+                        text: "BUS_A".into(),
+                        shape: GlobalLabelShape::Input,
+                        orient: Orient::IDENTITY,
+                    })
+                    .expect("global label places");
+                cx.notify();
+                match change.added.as_slice() {
+                    [ItemId::Label(id)] => *id,
+                    other => panic!("expected one label, got {other:?}"),
+                }
+            })
+        });
+        open_toolbox(&h, cx);
+        select(&fx, &[ItemId::Label(label_id)], cx);
+
+        let insp = inspector(&h, cx);
+        assert_eq!(
+            cx.update(|_, cx| insp.read(cx).mode()),
+            InspectorMode::Label(label_id)
+        );
+        assert!(cx.debug_bounds("inspector-label-kind-global").is_some());
+        assert!(cx.debug_bounds("inspector-global-shape-input").is_some());
+        assert!(cx.debug_bounds("inspector-global-orient-left").is_some());
+
+        // Rename through the Net name field.
+        let name_field = cx.update(|_, cx| {
+            insp.read(cx)
+                .label_panel
+                .as_ref()
+                .expect("label panel active")
+                .name
+                .field
+                .clone()
+        });
+        assert_eq!(text(&name_field, cx), "BUS_A");
+        type_and(&name_field, "BUS_B", "enter", cx);
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).label(label_id).unwrap().text.to_string()),
+            "BUS_B"
+        );
+
+        // Change shape to Tri-State and direction to Left.
+        click_on(cx, "inspector-global-shape-tri-state");
+        click_on(cx, "inspector-global-orient-left");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).label_kind(label_id)),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::TriState,
+                orient: Orient::ROT_180,
+            })
+        );
+
+        // Convert to Local: shape & direction controls disappear.
+        click_on(cx, "inspector-label-kind-local");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).label_kind(label_id)),
+            Some(LabelKind::Local)
+        );
+        assert!(cx.debug_bounds("inspector-global-shape-input").is_none());
+        assert!(cx.debug_bounds("inspector-global-orient-left").is_none());
+
+        // Undo restores the Global Tri-State Left label and its inspector controls.
+        cx.update(|_, cx| {
+            fx.doc.update(cx, |doc, cx| {
+                doc.undo().expect("undo SetLabelKind");
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).label_kind(label_id)),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::TriState,
+                orient: Orient::ROT_180,
+            })
+        );
+        assert!(
+            cx.debug_bounds("inspector-global-shape-tri-state")
+                .is_some()
+        );
+    }
+
+    /// `UINV7`: unsubmitted label-name drafts in `InspectorMode::Label` report as pending valid
+    /// drafts, flush cleanly on Save/Close (`flush_valid_drafts_for`), and commit before
+    /// selection change (label->label, label->part), selection clear, and tab switch.
+    #[gpui::test]
+    fn label_valid_drafts_commit_on_selection_change_clear_save_and_tab_switch(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let fx_a = fixture(&h, cx);
+        let add_global = |fx: &Fx, at: Pt, name: &str, cx: &mut VisualTestContext| -> LabelId {
+            cx.update(|_, cx| {
+                fx.doc.update(cx, |doc, cx| {
+                    let change = doc
+                        .apply(Command::AddGlobalLabel {
+                            at,
+                            text: Arc::from(name),
+                            shape: GlobalLabelShape::Input,
+                            orient: Orient::IDENTITY,
+                        })
+                        .expect("global label places");
+                    cx.notify();
+                    match change.added.as_slice() {
+                        [ItemId::Label(id)] => *id,
+                        other => panic!("expected one label, got {other:?}"),
+                    }
+                })
+            })
+        };
+        let label_text = |fx: &Fx, id: LabelId, cx: &mut VisualTestContext| -> String {
+            cx.update(|_, cx| fx.doc.read(cx).label(id).unwrap().text.to_string())
+        };
+        let l1_a = add_global(&fx_a, Pt { x: 0, y: 0 }, "AAA", cx);
+        let l2_a = add_global(&fx_a, Pt { x: 4 * G, y: 0 }, "BBB", cx);
+        let r1_a = place(
+            &fx_a,
+            "omnia:resistor",
+            Pt { x: 8 * G, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+        let insp = inspector(&h, cx);
+
+        let name_field = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                insp.read(cx)
+                    .label_panel
+                    .as_ref()
+                    .expect("label panel active")
+                    .name
+                    .field
+                    .clone()
+            })
+        };
+
+        // 1. Pending valid draft detection & Save/Close flush path (including trim normalization).
+        select(&fx_a, &[ItemId::Label(l1_a)], cx);
+        let f = name_field(cx);
+        type_draft(&f, "  RENAMED  ", cx);
+        assert!(
+            cx.update(|_, cx| insp
+                .read(cx)
+                .has_pending_valid_draft(fx_a.document.entity_id(), cx)),
+            "valid label draft must report pending for UINV7 save/close"
+        );
+        assert_eq!(label_text(&fx_a, l1_a, cx), "AAA", "not committed yet");
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| {
+                insp.flush_valid_drafts_for(fx_a.document.entity_id(), Some(window), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(label_text(&fx_a, l1_a, cx), "RENAMED");
+        assert_eq!(text(&f, cx), "RENAMED");
+        assert!(!cx.update(|_, cx| {
+            insp.read(cx)
+                .has_pending_valid_draft(fx_a.document.entity_id(), cx)
+        }));
+
+        // 2. Whitespace-only draft is invalid: not reported as valid pending draft and discarded.
+        type_draft(&f, "   ", cx);
+        assert!(!cx.update(|_, cx| {
+            insp.read(cx)
+                .has_pending_valid_draft(fx_a.document.entity_id(), cx)
+        }));
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| {
+                insp.flush_and_discard_invalid_drafts(Some(window), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(label_text(&fx_a, l1_a, cx), "RENAMED");
+        assert_eq!(text(&f, cx), "RENAMED");
+
+        // 3. Selection change (Label -> Label) commits outgoing label draft.
+        type_draft(&f, "CLK_0", cx);
+        select(&fx_a, &[ItemId::Label(l2_a)], cx);
+        assert_eq!(label_text(&fx_a, l1_a, cx), "CLK_0");
+
+        // 4. Selection change (Label -> Part) commits outgoing label draft.
+        let f2 = name_field(cx);
+        type_draft(&f2, "DATA_0", cx);
+        select(&fx_a, &[ItemId::Part(r1_a)], cx);
+        assert_eq!(label_text(&fx_a, l2_a, cx), "DATA_0");
+
+        // 5. Clearing selection commits outgoing label draft.
+        select(&fx_a, &[ItemId::Label(l1_a)], cx);
+        let f3 = name_field(cx);
+        type_draft(&f3, "CLK_1", cx);
+        select(&fx_a, &[], cx);
+        assert_eq!(label_text(&fx_a, l1_a, cx), "CLK_1");
+
+        // 6. Tab switch commits outgoing tab A label draft and never mutates tab B's LabelId(0).
+        let doc_b = cx
+            .update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)))
+            .expect("second tab opens");
+        cx.run_until_parked();
+        let fx_b = Fx {
+            document: doc_b.clone(),
+            doc: cx.update(|_, cx| doc_b.read(cx).doc().clone()),
+            overlay: cx.update(|_, cx| doc_b.read(cx).canvas().read(cx).overlay().unwrap()),
+        };
+        let l1_b = add_global(&fx_b, Pt { x: 0, y: 0 }, "TAB_B", cx);
+        assert_eq!(l1_a, l1_b, "both tabs share local LabelId(0)");
+
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        select(&fx_a, &[ItemId::Label(l1_a)], cx);
+        let f4 = name_field(cx);
+        type_draft(&f4, "CLK_TAB_A", cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(1, window, cx)));
+        cx.run_until_parked();
+
+        assert_eq!(label_text(&fx_a, l1_a, cx), "CLK_TAB_A");
+        assert_eq!(label_text(&fx_b, l1_b, cx), "TAB_B");
     }
 }

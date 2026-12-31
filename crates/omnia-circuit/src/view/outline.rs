@@ -619,7 +619,7 @@ pub(crate) fn format_net_name_budgeted(
     let name = circuit.net_display_name(net_row);
     match circuit.net_key(net_row) {
         CircuitKey::Label(_) => {
-            if let Some(lid) = circuit.net_labels(net_row).first().copied() {
+            if let Some(lid) = circuit.net_display_label(net_row) {
                 let (text, trunc) =
                     fit_document_string_cow(name, TextTarget::LabelText(lid), max_channel_bytes);
                 write_ck9_possibly_truncated(out, &text, trunc.as_ref());
@@ -835,5 +835,117 @@ mod tests {
                 "outline mismatch for {fmt:?} after compact+reuse"
             );
         }
+    }
+
+    /// `R1` (`CK15`, `CINV7`): when a net has both a long local label (`AAA_...`, key label) and
+    /// a short global label (`ZZZ`, display label), truncated key handles must point at the local
+    /// key label — and conversely, when the global display label is long and the local key label
+    /// is short, truncated display-name handles must point at the global display label.
+    #[test]
+    fn ck15_truncated_key_and_display_handles_resolve_to_their_own_labels() {
+        let symbols = SymbolLibrary::builtin();
+        let g = omnia_doc::GRID_NM;
+
+        // Case 1: long local key label (LabelId(0)) + short global display label (LabelId(1)).
+        let mut doc = Doc::new();
+        doc.apply(Command::AddWires(vec![omnia_doc::Wire {
+            a: Pt { x: 0, y: 0 },
+            b: Pt { x: 4 * g, y: 0 },
+        }]))
+        .unwrap();
+        let long_local = format!("AAA_{}", "K".repeat(1200));
+        let c_local = doc
+            .apply(Command::AddLabel(omnia_doc::Label {
+                at: Pt { x: 0, y: 0 },
+                text: Arc::from(long_local.as_str()),
+            }))
+            .unwrap();
+        let ItemId::Label(local_id) = c_local.added[0] else {
+            panic!("expected local label");
+        };
+        let c_global = doc
+            .apply(Command::AddGlobalLabel {
+                at: Pt { x: 4 * g, y: 0 },
+                text: Arc::from("ZZZ"),
+                shape: omnia_doc::GlobalLabelShape::Output,
+                orient: Orient::IDENTITY,
+            })
+            .unwrap();
+        let ItemId::Label(global_id) = c_global.added[0] else {
+            panic!("expected global label");
+        };
+
+        let circuit = Circuit::build(&doc, &symbols);
+        let nr = circuit.net_rows().next().unwrap();
+        assert_eq!(circuit.net_labels(nr), &[local_id, global_id]);
+        assert_eq!(circuit.net_display_label(nr), Some(global_id));
+        assert_eq!(circuit.net_display_name(nr), "ZZZ");
+
+        let mut key_out = String::new();
+        let key_trunc = format_net_key_bounded_into(&circuit, nr, 256, &mut key_out)
+            .expect("long key must truncate");
+        assert_eq!(key_out, format!("net:label:{}", local_id.0));
+        assert_eq!(key_trunc.handle, format!("label:{}:text", local_id.0));
+        assert_eq!(key_trunc.total_bytes, long_local.len());
+
+        let req = ViewRequest {
+            views: vec![ViewSpec::Net {
+                name: "ZZZ".to_owned(),
+            }],
+            budget: RenderBudget::Bytes(4096),
+            format: Format::Json,
+        };
+        let mut rendered = Vec::new();
+        let mut ctx = ViewContext::new(&circuit, &doc, &symbols);
+        Circuit::render_with_context(&mut ctx, &req, &mut rendered).unwrap();
+        let json = String::from_utf8(rendered).unwrap();
+        assert!(
+            json.contains(&format!("\"key\":\"net:label:{}\"", local_id.0)),
+            "expected key to reference local key label, got {json}"
+        );
+        assert!(
+            json.contains(&format!("\"handle\":\"label:{}:text\"", local_id.0)),
+            "expected truncation handle to reference local key label, got {json}"
+        );
+
+        // Case 2: short local key label (LabelId(0)) + long global display label (LabelId(1)).
+        let mut doc2 = Doc::new();
+        doc2.apply(Command::AddWires(vec![omnia_doc::Wire {
+            a: Pt { x: 0, y: 0 },
+            b: Pt { x: 4 * g, y: 0 },
+        }]))
+        .unwrap();
+        let c_local2 = doc2
+            .apply(Command::AddLabel(omnia_doc::Label {
+                at: Pt { x: 0, y: 0 },
+                text: Arc::from("AAA"),
+            }))
+            .unwrap();
+        let ItemId::Label(local_id2) = c_local2.added[0] else {
+            panic!("expected local label");
+        };
+        let long_global = format!("ZZZ_{}", "G".repeat(1200));
+        let c_global2 = doc2
+            .apply(Command::AddGlobalLabel {
+                at: Pt { x: 4 * g, y: 0 },
+                text: Arc::from(long_global.as_str()),
+                shape: omnia_doc::GlobalLabelShape::Input,
+                orient: Orient::IDENTITY,
+            })
+            .unwrap();
+        let ItemId::Label(global_id2) = c_global2.added[0] else {
+            panic!("expected global label");
+        };
+
+        let circuit2 = Circuit::build(&doc2, &symbols);
+        let nr2 = circuit2.net_rows().next().unwrap();
+        assert_eq!(circuit2.net_labels(nr2), &[local_id2, global_id2]);
+        assert_eq!(circuit2.net_display_label(nr2), Some(global_id2));
+
+        let mut name_out = String::new();
+        let name_trunc = format_net_name_budgeted(&circuit2, nr2, 256, &mut name_out)
+            .expect("long global display name must truncate");
+        assert_eq!(name_trunc.handle, format!("label:{}:text", global_id2.0));
+        assert_eq!(name_trunc.total_bytes, long_global.len());
     }
 }

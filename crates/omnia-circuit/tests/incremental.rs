@@ -81,6 +81,19 @@ enum Op {
         pick: usize,
         text: usize,
     },
+    GlobalLabel {
+        x: i32,
+        y: i32,
+        text: usize,
+        shape: usize,
+        orient: usize,
+    },
+    SetLabelKind {
+        pick: usize,
+        global: bool,
+        shape: usize,
+        orient: usize,
+    },
     /// Several edits as one transaction, so rows and ids freed by one step are reused by another.
     Batch {
         delete: Vec<usize>,
@@ -114,6 +127,10 @@ fn op() -> impl Strategy<Value = Op> {
         2 => (0usize..64, 0..DESIGNATORS.len()).prop_map(|(pick, text)| Op::SetDesignator { pick, text }),
         1 => (0usize..64, 0..VALUES.len()).prop_map(|(pick, text)| Op::SetValue { pick, text }),
         2 => (0usize..64, 0..TEXTS.len()).prop_map(|(pick, text)| Op::SetLabel { pick, text }),
+        2 => (coordinate(), coordinate(), 0..TEXTS.len(), 0usize..5, 0usize..8)
+            .prop_map(|(x, y, text, shape, orient)| Op::GlobalLabel { x, y, text, shape, orient }),
+        2 => (0usize..64, any::<bool>(), 0usize..5, 0usize..8)
+            .prop_map(|(pick, global, shape, orient)| Op::SetLabelKind { pick, global, shape, orient }),
         3 => (picks(), (coordinate(), coordinate(), 0..TEXTS.len()), (coordinate(), coordinate()),
               (0..SYMBOLS.len(), coordinate(), coordinate(), 0..DESIGNATORS.len()))
             .prop_map(|(delete, label, wire, part)| Op::Batch { delete, label, wire, part }),
@@ -186,6 +203,37 @@ fn perform(doc: &mut Doc, symbols: &SymbolLibrary, op: &Op) -> Option<Change> {
             at: at(*x, *y),
             text: Arc::from(TEXTS[*text]),
         }),
+        Op::GlobalLabel {
+            x,
+            y,
+            text,
+            shape,
+            orient,
+        } => Command::AddGlobalLabel {
+            at: at(*x, *y),
+            text: Arc::from(TEXTS[*text]),
+            shape: omnia_doc::GlobalLabelShape::ALL[*shape],
+            orient: Orient::ALL[*orient],
+        },
+        Op::SetLabelKind {
+            pick,
+            global,
+            shape,
+            orient,
+        } => {
+            let kind = if *global {
+                omnia_doc::LabelKind::Global {
+                    shape: omnia_doc::GlobalLabelShape::ALL[*shape],
+                    orient: Orient::ALL[*orient],
+                }
+            } else {
+                omnia_doc::LabelKind::Local
+            };
+            Command::SetLabelKind {
+                label: nth(&labels, *pick)?,
+                kind,
+            }
+        }
         Op::Part {
             symbol,
             x,

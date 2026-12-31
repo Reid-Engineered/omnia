@@ -7,10 +7,11 @@ use smallvec::SmallVec;
 
 use crate::{
     DefError, Doc, DocLineage, EmbeddedPartDef, ExtEntry, ExtOp, ExtTarget, FollowError,
-    FollowPlan, GRID_NM, GeomError, InstanceError, Isometry, ItemId, Label, LabelId,
-    MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES, MAX_EXT_TOTAL_BYTES, NetDelta, Orient, ParamKind,
-    ParamValue, Params, Part, PartDefId, PartId, PluginNamespace, Pt, Rect, SHEET_LIMIT_NM,
-    StoreError, Wire, WireId,
+    FollowPlan, GRID_NM, GeomError, GlobalLabelShape, InstanceError, Isometry, ItemId, Label,
+    LabelId, LabelKind, MAX_EXT_NAMESPACE_BYTES, MAX_EXT_NAMESPACES, MAX_EXT_TOTAL_BYTES, NetDelta,
+    Orient, ParamKind, ParamValue, Params, Part, PartDefId, PartId, PluginNamespace, Pt, Rect,
+    SHEET_LIMIT_NM, StoreError, Wire, WireId,
+    doc::StoredLabel,
     ext::{StoredExtEntry, item_entry_compact_ron_bytes, namespace_compact_ron_bytes},
     part_def::{MAX_PINS, validate, validate_instance},
     points::End,
@@ -58,6 +59,18 @@ pub enum Command {
     DrawWires(Vec<Wire>),
     AddWires(Vec<Wire>),
     AddLabel(Label),
+    /// Places a KiCad-style global label with shape and orientation, standalone or on a wire/pin.
+    AddGlobalLabel {
+        at: Pt,
+        text: Arc<str>,
+        shape: GlobalLabelShape,
+        orient: Orient,
+    },
+    /// Updates a live label's kind (`Local` vs `Global { shape, orient }`).
+    SetLabelKind {
+        label: LabelId,
+        kind: LabelKind,
+    },
     Move {
         items: Vec<ItemId>,
         delta: Pt,
@@ -329,6 +342,13 @@ struct PartBefore {
     params: Option<Params>,
 }
 
+struct LabelBefore {
+    id: LabelId,
+    at: Pt,
+    text: Arc<str>,
+    kind: LabelKind,
+}
+
 #[derive(Default)]
 pub(crate) struct ChangeAcc {
     pub(crate) dirty: Option<Rect>,
@@ -339,7 +359,7 @@ pub(crate) struct ChangeAcc {
     part_before_idx: Option<FxHashMap<PartId, usize>>,
     wire_before: SmallVec<[(WireId, Wire); 8]>,
     wire_before_idx: Option<FxHashMap<WireId, usize>>,
-    label_before: SmallVec<[(LabelId, Pt, Arc<str>); 4]>,
+    label_before: SmallVec<[LabelBefore; 4]>,
     label_before_idx: Option<FxHashMap<LabelId, usize>>,
     pub(crate) nets_changed: bool,
     pub(crate) ext_changed: bool,
@@ -462,30 +482,34 @@ impl ChangeAcc {
         }
     }
 
-    /// Captures a pre-existing label's position and text before its first mutation or removal in
-    /// this transaction. Skips labels newly added in the same transaction.
-    pub(crate) fn snapshot_label_before(&mut self, id: LabelId, label: &Label) {
+    /// Captures a pre-existing label's position, text and kind before its first mutation or
+    /// removal in this transaction. Skips labels newly added in the same transaction.
+    pub(crate) fn snapshot_label_before(&mut self, id: LabelId, stored: &StoredLabel) {
         if self.is_added(ItemId::Label(id)) {
             return;
         }
         let already = if let Some(map) = &self.label_before_idx {
             map.contains_key(&id)
         } else {
-            self.label_before.iter().any(|(lid, _, _)| *lid == id)
+            self.label_before.iter().any(|entry| entry.id == id)
         };
         if already {
             return;
         }
         let idx = self.label_before.len();
-        self.label_before
-            .push((id, label.at, Arc::clone(&label.text)));
+        self.label_before.push(LabelBefore {
+            id,
+            at: stored.label.at,
+            text: Arc::clone(&stored.label.text),
+            kind: stored.kind,
+        });
         if let Some(map) = &mut self.label_before_idx {
             map.insert(id, idx);
         } else if self.label_before.len() >= 16 {
             let mut map = FxHashMap::default();
             map.reserve(self.label_before.len() * 2);
-            for (i, (lid, _, _)) in self.label_before.iter().enumerate() {
-                map.insert(*lid, i);
+            for (i, entry) in self.label_before.iter().enumerate() {
+                map.insert(entry.id, i);
             }
             self.label_before_idx = Some(map);
         }
@@ -527,16 +551,17 @@ impl ChangeAcc {
 
         let mut modified_labels = Vec::new();
         let mut changed_label_texts = Vec::new();
-        for (id, before_at, before_text) in &self.label_before {
-            let Some(after) = doc.labels.get(id.0) else {
+        for before in &self.label_before {
+            let Some(after) = doc.labels.get(before.id.0) else {
                 continue;
             };
-            let text_changed = *before_text != after.text;
-            if text_changed || *before_at != after.at {
-                modified_labels.push(*id);
+            let text_changed = before.text != after.label.text;
+            let kind_changed = before.kind != after.kind;
+            if text_changed || before.at != after.label.at || kind_changed {
+                modified_labels.push(before.id);
             }
             if text_changed {
-                changed_label_texts.push(*id);
+                changed_label_texts.push(before.id);
             }
         }
         modified_labels.sort_unstable_by_key(|id| id.0);
@@ -677,44 +702,19 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
             let plan = crate::route::plan_add_wires(doc, &wires);
             Ok(apply_wire_plan(doc, plan, acc))
         }
-        Command::AddLabel(label) => {
-            let label_at = label.at;
-            let (id, bounds) = doc.insert_label_raw(label)?;
-            acc.record_dirty(bounds);
-            acc.record_added(ItemId::Label(id));
-            acc.nets_changed = true;
-            // WD9 / INV2: placing a label in the strict interior of an existing wire splits that
-            // wire at `label_at`; normalisation via `plan_add_wires` preserves labelled vertices.
-            let mut split_ids = Vec::new();
-            doc.index.visit_wires_unstamped(
-                Rect {
-                    min: label_at,
-                    max: label_at,
-                },
-                |wid, _| {
-                    if doc
-                        .wire(wid)
-                        .is_some_and(|w| crate::clip::point_in_wire_strict_interior(label_at, *w))
-                    {
-                        split_ids.push(wid);
-                    }
-                },
-            );
-            if split_ids.is_empty() {
-                return Ok(UndoOp::RemoveLabel(id));
-            }
-            split_ids.sort_unstable_by_key(|wid| wid.0);
-            split_ids.dedup();
-            let split_wires: Vec<Wire> = split_ids
-                .into_iter()
-                .map(|wid| *doc.wire(wid).expect("indexed wire exists"))
-                .collect();
-            let plan = crate::route::plan_add_wires(doc, &split_wires);
-            let wire_undo = apply_wire_plan(doc, plan, acc);
-            // Undo batches execute in reverse order: restore unsplit wires before removing the
-            // label, and redo restores the label first so split geometry replays verbatim (INV4).
-            Ok(UndoOp::Batch(vec![UndoOp::RemoveLabel(id), wire_undo]))
-        }
+        Command::AddLabel(label) => apply_add_label_with_kind(doc, label, LabelKind::Local, acc),
+        Command::AddGlobalLabel {
+            at,
+            text,
+            shape,
+            orient,
+        } => apply_add_label_with_kind(
+            doc,
+            Label { at, text },
+            LabelKind::Global { shape, orient },
+            acc,
+        ),
+        Command::SetLabelKind { label, kind } => apply_set_label_kind(doc, label, kind, acc),
         Command::Move {
             items,
             delta,
@@ -826,13 +826,14 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
                         wires.push((id, wire));
                     }
                     ItemId::Label(id) => {
-                        let (label, bounds) =
-                            doc.remove_label_raw(id).expect("validated label exists");
-                        acc.snapshot_label_before(id, &label);
+                        let (stored, bounds) = doc
+                            .remove_stored_label_raw(id)
+                            .expect("validated label exists");
+                        acc.snapshot_label_before(id, &stored);
                         acc.record_dirty(bounds);
                         acc.record_removed(item);
                         acc.nets_changed = true;
-                        labels.push((id, label));
+                        labels.push((id, stored));
                     }
                 }
             }
@@ -843,7 +844,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
                 .iter()
                 .flat_map(|(_, w)| [w.a, w.b])
                 .chain(parts.iter().flat_map(|(_, p)| p.pins.iter().copied()))
-                .chain(labels.iter().map(|(_, l)| l.at))
+                .chain(labels.iter().map(|(_, s)| s.label.at))
                 .collect();
             let plan = crate::route::plan_delete_merges(doc, &mut points);
             let merge_inverse = apply_wire_plan(doc, plan, acc);
@@ -1138,6 +1139,71 @@ fn apply_set_text(
         item,
         field,
         text: old_text,
+    })
+}
+
+fn apply_add_label_with_kind(
+    doc: &mut Doc,
+    label: Label,
+    kind: LabelKind,
+    acc: &mut ChangeAcc,
+) -> Result<UndoOp, CommandError> {
+    let label_at = label.at;
+    let (id, bounds) = doc.insert_stored_label_raw(StoredLabel { label, kind })?;
+    acc.record_dirty(bounds);
+    acc.record_added(ItemId::Label(id));
+    acc.nets_changed = true;
+    // WD9 / INV2: placing a label in the strict interior of an existing wire splits that
+    // wire at `label_at`; normalisation via `plan_add_wires` preserves labelled vertices.
+    let mut split_ids = Vec::new();
+    doc.index.visit_wires_unstamped(
+        Rect {
+            min: label_at,
+            max: label_at,
+        },
+        |wid, _| {
+            if doc
+                .wire(wid)
+                .is_some_and(|w| crate::clip::point_in_wire_strict_interior(label_at, *w))
+            {
+                split_ids.push(wid);
+            }
+        },
+    );
+    if split_ids.is_empty() {
+        return Ok(UndoOp::RemoveLabel(id));
+    }
+    split_ids.sort_unstable_by_key(|wid| wid.0);
+    split_ids.dedup();
+    let split_wires: Vec<Wire> = split_ids
+        .into_iter()
+        .map(|wid| *doc.wire(wid).expect("indexed wire exists"))
+        .collect();
+    let plan = crate::route::plan_add_wires(doc, &split_wires);
+    let wire_undo = apply_wire_plan(doc, plan, acc);
+    // Undo batches execute in reverse order: restore unsplit wires before removing the
+    // label, and redo restores the label first so split geometry replays verbatim (INV4).
+    Ok(UndoOp::Batch(vec![UndoOp::RemoveLabel(id), wire_undo]))
+}
+
+fn apply_set_label_kind(
+    doc: &mut Doc,
+    id: LabelId,
+    kind: LabelKind,
+    acc: &mut ChangeAcc,
+) -> Result<UndoOp, CommandError> {
+    let Some(existing) = doc.labels.get(id.0) else {
+        return Err(CommandError::MissingItem(ItemId::Label(id)));
+    };
+    if existing.kind == kind {
+        return Ok(UndoOp::Batch(Vec::new()));
+    }
+    acc.snapshot_label_before(id, existing);
+    let (old_kind, bounds) = doc.set_label_kind_raw(id, kind)?;
+    acc.record_dirty(bounds);
+    Ok(UndoOp::SetLabelKind {
+        label: id,
+        kind: old_kind,
     })
 }
 
@@ -2479,11 +2545,11 @@ fn validate_move(doc: &Doc, items: &[ItemId], delta: Pt) -> Result<(), CommandEr
                 wire.b.checked_add(delta)?;
             }
             ItemId::Label(id) => {
-                let label = doc
+                let stored = doc
                     .labels
                     .get(id.0)
                     .ok_or(CommandError::MissingItem(item))?;
-                label.at.checked_add(delta)?;
+                stored.label.at.checked_add(delta)?;
             }
         }
     }
@@ -2513,11 +2579,11 @@ fn validate_reorient(
                 by.checked_apply_around(wire.b, pivot)?;
             }
             ItemId::Label(id) => {
-                let label = doc
+                let stored = doc
                     .labels
                     .get(id.0)
                     .ok_or(CommandError::MissingItem(item))?;
-                by.checked_apply_around(label.at, pivot)?;
+                by.checked_apply_around(stored.label.at, pivot)?;
             }
         }
     }
@@ -2547,11 +2613,11 @@ fn validate_transform(
                 transform.apply(wire.b)?;
             }
             ItemId::Label(id) => {
-                let label = doc
+                let stored = doc
                     .labels
                     .get(id.0)
                     .ok_or(CommandError::MissingItem(item))?;
-                transform.apply(label.at)?;
+                transform.apply(stored.label.at)?;
             }
         }
     }
@@ -2645,14 +2711,14 @@ pub(crate) fn apply_move_raw(doc: &mut Doc, items: &[ItemId], delta: Pt, acc: &m
                 acc.record_dirty(area);
             }
             ItemId::Label(id) => {
-                let label = doc.labels.get_mut(id.0).expect("validated label exists");
-                label.at = label.at + delta;
+                let stored = doc.labels.get_mut(id.0).expect("validated label exists");
+                stored.label.at = stored.label.at + delta;
                 let area = Rect {
-                    min: label.at,
-                    max: label.at,
+                    min: stored.label.at,
+                    max: stored.label.at,
                 };
                 doc.index.insert(item, area).unwrap();
-                doc.connectivity.add_label(id, label);
+                doc.connectivity.add_label(id, &stored.label);
                 acc.record_dirty(area);
             }
         }
@@ -2769,16 +2835,19 @@ pub(crate) fn apply_reorient_raw(
                 acc.record_dirty(area);
             }
             ItemId::Label(id) => {
-                let label = doc.labels.get_mut(id.0).expect("validated label exists");
-                label.at = by
-                    .checked_apply_around(label.at, pivot)
+                let stored = doc.labels.get_mut(id.0).expect("validated label exists");
+                stored.label.at = by
+                    .checked_apply_around(stored.label.at, pivot)
                     .expect("validated label.at");
+                if let LabelKind::Global { orient, .. } = &mut stored.kind {
+                    *orient = orient.then(by);
+                }
                 let area = Rect {
-                    min: label.at,
-                    max: label.at,
+                    min: stored.label.at,
+                    max: stored.label.at,
                 };
                 doc.index.insert(item, area).unwrap();
-                doc.connectivity.add_label(id, label);
+                doc.connectivity.add_label(id, &stored.label);
                 acc.record_dirty(area);
             }
         }
@@ -2900,14 +2969,19 @@ fn apply_transform_raw(
                 acc.record_dirty(area);
             }
             ItemId::Label(id) => {
-                let label = doc.labels.get_mut(id.0).expect("validated label exists");
-                label.at = transform.apply(label.at).expect("validated label.at");
+                let stored = doc.labels.get_mut(id.0).expect("validated label exists");
+                stored.label.at = transform
+                    .apply(stored.label.at)
+                    .expect("validated label.at");
+                if let LabelKind::Global { orient, .. } = &mut stored.kind {
+                    *orient = orient.then(by);
+                }
                 let area = Rect {
-                    min: label.at,
-                    max: label.at,
+                    min: stored.label.at,
+                    max: stored.label.at,
                 };
                 doc.index.insert(item, area).unwrap();
-                doc.connectivity.add_label(id, label);
+                doc.connectivity.add_label(id, &stored.label);
                 acc.record_dirty(area);
             }
         }

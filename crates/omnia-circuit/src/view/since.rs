@@ -490,11 +490,7 @@ fn live_endpoint_name_target(circuit: &Circuit, ep: &NetEndpoint) -> Option<Text
         return None;
     }
     match circuit.net_key(nr) {
-        CircuitKey::Label(_) => circuit
-            .net_labels(nr)
-            .first()
-            .copied()
-            .map(TextTarget::LabelText),
+        CircuitKey::Label(_) => circuit.net_display_label(nr).map(TextTarget::LabelText),
         _ => None,
     }
 }
