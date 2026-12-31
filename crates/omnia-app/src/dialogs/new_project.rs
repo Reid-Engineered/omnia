@@ -6,7 +6,7 @@ use crate::{
     theme::{self, ThemeObserver},
     widgets::{
         ButtonVariant, TextButton,
-        text_field::{TextField, TextFieldEvent},
+        text_field::{TextField, TextFieldEvent, single_line},
     },
 };
 use gpui::{
@@ -118,6 +118,11 @@ fn project_folder(name: &str, location: &str) -> Result<PathBuf, CreateError> {
     Ok(location.join(name))
 }
 
+/// Whether the one-line field holds `text` unchanged.
+fn fits_field(text: &str) -> bool {
+    single_line(text) == text
+}
+
 /// Never `create_dir_all`: a mistyped location is an error, not more new folders.
 fn create_folder(folder: &Path) -> io::Result<()> {
     use io::ErrorKind;
@@ -194,7 +199,7 @@ impl NewProjectDialog {
         // A location that is not Unicode, or not one line, cannot be shown as it is.
         let location = location
             .and_then(Path::to_str)
-            .filter(|text| !text.chars().any(char::is_control))
+            .filter(|text| fits_field(text))
             .unwrap_or_default();
         Self {
             name: field("Name", "", window, cx),
@@ -332,7 +337,7 @@ impl NewProjectDialog {
                 };
                 match folder.to_str() {
                     // The field holds one line. Changing a path to fit would name another folder.
-                    Some(text) if !text.chars().any(char::is_control) => {
+                    Some(text) if fits_field(text) => {
                         self.location
                             .update(cx, |field, cx| field.set_text(text, window, cx));
                         return self.set_error(None, cx);
@@ -952,13 +957,16 @@ mod tests {
         });
         assert!(error(&shell, cx).contains("No folder picker"));
         // A path the one-line field would change is refused, not turned into another folder.
-        let two_lines = dir.path.join("designs\n2");
-        cx.update(|window, cx| {
-            open.update(cx, |dialog, cx| {
-                dialog.on_location_picked(Ok(Some(vec![two_lines])), window, cx);
+        for line_break in ["\n", "\r", "\u{85}", "\u{2028}", "\u{2029}"] {
+            let two_lines = dir.path.join(format!("designs{line_break}2"));
+            cx.update(|window, cx| {
+                open.update(cx, |dialog, cx| {
+                    dialog.set_error(None, cx);
+                    dialog.on_location_picked(Ok(Some(vec![two_lines])), window, cx);
+                });
             });
-        });
-        assert!(error(&shell, cx).contains("can't store"));
+            assert!(error(&shell, cx).contains("can't store"));
+        }
         cx.update(|_, cx| {
             let location = open.read(cx).location.read(cx).text().to_owned();
             assert_eq!(Path::new(&location), dir.path);
