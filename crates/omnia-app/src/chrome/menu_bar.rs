@@ -279,6 +279,8 @@ pub struct MenuBar {
     /// The keyboard moved the highlight last, so the part list keeps it in view as the window
     /// changes size. The pointer and the wheel let go of it.
     part_follows: bool,
+    /// Enter asked for a hidden row to be shown; it chooses nothing until the next frame.
+    part_revealing: bool,
     activations: u64,
     renders: u64,
     _state_subscription: Subscription,
@@ -316,6 +318,7 @@ impl MenuBar {
             panel_bounds: Rc::new(RefCell::new(Vec::new())),
             part_scroll: ScrollHandle::new(),
             part_follows: false,
+            part_revealing: false,
             activations: 0,
             renders: 0,
             _state_subscription: subscription,
@@ -630,11 +633,16 @@ impl MenuBar {
             }
             Nav::Confirm => {
                 // Enter acts on a row the user can see; a hidden one is shown first.
+                if self.part_revealing {
+                    return;
+                }
                 if let Some(row) = open.levels[depth]
                     && !self.part_follows
                     && scrolled_out(&self.part_scroll, row)
                 {
                     self.part_follows = true;
+                    self.part_revealing = true;
+                    cx.on_next_frame(window, |this, _, _| this.part_revealing = false);
                     cx.notify();
                     return;
                 }

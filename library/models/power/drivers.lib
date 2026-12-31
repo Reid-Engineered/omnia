@@ -4,7 +4,9 @@
 * follow the whole package, pin 1 first. Load current flows between the supply, ground and
 * output pins. High-side gate drive rides on the output, so outputs reach their supply.
 .model OM_DRV_D D(IS=1e-9 N=1.3 RS=0.15)
-.model OM_DRV_N NMOS(LEVEL=1 VTO=1.0 KP=1m LAMBDA=0.05)
+* Output stage: 3 V of gate drive, split between the two switches of a bridge. The threshold is half
+* of it, so both are never on together.
+.model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)
 * Input stage: TTL threshold near 1.5 V, internal levels of 0 V and 1 V, inverting
 .model OM_DRV_IN NMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)
 .model OM_DRV_IP PMOS(LEVEL=1 VTO=0.8 KP=2m LAMBDA=0.3)

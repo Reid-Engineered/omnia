@@ -3,7 +3,7 @@ schema = 1
 id = "op07"
 name = "OP07"
 category = "Op-Amps"
-description = "Ultra-low-offset precision bipolar op-amp. 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
+description = "Ultra-low-offset precision bipolar op-amp. 8-pin package; pins 1, 5 and 8 are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "precision", "low-offset"]
 designator_prefix = "U"
 

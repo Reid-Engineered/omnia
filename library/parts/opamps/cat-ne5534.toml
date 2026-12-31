@@ -3,7 +3,7 @@ schema = 1
 id = "ne5534"
 name = "NE5534"
 category = "Op-Amps"
-description = "Single ultra-low-noise audio op-amp (10 MHz GBW). 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
+description = "Single ultra-low-noise audio op-amp (10 MHz GBW). 8-pin package; pins 1, 5 and 8 are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "audio", "low-noise"]
 designator_prefix = "U"
 

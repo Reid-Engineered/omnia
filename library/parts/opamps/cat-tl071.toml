@@ -3,7 +3,7 @@ schema = 1
 id = "tl071"
 name = "TL071"
 category = "Op-Amps"
-description = "Single low-noise JFET-input op-amp (3 MHz GBW). 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
+description = "Single low-noise JFET-input op-amp (3 MHz GBW). 8-pin package; pins 1, 5 and 8 are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "jfet", "audio", "single"]
 designator_prefix = "U"
 

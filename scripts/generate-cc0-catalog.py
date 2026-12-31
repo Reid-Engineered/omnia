@@ -818,7 +818,7 @@ def build_all() -> dict[Path, str]:
         if pid in quad:
             package, view = "Quad14", " Shows amplifier A of 4 (14-pin package)."
         elif pid in single:
-            package, view = "Single8", " 8-pin package; offset-trim pins are not shown."
+            package, view = "Single8", " 8-pin package; pins 1, 5 and 8 are not shown."
         elif pid in sot23:
             package, view = "SOT23-5", " SOT-23-5 package."
         else:

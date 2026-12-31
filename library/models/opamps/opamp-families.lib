@@ -7,7 +7,12 @@
 * plus 0.32 V, which is the most a clamp diode drops, so an overdriven output stays inside its
 * supplies at any supply voltage. OM_OA_CLAMP_RR is a sharper clamp for outputs that reach a
 * supply: it drops at most 0.07 to 0.085 V, so a follower tracks to within about 25 mV of the rail.
+*
+* OM_OA_SEL keeps the two clamp levels from crossing: neither passes the middle of the supply, so
+* a part with little or no supply rests there. The levels are buffered, so clamping never feeds
+* current back into the positive supply pin.
 
+.model OM_OA_SEL D(IS=1e-8 N=0.1)
 .model OM_OA_CLAMP D(IS=1e-12 N=0.5 RS=1)
 .model OM_OA_CLAMP_RR D(IS=1e-12 N=0.1 RS=0.1)
 
@@ -21,8 +26,16 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
 Cgain gain mid 159.15e-12
-Vhi vcc vhi 1.72
-Vlo vlo vee 0.07
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.72
+Vlo lr1 vee 0.062
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP_RR
 Eout out_int mid gain mid 1.0
@@ -39,8 +52,16 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 1e-3
 Rgain gain mid 2e8
 Cgain gain mid 159.15e-12
-Vhi vcc vhi 1.82
-Vlo vlo vee 1.82
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.82
+Vlo lr1 vee 1.82
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -57,8 +78,16 @@ Ricm2 inn mid 1e12
 G1 mid gain inp inn 1e-3
 Rgain gain mid 2e8
 Cgain gain mid 53.05e-12
-Vhi vcc vhi 1.82
-Vlo vlo vee 1.82
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.82
+Vlo lr1 vee 1.82
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -75,8 +104,16 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 2e-3
 Rgain gain mid 5e7
 Cgain gain mid 31.83e-12
-Vhi vcc vhi 1.82
-Vlo vlo vee 1.82
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.82
+Vlo lr1 vee 1.82
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -93,8 +130,16 @@ Ricm2 inn mid 1e12
 G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
 Cgain gain mid 53.05e-12
-Vhi vcc vhi 0.07
-Vlo vlo vee 0.07
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.062
+Vlo lr1 vee 0.062
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP_RR
 Dcn vlo gain OM_OA_CLAMP_RR
 Eout out_int mid gain mid 1.0
@@ -111,8 +156,16 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 5e-3
 Rgain gain mid 1e7
 Cgain gain mid 15.92e-12
-Vhi vcc vhi 0.085
-Vlo vlo vee 0.085
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.077
+Vlo lr1 vee 0.077
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP_RR
 Dcn vlo gain OM_OA_CLAMP_RR
 Eout out_int mid gain mid 1.0
@@ -129,8 +182,16 @@ Ricm2 inn mid 1e10
 G1 mid gain inp inn 1e-3
 Rgain gain mid 4e8
 Cgain gain mid 265.26e-12
-Vhi vcc vhi 1.82
-Vlo vlo vee 1.82
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.82
+Vlo lr1 vee 1.82
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi vhi vee hx vee 1.0
+Elo vlo vee lx vee 1.0
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0

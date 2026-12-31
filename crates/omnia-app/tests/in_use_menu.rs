@@ -1,8 +1,8 @@
 //! `Place > Part > In use` with more parts than the smallest window has room for (UK1, UINV12).
 
 use gpui::{
-    AppContext as _, Bounds, Entity, Modifiers, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px, size,
+    AppContext as _, Bounds, Entity, Keystroke, Modifiers, Pixels, ScrollDelta, ScrollEvent,
+    TestAppContext, VisualTestContext, point, px, size,
 };
 use omnia_app::{Shell, Workspace, keymap, parts::picker::in_use_entries, theme::ActiveTheme};
 use omnia_doc::{Doc, Orient, PIN_LATTICE_NM, Pt};
@@ -61,6 +61,17 @@ fn wheel_to_end(cx: &mut VisualTestContext, list: &'static str) {
         ..Default::default()
     });
     cx.run_until_parked();
+}
+
+/// Two Enter presses that both arrive before the next frame, then that frame.
+fn enter_twice_in_one_frame(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        for _ in 0..2 {
+            window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        }
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
 }
 
 #[track_caller]
@@ -145,8 +156,7 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     // Enter never places a row the wheel has hidden: it shows the row again.
     wheel_to_end(cx, PANEL);
     assert_row_visible(cx, PANEL, last_row);
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    enter_twice_in_one_frame(cx);
     assert_row_visible(cx, PANEL, first_row);
 
     // The wheel reaches the last row too, and a click on it arms that part.
@@ -183,8 +193,7 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     assert_row_visible(cx, list, picker_row);
     wheel_to_end(cx, list);
     assert!(row(cx, picker_row).bottom() < row(cx, list).top());
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    enter_twice_in_one_frame(cx);
     assert_row_visible(cx, list, picker_row);
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();

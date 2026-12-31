@@ -3,7 +3,7 @@ schema = 1
 id = "ua741"
 name = "uA741"
 category = "Op-Amps"
-description = "Classic general-purpose bipolar op-amp. 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
+description = "Classic general-purpose bipolar op-amp. 8-pin package; pins 1, 5 and 8 are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "classic", "bipolar"]
 designator_prefix = "U"
 

@@ -10,6 +10,11 @@
 *    current is drawn from the input supply.
 * Dropout is a fixed worst-case figure; thermal shutdown is not modelled.
 .model OM_REG_D D(IS=1e-12 N=1)
+* Holds the target voltage at zero when the input is too low to regulate, so that the output of an
+* unpowered part never changes polarity, and the pass element at zero, so that it turns off.
+.model OM_REG_FLOOR D(IS=1e-12 N=0.1)
+* Adjust-pin current: 50 uA per unit width above 1 V, none without an input.
+.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)
 .model OM_REG_N NMOS(LEVEL=1 VTO=0.8 KP=1m LAMBDA=0.02)
 .model OM_REG_NPN NPN(IS=1e-14 BF=100 VAF=100 RE=0.5)
 
@@ -17,15 +22,18 @@
 .subckt OM_REG_78_5V in gndp out
 Vref nr gndp 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1200
 Rb out gndp 100k
@@ -35,15 +43,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_6V in gndp out
 Vref nr gndp 6.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1300
 Rb out gndp 100k
@@ -53,15 +64,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_8V in gndp out
 Vref nr gndp 8.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1500
 Rb out gndp 100k
@@ -71,15 +85,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_9V in gndp out
 Vref nr gndp 9.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1600
 Rb out gndp 100k
@@ -89,15 +106,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_12V in gndp out
 Vref nr gndp 12.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1900
 Rb out gndp 100k
@@ -107,15 +127,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_15V in gndp out
 Vref nr gndp 15.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 2200
 Rb out gndp 100k
@@ -125,15 +148,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_18V in gndp out
 Vref nr gndp 18.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 2500
 Rb out gndp 100k
@@ -143,15 +169,18 @@ Rb out gndp 100k
 .subckt OM_REG_78_24V in gndp out
 Vref nr gndp 24.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 3100
 Rb out gndp 100k
@@ -161,15 +190,18 @@ Rb out gndp 100k
 .subckt OM_REG_78L_5V in gndp out
 Vref nr gndp 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.06
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 15.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 8k
 Rb out gndp 100k
@@ -179,15 +211,18 @@ Rb out gndp 100k
 .subckt OM_REG_78L_9V in gndp out
 Vref nr gndp 9.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.06
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 15.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 12k
 Rb out gndp 100k
@@ -197,15 +232,18 @@ Rb out gndp 100k
 .subckt OM_REG_78L_12V in gndp out
 Vref nr gndp 12.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 2.06
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 15.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 15k
 Rb out gndp 100k
@@ -215,15 +253,18 @@ Rb out gndp 100k
 .subckt OM_REG_79_5V in gndp out
 Vref gndp nr 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nc nd 2.36
-Ddo nc vreg OM_REG_D
+Rdo nc ndo 1k
+Ddo ndo vreg OM_REG_D
+Vfl gndp nfl 0.055
+Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
 Rq in gndp 5k
 Rb out gndp 100k
@@ -233,15 +274,18 @@ Rb out gndp 100k
 .subckt OM_REG_79_12V in gndp out
 Vref gndp nr 12.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nc nd 2.36
-Ddo nc vreg OM_REG_D
+Rdo nc ndo 1k
+Ddo ndo vreg OM_REG_D
+Vfl gndp nfl 0.055
+Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
 Rq in gndp 12k
 Rb out gndp 100k
@@ -251,15 +295,18 @@ Rb out gndp 100k
 .subckt OM_REG_79_15V in gndp out
 Vref gndp nr 15.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nc nd 2.36
-Ddo nc vreg OM_REG_D
+Rdo nc ndo 1k
+Ddo ndo vreg OM_REG_D
+Vfl gndp nfl 0.055
+Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
 Vlim nl 0 150.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
 Rq in gndp 15k
 Rb out gndp 100k
@@ -269,15 +316,18 @@ Rb out gndp 100k
 .subckt OM_REG_79L_5V in gndp out
 Vref gndp nr 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nc nd 2.06
-Ddo nc vreg OM_REG_D
+Rdo nc ndo 1k
+Ddo ndo vreg OM_REG_D
+Vfl gndp nfl 0.055
+Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
 Vlim nl 0 15.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
 Rq in gndp 5k
 Rb out gndp 100k
@@ -287,15 +337,18 @@ Rb out gndp 100k
 .subckt OM_REG_1117_1V8 in gndp out
 Vref nr gndp 1.8
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 120.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1.5k
 Rb out gndp 100k
@@ -305,15 +358,18 @@ Rb out gndp 100k
 .subckt OM_REG_1117_2V5 in gndp out
 Vref nr gndp 2.5
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 120.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1.5k
 Rb out gndp 100k
@@ -323,15 +379,18 @@ Rb out gndp 100k
 .subckt OM_REG_1117_3V3 in gndp out
 Vref nr gndp 3.3
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 120.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1.5k
 Rb out gndp 100k
@@ -341,15 +400,18 @@ Rb out gndp 100k
 .subckt OM_REG_1117_5V in gndp out
 Vref nr gndp 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 120.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1.5k
 Rb out gndp 100k
@@ -359,15 +421,18 @@ Rb out gndp 100k
 .subckt OM_REG_2940_5V in gndp out
 Vref nr gndp 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 0.86
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 160.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 1k
 Rb out gndp 100k
@@ -377,15 +442,18 @@ Rb out gndp 100k
 .subckt OM_REG_1700_3V3 in gndp out
 Vref nr gndp 3.3
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 0.54
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 30.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 3e6
 Rb out gndp 100k
@@ -395,15 +463,18 @@ Rb out gndp 100k
 .subckt OM_REG_1700_5V in gndp out
 Vref nr gndp 5.0
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 0.54
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 30.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 3e6
 Rb out gndp 100k
@@ -413,15 +484,18 @@ Rb out gndp 100k
 .subckt OM_REG_2950_3V3 in gndp out
 Vref nr gndp 3.3
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 0.74
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 16.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 60k
 Rb out gndp 100k
@@ -433,7 +507,10 @@ Vref nr gndp 3.3
 Rref nr vreg 1e6
 Edo nd gndp in gndp 1.0
 Vdo nd nc 0.61
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl gndp 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Ren en gndp 3e6
 * Below about 1 V on EN, enb rises, pulls the target voltage to ground and turns the pass
 * element off. The control node is referred to the gndp pin, which the enable transistors use.
@@ -447,8 +524,8 @@ Gerr gndp ni vreg out 5e-5
 Rni ni gndp 1e8
 Vlim nl gndp 70.0
 Dlim ni nl OM_REG_D
-Vmin nz gndp 0.42
-Dmin nz ni OM_REG_D
+Vmin nz gndp 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni gndp 0.01
 Rq in gndp 60k
 Rb out gndp 100k
@@ -458,18 +535,21 @@ Rb out gndp 100k
 .subckt OM_REG_317 in adj out
 Vref nr adj 1.25
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd adj in adj 1.0
 Vdo nd nc 2.36
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl adj 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 220.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Radj in adj 1e6
-Iadj in adj DC 50u
+Madj in adj adj adj OM_REG_ADJ W=1u L=1u
 Rb out adj 1e6
 .ends OM_REG_317
 
@@ -477,18 +557,21 @@ Rb out adj 1e6
 .subckt OM_REG_1117_ADJ in adj out
 Vref nr adj 1.25
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd adj in adj 1.0
 Vdo nd nc 1.46
-Ddo vreg nc OM_REG_D
+Rdo nc ndo 1k
+Ddo vreg ndo OM_REG_D
+Vfl nfl adj 0.055
+Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
 Vlim nl 0 120.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Radj in adj 1e6
-Iadj in adj DC 50u
+Madj in adj adj adj OM_REG_ADJ W=1u L=1u
 Rb out adj 1e6
 .ends OM_REG_1117_ADJ
 
@@ -496,18 +579,21 @@ Rb out adj 1e6
 .subckt OM_REG_337 in adj out
 Vref adj nr 1.25
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd adj in adj 1.0
 Vdo nc nd 2.36
-Ddo nc vreg OM_REG_D
+Rdo nc ndo 1k
+Ddo ndo vreg OM_REG_D
+Vfl adj nfl 0.055
+Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
 Vlim nl 0 220.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
-Dmin nz ni OM_REG_D
+Vmin nz 0 0.03
+Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
 Radj in adj 1e6
-Iadj adj in DC 65u
+Madj adj in in in OM_REG_ADJ W=1.3u L=1u
 Rb out adj 1e6
 .ends OM_REG_337
 

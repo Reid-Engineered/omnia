@@ -83,6 +83,7 @@ pub fn cases() -> Vec<Case> {
     thyristors(&mut c);
     amplifiers(&mut c);
     regulators(&mut c);
+    low_supply(&mut c);
     timers(&mut c);
     logic(&mut c);
     optos_and_sensors(&mut c);
@@ -546,12 +547,34 @@ fn amplifiers(c: &mut Vec<Case>) {
             ],
         );
     }
-    // A follower tracks a signal 50 mV from a rail that its output can reach.
+    // An output reaches 50 mV from a rail inside the amplifier's linear range. The inputs of an
+    // inverting stage stay at 2.5 V, so this also suits parts whose inputs stop short of V+.
     let rail_to_rail = "mcp6002 mcp602 lmv358 tlv2372 opa340 ad8051 ad820 mcp6004 mcp6001 ad8605";
-    for (ids, input) in [
-        (rail_to_rail, 0.05),
-        (rail_to_rail, 4.95),
-        ("lm358 lm258 lm2904 lm324", 0.05),
+    // These sink little current near ground, so their load is to ground.
+    let single_supply = "lm358 lm258 lm2904 lm324";
+    for (ids, input, load) in [
+        (rail_to_rail, 4.95, "ref"),
+        (rail_to_rail, 0.05, "ref"),
+        (single_supply, 4.95, "0"),
+    ] {
+        case(
+            c,
+            "output near a rail",
+            ids,
+            None,
+            &format!(
+                "V vcc 0 5\nV ref 0 2.5\nV in 0 {input}\nR in s 100k\nR s o 100k\nR o {load} 10k\n\
+                 U in+=ref in-=s v+=vcc v-=0 out=o"
+            ),
+            &[V("o", 0.0, 4.995 - input, 5.005 - input)],
+        );
+    }
+    // Inputs that include a rail follow a signal near it.
+    let input_to_both = "mcp6002 mcp6004 mcp6001 tlv2372 opa340 ad8605";
+    for (ids, input, load) in [
+        (rail_to_rail, 0.05, "ref"),
+        (single_supply, 0.05, "0"),
+        (input_to_both, 4.95, "ref"),
     ] {
         case(
             c,
@@ -559,7 +582,7 @@ fn amplifiers(c: &mut Vec<Case>) {
             ids,
             None,
             &format!(
-                "V vcc 0 5\nV ref 0 2.5\nV in 0 {input}\nR o ref 10k\n\
+                "V vcc 0 5\nV ref 0 2.5\nV in 0 {input}\nR o {load} 10k\n\
                  U in+=in in-=o v+=vcc v-=0 out=o"
             ),
             &[V("o", 0.0, input - 0.005, input + 0.005)],
@@ -651,6 +674,14 @@ fn regulators(c: &mut Vec<Case>) {
                 I("in", 0.0, 0.0499, 0.0655),
                 I("out", 0.0, -0.0511, -0.0489),
             ],
+        );
+        case(
+            c,
+            "regulates without a load",
+            ids,
+            None,
+            &format!("V in 0 {vin}\nU in=in gnd=0 out=o"),
+            &[V("o", 0.0, vout * 0.99, vout * 1.01)],
         );
         case(
             c,
@@ -779,6 +810,127 @@ fn regulators(c: &mut Vec<Case>) {
         "V in 0 4\nR in k 1k\nR k ref 10k\nR ref 0 10k\nU ref=ref a=0 k=k",
         &[V("k", 0.0, 3.6, 3.9)],
     );
+}
+
+/// While its supply comes up, a part's output stays between its supply pins, and it draws current
+/// from the supply rather than feeding it.
+fn low_supply(c: &mut Vec<Case>) {
+    let opamps = "lm358 lm258 lm2904 rc4558 njm4580 tl072 tl082 lf353 ne5532 opa2134 opa2132 \
+        mcp6002 mcp602 lmv358 tlv2372 lm741 ua741 tl071 tl081 lf356 lf411 ne5534 opa340 op07 \
+        ad8051 ad820 lm324 tl074 tl084 mcp6004 mcp6001 ad8605";
+    let comparators = "lm393 lm2903 lm339 lm2901 tlc3702 tlv3701 mcp6541";
+    let positive = "lm7805 lm7806 lm7808 lm7809 lm7812 lm7815 lm7818 lm7824 78l05 78l09 78l12 \
+        ams1117-1.8 ams1117-2.5 ams1117-3.3 ld1117v33 ams1117-5.0 lm2940-5.0 lp2950-3.3 \
+        mcp1700-33 mcp1700-50";
+    let timers = "ne555 lm555 sa555 se555 tlc555 lmc555 icm7555 ne556";
+    for (ids, supply, unit) in [
+        (opamps, "v+", "R o 0 10k\nU in+=0 in-=o v+=s v-=0 out=o"),
+        (opamps, "v+", "R o 0 10k\nU in+=s in-=o v+=s v-=0 out=o"),
+        (
+            comparators,
+            "v+",
+            "R s o 10k\nU in+=0 in-=s v+=s v-=0 out=o",
+        ),
+        (
+            comparators,
+            "v+",
+            "R s o 10k\nU in+=s in-=0 v+=s v-=0 out=o",
+        ),
+        (
+            "lm311 lt1011",
+            "v+",
+            "R s o 10k\nU in+=0 in-=s v+=s v-=0 out=o emit=0 bal=- strobe=-",
+        ),
+        (positive, "in", "R o 0 1k\nU in=s gnd=0 out=o"),
+        ("ap2112k-3.3", "in", "R o 0 1k\nU in=s gnd=0 en=s out=o"),
+        (
+            "lm317 ams1117-adj",
+            "in",
+            "R o a 240\nR a 0 720\nR o 0 1k\nU in=s adj=a out=o",
+        ),
+        (
+            timers,
+            "vcc",
+            "R o 0 10k\nR ct 0 1e9\nR s d 1k\n\
+             U gnd=0 trig=0 out=o rst=s ctrl=ct thr=0 dis=d vcc=s",
+        ),
+        (
+            "lm35 tmp36 mcp9700",
+            "vcc",
+            "R o 0 100k\nU vcc=s out=o gnd=0",
+        ),
+        (
+            "acs712-05b acs712-20a",
+            "vcc",
+            "R o 0 100k\nR f 0 1e9\nU ip+=0 ip-=0 gnd=0 filter=f viout=o vcc=s",
+        ),
+        (
+            "l293d",
+            "vcc2",
+            "R o 0 1k\nU en1,2=s 1a=s 1y=o gnd=0 2y=- 2a=0 vcc2=s en3,4=0 3a=0 3y=- 4y=- 4a=0 vcc1=s",
+        ),
+        (
+            "l9110s",
+            "vcc",
+            "R o 0 1k\nR q 0 1k\nU oa=o vcc=s ob=q gnd=0 ia=s ib=0",
+        ),
+        (
+            "tc4427",
+            "vdd",
+            "R o 0 1k\nR q 0 1k\nU in_a=s in_b=0 out_a=o out_b=q vdd=s gnd=0",
+        ),
+        (
+            "tc4420 mcp1407",
+            "vdd",
+            "R o 0 1k\nU in=s out=o vdd=s gnd=0 nc=-",
+        ),
+    ] {
+        for volts in [0.0, 0.5, 1.0, 2.0, 3.0] {
+            case(
+                c,
+                "low supply",
+                ids,
+                None,
+                &format!("V s 0 {volts}\n{unit}"),
+                &[
+                    V("o", 0.0, -0.02, volts + 0.02),
+                    I(supply, 0.0, -1e-5, 20e-3),
+                ],
+            );
+        }
+        // The same while a supply behind 10 Ohm ramps from 0 to 5 V between 0.1 and 5.1 ms.
+        case(
+            c,
+            "supply ramp",
+            ids,
+            Some(2.1 * MS),
+            &format!("P r 0 0 5 100u 5m 1u 1 2\nR r s 10\n{unit}"),
+            &[
+                V("s", 0.05 * MS, -0.02, 0.02),
+                V("o", 0.05 * MS, -0.02, 0.02),
+                V("s", 2.1 * MS, 1.8, 2.02),
+                V("o", 2.1 * MS, -0.02, 2.02),
+            ],
+        );
+    }
+    for (ids, unit) in [
+        ("lm7905 lm7912 lm7915 79l05", "R o 0 1k\nU in=s gnd=0 out=o"),
+        (
+            "lm337",
+            "R o a 240\nR a 0 720\nR o 0 1k\nU in=s adj=a out=o",
+        ),
+    ] {
+        for volts in [0.0, 0.5, 1.0, 2.0, 3.0] {
+            case(
+                c,
+                "low negative supply",
+                ids,
+                None,
+                &format!("V s 0 -{volts}\n{unit}"),
+                &[V("o", 0.0, -volts - 0.02, 0.02), I("in", 0.0, -20e-3, 1e-5)],
+            );
+        }
+    }
 }
 
 fn timers(c: &mut Vec<Case>) {

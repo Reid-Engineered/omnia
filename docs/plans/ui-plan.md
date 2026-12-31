@@ -309,8 +309,8 @@ while the canvas §10 reference/golden upgrade gate is pending.
   labels and the open panels closes the menu; one that lands below the bar is consumed, so the
   sheet (or any control) under it neither acts nor takes focus from it (UQ14, U1.5).
 - A list of parts taller than the window (Place > Part > In use grows with the document) scrolls
-  inside its panel. The row the keyboard chose stays in view as the list or the window changes,
-  until the wheel or the pointer takes over. Enter on a row the wheel has hidden shows it again
+  inside its panel. The row the keyboard chose stays in view as the window changes size,
+  until the wheel or the pointer takes over. A change to the document's parts clears the choice. Enter on a row the wheel has hidden shows it again
   instead of placing it. The toolbar's part popovers do the same (PR #426).
 - Opening a menu, moving between items and hovering notify `MenuBar` only. US2 (2026-11-17,
   Windows) confirmed that a `deferred` popover with `.occlude()` inside a `.cached()` `MenuBar`

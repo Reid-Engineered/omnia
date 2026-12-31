@@ -953,6 +953,8 @@ pub struct PartPicker {
     /// The list child the keyboard last scrolled to, kept in view as the window changes size. The
     /// wheel lets go of it.
     follow: Option<usize>,
+    /// Enter asked for a hidden row to be shown; it chooses nothing until the next frame.
+    revealing: bool,
     renders: u64,
     _state_subscription: Subscription,
     theme_observer: ThemeObserver,
@@ -1009,6 +1011,7 @@ impl PartPicker {
             pressed_row: None,
             scroll: ScrollHandle::new(),
             follow: None,
+            revealing: false,
             renders: 0,
             _state_subscription: subscription,
         }
@@ -1040,6 +1043,7 @@ impl PartPicker {
                 self.dismiss(cx);
             } else if self.open == Some(PickerPopover::InUse) {
                 self.highlight = None;
+                self.follow = None;
             }
             cx.notify();
         }
@@ -1213,11 +1217,16 @@ impl PartPicker {
             }
             Nav::Confirm => {
                 // Enter acts on a row the user can see; a hidden one is shown first.
+                if self.revealing {
+                    return;
+                }
                 if let Some(child) = self.highlight.map(|row| self.row_child_index(row))
                     && self.follow.is_none()
                     && scrolled_out(&self.scroll, child)
                 {
                     self.follow = Some(child);
+                    self.revealing = true;
+                    cx.on_next_frame(window, |this, _, _| this.revealing = false);
                     cx.notify();
                     return;
                 }

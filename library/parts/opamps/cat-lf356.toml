@@ -3,7 +3,7 @@ schema = 1
 id = "lf356"
 name = "LF356"
 category = "Op-Amps"
-description = "Single wideband JFET-input op-amp (5 MHz GBW). 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
+description = "Single wideband JFET-input op-amp (5 MHz GBW). 8-pin package; pins 1, 5 and 8 are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "jfet", "wideband"]
 designator_prefix = "U"
 
