@@ -87,6 +87,8 @@ const LABEL_EDITOR_OFFSET_Y_PX: f64 = 14.0;
 const LABEL_EDITOR_MARGIN_PX: f64 = 4.0;
 const LABEL_EDITOR_CLAMP_WIDTH_PX: f64 = 140.0;
 const LABEL_EDITOR_CLAMP_HEIGHT_PX: f64 = 30.0;
+const GLOBAL_LABEL_EDITOR_CLAMP_WIDTH_PX: f64 = 300.0;
+const GLOBAL_LABEL_EDITOR_CLAMP_HEIGHT_PX: f64 = 68.0;
 
 /// Converts an `omnia-theme` token into GPUI's colour type (INV6).
 pub(crate) fn gpui_color(c: omnia_theme::Rgba) -> Hsla {
@@ -1396,7 +1398,9 @@ impl OverlayView {
                     cx.notify();
                 }
                 tool::label::LabelEditorEvent::SubmitGlobal { text, shape } => {
-                    this.tools.set_global_label_shape(*shape);
+                    if matches!(target, tool::LabelEditTarget::NewGlobal { .. }) {
+                        this.tools.set_global_label_shape(*shape);
+                    }
                     let existing_kind = match &target {
                         tool::LabelEditTarget::Existing { id, .. } => {
                             this.doc.read(cx).label_kind(*id)
@@ -2399,15 +2403,18 @@ impl OverlayView {
                 }
                 u
             } else {
+                let prev_hovered = self.state.hovered();
                 let mut u = self.state.mouse_move(doc, &self.camera, event);
                 if hovered
                     && self.tools.tool() == tool::Tool::Select
                     && !self.state.is_rubber_banding()
                     && self.state.hovered().is_none()
                     && let Some((id, _)) = self.hit_test_global_label_at(screen_pos, cx)
-                    && self.state.set_hovered(Some(ItemId::Label(id)))
                 {
-                    u.visual_changed = true;
+                    self.state.set_hovered(Some(ItemId::Label(id)));
+                }
+                if !self.state.is_rubber_banding() {
+                    u.visual_changed = self.state.hovered() != prev_hovered;
                 }
                 u
             };
@@ -2743,11 +2750,21 @@ impl Render for OverlayView {
         };
         let editor_layer = self.label_editor.as_ref().map(|active| {
             let is_part_field = matches!(active.target, tool::LabelEditTarget::PartField { .. });
+            let is_global = match &active.target {
+                tool::LabelEditTarget::NewGlobal { .. } => true,
+                tool::LabelEditTarget::Existing { id, .. } => self
+                    .doc
+                    .read(cx)
+                    .label_kind(*id)
+                    .is_some_and(omnia_doc::LabelKind::is_global),
+                _ => false,
+            };
             let (left, top) = label_editor_offset(
                 &self.camera,
                 self.viewport,
                 active.target.at(),
                 is_part_field,
+                is_global,
             );
             div()
                 .absolute()
@@ -2794,6 +2811,7 @@ fn label_editor_offset(
     viewport: Bounds<Pixels>,
     at: Pt,
     is_part_field: bool,
+    is_global: bool,
 ) -> (Pixels, Pixels) {
     let screen = camera.world_to_screen(at);
     let vp_left = f64::from(viewport.left());
@@ -2808,14 +2826,22 @@ fn label_editor_offset(
             screen.y - vp_top - LABEL_EDITOR_OFFSET_Y_PX,
         )
     };
+    let (clamp_w, clamp_h) = if is_global {
+        (
+            GLOBAL_LABEL_EDITOR_CLAMP_WIDTH_PX,
+            GLOBAL_LABEL_EDITOR_CLAMP_HEIGHT_PX,
+        )
+    } else {
+        (LABEL_EDITOR_CLAMP_WIDTH_PX, LABEL_EDITOR_CLAMP_HEIGHT_PX)
+    };
     if vp_w > 0.0 && vp_h > 0.0 {
         local_x = local_x.clamp(
             LABEL_EDITOR_MARGIN_PX,
-            (vp_w - LABEL_EDITOR_CLAMP_WIDTH_PX).max(LABEL_EDITOR_MARGIN_PX),
+            (vp_w - clamp_w).max(LABEL_EDITOR_MARGIN_PX),
         );
         local_y = local_y.clamp(
             LABEL_EDITOR_MARGIN_PX,
-            (vp_h - LABEL_EDITOR_CLAMP_HEIGHT_PX).max(LABEL_EDITOR_MARGIN_PX),
+            (vp_h - clamp_h).max(LABEL_EDITOR_MARGIN_PX),
         );
     }
     (px(local_x as f32), px(local_y as f32))
@@ -7954,6 +7980,155 @@ mod tests {
                     .read(cx)
                     .selection()
                     .contains(&ItemId::Label(LabelId(2)))
+            );
+        });
+    }
+
+    /// Covers `M3` (no redundant overlay repaints when hovering within a flag body), `M8`
+    /// (clicking, Shift-clicking, and dragging a global label by its flag body outside its anchor
+    /// radius), and `N2` (editing an existing global label's shape leaves the new-label default
+    /// shape unchanged).
+    #[gpui::test]
+    fn global_label_flag_body_hover_click_shift_click_drag_and_shape_default(
+        cx: &mut TestAppContext,
+    ) {
+        let g = omnia_doc::GRID_NM;
+        let mut raw_doc = Doc::new();
+        let l0_at = Pt { x: 0, y: 0 };
+        let l1_at = Pt { x: 0, y: 6 * g };
+        raw_doc
+            .apply(omnia_doc::Command::AddGlobalLabel {
+                at: l0_at,
+                text: "WIDE_GLOBAL_FLAG".into(),
+                shape: omnia_doc::GlobalLabelShape::Input,
+                orient: Orient::IDENTITY,
+            })
+            .unwrap();
+        raw_doc
+            .apply(omnia_doc::Command::AddGlobalLabel {
+                at: l1_at,
+                text: "SECOND_GLOBAL".into(),
+                shape: omnia_doc::GlobalLabelShape::Output,
+                orient: Orient::IDENTITY,
+            })
+            .unwrap();
+
+        let doc = cx.new(|_| raw_doc);
+        let doc_clone = doc.clone();
+        let (overlay, cx) = cx.add_window_view(move |window, cx| {
+            let camera = Camera::new(Pt::ZERO, 1.0, Bounds::default());
+            let view = OverlayView::new(doc_clone, camera, &GRAPHITE, cx);
+            window.focus(view.focus_handle(), cx);
+            view
+        });
+        cx.run_until_parked();
+
+        // Point well inside l0's flag body, far right of its anchor (beyond anchor hit radius).
+        let anchor0 = screen_of(&overlay, cx, l0_at);
+        let body0_a = point(anchor0.x + px(55.0), anchor0.y);
+        let body0_b = point(anchor0.x + px(62.0), anchor0.y + px(2.0));
+        let anchor1 = screen_of(&overlay, cx, l1_at);
+        let body1 = point(anchor1.x + px(45.0), anchor1.y);
+
+        // 1. M3: entering flag body hovers l0 once; moving inside the same flag body causes 0
+        //    extra overlay repaints.
+        cx.simulate_mouse_move(body0_a, None, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                overlay.read(cx).state.hovered(),
+                Some(ItemId::Label(LabelId(0)))
+            );
+        });
+        let paints_before = cx.update(|_, cx| overlay.read(cx).paints.get());
+        cx.simulate_mouse_move(body0_b, None, Modifiers::none());
+        cx.run_until_parked();
+        let paints_after = cx.update(|_, cx| overlay.read(cx).paints.get());
+        assert_eq!(
+            paints_after, paints_before,
+            "M3: moving within the same global-label flag body must not repaint the overlay"
+        );
+
+        // 2. Clicking the flag body selects l0.
+        cx.simulate_mouse_down(body0_a, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(body0_a, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(overlay.read(cx).selection(), &[ItemId::Label(LabelId(0))]);
+        });
+
+        // 3. Shift-clicking l1's flag body adds l1 to selection, and Shift-clicking again removes it.
+        cx.simulate_mouse_down(body1, MouseButton::Left, Modifiers::shift());
+        cx.simulate_mouse_up(body1, MouseButton::Left, Modifiers::shift());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let sel = overlay.read(cx).selection();
+            assert!(sel.contains(&ItemId::Label(LabelId(0))));
+            assert!(sel.contains(&ItemId::Label(LabelId(1))));
+        });
+        cx.simulate_mouse_down(body1, MouseButton::Left, Modifiers::shift());
+        cx.simulate_mouse_up(body1, MouseButton::Left, Modifiers::shift());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(overlay.read(cx).selection(), &[ItemId::Label(LabelId(0))]);
+        });
+
+        // 4. Dragging l0 by its flag body moves l0 cleanly on grid.
+        let drag_dest = point(body0_a.x + px(40.0), body0_a.y + px(20.0));
+        cx.simulate_mouse_down(body0_a, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(drag_dest, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(drag_dest, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let moved = doc.read(cx).label(LabelId(0)).unwrap().at;
+            assert_ne!(moved, l0_at, "dragging flag body must move global label");
+        });
+
+        // 5. N2: editing an existing global label's shape does not overwrite the default shape
+        //    used for newly placed global labels.
+        cx.update(|_, cx| {
+            overlay.update(cx, |o, _| {
+                o.tools
+                    .set_global_label_shape(omnia_doc::GlobalLabelShape::Passive);
+            });
+        });
+        let moved_anchor = cx.update(|_, cx| doc.read(cx).label(LabelId(0)).unwrap().at);
+        let moved_body = point(
+            screen_of(&overlay, cx, moved_anchor).x + px(50.0),
+            screen_of(&overlay, cx, moved_anchor).y,
+        );
+        cx.simulate_mouse_down(moved_body, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(moved_body, MouseButton::Left, Modifiers::none());
+        // Double-click (2nd click) opens inline editor on the existing global label.
+        cx.simulate_event(MouseDownEvent {
+            position: moved_body,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert!(
+                overlay.read(cx).label_editor.is_some(),
+                "double-clicking flag body opens inline editor"
+            );
+        });
+        // Cycle shape via Tab (Input -> Output -> Bidirectional -> TriState) and submit with Enter.
+        cx.simulate_keystrokes("tab tab tab enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            assert_eq!(
+                doc.read(cx).label_kind(LabelId(0)),
+                Some(omnia_doc::LabelKind::Global {
+                    shape: omnia_doc::GlobalLabelShape::TriState,
+                    orient: Orient::IDENTITY,
+                })
+            );
+            assert_eq!(
+                overlay.read(cx).tools.global_label_shape(),
+                omnia_doc::GlobalLabelShape::Passive,
+                "N2: editing an existing global label must not overwrite new-label default shape"
             );
         });
     }

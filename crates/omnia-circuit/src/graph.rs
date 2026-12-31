@@ -1817,6 +1817,7 @@ fn append_net_derived(
 
     let mut has_ground_name_hint = false;
     let mut first_label_text: Option<&Arc<str>> = None;
+    let mut lowest_label_text: Option<&Arc<str>> = None;
 
     for &label_id in inputs.labels {
         let label = inputs.doc.label(label_id).expect("live label exists");
@@ -1825,6 +1826,11 @@ fn append_net_derived(
         }
         if is_ground_name_hint(&label.text) {
             has_ground_name_hint = true;
+        }
+        // CK1 / CD3: a labelled net's stable key is always the lowest label text by byte order,
+        // independent of CK2 priority (global vs local).
+        if lowest_label_text.is_none_or(|cur| label.text.as_bytes() < cur.as_bytes()) {
+            lowest_label_text = Some(&label.text);
         }
         match first_label_text {
             None => {
@@ -1844,9 +1850,10 @@ fn append_net_derived(
         out_candidates.sort_unstable_by(|&a, &b| interner.resolve(a).cmp(interner.resolve(b)));
     }
 
-    let (key, display_name_id) = if let Some(text) = first_label_text {
-        let key = CircuitKey::Label(Arc::clone(text));
-        let name_id = inputs.interner.intern(text);
+    let (key, display_name_id) = if let Some(display_text) = first_label_text {
+        let key_text = lowest_label_text.expect("non-empty label list has lowest text");
+        let key = CircuitKey::Label(Arc::clone(key_text));
+        let name_id = inputs.interner.intern(display_text);
         (key, name_id)
     } else if let Some(&anchor_pin_row) = inputs.pins.first() {
         let p_idx = anchor_pin_row.index();

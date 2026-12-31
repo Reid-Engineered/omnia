@@ -1252,11 +1252,17 @@ struct SheetV5Ref<'a> {
     parts: PartsSeq<'a>,
     wires: WiresSeq<'a>,
     labels: LabelsV5Seq<'a>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ext: Option<ExtMapRef<'a>>,
+    #[serde(skip_serializing_if = "ExtMapRef::is_empty")]
+    ext: ExtMapRef<'a>,
 }
 
 struct ExtMapRef<'a>(&'a DocExt);
+
+impl ExtMapRef<'_> {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
 
 impl Serialize for ExtMapRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -1811,7 +1817,7 @@ impl Doc {
             parts: PartsSeq(&self.parts),
             wires: WiresSeq(&self.wires),
             labels: LabelsV5Seq(&self.labels),
-            ext: (!self.ext.is_empty()).then_some(ExtMapRef(&self.ext)),
+            ext: ExtMapRef(&self.ext),
         }
     }
 
@@ -4462,7 +4468,43 @@ mod tests {
             io::ErrorKind::InvalidData
         );
 
-        // Deleting all global labels drops save version back to v3.
+        // Combined v5 + plugin ext data round-trips losslessly, and deleting global labels while
+        // ext data remains drops the save version to v4 (EQ3).
+        let v5_bytes_now = doc.save_to_bytes().unwrap();
+        let mut ext_doc = Doc::load(v5_bytes_now.as_slice()).unwrap();
+        let ext_ns = crate::ext::PluginNamespace::parse("test.ns").unwrap();
+        let ext_entry = crate::ext::ExtEntry {
+            schema_version: 1,
+            payload: crate::ext::ExtPayload::Text(Arc::from("kept")),
+        };
+        ext_doc
+            .apply(Command::PluginPatch {
+                namespace: ext_ns.clone(),
+                label: Arc::from("test ext"),
+                schematic_ops: Vec::new(),
+                ext_ops: vec![crate::ext::ExtOp::SetDoc(ext_entry.clone())],
+            })
+            .unwrap();
+        let v5_ext_bytes = ext_doc.save_to_bytes().unwrap();
+        let v5_ext_text = String::from_utf8(v5_ext_bytes.clone()).unwrap();
+        assert!(v5_ext_text.contains("version: 5"));
+        let ext_reloaded = Doc::load(v5_ext_bytes.as_slice()).unwrap();
+        assert_eq!(ext_reloaded.doc_ext(ext_ns.as_str()), Some(&ext_entry));
+        assert!(ext_reloaded.has_global_labels());
+        let all_ext_global: Vec<ItemId> = ext_doc
+            .labels_with_kind()
+            .filter_map(|(id, _, k)| k.is_global().then_some(ItemId::Label(id)))
+            .collect();
+        ext_doc
+            .apply(Command::Delete {
+                items: all_ext_global,
+                with_wires: false,
+            })
+            .unwrap();
+        let v4_text = String::from_utf8(ext_doc.save_to_bytes().unwrap()).unwrap();
+        assert!(v4_text.contains("version: 4"));
+
+        // Deleting all global labels (with empty ext) drops save version back to v3.
         let all_global: Vec<ItemId> = doc
             .labels_with_kind()
             .filter_map(|(id, _, k)| k.is_global().then_some(ItemId::Label(id)))

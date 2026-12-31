@@ -14,7 +14,7 @@ use omnia_doc::{GlobalLabelShape, Orient, Pt};
 /// Logical flag height at 100% zoom.
 pub(crate) const BASE_FLAG_HEIGHT_PX: f64 = 20.0;
 /// Horizontal padding on each side of the text inside the rectangular body at 100% zoom.
-const BASE_PAD_X_PX: f64 = 6.0;
+pub(crate) const BASE_PAD_X_PX: f64 = 6.0;
 /// Minimum inner text width at 100% zoom so 1-char labels (e.g. `A`) keep legible proportions.
 const BASE_MIN_TEXT_W_PX: f64 = 14.0;
 /// Border stroke thickness at 100% zoom (matches K5 1.5 px stroke weight).
@@ -678,5 +678,89 @@ pub(crate) fn paint_global_label_flag(
             style.stroke,
         );
         scope.gpui(|| window.paint_quad(dot_q));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Bounds, size};
+
+    #[test]
+    fn layout_covers_all_five_shapes_and_four_orientations() {
+        let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let camera = Camera::new(Pt::ZERO, 1.0, viewport);
+        let orientations = [
+            (Orient::IDENTITY, GlobalLabelDir::Right),
+            (Orient::ROT_90, GlobalLabelDir::Down),
+            (Orient::ROT_180, GlobalLabelDir::Left),
+            (Orient::ROT_270, GlobalLabelDir::Up),
+        ];
+        let text_w = 64.0;
+        let ascent = 10.5;
+        let descent = 3.0;
+
+        for shape in GlobalLabelShape::ALL {
+            for (orient, expected_dir) in orientations {
+                let layout = GlobalLabelLayout::compute(
+                    Pt::ZERO,
+                    text_w,
+                    ascent,
+                    descent,
+                    shape,
+                    orient,
+                    &camera,
+                );
+                assert_eq!(layout.dir, expected_dir);
+                assert_eq!(layout.shape, shape);
+                assert!(layout.intersects_viewport(viewport));
+
+                let (bl, bt, br, bb) = layout.body;
+                let (ol, ot, or, ob) = layout.outer;
+                assert!(ol <= bl && br <= or && ot <= bt && bb <= ob);
+                assert!(
+                    br - bl >= text_w,
+                    "shape={shape:?} dir={expected_dir:?}: body width {} < text_w {}",
+                    br - bl,
+                    text_w
+                );
+                assert!(
+                    bb - bt >= BASE_FLAG_HEIGHT_PX - 0.01,
+                    "shape={shape:?} dir={expected_dir:?}: body height {} < {}",
+                    bb - bt,
+                    BASE_FLAG_HEIGHT_PX
+                );
+
+                // Text origin sits inside body rectangle.
+                let (tx, ty) = layout.text_origin;
+                assert!(tx >= bl && tx + text_w <= br + 0.01);
+                assert!(ty - ascent >= bt && ty + descent <= bb + 0.01);
+
+                // Flag extends away from anchor in the expected cardinal direction.
+                match expected_dir {
+                    GlobalLabelDir::Right => {
+                        assert!((ol - layout.anchor.x).abs() < 0.01);
+                        assert!(or > layout.anchor.x + text_w);
+                    }
+                    GlobalLabelDir::Left => {
+                        assert!((or - layout.anchor.x).abs() < 0.01);
+                        assert!(ol < layout.anchor.x - text_w);
+                    }
+                    GlobalLabelDir::Down => {
+                        assert!((ot - layout.anchor.y).abs() < 0.01);
+                        assert!(ob >= layout.anchor.y + BASE_FLAG_HEIGHT_PX - 0.01);
+                    }
+                    GlobalLabelDir::Up => {
+                        assert!((ob - layout.anchor.y).abs() < 0.01);
+                        assert!(ot <= layout.anchor.y - BASE_FLAG_HEIGHT_PX + 0.01);
+                    }
+                }
+
+                // Center is inside hit box; far-away point is outside.
+                let c = layout.center();
+                assert!(layout.contains_screen_point(c, 0.0));
+                assert!(!layout.contains_screen_point(point(c.x + 500.0, c.y + 500.0), 2.0));
+            }
+        }
     }
 }

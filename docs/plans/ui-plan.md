@@ -1090,16 +1090,16 @@ agent's edit in it are illustrative.
 - **Row 1:** file, edit and zoom as in UK3; toggles for the Design Toolbox, Spreadsheet, Results
   and Agent (UD25); then, right-aligned, the analysis picker, run controls and time pill.
 - **Row 2:** the twelve part categories, "In use" and Create component as in UK3; then Select,
-  Wire, Ground and Probe; then Rotate and Mirror.
+  Wire, Net Label, Global Label, Ground and Probe; then Rotate and Mirror.
 - **Nothing folds.** Row 1 needs 937 px and the smallest layout is 948 (960 less a 6 px
   client-decoration inset). The "Place" and "Zoom" overflow buttons and popovers, and their
   constants, are removed. A test holds both rows inside 948 with the analysis picker at least 8
   from the toggles. A new row 1 button does not fit without a new decision.
 - **Ground** gets a registry action, `place.ground`, in the Place menu. It arms the place tool
   with the catalog's ground symbol, the path `PlacePart` already uses.
-- **Dropped buttons:** Junction, Net label, Place part, Text, Pan and Snap grid. None does
-  anything today. Net label stays in the Place menu, disabled as now. A tool that starts working
-  takes a place in row 2, which has about 170 px free at the smallest size.
+- **Dropped buttons:** Junction, Place part, Text, Pan and Snap grid. None does anything today.
+  Net label (`L`) and Global label (`Ctrl+L`) are active in both the Place menu and row 2 of the
+  toolbar (Draw group width 180 px). A tool that starts working takes a place in row 2.
 - **Registry.** Buttons, tooltips and shortcuts still come from `ACTIONS` (UD3). `DOCK_ITEMS`,
   `DockTool`'s dock use and `chrome/dock.rs` are removed; the active-tool state moves to the
   toolbar. The Results toggle uses the vendored `chart-line` icon.

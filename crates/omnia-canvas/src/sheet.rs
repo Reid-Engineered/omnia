@@ -977,6 +977,7 @@ mod tests {
             include_str!("sheet/symbols.rs"),
             include_str!("sheet/lod.rs"),
             include_str!("sheet/text.rs"),
+            include_str!("sheet/global_label.rs"),
         ];
         for source in sources {
             assert!(!source.contains(concat!("paint_", "path")));
@@ -2239,6 +2240,181 @@ mod tests {
             labels_off.len(),
             all.len(),
             "label layers leave the grid alone"
+        );
+    }
+
+    /// `B10`: warm `SheetView` painting of all 5 global label shapes across all 4 cardinal
+    /// orientations makes zero Omnia heap allocations.
+    #[gpui::test]
+    fn b10_warm_global_label_sheet_paint_makes_zero_omnia_allocations(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{
+            AppContext as _, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
+            LayoutId, Render, Style, div, prelude::*,
+        };
+        use std::cell::Cell;
+
+        struct Scope {
+            counting: Cell<bool>,
+            allocs: Cell<usize>,
+            paints: Cell<usize>,
+        }
+        impl SheetPaintScope for Scope {
+            fn omnia(&self, paint: impl FnOnce()) {
+                if !self.counting.get() {
+                    paint();
+                    return;
+                }
+                let prev = replace_alloc_counter(Some(0));
+                paint();
+                let used = replace_alloc_counter(prev).unwrap_or(0);
+                self.allocs.set(self.allocs.get() + used);
+            }
+            fn gpui(&self, paint: impl FnOnce()) {
+                if !self.counting.get() {
+                    paint();
+                    return;
+                }
+                let prev = replace_alloc_counter(None);
+                paint();
+                let _ = replace_alloc_counter(prev);
+            }
+        }
+
+        struct ScopedSheet {
+            view: SheetView,
+            scope: Rc<Scope>,
+        }
+        impl Element for ScopedSheet {
+            type RequestLayoutState = ();
+            type PrepaintState = ();
+            fn id(&self) -> Option<ElementId> {
+                None
+            }
+            fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+                None
+            }
+            fn request_layout(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                window: &mut Window,
+                cx: &mut App,
+            ) -> (LayoutId, ()) {
+                (window.request_layout(Style::default(), [], cx), ())
+            }
+            fn prepaint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                _: Bounds<Pixels>,
+                _: &mut (),
+                _: &mut Window,
+                _: &mut App,
+            ) {
+            }
+            fn paint(
+                &mut self,
+                _: Option<&GlobalElementId>,
+                _: Option<&InspectorElementId>,
+                bounds: Bounds<Pixels>,
+                _: &mut (),
+                _: &mut (),
+                window: &mut Window,
+                cx: &mut App,
+            ) {
+                self.scope.paints.set(self.scope.paints.get() + 1);
+                self.view.paint_with_scope(bounds, window, cx, &*self.scope);
+            }
+        }
+
+        struct Host {
+            sheet_doc: SheetDocument,
+            camera: Camera,
+            scope: Rc<Scope>,
+        }
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+                div().size_full().child(ScopedSheet {
+                    view: SheetView::with_document(
+                        self.camera.clone(),
+                        &omnia_theme::GRAY,
+                        self.sheet_doc.clone(),
+                    ),
+                    scope: self.scope.clone(),
+                })
+            }
+        }
+
+        let mut doc = Doc::new();
+        let orientations = [
+            Orient::IDENTITY,
+            Orient::ROT_90,
+            Orient::ROT_180,
+            Orient::ROT_270,
+        ];
+        for (si, shape) in omnia_doc::GlobalLabelShape::ALL.into_iter().enumerate() {
+            for (oi, orient) in orientations.into_iter().enumerate() {
+                doc.apply(Command::AddGlobalLabel {
+                    at: Pt {
+                        x: (oi as i32 - 1) * 10 * GRID_NM,
+                        y: (si as i32 - 2) * 6 * GRID_NM,
+                    },
+                    text: format!("GL_{si}_{oi}").into(),
+                    shape,
+                    orient,
+                })
+                .unwrap();
+            }
+        }
+
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(1200.0), px(800.0)));
+        let doc_entity = cx.new(|_| doc);
+        let sheet_doc = SheetDocument::new(doc_entity);
+        let scope = Rc::new(Scope {
+            counting: Cell::new(false),
+            allocs: Cell::new(0),
+            paints: Cell::new(0),
+        });
+        let scope_for_host = scope.clone();
+        let (host, cx) = cx.add_window_view(move |_, _| Host {
+            sheet_doc,
+            camera: Camera::new(Pt::ZERO, 1.0, bounds),
+            scope: scope_for_host,
+        });
+        // Warm caches (shaped glyphs + cap SVG sprites + query buffers).
+        cx.run_until_parked();
+        for _ in 0..2 {
+            host.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+        assert!(scope.paints.get() >= 2);
+
+        // Measure 10 warm repaints across small camera pans.
+        scope.allocs.set(0);
+        scope.paints.set(0);
+        scope.counting.set(true);
+        for step in 1..=10 {
+            host.update(cx, |h, cx| {
+                h.camera = Camera::new(
+                    Pt {
+                        x: step * 10_000,
+                        y: -step * 5_000,
+                    },
+                    1.0,
+                    bounds,
+                );
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+        scope.counting.set(false);
+        assert!(scope.paints.get() >= 10, "expected >= 10 warm paints");
+        assert_eq!(
+            scope.allocs.get(),
+            0,
+            "B10: warm global-label SheetView paint must make 0 Omnia heap allocations"
         );
     }
 }

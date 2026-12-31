@@ -481,6 +481,11 @@ impl ToolMachine {
         }
     }
 
+    /// Default shape used for subsequent `Tool::GlobalLabel` placements.
+    pub fn global_label_shape(&self) -> GlobalLabelShape {
+        self.global_label_shape
+    }
+
     /// Remembers `shape` for subsequent `Tool::GlobalLabel` placements and updates any active
     /// global-label gesture.
     pub fn set_global_label_shape(&mut self, shape: GlobalLabelShape) -> bool {

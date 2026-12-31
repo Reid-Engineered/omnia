@@ -406,15 +406,29 @@ fn compute_auto_view_box(
     }
 
     for l in labels {
-        let ax = nm_to_px(l.at.x);
-        let ay = nm_to_px(l.at.y);
-        let est_w = est_text_width_px(l.text, SECONDARY_LABEL_PX);
-        include_rect_px(
-            ax,
-            ay - SECONDARY_LABEL_PX,
-            ax + 2.0 + est_w,
-            ay + SECONDARY_LABEL_PX * 0.3,
-        );
+        match l.kind {
+            omnia_doc::LabelKind::Local => {
+                let ax = nm_to_px(l.at.x);
+                let ay = nm_to_px(l.at.y);
+                let est_w = est_text_width_px(l.text, SECONDARY_LABEL_PX);
+                include_rect_px(
+                    ax,
+                    ay - SECONDARY_LABEL_PX,
+                    ax + 2.0 + est_w,
+                    ay + SECONDARY_LABEL_PX * 0.3,
+                );
+            }
+            omnia_doc::LabelKind::Global { shape, orient } => {
+                let geom = global_label_svg_geom(l, shape, orient);
+                // Expand by half the 1.5 px stroke so the outer border stays inside viewBox.
+                include_rect_px(
+                    geom.bounds.0 - 1.0,
+                    geom.bounds.1 - 1.0,
+                    geom.bounds.2 + 1.0,
+                    geom.bounds.3 + 1.0,
+                );
+            }
+        }
     }
 
     if !any {
@@ -1232,6 +1246,187 @@ fn write_labels(
     out.push_str("</g>");
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SvgCapStyle {
+    Flat,
+    Point,
+    Notch,
+}
+
+struct GlobalLabelSvgGeom {
+    points: Vec<(f64, f64)>,
+    text_center: (f64, f64),
+    #[cfg(test)]
+    body_rect: (f64, f64, f64, f64),
+    bounds: (f64, f64, f64, f64),
+}
+
+/// Computes the exact SVG polygon, horizontal text center, body rectangle, and outer bounding box
+/// for a global label flag, matching `omnia-canvas/src/sheet/global_label.rs` across all 5 shapes
+/// and all 4 cardinal orientations (`Right`, `Left`, `Down`, `Up`).
+fn global_label_svg_geom(
+    label: &LabelEntry<'_>,
+    shape: omnia_doc::GlobalLabelShape,
+    orient: omnia_doc::Orient,
+) -> GlobalLabelSvgGeom {
+    let ax = nm_to_px(label.at.x);
+    let ay = nm_to_px(label.at.y);
+    let h = 20.0_f64;
+    let half_h = h * 0.5;
+    let pad = 6.0_f64;
+    let text_w = est_text_width_px(label.text, SECONDARY_LABEL_PX).max(16.0);
+    let body_w = (text_w + 2.0 * pad).max(h);
+
+    let (anchor_cap, far_cap) = match shape {
+        omnia_doc::GlobalLabelShape::Input => (SvgCapStyle::Point, SvgCapStyle::Flat),
+        omnia_doc::GlobalLabelShape::Output => (SvgCapStyle::Flat, SvgCapStyle::Point),
+        omnia_doc::GlobalLabelShape::Bidirectional => (SvgCapStyle::Point, SvgCapStyle::Point),
+        omnia_doc::GlobalLabelShape::TriState => (SvgCapStyle::Point, SvgCapStyle::Notch),
+        omnia_doc::GlobalLabelShape::Passive => (SvgCapStyle::Flat, SvgCapStyle::Flat),
+    };
+    let anchor_d = if anchor_cap == SvgCapStyle::Flat {
+        0.0
+    } else {
+        half_h
+    };
+    let far_d = if far_cap == SvgCapStyle::Flat {
+        0.0
+    } else {
+        half_h
+    };
+
+    let u = orient.apply(Pt { x: 1, y: 0 });
+    let mut points: Vec<(f64, f64)> = Vec::with_capacity(12);
+    let (body_rect, text_center) = if u.x != 0 {
+        // Horizontal flag: build for `Right` (+X), then mirror around `ax` if `Left` (-X).
+        let body_l = ax + anchor_d;
+        let body_r = body_l + body_w;
+        let top = ay - half_h;
+        let bot = ay + half_h;
+
+        match anchor_cap {
+            SvgCapStyle::Point => {
+                points.push((ax, ay));
+                points.push((body_l, top));
+            }
+            SvgCapStyle::Flat | SvgCapStyle::Notch => {
+                points.push((body_l, top));
+            }
+        }
+        match far_cap {
+            SvgCapStyle::Point => {
+                points.push((body_r, top));
+                points.push((body_r + far_d, ay));
+                points.push((body_r, bot));
+            }
+            SvgCapStyle::Notch => {
+                points.push((body_r + far_d, top));
+                points.push((body_r, ay));
+                points.push((body_r + far_d, bot));
+            }
+            SvgCapStyle::Flat => {
+                points.push((body_r, top));
+                points.push((body_r, bot));
+            }
+        }
+        points.push((body_l, bot));
+
+        if u.x < 0 {
+            for p in &mut points {
+                p.0 = 2.0 * ax - p.0;
+            }
+            let min_bx = 2.0 * ax - body_r;
+            let max_bx = 2.0 * ax - body_l;
+            ((min_bx, top, max_bx, bot), ((min_bx + max_bx) * 0.5, ay))
+        } else {
+            ((body_l, top, body_r, bot), ((body_l + body_r) * 0.5, ay))
+        }
+    } else {
+        // Vertical flag (`Down` / `Up`): keep horizontal text box with caps on top/bottom edges,
+        // matching `omnia-canvas/src/sheet/global_label.rs`. Build for `Down` (+Y), then mirror
+        // around `ay` if `Up` (-Y).
+        let body_l = ax - body_w * 0.5;
+        let body_r = ax + body_w * 0.5;
+        let body_t = ay + anchor_d;
+        let body_b = body_t + h;
+
+        points.push((body_l, body_t));
+        if anchor_cap == SvgCapStyle::Point {
+            if body_l < ax - half_h {
+                points.push((ax - half_h, body_t));
+            }
+            points.push((ax, ay));
+            if ax + half_h < body_r {
+                points.push((ax + half_h, body_t));
+            }
+        }
+        points.push((body_r, body_t));
+        points.push((body_r, body_b));
+        match far_cap {
+            SvgCapStyle::Point => {
+                if ax + half_h < body_r {
+                    points.push((ax + half_h, body_b));
+                }
+                points.push((ax, body_b + far_d));
+                if body_l < ax - half_h {
+                    points.push((ax - half_h, body_b));
+                }
+            }
+            SvgCapStyle::Notch => {
+                if ax + half_h < body_r {
+                    points.push((ax + half_h, body_b));
+                }
+                points.push((ax + half_h, body_b + far_d));
+                points.push((ax, body_b));
+                points.push((ax - half_h, body_b + far_d));
+                if body_l < ax - half_h {
+                    points.push((ax - half_h, body_b));
+                }
+            }
+            SvgCapStyle::Flat => {}
+        }
+        points.push((body_l, body_b));
+
+        if u.y < 0 {
+            for p in &mut points {
+                p.1 = 2.0 * ay - p.1;
+            }
+            let min_by = 2.0 * ay - body_b;
+            let max_by = 2.0 * ay - body_t;
+            (
+                (body_l, min_by, body_r, max_by),
+                (ax, (min_by + max_by) * 0.5),
+            )
+        } else {
+            (
+                (body_l, body_t, body_r, body_b),
+                (ax, (body_t + body_b) * 0.5),
+            )
+        }
+    };
+
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for &(px, py) in &points {
+        min_x = min_x.min(px);
+        min_y = min_y.min(py);
+        max_x = max_x.max(px);
+        max_y = max_y.max(py);
+    }
+
+    #[cfg(not(test))]
+    let _ = body_rect;
+    GlobalLabelSvgGeom {
+        points,
+        text_center,
+        #[cfg(test)]
+        body_rect,
+        bounds: (min_x, min_y, max_x, max_y),
+    }
+}
+
 fn write_global_label_svg(
     out: &mut String,
     label: &LabelEntry<'_>,
@@ -1241,93 +1436,13 @@ fn write_global_label_svg(
     palette: &Palette,
 ) {
     use std::fmt::Write as _;
-    let ax = nm_to_px(label.at.x);
-    let ay = nm_to_px(label.at.y);
-    let h = 20.0_f64;
-    let half_h = h * 0.5;
-    let text_w = (label.text.chars().count() as f64 * 7.8).max(16.0);
-    let left_cap = match shape {
-        omnia_doc::GlobalLabelShape::Input
-        | omnia_doc::GlobalLabelShape::Bidirectional
-        | omnia_doc::GlobalLabelShape::TriState => half_h,
-        omnia_doc::GlobalLabelShape::Output | omnia_doc::GlobalLabelShape::Passive => 0.0,
-    };
-    let right_cap = match shape {
-        omnia_doc::GlobalLabelShape::Output
-        | omnia_doc::GlobalLabelShape::Bidirectional
-        | omnia_doc::GlobalLabelShape::TriState => half_h,
-        omnia_doc::GlobalLabelShape::Input | omnia_doc::GlobalLabelShape::Passive => 0.0,
-    };
-    let pad = 6.0;
-    let body_start = left_cap;
-    let body_end = left_cap + pad + text_w + pad;
-    let total_w = body_end + right_cap;
-
-    let mut local_pts: Vec<(f64, f64)> = Vec::with_capacity(6);
-    match shape {
-        omnia_doc::GlobalLabelShape::Input => {
-            local_pts.extend_from_slice(&[
-                (0.0, 0.0),
-                (half_h, -half_h),
-                (total_w, -half_h),
-                (total_w, half_h),
-                (half_h, half_h),
-            ]);
-        }
-        omnia_doc::GlobalLabelShape::Output => {
-            local_pts.extend_from_slice(&[
-                (0.0, -half_h),
-                (body_end, -half_h),
-                (total_w, 0.0),
-                (body_end, half_h),
-                (0.0, half_h),
-            ]);
-        }
-        omnia_doc::GlobalLabelShape::Bidirectional => {
-            local_pts.extend_from_slice(&[
-                (0.0, 0.0),
-                (half_h, -half_h),
-                (body_end, -half_h),
-                (total_w, 0.0),
-                (body_end, half_h),
-                (half_h, half_h),
-            ]);
-        }
-        omnia_doc::GlobalLabelShape::TriState => {
-            local_pts.extend_from_slice(&[
-                (0.0, 0.0),
-                (half_h, -half_h),
-                (total_w, -half_h),
-                (body_end, 0.0),
-                (total_w, half_h),
-                (half_h, half_h),
-            ]);
-        }
-        omnia_doc::GlobalLabelShape::Passive => {
-            local_pts.extend_from_slice(&[
-                (0.0, -half_h),
-                (total_w, -half_h),
-                (total_w, half_h),
-                (0.0, half_h),
-            ]);
-        }
-    }
-
-    let u = orient.apply(Pt { x: 1, y: 0 });
-    let v = orient.apply(Pt { x: 0, y: 1 });
-    let map = |lx: f64, ly: f64| -> (f64, f64) {
-        (
-            ax + lx * f64::from(u.x) + ly * f64::from(v.x),
-            ay + lx * f64::from(u.y) + ly * f64::from(v.y),
-        )
-    };
+    let geom = global_label_svg_geom(label, shape, orient);
 
     out.push_str(r#"<polygon points=""#);
-    for (i, &(lx, ly)) in local_pts.iter().enumerate() {
+    for (i, &(wx, wy)) in geom.points.iter().enumerate() {
         if i > 0 {
             out.push(' ');
         }
-        let (wx, wy) = map(lx, ly);
         let _ = write!(out, "{},{}", format_num(wx), format_num(wy));
     }
     let _ = write!(
@@ -1336,7 +1451,7 @@ fn write_global_label_svg(
         palette.flag_fill_hex, palette.ink_hex
     );
 
-    let (tx, ty) = map((body_start + body_end) * 0.5, 0.0);
+    let (tx, ty) = geom.text_center;
     let _ = write!(
         out,
         r#"<text x="{}" y="{}" font-size="{sec_font}" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="{}">"#,
@@ -1944,5 +2059,94 @@ mod tests {
             );
         }
         assert_eq!(flattened_char_len("A\u{1}B\nC"), 6);
+    }
+
+    #[test]
+    fn global_label_svg_all_shapes_and_orientations_fit_viewbox_and_contain_text() {
+        let symbols = SymbolLibrary::builtin();
+        let orientations = [
+            Orient::IDENTITY,
+            Orient::ROT_90,
+            Orient::ROT_180,
+            Orient::ROT_270,
+        ];
+        for shape in omnia_doc::GlobalLabelShape::ALL {
+            for orient in orientations {
+                let mut doc = Doc::new();
+                doc.apply(omnia_doc::Command::AddGlobalLabel {
+                    at: Pt::ZERO,
+                    text: "SDA_BUS_LONG".into(),
+                    shape,
+                    orient,
+                })
+                .expect("add global label");
+                let rendered = render_svg(
+                    &doc,
+                    &symbols,
+                    &RenderSvgArgs {
+                        doc_id: DocId(0),
+                        area: None,
+                        theme: ThemeName::Gray,
+                    },
+                )
+                .expect("render_svg");
+                assert_well_formed_xml_1_0(&rendered.svg);
+                assert!(rendered.svg.contains("<polygon points=\""));
+                assert!(rendered.svg.contains(">SDA_BUS_LONG</text>"));
+
+                // Parse emitted `viewBox="min_x min_y width height"` attribute.
+                let vb_start =
+                    rendered.svg.find("viewBox=\"").expect("viewBox attr") + "viewBox=\"".len();
+                let vb_end = rendered.svg[vb_start..].find('"').expect("viewBox end") + vb_start;
+                let nums: Vec<f64> = rendered.svg[vb_start..vb_end]
+                    .split_whitespace()
+                    .map(|s| s.parse::<f64>().expect("viewBox number"))
+                    .collect();
+                assert_eq!(nums.len(), 4);
+                let (vb_x, vb_y, vb_w, vb_h) = (nums[0], nums[1], nums[2], nums[3]);
+
+                let label = LabelEntry {
+                    id: omnia_doc::LabelId(0),
+                    at: Pt::ZERO,
+                    text: "SDA_BUS_LONG",
+                    kind: omnia_doc::LabelKind::Global { shape, orient },
+                };
+                let geom = global_label_svg_geom(&label, shape, orient);
+
+                // Every polygon vertex must lie inside the computed viewBox without clipping.
+                for &(px, py) in &geom.points {
+                    assert!(
+                        px >= vb_x && px <= vb_x + vb_w,
+                        "shape={shape:?} orient={orient:?}: x={px} outside [{}, {}]",
+                        vb_x,
+                        vb_x + vb_w
+                    );
+                    assert!(
+                        py >= vb_y && py <= vb_y + vb_h,
+                        "shape={shape:?} orient={orient:?}: y={py} outside [{}, {}]",
+                        vb_y,
+                        vb_y + vb_h
+                    );
+                }
+
+                // Body rectangle must always be wide enough for horizontal text in all 4 directions
+                // and center the text cleanly inside it.
+                let (bl, bt, br, bb) = geom.body_rect;
+                let est_w = est_text_width_px("SDA_BUS_LONG", SECONDARY_LABEL_PX);
+                assert!(
+                    br - bl >= est_w,
+                    "shape={shape:?} orient={orient:?}: body width {} < text width {}",
+                    br - bl,
+                    est_w
+                );
+                assert!(
+                    bb - bt >= 19.9,
+                    "shape={shape:?} orient={orient:?}: body height {} < 20",
+                    bb - bt
+                );
+                let (tx, ty) = geom.text_center;
+                assert!(tx > bl && tx < br && ty > bt && ty < bb);
+            }
+        }
     }
 }

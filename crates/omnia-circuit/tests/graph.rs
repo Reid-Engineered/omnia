@@ -1193,16 +1193,22 @@ fn ck2_global_label_beats_local_label_and_updates_incrementally() {
         panic!("expected global label");
     };
 
-    // Global label takes priority over lexicographically smaller local label (CK2).
+    // Global label takes priority over lexicographically smaller local label for display name
+    // (CK2), while the stable net key stays the lowest label text by byte order (CK1 / CD3).
     let mut circuit = Circuit::build(&doc, &symbols);
     let net_row = circuit.net_rows().next().unwrap();
+    assert_eq!(
+        circuit.net_key(net_row),
+        &CircuitKey::Label(Arc::from("AAA_LOCAL"))
+    );
     assert_eq!(circuit.net_display_name(net_row), "ZZZ_GLOBAL");
     assert_eq!(
         circuit.net_candidate_names(net_row).collect::<Vec<_>>(),
         vec!["AAA_LOCAL"]
     );
 
-    // Demoting the global label to local incrementally flips display name to "AAA_LOCAL".
+    // Demoting the global label to local incrementally flips display name to "AAA_LOCAL" while
+    // keeping the CK1/CD3 key unchanged.
     let change = doc
         .apply(Command::SetLabelKind {
             label: global_id,
@@ -1213,6 +1219,11 @@ fn ck2_global_label_beats_local_label_and_updates_incrementally() {
     let fresh = Circuit::build(&doc, &symbols);
     let row_inc = circuit.net_rows().next().unwrap();
     let row_fresh = fresh.net_rows().next().unwrap();
+    assert_eq!(
+        circuit.net_key(row_inc),
+        &CircuitKey::Label(Arc::from("AAA_LOCAL"))
+    );
+    assert_eq!(circuit.net_key(row_inc), fresh.net_key(row_fresh));
     assert_eq!(circuit.net_display_name(row_inc), "AAA_LOCAL");
     assert_eq!(
         circuit.net_display_name(row_inc),
@@ -1223,7 +1234,7 @@ fn ck2_global_label_beats_local_label_and_updates_incrementally() {
         vec!["ZZZ_GLOBAL"]
     );
 
-    // Promoting the local label to global restores priority cleanly.
+    // Promoting the local label to global preserves both key and display name.
     let change2 = doc
         .apply(Command::SetLabelKind {
             label: local_id,
@@ -1234,8 +1245,10 @@ fn ck2_global_label_beats_local_label_and_updates_incrementally() {
         })
         .unwrap();
     circuit.update(&doc, &symbols, &change2);
+    let row2 = circuit.net_rows().next().unwrap();
     assert_eq!(
-        circuit.net_display_name(circuit.net_rows().next().unwrap()),
-        "AAA_LOCAL"
+        circuit.net_key(row2),
+        &CircuitKey::Label(Arc::from("AAA_LOCAL"))
     );
+    assert_eq!(circuit.net_display_name(row2), "AAA_LOCAL");
 }

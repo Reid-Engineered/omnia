@@ -460,6 +460,8 @@ pub(crate) struct TextCache {
     /// Reusable buffer for combined sheet runner-up + follow-label selection under K9's shared
     /// 700-label cap (`W3.6`, `K9`, `B10`).
     overlay_candidates: Vec<OverlayCandidate>,
+    /// Whether the most recent `SheetView` paint hit `MAX_VISIBLE_LABELS` and dropped labels.
+    label_cap_truncated: bool,
     /// Reusable buffer for agent-preview ghost labels so warm overlay paints allocate nothing (`A4.3`, `B10`).
     agent_ghost_lines: Vec<CachedLine>,
     /// Count of labels emitted by `SheetView` on its most recent paint (`K9` shared cap, `W3.6`).
@@ -520,6 +522,7 @@ impl TextCache {
             candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
             sheet_displaced: Vec::with_capacity(MAX_VISIBLE_LABELS),
             overlay_candidates: Vec::with_capacity(MAX_VISIBLE_LABELS * 2),
+            label_cap_truncated: false,
             agent_ghost_lines: Vec::new(),
             sheet_painted_labels: 0,
             query_buf: Vec::new(),
@@ -1371,6 +1374,7 @@ impl TextCache {
     }
 
     fn finish_candidates(&mut self, reserved_follow_labels: usize) {
+        self.label_cap_truncated = self.candidates.len() > MAX_VISIBLE_LABELS;
         if self.candidates.len() > MAX_VISIBLE_LABELS {
             self.candidates
                 .select_nth_unstable_by_key(MAX_VISIBLE_LABELS, priority_key);
@@ -2012,6 +2016,8 @@ impl TextCache {
 
     /// Computes screen-space [`super::global_label::GlobalLabelLayout`] for a live global label
     /// using cached shaped metrics when available (or conservative fallback metrics otherwise).
+    /// Returns `None` when net labels are below the minimum readable zoom bucket (`< 50%` zoom,
+    /// where `SheetView` does not paint flags).
     pub(crate) fn global_label_layout(
         &self,
         doc: &Doc,
@@ -2023,12 +2029,11 @@ impl TextCache {
             return None;
         };
         let zoom = camera.zoom();
-        let (w, ascent, descent) = if let Some(bucket) =
-            FontBucket::from_logical(NET_LABEL_PX * zoom)
-            && let Some(line) = self
-                .label_lines
-                .get(id.0 as usize)
-                .and_then(|s| s.line.as_ref())
+        let bucket = FontBucket::from_logical(NET_LABEL_PX * zoom)?;
+        let (w, ascent, descent) = if let Some(line) = self
+            .label_lines
+            .get(id.0 as usize)
+            .and_then(|s| s.line.as_ref())
         {
             let m = metrics_from_shaped(line, bucket);
             (m.width, m.ascent, m.descent)
@@ -2045,7 +2050,8 @@ impl TextCache {
     }
 
     /// Hit-tests visible global labels at `screen_pos` (logical px), checking their full flag
-    /// outline box. Reuses `query_buf` so warm calls allocate nothing (`B10`, `D5`).
+    /// outline box. Skips labels that are invisible at the current zoom (`< 50%`) or dropped by
+    /// the K9 visible-label cap. Reuses `query_buf` so warm calls allocate nothing (`B10`, `D5`).
     pub(crate) fn hit_test_global_label(
         &mut self,
         doc: &Doc,
@@ -2056,8 +2062,10 @@ impl TextCache {
         if !layers.net_names || !doc.has_global_labels() {
             return None;
         }
-        let world = camera.screen_to_world(screen_pos);
         let zoom = camera.zoom();
+        // Below 50% zoom (`FontBucket::from_logical` is `None`), flags are not drawn.
+        FontBucket::from_logical(NET_LABEL_PX * zoom)?;
+        let world = camera.screen_to_world(screen_pos);
         let max_chars = self.max_net_chars.max(16) as f64;
         let reach_px = max_chars * NET_LABEL_PX * zoom * 1.25
             + 3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * zoom;
@@ -2082,6 +2090,14 @@ impl TextCache {
             let ItemId::Label(id) = item else {
                 continue;
             };
+            if self.label_cap_truncated
+                && !self
+                    .candidates
+                    .iter()
+                    .any(|c| c.kind == LabelKind::NetLabel && c.id == id.0)
+            {
+                continue;
+            }
             let Some(layout) = self.global_label_layout(doc, id, camera) else {
                 continue;
             };
@@ -6434,6 +6450,87 @@ mod tests {
             crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
             0,
             "warm hidden-layer hit tests must not allocate (B10)"
+        );
+    }
+
+    /// `B10` + `M2`: warm `hit_test_global_label` makes zero heap allocations, hits flag bodies
+    /// at readable zooms, and returns `None` when flags are invisible (`< 50%` zoom or
+    /// `layers.net_names == false`).
+    #[test]
+    fn b10_global_label_hit_test_zero_allocs_and_respects_zoom_and_visibility() {
+        let mut doc = Doc::new();
+        let orientations = [
+            Orient::IDENTITY,
+            Orient::ROT_90,
+            Orient::ROT_180,
+            Orient::ROT_270,
+        ];
+        for (si, shape) in omnia_doc::GlobalLabelShape::ALL.into_iter().enumerate() {
+            for (oi, orient) in orientations.into_iter().enumerate() {
+                doc.apply(Command::AddGlobalLabel {
+                    at: Pt {
+                        x: (oi as i32) * 12 * GRID_NM,
+                        y: (si as i32) * 6 * GRID_NM,
+                    },
+                    text: "SDA_BUS".into(),
+                    shape,
+                    orient,
+                })
+                .unwrap();
+            }
+        }
+        let mut cache = TextCache::new();
+        cache.sync(&doc);
+        let cam_100 = Camera::new(Pt::ZERO, 1.0, viewport());
+        let first_layout = cache
+            .global_label_layout(&doc, LabelId(0), &cam_100)
+            .expect("layout visible at 100%");
+        let body_center = first_layout.center();
+
+        // Visible at 100% zoom with net_names on.
+        assert_eq!(
+            cache.hit_test_global_label(&doc, &cam_100, body_center, LayerVisibility::ALL),
+            Some(LabelId(0))
+        );
+        // Invisible when net_names layer is hidden.
+        assert_eq!(
+            cache.hit_test_global_label(
+                &doc,
+                &cam_100,
+                body_center,
+                LayerVisibility {
+                    net_names: false,
+                    ..LayerVisibility::ALL
+                },
+            ),
+            None
+        );
+        // Invisible below 50% zoom (`FontBucket::from_logical` is `None`, M2).
+        let cam_40 = Camera::new(Pt::ZERO, 0.4, viewport());
+        assert!(
+            cache
+                .global_label_layout(&doc, LabelId(0), &cam_40)
+                .is_none()
+        );
+        let anchor_40 = cam_40.world_to_screen(Pt::ZERO);
+        assert_eq!(
+            cache.hit_test_global_label(&doc, &cam_40, anchor_40, LayerVisibility::ALL),
+            None
+        );
+
+        // Warm buffer reuse: 200 hit tests across hit and miss positions make 0 allocations.
+        let prev = crate::sheet::replace_alloc_counter(Some(0));
+        for i in 0..200 {
+            let pt = screen_pt(
+                body_center.x + f64::from(i % 7) - 3.0,
+                body_center.y + f64::from(i % 5) - 2.0,
+            );
+            let _ = cache.hit_test_global_label(&doc, &cam_100, pt, LayerVisibility::ALL);
+        }
+        assert_eq!(
+            crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
+            0,
+            "warm global-label hit_test_global_label must not allocate (B10)"
         );
     }
 }

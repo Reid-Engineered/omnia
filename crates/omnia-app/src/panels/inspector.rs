@@ -301,6 +301,26 @@ impl PartInspector {
     /// Whether the inspector holds at least one valid, uncommitted field draft targeting
     /// `document_id` (`UINV7`).
     pub fn has_pending_valid_draft(&self, document_id: EntityId, cx: &App) -> bool {
+        if let Some(lp) = self
+            .label_panel
+            .as_ref()
+            .filter(|lp| lp.document.entity_id() == document_id)
+        {
+            let d = lp.document.read(cx);
+            let doc = d.doc().read(cx);
+            if d.state() == DocState::Loading
+                || doc.lineage() != lp.lineage
+                || doc.label(lp.label).is_none()
+            {
+                return false;
+            }
+            let raw = lp.name.field.read(cx).text();
+            if raw == lp.name.displayed.as_ref() {
+                return false;
+            }
+            let trimmed = raw.trim();
+            return !trimmed.is_empty() && trimmed != lp.name.committed.as_ref();
+        }
         let Some(panel) = self
             .panel
             .as_ref()
@@ -348,11 +368,15 @@ impl PartInspector {
         window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        if self
+        let matches_part = self
             .panel
             .as_ref()
-            .is_some_and(|panel| panel.document.entity_id() == document_id)
-        {
+            .is_some_and(|panel| panel.document.entity_id() == document_id);
+        let matches_label = self
+            .label_panel
+            .as_ref()
+            .is_some_and(|lp| lp.document.entity_id() == document_id);
+        if matches_part || matches_label {
             self.flush_valid_drafts(window, cx);
         }
     }
@@ -502,6 +526,57 @@ impl PartInspector {
     /// produced those fields, normalizing each committed widget to its canonical text. Invalid
     /// or refused drafts are skipped and leave the widget and document untouched.
     pub fn flush_valid_drafts(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        if let Some(lp) = self.label_panel.as_ref() {
+            let panel_id = lp.id;
+            let document = lp.document.clone();
+            let lineage = lp.lineage;
+            let label = lp.label;
+            let still_valid = {
+                let d = document.read(cx);
+                let doc = d.doc().read(cx);
+                d.state() != DocState::Loading
+                    && doc.lineage() == lineage
+                    && doc.label(label).is_some()
+            };
+            if !still_valid {
+                return;
+            }
+            let raw = lp.name.field.read(cx).text().to_owned();
+            if raw == lp.name.displayed.as_ref() {
+                return;
+            }
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let canonical: SharedString = trimmed.to_owned().into();
+            let command = Command::SetText {
+                item: ItemId::Label(label),
+                field: DocTextField::Label,
+                text: Arc::from(trimmed),
+            };
+            if let Ok(applied) = self.commit_command_to(&document, lineage, command, cx)
+                && let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id)
+                && (applied || canonical == lp.name.committed)
+            {
+                let displayed: SharedString = single_line(&canonical).into_owned().into();
+                lp.name.committed = canonical;
+                lp.name.displayed = displayed.clone();
+                let had_error = lp.name.error.take().is_some();
+                let field = lp.name.field.clone();
+                let win_ref = window.as_deref();
+                field.update(cx, |field, cx| {
+                    if field.text() != displayed.as_ref() {
+                        field.set_text_in(&displayed, win_ref, cx);
+                    }
+                    field.set_invalid(false, cx);
+                });
+                if had_error {
+                    cx.notify();
+                }
+            }
+            return;
+        }
         let Some(panel) = self.panel.as_ref() else {
             return;
         };
@@ -573,6 +648,13 @@ impl PartInspector {
         cx: &mut Context<Self>,
     ) {
         self.flush_valid_drafts(window.as_deref_mut(), cx);
+        if let Some(lp) = self.label_panel.as_mut() {
+            let win_ref = window.as_deref();
+            if discard_draft_in(&mut lp.name, win_ref, cx) {
+                cx.notify();
+            }
+            return;
+        }
         let Some(panel) = self.panel.as_mut() else {
             return;
         };
@@ -634,13 +716,16 @@ impl PartInspector {
                 self.label_panel = None;
             }
             Snapshot::Label(snap) => {
-                self.mode = InspectorMode::Label(snap.label);
-                self.panel = None;
                 let reuse = self.label_panel.as_ref().is_some_and(|lp| {
                     lp.document.entity_id() == snap.document.entity_id()
                         && lp.label == snap.label
                         && lp.lineage == snap.lineage
                 });
+                if !reuse {
+                    self.flush_valid_drafts(Some(window), cx);
+                }
+                self.mode = InspectorMode::Label(snap.label);
+                self.panel = None;
                 if reuse {
                     if let Some(lp) = self.label_panel.as_mut() {
                         lp.kind = snap.kind;
@@ -662,23 +747,24 @@ impl PartInspector {
                         }
                     }
                 } else {
-                    self.flush_valid_drafts(Some(window), cx);
                     self.label_panel = Some(self.build_label_panel(snap, window, cx));
                 }
             }
             Snapshot::Part(snapshot) => {
-                self.label_panel = None;
-                self.mode = InspectorMode::Part(snapshot.part);
                 let reuse = self.panel.as_ref().is_some_and(|panel| {
                     panel.document.entity_id() == snapshot.document.entity_id()
                         && panel.part == snapshot.part
                         && panel.def_id == snapshot.def_id
                         && panel.lineage == snapshot.lineage
                 });
+                if !reuse {
+                    self.flush_valid_drafts(Some(window), cx);
+                }
+                self.label_panel = None;
+                self.mode = InspectorMode::Part(snapshot.part);
                 if reuse {
                     self.refresh_panel(&snapshot, window, cx);
                 } else {
-                    self.flush_valid_drafts(Some(window), cx);
                     // When rebuilding for the same part after a definition change (e.g. Undo
                     // of SetPartDef or a keyboard model switch), preserve keyboard focus and
                     // any unsubmitted field drafts on matching slots (`UINV12`, `ui-plan.md`).
@@ -5308,5 +5394,143 @@ mod workspace_tests {
             cx.debug_bounds("inspector-global-shape-tri-state")
                 .is_some()
         );
+    }
+
+    /// `UINV7`: unsubmitted label-name drafts in `InspectorMode::Label` report as pending valid
+    /// drafts, flush cleanly on Save/Close (`flush_valid_drafts_for`), and commit before
+    /// selection change (label->label, label->part), selection clear, and tab switch.
+    #[gpui::test]
+    fn label_valid_drafts_commit_on_selection_change_clear_save_and_tab_switch(
+        cx: &mut TestAppContext,
+    ) {
+        let (h, cx) = open(cx);
+        let fx_a = fixture(&h, cx);
+        let add_global = |fx: &Fx, at: Pt, name: &str, cx: &mut VisualTestContext| -> LabelId {
+            cx.update(|_, cx| {
+                fx.doc.update(cx, |doc, cx| {
+                    let change = doc
+                        .apply(Command::AddGlobalLabel {
+                            at,
+                            text: Arc::from(name),
+                            shape: GlobalLabelShape::Input,
+                            orient: Orient::IDENTITY,
+                        })
+                        .expect("global label places");
+                    cx.notify();
+                    match change.added.as_slice() {
+                        [ItemId::Label(id)] => *id,
+                        other => panic!("expected one label, got {other:?}"),
+                    }
+                })
+            })
+        };
+        let label_text = |fx: &Fx, id: LabelId, cx: &mut VisualTestContext| -> String {
+            cx.update(|_, cx| fx.doc.read(cx).label(id).unwrap().text.to_string())
+        };
+        let l1_a = add_global(&fx_a, Pt { x: 0, y: 0 }, "AAA", cx);
+        let l2_a = add_global(&fx_a, Pt { x: 4 * G, y: 0 }, "BBB", cx);
+        let r1_a = place(
+            &fx_a,
+            "omnia:resistor",
+            Pt { x: 8 * G, y: 0 },
+            "R1",
+            Some("10k"),
+            cx,
+        );
+        open_toolbox(&h, cx);
+        let insp = inspector(&h, cx);
+
+        let name_field = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                insp.read(cx)
+                    .label_panel
+                    .as_ref()
+                    .expect("label panel active")
+                    .name
+                    .field
+                    .clone()
+            })
+        };
+
+        // 1. Pending valid draft detection & Save/Close flush path (including trim normalization).
+        select(&fx_a, &[ItemId::Label(l1_a)], cx);
+        let f = name_field(cx);
+        type_draft(&f, "  RENAMED  ", cx);
+        assert!(
+            cx.update(|_, cx| insp
+                .read(cx)
+                .has_pending_valid_draft(fx_a.document.entity_id(), cx)),
+            "valid label draft must report pending for UINV7 save/close"
+        );
+        assert_eq!(label_text(&fx_a, l1_a, cx), "AAA", "not committed yet");
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| {
+                insp.flush_valid_drafts_for(fx_a.document.entity_id(), Some(window), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(label_text(&fx_a, l1_a, cx), "RENAMED");
+        assert_eq!(text(&f, cx), "RENAMED");
+        assert!(!cx.update(|_, cx| {
+            insp.read(cx)
+                .has_pending_valid_draft(fx_a.document.entity_id(), cx)
+        }));
+
+        // 2. Whitespace-only draft is invalid: not reported as valid pending draft and discarded.
+        type_draft(&f, "   ", cx);
+        assert!(!cx.update(|_, cx| {
+            insp.read(cx)
+                .has_pending_valid_draft(fx_a.document.entity_id(), cx)
+        }));
+        cx.update(|window, cx| {
+            insp.update(cx, |insp, cx| {
+                insp.flush_and_discard_invalid_drafts(Some(window), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(label_text(&fx_a, l1_a, cx), "RENAMED");
+        assert_eq!(text(&f, cx), "RENAMED");
+
+        // 3. Selection change (Label -> Label) commits outgoing label draft.
+        type_draft(&f, "CLK_0", cx);
+        select(&fx_a, &[ItemId::Label(l2_a)], cx);
+        assert_eq!(label_text(&fx_a, l1_a, cx), "CLK_0");
+
+        // 4. Selection change (Label -> Part) commits outgoing label draft.
+        let f2 = name_field(cx);
+        type_draft(&f2, "DATA_0", cx);
+        select(&fx_a, &[ItemId::Part(r1_a)], cx);
+        assert_eq!(label_text(&fx_a, l2_a, cx), "DATA_0");
+
+        // 5. Clearing selection commits outgoing label draft.
+        select(&fx_a, &[ItemId::Label(l1_a)], cx);
+        let f3 = name_field(cx);
+        type_draft(&f3, "CLK_1", cx);
+        select(&fx_a, &[], cx);
+        assert_eq!(label_text(&fx_a, l1_a, cx), "CLK_1");
+
+        // 6. Tab switch commits outgoing tab A label draft and never mutates tab B's LabelId(0).
+        let doc_b = cx
+            .update(|window, cx| h.workspace.update(cx, |ws, cx| ws.new_document(window, cx)))
+            .expect("second tab opens");
+        cx.run_until_parked();
+        let fx_b = Fx {
+            document: doc_b.clone(),
+            doc: cx.update(|_, cx| doc_b.read(cx).doc().clone()),
+            overlay: cx.update(|_, cx| doc_b.read(cx).canvas().read(cx).overlay().unwrap()),
+        };
+        let l1_b = add_global(&fx_b, Pt { x: 0, y: 0 }, "TAB_B", cx);
+        assert_eq!(l1_a, l1_b, "both tabs share local LabelId(0)");
+
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(0, window, cx)));
+        cx.run_until_parked();
+        select(&fx_a, &[ItemId::Label(l1_a)], cx);
+        let f4 = name_field(cx);
+        type_draft(&f4, "CLK_TAB_A", cx);
+        cx.update(|window, cx| h.workspace.update(cx, |ws, cx| ws.activate(1, window, cx)));
+        cx.run_until_parked();
+
+        assert_eq!(label_text(&fx_a, l1_a, cx), "CLK_TAB_A");
+        assert_eq!(label_text(&fx_b, l1_b, cx), "TAB_B");
     }
 }
