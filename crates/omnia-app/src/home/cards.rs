@@ -671,6 +671,15 @@ fn render_projects(
     } else {
         "Folders of .omnia sheets you have opened."
     };
+    let mut new_project = TextButton::new("home-new-project", "+ New project")
+        .variant(ButtonVariant::Primary)
+        .height(px(36.0))
+        .padding_x(px(14.0))
+        .radius(px(9.0))
+        .on_click(cx.listener(|_, _, _, cx| cx.emit(HomeEvent::NewProject)));
+    if let Some(shortcut) = keymap::shortcut_label("file.new_project") {
+        new_project = new_project.shortcut(shortcut);
+    }
     let header = div()
         .flex()
         .flex_row()
@@ -681,6 +690,7 @@ fn render_projects(
             Some(subtitle.into()),
             active,
         )))
+        .child(new_project)
         .child(
             TextButton::new("home-add-folder", "Add folder\u{2026}")
                 .variant(ButtonVariant::Plain)
@@ -694,11 +704,11 @@ fn render_projects(
         return column.child(dashed_band(
             "home-projects-empty",
             "No project folders yet",
-            "Add a folder of .omnia designs, or save a design into one.",
+            "Create one, or add a folder of .omnia designs you already have.",
             active,
         ));
     }
-    let saved: Vec<AnyElement> = home
+    let mut saved: Vec<AnyElement> = home
         .saved_projects()
         .iter()
         .enumerate()
@@ -724,7 +734,7 @@ fn render_projects(
             )
         })
         .collect();
-    let recent: Vec<AnyElement> = home
+    let mut recent: Vec<AnyElement> = home
         .projects
         .iter()
         .enumerate()
@@ -759,6 +769,13 @@ fn render_projects(
         })
         .collect();
     let recent_heading = any_saved && !recent.is_empty();
+    // The dashed card follows the project cards, or the recent folders when none is saved.
+    let new_card = new_project_card(active, window, cx);
+    if any_saved {
+        saved.push(new_card);
+    } else {
+        recent.push(new_card);
+    }
     column
         .when(any_saved, |this| {
             this.child(chunk_into_rows(saved, cols, HOME_CARD_GAP))
@@ -778,6 +795,9 @@ fn render_projects(
             this.child(chunk_into_rows(recent, cols, HOME_CARD_GAP))
         })
 }
+
+/// Height of a folder card, and of the dashed card beside them.
+const FOLDER_CARD_HEIGHT: f32 = 132.0;
 
 /// What one folder card on `Projects` shows.
 struct FolderCard {
@@ -829,7 +849,7 @@ fn folder_card(
     .role(Role::Button)
     .aria_label(SharedString::from(format!("{name}, {detail}")))
     .w_full()
-    .h(px(132.0))
+    .h(px(FOLDER_CARD_HEIGHT))
     .p(px(16.0))
     .rounded(px(HOME_CARD_RADIUS))
     .bg(theme::color(active.bg_sheet))
@@ -979,22 +999,75 @@ fn dashed_band(
 
 /// The dashed `+ New blank sheet` companion card (`Home · first design`).
 fn new_sheet_card(active: &Theme, window: &mut Window, cx: &mut Context<HomeScreen>) -> AnyElement {
+    let card = DashedCard {
+        id: "home-new-sheet-card",
+        title: "New blank sheet",
+        detail: "Empty IEEE schematic",
+        action: "file.new",
+        height: HOME_CARD_HEIGHT,
+        event: || HomeEvent::NewDesign,
+    };
+    dashed_card(card, active, window, cx)
+}
+
+/// The dashed `+ New project` card after the project cards (`UD15`, `UD26`).
+fn new_project_card(
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> AnyElement {
+    let card = DashedCard {
+        id: "home-new-project-card",
+        title: "New project",
+        detail: "Create a project folder",
+        action: "file.new_project",
+        height: FOLDER_CARD_HEIGHT,
+        event: || HomeEvent::NewProject,
+    };
+    dashed_card(card, active, window, cx)
+}
+
+/// A dashed card that makes something new.
+struct DashedCard {
+    id: &'static str,
+    title: &'static str,
+    detail: &'static str,
+    /// The command whose shortcut follows `detail`.
+    action: &'static str,
+    height: f32,
+    event: fn() -> HomeEvent,
+}
+
+fn dashed_card(
+    card: DashedCard,
+    active: &Theme,
+    window: &mut Window,
+    cx: &mut Context<HomeScreen>,
+) -> AnyElement {
     let home = cx.entity();
-    let shortcut: SharedString = keymap::shortcut_label("file.new")
-        .map(|keys| format!("Empty IEEE schematic \u{b7} {keys}"))
-        .unwrap_or_else(|| "Empty IEEE schematic".to_owned())
+    let DashedCard {
+        id,
+        title,
+        detail,
+        action,
+        height,
+        event,
+    } = card;
+    let detail: SharedString = keymap::shortcut_label(action)
+        .map(|keys| format!("{detail} \u{b7} {keys}"))
+        .unwrap_or_else(|| detail.to_owned())
         .into();
     interactive_surface(
-        "home-new-sheet-card",
-        "home-new-sheet-card",
-        move |_, cx| home.update(cx, |_, cx| cx.emit(HomeEvent::NewDesign)),
+        id,
+        id,
+        move |_, cx| home.update(cx, |_, cx| cx.emit(event())),
         window,
         cx,
     )
     .role(Role::Button)
-    .aria_label("New blank sheet")
+    .aria_label(title)
     .w_full()
-    .h(px(HOME_CARD_HEIGHT))
+    .h(px(height))
     .rounded(px(HOME_CARD_RADIUS))
     .border_1()
     .border_dashed()
@@ -1022,14 +1095,14 @@ fn new_sheet_card(active: &Theme, window: &mut Window, cx: &mut Context<HomeScre
             .font_weight(FontWeight::SEMIBOLD)
             .text_size(px(14.0))
             .text_color(theme::color(active.text_primary))
-            .child("New blank sheet"),
+            .child(title),
     )
     .child(
         div()
             .font_family(fonts::MONO)
             .text_size(px(11.0))
             .text_color(theme::color(active.text_secondary))
-            .child(shortcut),
+            .child(detail),
     )
     .into_any_element()
 }

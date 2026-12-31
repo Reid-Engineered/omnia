@@ -925,7 +925,7 @@ pub(crate) fn parse_and_validate_solver_options(
     Ok(options)
 }
 
-fn inline_error_banner(
+pub(super) fn inline_error_banner(
     id: &'static str,
     message: SharedString,
     active: &omnia_theme::Theme,

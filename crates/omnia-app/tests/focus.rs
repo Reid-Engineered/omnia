@@ -13,12 +13,12 @@ use omnia_app::{
         ACTIONS, About, AcSweepAnalysis, AskBeforeAgentEdits, BrowseComponents, CanvasEdits,
         CloseTab, CommandState, Copy, CreateComponent, Cut, CycleSimEngine, DcOpAnalysis,
         DcSweepAnalysis, Delete, InstrumentKind, KeyContext, MirrorHorizontal, MirrorVertical,
-        NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGround, PlaceNetLabel,
-        PlacePart, PlaceWire, Preferences, PreviousTab, Print, Quit, Redo, ReportsUnavailable,
-        Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome,
-        ShowShortcuts, SimState, StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults,
-        ToggleSpreadsheet, ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea,
-        ZoomFit, ZoomIn, ZoomOut, action_spec, toolbar_actions,
+        NewDocument, NewProject, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGround,
+        PlaceNetLabel, PlacePart, PlaceWire, Preferences, PreviousTab, Print, Quit, Redo,
+        ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs, ScreenKind, SelectAll, SelectTool,
+        SetTheme, ShowHome, ShowShortcuts, SimState, StopSimulation, ToggleFullScreen,
+        ToggleInstrument, ToggleResults, ToggleSpreadsheet, ToggleToolbox, ToolbarGroup, TopMenu,
+        TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn, ZoomOut, action_spec, toolbar_actions,
     },
     chrome::{
         menu_bar::{MenuBar, MenuBarMode},
@@ -839,6 +839,7 @@ impl Render for SpyRoot {
             );
 
         root = on_spy::<NewDocument>(root, &self.executed);
+        root = on_spy::<NewProject>(root, &self.executed);
         root = on_spy::<Open>(root, &self.executed);
         root = on_spy::<OpenRecent>(root, &self.executed);
         root = on_spy::<Save>(root, &self.executed);
