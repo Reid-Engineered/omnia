@@ -29,7 +29,7 @@ done
 phase=Preflight
 fail() { printf '%s refused: %s\n' "$phase" "$*" >&2; exit 1; }
 
-for tool in awk date cat cmp ps uname lscpu free grep rustc cargo sha256sum git timeout python3 tar mktemp seq kscreen-doctor sleep; do
+for tool in awk cut date cat cmp ps uname lscpu free grep rustc cargo sha256sum git timeout python3 tar mktemp seq kscreen-doctor sleep; do
     command -v "$tool" >/dev/null || fail "missing tool: $tool"
 done
 [[ $(uname -s) == Linux ]] || fail 'requires Linux on Orion (only the reference machine certifies budgets)'
@@ -97,14 +97,25 @@ check_baloo() {
 check_power
 check_baloo
 
-read_edp_scale() {
+# Prints "SCALE WIDTH HEIGHT HZ" of eDP-1, and fails unless it is the only enabled output: with a
+# second one the window could open there, at that output's scale and refresh rate.
+read_edp() {
     kscreen-doctor --json | python3 -B -c '
 import json, sys
-outputs = json.load(sys.stdin).get("outputs", [])
-edp = next((o for o in outputs if o.get("name") == "eDP-1"), None)
-if edp is None or not edp.get("enabled"):
-    raise SystemExit(1)
-print(edp.get("scale", ""))'
+enabled = [o for o in json.load(sys.stdin).get("outputs", []) if o.get("enabled")]
+if [o.get("name") for o in enabled] != ["eDP-1"]:
+    raise SystemExit("enabled outputs: " + str([o.get("name") for o in enabled]))
+edp = enabled[0]
+mode = next(m for m in edp["modes"] if m["id"] == edp["currentModeId"])
+print(edp["scale"], mode["size"]["width"], mode["size"]["height"], round(mode["refreshRate"]))'
+}
+read_edp_scale() { read_edp | cut -d" " -f1; }
+check_panel() { # $1 = expected scale, empty for any
+    local panel scale mode
+    panel=$(read_edp) || fail 'eDP-1 must be the only enabled output'
+    read -r scale mode <<< "$panel"
+    [[ $mode == '1920 1080 60' ]] || fail "eDP-1 must run 1920x1080 at 60 Hz, got: $mode"
+    [[ -z $1 ]] || scale_matches "$scale" "$1" || fail "eDP-1 scale is $scale, expected $1"
 }
 
 scale_matches() {
@@ -115,7 +126,8 @@ raise SystemExit(0 if math.isfinite(a) and math.isfinite(b) and abs(a - b) < 1e-
 }
 
 [[ ${XDG_SESSION_TYPE:-} == wayland && -n ${WAYLAND_DISPLAY:-} ]] || fail 'requires the local Wayland session'
-original_scale=$(read_edp_scale) || fail 'eDP-1 panel missing or disabled'
+check_panel ''
+original_scale=$(read_edp_scale)
 [[ $original_scale =~ ^[0-9]+(\.[0-9]+)?$ ]] || fail 'invalid eDP-1 panel scale'
 
 check_checkout_clean() {
@@ -209,6 +221,7 @@ conditions() {
     elif command -v balooctl >/dev/null; then
         LC_ALL=C balooctl status 2>&1 || true
     fi
+    printf 'eDP-1 (only output) scale, width, height, Hz: %s\n' "$(read_edp)"
     cat /proc/loadavg
     ps -eo pid,ppid,comm,pcpu --sort=-pcpu
 }
@@ -227,6 +240,7 @@ sha256sum "$bench_bin" > "$attempt/binary-before.sha256"
     git status --short -- . ':!docs/measurements/U9.5/attempt-*'
     sha256sum \
         crates/omnia-bench/Cargo.toml \
+        crates/omnia-bench/src/harness.rs \
         crates/omnia-bench/src/ui.rs \
         crates/omnia-bench/src/start.rs \
         crates/omnia-bench/src/main.rs \
@@ -254,6 +268,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     local args
     check_power
     check_baloo
+    check_panel "$factor"
     conditions > "$attempt/$tag.before.txt"
     printf '%s\n' "$tag" >> "$attempt/order.txt"
     case $name in
@@ -266,6 +281,7 @@ run_case() { # $1 = scale, $2 = size, $3 = tag, $4 = case
     conditions > "$attempt/$tag.after.txt"
     check_power
     check_baloo
+    check_panel "$factor"
     (( result == 0 )) || {
         printf 'Invocation failed (%s): %s; incomplete campaign\n' "$result" "$tag" >&2
         exit "$result"
@@ -283,8 +299,7 @@ for scale in 100 125; do
     fi
     kscreen-doctor "output.eDP-1.scale.$factor"
     sleep 3
-    actual_scale=$(read_edp_scale) || fail "failed to read back eDP-1 scale after setting $factor"
-    scale_matches "$actual_scale" "$factor" || fail "eDP-1 scale did not apply (expected $factor, got $actual_scale)"
+    check_panel "$factor"
     mkdir -p "$attempt/s$scale"
     for rep in $(seq 1 10); do
         for slot in "${!cases[@]}"; do

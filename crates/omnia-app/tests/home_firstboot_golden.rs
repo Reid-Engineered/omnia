@@ -444,6 +444,7 @@ fn build_fixtures(root: &Path) -> Fixtures {
 /// globals the shell reads (`Prefs`, `RecentFiles`, `RecoveryDir`) are set just before it is
 /// built; the scale-factor shots of one scene reuse the same shell.
 struct Probe {
+    fixture_root: PathBuf,
     fixtures: Fixtures,
     current: (Scene, usize),
     shown: Option<((Scene, usize), Entity<Shell>)>,
@@ -488,11 +489,13 @@ impl Probe {
     }
 
     fn build_shell(
-        &self,
+        &mut self,
         scene: Scene,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Shell> {
+        // Labels such as "2 hours ago" count from now, so a slow run must not age the fixtures.
+        self.fixtures = build_fixtures(&self.fixture_root);
         self.install_globals(scene, self.current.1, cx);
         let workspace = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
         let shell = if scene == Scene::FirstBoot {
@@ -676,7 +679,9 @@ fn main() {
         // box: the harness opens it larger to hold the box at 1.5 on any display.
         window.resize(content);
         let fixtures = build_fixtures(&fixture_root);
+        let fixture_root = fixture_root.clone();
         cx.new(|_| Probe {
+            fixture_root,
             fixtures,
             current: (Scene::Home, 0),
             shown: None,

@@ -553,6 +553,7 @@ fn render_designs(
                 .height(px(36.0))
                 .padding_x(px(14.0))
                 .radius(px(9.0))
+                .focus_handle(&home.show_more_focus)
                 .on_click(cx.listener(|this, _, window, cx| this.show_more_designs(window, cx))),
             ),
         )

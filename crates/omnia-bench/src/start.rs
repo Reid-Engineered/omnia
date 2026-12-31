@@ -6,7 +6,7 @@
 //! creation, loading, GPUI and DirectX start-up and the first frame.
 
 use crate::compare::SCHEMA;
-use crate::harness::READY_LINE;
+use crate::harness::{READY_LINE, WINDOW_LINE};
 use crate::scene::Sheet;
 use crate::stats::round;
 use crate::ui;
@@ -38,6 +38,7 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
         .home_recent
         .map(|recent| ui::HomeSeed::new(recent, config.home_projects))
         .transpose()?;
+    let mut windows = Vec::new();
     for run in 0..config.runs {
         let size = format!("{}x{}", config.size.0, config.size.1);
         let mut args = vec![
@@ -57,7 +58,7 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
         if let (Some(dir), Some(recent)) = (&state_dir, &recent_text) {
             args.extend(["--home", "--recent", recent]);
             args.extend(["--projects", &projects_text, "--state"]);
-            args.push(dir.to_str().ok_or("state directory is not UTF-8")?);
+            args.push(dir.root().to_str().ok_or("state directory is not UTF-8")?);
         }
         let begin = Instant::now();
         let mut child = Command::new(&exe)
@@ -69,32 +70,34 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
             .map_err(|e| format!("spawn start-child: {e}"))?;
         let stdout = child.stdout.take().ok_or("child has no stdout")?;
         let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
+            let mut facts = None;
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 if line.trim() == READY_LINE {
                     let _ = tx.send(Instant::now());
+                } else if let Some(json) = line.strip_prefix(WINDOW_LINE) {
+                    facts = serde_json::from_str::<Value>(json).ok();
                 }
             }
+            facts
         });
         let ready = match rx.recv_timeout(CHILD_TIMEOUT) {
             Ok(at) => at,
             Err(_) => {
                 let _ = child.kill();
-                if let Some(dir) = &state_dir {
-                    ui::remove_home_state(dir);
-                }
+                let _ = child.wait();
                 return Err(format!(
                     "run {run}: no first frame within {CHILD_TIMEOUT:?}"
                 ));
             }
         };
         samples_ms.push(ready.duration_since(begin).as_secs_f64() * 1000.0);
-        let exited = wait_for_exit(&mut child, run);
-        if let Some(dir) = &state_dir {
-            ui::remove_home_state(dir);
+        wait_for_exit(&mut child, run)?;
+        let facts = reader.join().map_err(|_| "the stdout reader panicked")?;
+        if config.shell || config.home_recent.is_some() {
+            windows.push(facts.ok_or(format!("run {run}: start-child described no window"))?);
         }
-        exited?;
     }
 
     let mut sorted = samples_ms.clone();
@@ -120,6 +123,8 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
             "arch": std::env::consts::ARCH,
             "logical_cpus": std::thread::available_parallelism().map_or(0, |n| n.get()),
         },
+        // One entry per run, as the child saw its window; empty for a plain sheet.
+        "windows": windows,
         "samples_ms": samples_ms.iter().map(|&s| round(s)).collect::<Vec<_>>(),
         "metrics": {
             "start_ms": {
@@ -138,6 +143,7 @@ fn wait_for_exit(child: &mut Child, run: u32) -> Result<(), String> {
             Some(status) => return Err(format!("run {run}: start-child exited with {status}")),
             None if Instant::now() > deadline => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("run {run}: start-child did not quit"));
             }
             None => std::thread::sleep(Duration::from_millis(5)),

@@ -325,7 +325,8 @@ impl HomeScreen {
 
     pub(super) fn show_more_designs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_project.shown += PROJECT_PAGE;
-        if self.filtered_cards().1.len() <= self.open_project.shown {
+        let last_page = self.filtered_cards().1.len() <= self.open_project.shown;
+        if last_page && self.show_more_focus.is_focused(window) {
             // `Show more` goes away with the last page, and focus must not go with it (`UINV12`).
             self.focus_handle.focus(window, cx);
         }
@@ -1153,16 +1154,37 @@ mod tests {
         assert!(cx.debug_bounds("home-recent-card-0").is_some());
         assert!(cx.debug_bounds("home-recent-card-1").is_none());
 
+        // A click on Show more leaves the keyboard in the search field.
+        cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(20_000.0)));
+        cx.simulate_keystrokes("backspace backspace");
+        cx.run_until_parked();
+        let search_is_focused = |home: &Entity<HomeScreen>, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                let field = home.read(cx).search_field.read(cx);
+                gpui::Focusable::focus_handle(field, cx).is_focused(window)
+            })
+        };
+        assert!(search_is_focused(&home, cx));
+        click_on(cx, "home-show-more");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("home-show-more").is_none());
+        assert!(search_is_focused(&home, cx));
+
+        // With the button itself focused, the keyboard stays on Home when it goes (UINV12).
+        cx.simulate_keystrokes("backspace backspace");
         cx.update(|window, cx| {
             home.update(cx, |home, cx| {
-                home.search_query.clear();
-                home.show_more_designs(window, cx);
+                home.open_project.shown = PROJECT_PAGE;
+                home.show_more_focus.focus(window, cx);
+                cx.notify();
             })
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("home-show-more").is_some());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
         assert_eq!(read(&home, cx), PROJECT_PAGE + 6);
         assert!(cx.update(|_, cx| home.read(cx).is_settled()));
-        // The button is gone, so the keyboard stays on Home (UINV12).
         assert!(cx.debug_bounds("home-show-more").is_none());
         cx.update(|window, cx| assert!(home.read(cx).focus_handle.is_focused(window)));
 

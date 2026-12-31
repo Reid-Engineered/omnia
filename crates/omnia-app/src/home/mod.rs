@@ -228,6 +228,8 @@ pub struct HomeScreen {
     templates: Vec<TemplateItem>,
     toast_layer: Option<Entity<ToastLayer>>,
     focus_handle: FocusHandle,
+    /// Held by `Show more`, which goes away with a project's last page.
+    show_more_focus: FocusHandle,
     chirp_cache: cards::ChirpCache,
     renders: u64,
     _search_subscription: Subscription,
@@ -309,6 +311,7 @@ impl HomeScreen {
             templates: Vec::new(),
             toast_layer,
             focus_handle: cx.focus_handle(),
+            show_more_focus: cx.focus_handle(),
             chirp_cache: Rc::new(RefCell::new(None)),
             renders: 0,
             _search_subscription: search_subscription,
