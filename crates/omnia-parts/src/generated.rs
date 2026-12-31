@@ -476,6 +476,820 @@ static PART_ISOURCE_HDC_PARAMS: &[BuiltinParamSpec] = &[
     },
 ];
 
+static PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H571DA67B_HF8E3_H49F5_H95D3_H43A1F04E2301_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_LP_H571DA67B_HF8E3_H49F5_H95D3_H43A1F04E2301_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H571DA67B_HF8E3_H49F5_H95D3_H43A1F04E2301_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HA_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HA_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HA_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HA_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HA_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HA_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HA_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HA_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HA_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: -5_080_000,
+        y: 0,
+    },
+    Pt { x: 5_080_000, y: 0 },
+];
+
+static PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "a",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "k",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HA_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HA_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HA_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HC_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HA_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HA_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HA_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HB_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HB_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HB_PARAMS: &[BuiltinParamSpec] = &[];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HC_LOCAL_PINS: &[Pt] = &[
+    Pt {
+        x: 2_540_000,
+        y: 7_620_000,
+    },
+    Pt {
+        x: -7_620_000,
+        y: 0,
+    },
+    Pt {
+        x: 2_540_000,
+        y: -7_620_000,
+    },
+];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HC_PINS: &[BuiltinPin] = &[
+    BuiltinPin {
+        number: "1",
+        name: "c",
+        role: PinRole::Passive,
+    },
+    BuiltinPin {
+        number: "2",
+        name: "b",
+        role: PinRole::Input,
+    },
+    BuiltinPin {
+        number: "3",
+        name: "e",
+        role: PinRole::Passive,
+    },
+];
+
+static PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HC_PARAMS: &[BuiltinParamSpec] = &[];
+
 static PART_MOSFET_HNMOS_HENH_LOCAL_PINS: &[Pt] = &[
     Pt {
         x: 2_540_000,
@@ -2172,6 +2986,1098 @@ pub static BUILTINS: &[BuiltinPart] = &[
             terminals: &[0, 1],
         },
         license: None,
+    },
+    BuiltinPart {
+        id: "lp-07af776f-e2f9-4e0c-9a66-f0f25159bace",
+        source_id: "omnia:lp-07af776f-e2f9-4e0c-9a66-f0f25159bace",
+        content_hash: [
+            0x6b, 0xa4, 0x98, 0xa9, 0x49, 0x99, 0xe0, 0x8f, 0x25, 0xfb, 0xb1, 0x8d, 0xfa, 0x91,
+            0xd8, 0xd7, 0x19, 0xd2, 0x8e, 0x58, 0xe7, 0xd6, 0x38, 0xfe, 0x7f, 0xad, 0x07, 0x38,
+            0x4c, 0xb7, 0x1c, 0x18,
+        ],
+        name: "1N4006-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4006-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_PINS,
+        params: PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-245e3863-f3e1-4276-a5eb-74b54f603f9e",
+        source_id: "omnia:lp-245e3863-f3e1-4276-a5eb-74b54f603f9e",
+        content_hash: [
+            0xdb, 0x2d, 0x3a, 0x48, 0x30, 0x4a, 0x67, 0xec, 0xb6, 0xb7, 0x39, 0x36, 0x5a, 0x80,
+            0x2e, 0xad, 0xc2, 0x1e, 0x53, 0x28, 0x7c, 0x1b, 0x6b, 0xae, 0x3d, 0xbd, 0xff, 0xa8,
+            0x84, 0x8c, 0x82, 0x92,
+        ],
+        name: "1N4001-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4001-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_PINS,
+        params: PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-3a8bbc03-9061-407c-8341-7a5349f370fc",
+        source_id: "omnia:lp-3a8bbc03-9061-407c-8341-7a5349f370fc",
+        content_hash: [
+            0x1c, 0x83, 0xac, 0x45, 0x36, 0x6e, 0xc2, 0xf7, 0x43, 0x76, 0xb6, 0xb8, 0x22, 0x1e,
+            0x5d, 0xa6, 0xae, 0xdb, 0xbc, 0x2c, 0x74, 0x51, 0xb9, 0xdb, 0x01, 0xda, 0x98, 0x32,
+            0x44, 0xe9, 0x93, 0xe0,
+        ],
+        name: "1N4002-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4002-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_PINS,
+        params: PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-491c16df-8aac-468f-b6ba-d8778041116c",
+        source_id: "omnia:lp-491c16df-8aac-468f-b6ba-d8778041116c",
+        content_hash: [
+            0xa9, 0x4e, 0x9f, 0x15, 0xba, 0x2d, 0xbf, 0x7f, 0xad, 0xa9, 0x02, 0x19, 0xac, 0x35,
+            0xbd, 0x61, 0x6b, 0x7c, 0x97, 0xc0, 0x1b, 0x2e, 0xe8, 0x93, 0x87, 0x01, 0xe9, 0x1f,
+            0xdf, 0xad, 0xcf, 0x92,
+        ],
+        name: "1N4148 (approx.)",
+        category: "Diodes",
+        description: "Switching diode. Generic simulation only. No device-specific ratings (DO-35). Package pins a=2, k=1",
+        tags: &["Diotec Semiconductor", "1N4148", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/1n4148.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_PINS,
+        params: PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "DIODE_SIGNAL",
+            terminals: &[0, 1],
+            spice: ".model DIODE_SIGNAL D(\n+ IS=2.52e-9 N=1.752 RS=0.568 CJO=4e-12 VJ=0.7 M=0.333\n+ TT=20e-9 BV=100 IBV=1e-4)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/diode-signal.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-56760afd-f7f9-4597-aac9-0ece726d4b88",
+        source_id: "omnia:lp-56760afd-f7f9-4597-aac9-0ece726d4b88",
+        content_hash: [
+            0x47, 0x0e, 0xbf, 0xef, 0x1a, 0xea, 0xbb, 0xd0, 0xe8, 0x69, 0x5b, 0x6c, 0x48, 0x88,
+            0x20, 0xcf, 0xbf, 0x24, 0xe8, 0x20, 0x3e, 0xeb, 0xee, 0x05, 0x03, 0x91, 0xc9, 0xc2,
+            0xa8, 0x19, 0x98, 0xe2,
+        ],
+        name: "1N4004-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4004-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_PINS,
+        params: PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-571da67b-f8e3-49f5-95d3-43a1f04e2301-b",
+        source_id: "omnia:lp-571da67b-f8e3-49f5-95d3-43a1f04e2301-b",
+        content_hash: [
+            0x3d, 0xb9, 0x4e, 0xd0, 0xc4, 0x3a, 0xfd, 0xf4, 0x18, 0x62, 0x0f, 0x45, 0xc6, 0x37,
+            0x8e, 0x64, 0x80, 0x73, 0x49, 0x02, 0xfc, 0x47, 0x2f, 0x49, 0x93, 0x3b, 0x07, 0x47,
+            0x1f, 0x8a, 0xa3, 0x7b,
+        ],
+        name: "BC546B (approx.)",
+        category: "Transistors",
+        description: "NPN transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC546B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc546.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: false,
+        local_pins: PART_LP_H571DA67B_HF8E3_H49F5_H95D3_H43A1F04E2301_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_H571DA67B_HF8E3_H49F5_H95D3_H43A1F04E2301_HB_PINS,
+        params: PART_LP_H571DA67B_HF8E3_H49F5_H95D3_H43A1F04E2301_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_NPN_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_NPN_B NPN(IS=10f BF=280 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-a",
+        source_id: "omnia:lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-a",
+        content_hash: [
+            0xf3, 0x1b, 0x7a, 0xcc, 0x53, 0xcf, 0x67, 0x3b, 0x71, 0x59, 0x0a, 0x53, 0x79, 0xce,
+            0x18, 0x2b, 0xf4, 0x0c, 0xff, 0x27, 0x51, 0x21, 0x08, 0xd6, 0x30, 0x88, 0x16, 0xf9,
+            0xf1, 0xfb, 0xd5, 0xe7,
+        ],
+        name: "BC556A (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group A. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC556A", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HA_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HA_PINS,
+        params: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HA_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_A",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_A PNP(IS=10f BF=150 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-b",
+        source_id: "omnia:lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-b",
+        content_hash: [
+            0xce, 0xb4, 0x01, 0x85, 0xa8, 0x4f, 0x92, 0x8e, 0xc3, 0x03, 0x9a, 0x3d, 0x12, 0xcb,
+            0xaf, 0x00, 0x14, 0x1d, 0x4a, 0xdf, 0xae, 0xd4, 0x6b, 0x7a, 0xc6, 0xb4, 0x43, 0xbf,
+            0x27, 0x75, 0xe2, 0x8e,
+        ],
+        name: "BC556B (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC556B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HB_PINS,
+        params: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_B PNP(IS=10f BF=280 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-c",
+        source_id: "omnia:lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-c",
+        content_hash: [
+            0xa1, 0x38, 0x63, 0x18, 0x00, 0xea, 0x4c, 0xd3, 0xbe, 0xe7, 0x51, 0x13, 0x1b, 0x12,
+            0x1d, 0x7a, 0x5b, 0xf1, 0xc8, 0x84, 0x44, 0x7b, 0x12, 0x34, 0x41, 0xac, 0x94, 0xa0,
+            0xa9, 0x65, 0xd0, 0xa9,
+        ],
+        name: "BC556C (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group C. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC556C", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HC_PINS,
+        params: PART_LP_H7C50E800_H1C49_H4A11_HA916_HA1A49F7BF245_HC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_C",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_C PNP(IS=10f BF=500 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-a6ccfdbb-0ddd-4861-8876-d280f4713821",
+        source_id: "omnia:lp-a6ccfdbb-0ddd-4861-8876-d280f4713821",
+        content_hash: [
+            0x7c, 0xd6, 0x85, 0xa6, 0x29, 0x19, 0x1d, 0xa8, 0xa7, 0xa8, 0x01, 0x8f, 0x53, 0xf1,
+            0x21, 0x4c, 0x60, 0xdb, 0xee, 0xeb, 0x7b, 0x84, 0x97, 0x70, 0x6f, 0xe8, 0x13, 0xaa,
+            0x2e, 0xf9, 0xf3, 0xc8,
+        ],
+        name: "1N4007-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4007-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_PINS,
+        params: PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-a",
+        source_id: "omnia:lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-a",
+        content_hash: [
+            0x2b, 0x4b, 0x0a, 0xa7, 0xfb, 0x98, 0x71, 0x37, 0xfb, 0xa6, 0xef, 0x09, 0x35, 0xb0,
+            0xdd, 0x44, 0x76, 0xf6, 0x06, 0x85, 0x0f, 0x1a, 0x41, 0xce, 0x76, 0x85, 0x90, 0xd8,
+            0xa8, 0x5c, 0x47, 0xae,
+        ],
+        name: "BC558A (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group A. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC558A", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HA_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HA_PINS,
+        params: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HA_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_A",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_A PNP(IS=10f BF=150 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-b",
+        source_id: "omnia:lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-b",
+        content_hash: [
+            0x93, 0x88, 0xe7, 0x0a, 0x66, 0x6a, 0x07, 0x60, 0xec, 0xa4, 0x0d, 0xb7, 0x9a, 0x3c,
+            0x39, 0xde, 0xeb, 0x37, 0xef, 0x7e, 0xcc, 0xa1, 0xe1, 0x04, 0xe0, 0x62, 0x41, 0x69,
+            0x48, 0xe8, 0xe7, 0x1a,
+        ],
+        name: "BC558B (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC558B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HB_PINS,
+        params: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_B PNP(IS=10f BF=280 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-c",
+        source_id: "omnia:lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-c",
+        content_hash: [
+            0xdf, 0x82, 0x8f, 0xb5, 0x4d, 0x0c, 0x99, 0x29, 0x0f, 0xf7, 0xd1, 0xc9, 0x2c, 0x2c,
+            0xf1, 0x34, 0x00, 0x07, 0x91, 0xbf, 0xcd, 0xf9, 0x8a, 0x06, 0x98, 0x16, 0x7d, 0x04,
+            0x02, 0x9e, 0x8f, 0xb0,
+        ],
+        name: "BC558C (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group C. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC558C", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HC_PINS,
+        params: PART_LP_HC724D4E6_HE4F4_H4C90_H9687_HDD63B986A75B_HC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_C",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_C PNP(IS=10f BF=500 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-c8f8f6c2-f57e-44e1-a293-7b559f20eee4-b",
+        source_id: "omnia:lp-c8f8f6c2-f57e-44e1-a293-7b559f20eee4-b",
+        content_hash: [
+            0x76, 0xad, 0xc8, 0x41, 0x62, 0x81, 0x8f, 0x29, 0x42, 0xc4, 0x00, 0x49, 0x11, 0xdb,
+            0x1b, 0x03, 0x30, 0x03, 0x99, 0x09, 0xa3, 0x77, 0x69, 0xeb, 0xaf, 0xbd, 0xab, 0x7d,
+            0x73, 0xe9, 0xa9, 0xc0,
+        ],
+        name: "BC547B (approx.)",
+        category: "Transistors",
+        description: "NPN transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC547B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc546.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: false,
+        local_pins: PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HB_PINS,
+        params: PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_NPN_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_NPN_B NPN(IS=10f BF=280 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-c8f8f6c2-f57e-44e1-a293-7b559f20eee4-c",
+        source_id: "omnia:lp-c8f8f6c2-f57e-44e1-a293-7b559f20eee4-c",
+        content_hash: [
+            0xe3, 0xdd, 0xcd, 0x76, 0x99, 0xa7, 0x23, 0xc2, 0x3f, 0x42, 0xca, 0x00, 0x22, 0xff,
+            0xd4, 0x19, 0x61, 0x27, 0xb1, 0x1a, 0xd2, 0x51, 0x0a, 0xfe, 0x2d, 0xe8, 0x69, 0xbe,
+            0xf0, 0x46, 0xd8, 0xcf,
+        ],
+        name: "BC547C (approx.)",
+        category: "Transistors",
+        description: "NPN transistor, gain group C. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC547C", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc546.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: false,
+        local_pins: PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HC_PINS,
+        params: PART_LP_HC8F8F6C2_HF57E_H44E1_HA293_H7B559F20EEE4_HC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_NPN_C",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_NPN_C NPN(IS=10f BF=500 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-d926d8f6-8c70-4d07-a862-d6bd00cb3c49",
+        source_id: "omnia:lp-d926d8f6-8c70-4d07-a862-d6bd00cb3c49",
+        content_hash: [
+            0xf6, 0x39, 0x64, 0xb9, 0x5e, 0xb4, 0x41, 0xc0, 0x21, 0x06, 0xfd, 0x73, 0xdb, 0xb1,
+            0xa8, 0xe4, 0x25, 0xc0, 0x5b, 0x2a, 0x98, 0x02, 0xf4, 0x24, 0xce, 0x00, 0xeb, 0x1a,
+            0x6c, 0x12, 0xc3, 0x7e,
+        ],
+        name: "1N4003-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4003-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_PINS,
+        params: PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-a",
+        source_id: "omnia:lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-a",
+        content_hash: [
+            0x75, 0x65, 0x14, 0x23, 0x91, 0xc1, 0x57, 0xb0, 0x43, 0xf9, 0x02, 0xa6, 0x36, 0x65,
+            0xa7, 0xa3, 0xea, 0xdf, 0xa2, 0xcd, 0x9f, 0x53, 0x08, 0x7f, 0x04, 0x05, 0x97, 0xff,
+            0x8a, 0x76, 0xf7, 0xc0,
+        ],
+        name: "BC549A (approx.)",
+        category: "Transistors",
+        description: "NPN transistor, gain group A. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC549A", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc546.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: false,
+        local_pins: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HA_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HA_PINS,
+        params: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HA_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_NPN_A",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_NPN_A NPN(IS=10f BF=150 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-b",
+        source_id: "omnia:lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-b",
+        content_hash: [
+            0x7a, 0x3d, 0x49, 0xf3, 0xf8, 0x32, 0x9e, 0xce, 0x6e, 0xbf, 0xc1, 0x42, 0xb5, 0x7d,
+            0x0f, 0x7f, 0xfa, 0x7b, 0xc3, 0x4a, 0x12, 0xea, 0xb8, 0x1f, 0x5a, 0x5d, 0xe7, 0x11,
+            0xef, 0xb4, 0xeb, 0x1b,
+        ],
+        name: "BC549B (approx.)",
+        category: "Transistors",
+        description: "NPN transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC549B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc546.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: false,
+        local_pins: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HB_PINS,
+        params: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_NPN_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_NPN_B NPN(IS=10f BF=280 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-c",
+        source_id: "omnia:lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-c",
+        content_hash: [
+            0x29, 0xea, 0x5b, 0xaa, 0xda, 0x21, 0xf5, 0x9d, 0x8d, 0xfe, 0xc4, 0x9d, 0x6d, 0x71,
+            0x14, 0xc0, 0x8c, 0xd2, 0x3d, 0x80, 0xdb, 0x2d, 0xfc, 0x85, 0x45, 0x12, 0x9e, 0x73,
+            0xd1, 0x3a, 0xa7, 0xda,
+        ],
+        name: "BC549C (approx.)",
+        category: "Transistors",
+        description: "NPN transistor, gain group C. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC549C", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc546.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(13),
+        symbol_default: false,
+        local_pins: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HC_PINS,
+        params: PART_LP_HE0AE8E3C_H2B36_H47D2_H9ED6_H428F73FB34C4_HC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_NPN_C",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_NPN_C NPN(IS=10f BF=500 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-e53d1b61-1339-46a8-9142-7aa21e328de5",
+        source_id: "omnia:lp-e53d1b61-1339-46a8-9142-7aa21e328de5",
+        content_hash: [
+            0xf0, 0x9f, 0x58, 0xd4, 0x36, 0x01, 0x9b, 0x28, 0x21, 0x0a, 0xf4, 0x9e, 0x16, 0xce,
+            0x0b, 0xa0, 0x4b, 0x76, 0x07, 0xc7, 0x37, 0x8d, 0x65, 0xba, 0x84, 0xe8, 0x5e, 0xce,
+            0xc6, 0x41, 0xd4, 0x04,
+        ],
+        name: "1N4005-E3/54 (approx.)",
+        category: "Diodes",
+        description: "Silicon rectifier. Generic simulation only. No device-specific ratings (DO-41). Package pins a=2, k=1",
+        tags: &["Vishay", "1N4005-E3/54", "generic approximation"],
+        datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
+        designator_prefix: "D",
+        symbol: SymbolId(1),
+        symbol_default: false,
+        local_pins: PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_PINS,
+        params: PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'D',
+            entry: "OM_RECT",
+            terminals: &[0, 1],
+            spice: ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/diodes/rectifier.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-a",
+        source_id: "omnia:lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-a",
+        content_hash: [
+            0x73, 0xcc, 0x83, 0x57, 0x9a, 0xcc, 0x88, 0xa4, 0xcb, 0x09, 0x6f, 0x68, 0x48, 0x1e,
+            0x70, 0x29, 0xfd, 0xec, 0x9f, 0xeb, 0x18, 0xba, 0xb8, 0x1b, 0x5b, 0x45, 0xf7, 0xc0,
+            0x23, 0x49, 0xbd, 0x18,
+        ],
+        name: "BC559A (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group A. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC559A", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HA_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HA_PINS,
+        params: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HA_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_A",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_A PNP(IS=10f BF=150 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-b",
+        source_id: "omnia:lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-b",
+        content_hash: [
+            0x46, 0x47, 0x07, 0xbb, 0x10, 0x15, 0x5e, 0x9d, 0x67, 0xc3, 0x9b, 0xba, 0xbf, 0xaf,
+            0xed, 0xc4, 0xf4, 0x97, 0x5e, 0xaf, 0x60, 0x77, 0x6b, 0xb5, 0x66, 0x89, 0x9c, 0x74,
+            0xc1, 0xb5, 0xa9, 0x1b,
+        ],
+        name: "BC559B (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC559B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HB_PINS,
+        params: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_B PNP(IS=10f BF=280 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-c",
+        source_id: "omnia:lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-c",
+        content_hash: [
+            0x65, 0x8c, 0xb2, 0x13, 0x58, 0x4c, 0x0a, 0xeb, 0x59, 0x1e, 0xc6, 0x7c, 0xe3, 0xe6,
+            0xf3, 0x76, 0x73, 0x7c, 0x3d, 0x13, 0x28, 0xcf, 0xbe, 0x09, 0xe5, 0xd3, 0xe1, 0x9e,
+            0xde, 0x89, 0x1c, 0xe2,
+        ],
+        name: "BC559C (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group C. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC559C", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HC_PINS,
+        params: PART_LP_HEAAF9CEA_H59F9_H48C4_H8183_HA50F8B48E7BC_HC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_C",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_C PNP(IS=10f BF=500 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-a",
+        source_id: "omnia:lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-a",
+        content_hash: [
+            0x24, 0xec, 0xf8, 0x83, 0xb3, 0xec, 0x93, 0x14, 0x2f, 0xb1, 0x83, 0x02, 0x90, 0xd6,
+            0x44, 0xc1, 0xe9, 0x73, 0x40, 0x90, 0x0f, 0x7f, 0xc4, 0xca, 0x4e, 0xaa, 0xc0, 0x65,
+            0x32, 0x88, 0x9a, 0x1d,
+        ],
+        name: "BC557A (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group A. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC557A", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HA_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HA_PINS,
+        params: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HA_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_A",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_A PNP(IS=10f BF=150 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-b",
+        source_id: "omnia:lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-b",
+        content_hash: [
+            0xb2, 0xd2, 0x13, 0x95, 0x37, 0xf9, 0x83, 0xf4, 0xb1, 0xe5, 0x04, 0xb0, 0x60, 0xad,
+            0xf0, 0x1a, 0x9e, 0xad, 0x0c, 0x44, 0x99, 0x1a, 0xef, 0x01, 0xe0, 0x0e, 0xbf, 0xc7,
+            0x36, 0x94, 0xf8, 0xe0,
+        ],
+        name: "BC557B (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group B. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC557B", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HB_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HB_PINS,
+        params: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HB_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_B",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_B PNP(IS=10f BF=280 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
+    },
+    BuiltinPart {
+        id: "lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-c",
+        source_id: "omnia:lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-c",
+        content_hash: [
+            0x27, 0x69, 0x0e, 0x7b, 0x58, 0x48, 0x7e, 0xa1, 0x07, 0xf5, 0x1b, 0x09, 0x61, 0xaa,
+            0x17, 0x52, 0x03, 0xaa, 0x41, 0xd6, 0x43, 0x1c, 0x8b, 0xf5, 0x7b, 0xbf, 0xde, 0xd1,
+            0xc1, 0xb8, 0xcb, 0x9b,
+        ],
+        name: "BC557C (approx.)",
+        category: "Transistors",
+        description: "PNP transistor, gain group C. Generic simulation only. No device-specific ratings (TO-92, 2.54 mm). Package pins c=1, b=2, e=3",
+        tags: &["Diotec Semiconductor", "BC557C", "generic approximation"],
+        datasheet: Some("https://diotec.com/request/datasheet/bc556.pdf"),
+        designator_prefix: "Q",
+        symbol: SymbolId(14),
+        symbol_default: false,
+        local_pins: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HC_LOCAL_PINS,
+        local_bounds: Rect {
+            min: Pt {
+                x: -7_620_000,
+                y: -7_620_000,
+            },
+            max: Pt {
+                x: 7_620_000,
+                y: 7_620_000,
+            },
+        },
+        pins: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HC_PINS,
+        params: PART_LP_HEC654BDC_H7D48_H4809_H8CB2_H9B7196C045F4_HC_PARAMS,
+        primary_param: None,
+        sim: BuiltinSimBinding::Model {
+            spice_prefix: 'Q',
+            entry: "OM_PNP_C",
+            terminals: &[0, 1, 2],
+            spice: ".model OM_PNP_C PNP(IS=10f BF=500 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
+            supply: None,
+        },
+        license: Some(BuiltinLicense {
+            spdx: "CC0-1.0",
+            source: Some("models/transistors/gain-classes.lib"),
+        }),
     },
     BuiltinPart {
         id: "mosfet-nmos-enh",

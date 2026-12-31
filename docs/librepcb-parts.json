@@ -1,0 +1,720 @@
+{
+  "repository": "https://github.com/LibrePCB-Libraries/LibrePCB_Base.lplib",
+  "revision": "e0c23b51a6551ac42cda4fce27c2ed087f68d69e",
+  "license": "CC0-1.0",
+  "license_sha256": "36ffd9dc085d529a7e60e1276d73ae5a030b020313e6c5408593a6ae2af39673",
+  "parts": [
+    {
+      "id": "lp-245e3863-f3e1-4276-a5eb-74b54f603f9e",
+      "name": "1N4001-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4001-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "245e3863-f3e1-4276-a5eb-74b54f603f9e",
+      "sha256": "2a8360d140a7b90934c98fecb6b0095263303eadf29f6ddaaca1309ad35066aa",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-3a8bbc03-9061-407c-8341-7a5349f370fc",
+      "name": "1N4002-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4002-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "3a8bbc03-9061-407c-8341-7a5349f370fc",
+      "sha256": "fb51be8758986517e8bde8f4e4bf971e716536e37e19dba896350fa2daedb8a1",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-d926d8f6-8c70-4d07-a862-d6bd00cb3c49",
+      "name": "1N4003-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4003-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "d926d8f6-8c70-4d07-a862-d6bd00cb3c49",
+      "sha256": "209212427ec9d9ae66522e911b7d57a1b3a3954e6c35f7c9fb40d5714b606ee7",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-56760afd-f7f9-4597-aac9-0ece726d4b88",
+      "name": "1N4004-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4004-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "56760afd-f7f9-4597-aac9-0ece726d4b88",
+      "sha256": "0b203ac11d0807eda45cbeb4e8447285212ee4258b6e24ad1c35fd7f254f8908",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-e53d1b61-1339-46a8-9142-7aa21e328de5",
+      "name": "1N4005-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4005-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "e53d1b61-1339-46a8-9142-7aa21e328de5",
+      "sha256": "10dc2cbbc30c0da13330d366e2286e97bbf21af0832d6e55b2aecaf7d96bcce3",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-07af776f-e2f9-4e0c-9a66-f0f25159bace",
+      "name": "1N4006-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4006-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "07af776f-e2f9-4e0c-9a66-f0f25159bace",
+      "sha256": "eeb1651cd15b8521b80224516e064bbc93e29c93747db78d44ac6fbf512ccb22",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-a6ccfdbb-0ddd-4861-8876-d280f4713821",
+      "name": "1N4007-E3/54 (approx.)",
+      "description": "Silicon rectifier. Generic simulation only. No device-specific ratings",
+      "package": "DO-41",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Vishay",
+      "order_code": "1N4007-E3/54",
+      "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
+      "device": "a6ccfdbb-0ddd-4861-8876-d280f4713821",
+      "sha256": "eb1cad9adf6d0be3e5d7c6889e39a70e5080de952c87bb3e2c65c21bb6142e89",
+      "simulation": "model",
+      "model_source": "models/diodes/rectifier.lib",
+      "entry": "OM_RECT",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "OM_RECT in diodes/rectifier.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-491c16df-8aac-468f-b6ba-d8778041116c",
+      "name": "1N4148 (approx.)",
+      "description": "Switching diode. Generic simulation only. No device-specific ratings",
+      "package": "DO-35",
+      "package_pins": {
+        "a": "2",
+        "k": "1"
+      },
+      "pin_evidence": "Diotec 1N4148, 2023-08-17, p. 1, axial drawing and diode symbol. LibrePCB pad 1 is the cathode, pad 2 the anode",
+      "symbol": "Diode-COM-Standard",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "1N4148",
+      "datasheet": "https://diotec.com/request/datasheet/1n4148.pdf",
+      "device": "491c16df-8aac-468f-b6ba-d8778041116c",
+      "sha256": "070ec1af37b763c05954ada75ca3e4aed1857fa8618bdd30a6c616edf8cb2010",
+      "simulation": "model",
+      "model_source": "models/diodes/diode-signal.lib",
+      "entry": "DIODE_SIGNAL",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "a",
+        "k"
+      ],
+      "terminal_evidence": "DIODE_SIGNAL in diodes/diode-signal.lib, SPICE order a, k"
+    },
+    {
+      "id": "lp-571da67b-f8e3-49f5-95d3-43a1f04e2301-b",
+      "name": "BC546B (approx.)",
+      "description": "NPN transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC546 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-NPN",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC546B",
+      "datasheet": "https://diotec.com/request/datasheet/bc546.pdf",
+      "device": "571da67b-f8e3-49f5-95d3-43a1f04e2301",
+      "sha256": "e0d6dfe4e552df7762f6de07cb083a8817cac18fb735a5217ba1d989253c05df",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_NPN_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_NPN_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-c8f8f6c2-f57e-44e1-a293-7b559f20eee4-b",
+      "name": "BC547B (approx.)",
+      "description": "NPN transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC546 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-NPN",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC547B",
+      "datasheet": "https://diotec.com/request/datasheet/bc546.pdf",
+      "device": "c8f8f6c2-f57e-44e1-a293-7b559f20eee4",
+      "sha256": "0d63b25cffc028fe79d3699e73df80fa86ae9c849f696578007b90f7a5808fe7",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_NPN_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_NPN_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-c8f8f6c2-f57e-44e1-a293-7b559f20eee4-c",
+      "name": "BC547C (approx.)",
+      "description": "NPN transistor, gain group C. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC546 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-NPN",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC547C",
+      "datasheet": "https://diotec.com/request/datasheet/bc546.pdf",
+      "device": "c8f8f6c2-f57e-44e1-a293-7b559f20eee4",
+      "sha256": "0d63b25cffc028fe79d3699e73df80fa86ae9c849f696578007b90f7a5808fe7",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_NPN_C",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_NPN_C in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-a",
+      "name": "BC549A (approx.)",
+      "description": "NPN transistor, gain group A. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC546 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-NPN",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC549A",
+      "datasheet": "https://diotec.com/request/datasheet/bc546.pdf",
+      "device": "e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4",
+      "sha256": "22037000630ec4b1d545fae8857bb27827b350838b43586143f82c7fbaf2952b",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_NPN_A",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_NPN_A in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-b",
+      "name": "BC549B (approx.)",
+      "description": "NPN transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC546 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-NPN",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC549B",
+      "datasheet": "https://diotec.com/request/datasheet/bc546.pdf",
+      "device": "e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4",
+      "sha256": "22037000630ec4b1d545fae8857bb27827b350838b43586143f82c7fbaf2952b",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_NPN_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_NPN_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4-c",
+      "name": "BC549C (approx.)",
+      "description": "NPN transistor, gain group C. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC546 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-NPN",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC549C",
+      "datasheet": "https://diotec.com/request/datasheet/bc546.pdf",
+      "device": "e0ae8e3c-2b36-47d2-9ed6-428f73fb34c4",
+      "sha256": "22037000630ec4b1d545fae8857bb27827b350838b43586143f82c7fbaf2952b",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_NPN_C",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_NPN_C in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-a",
+      "name": "BC556A (approx.)",
+      "description": "PNP transistor, gain group A. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC556A",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "7c50e800-1c49-4a11-a916-a1a49f7bf245",
+      "sha256": "3b1324829937475a4ef48e11d9308562db473b1da2e08a14e1f4ab7b93342d8a",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_A",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_A in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-b",
+      "name": "BC556B (approx.)",
+      "description": "PNP transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC556B",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "7c50e800-1c49-4a11-a916-a1a49f7bf245",
+      "sha256": "3b1324829937475a4ef48e11d9308562db473b1da2e08a14e1f4ab7b93342d8a",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-7c50e800-1c49-4a11-a916-a1a49f7bf245-c",
+      "name": "BC556C (approx.)",
+      "description": "PNP transistor, gain group C. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC556C",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "7c50e800-1c49-4a11-a916-a1a49f7bf245",
+      "sha256": "3b1324829937475a4ef48e11d9308562db473b1da2e08a14e1f4ab7b93342d8a",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_C",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_C in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-a",
+      "name": "BC557A (approx.)",
+      "description": "PNP transistor, gain group A. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC557A",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "ec654bdc-7d48-4809-8cb2-9b7196c045f4",
+      "sha256": "e0edf90ae357b95577c96d8619eae7e8fb0261970bb504d5f8dca16daa790824",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_A",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_A in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-b",
+      "name": "BC557B (approx.)",
+      "description": "PNP transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC557B",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "ec654bdc-7d48-4809-8cb2-9b7196c045f4",
+      "sha256": "e0edf90ae357b95577c96d8619eae7e8fb0261970bb504d5f8dca16daa790824",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-ec654bdc-7d48-4809-8cb2-9b7196c045f4-c",
+      "name": "BC557C (approx.)",
+      "description": "PNP transistor, gain group C. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC557C",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "ec654bdc-7d48-4809-8cb2-9b7196c045f4",
+      "sha256": "e0edf90ae357b95577c96d8619eae7e8fb0261970bb504d5f8dca16daa790824",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_C",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_C in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-a",
+      "name": "BC558A (approx.)",
+      "description": "PNP transistor, gain group A. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC558A",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "c724d4e6-e4f4-4c90-9687-dd63b986a75b",
+      "sha256": "9cf75aada8275a444ae876c6dc2a03b2314122c210117535f2d0483d98d70af5",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_A",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_A in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-b",
+      "name": "BC558B (approx.)",
+      "description": "PNP transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC558B",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "c724d4e6-e4f4-4c90-9687-dd63b986a75b",
+      "sha256": "9cf75aada8275a444ae876c6dc2a03b2314122c210117535f2d0483d98d70af5",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-c724d4e6-e4f4-4c90-9687-dd63b986a75b-c",
+      "name": "BC558C (approx.)",
+      "description": "PNP transistor, gain group C. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC558C",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "c724d4e6-e4f4-4c90-9687-dd63b986a75b",
+      "sha256": "9cf75aada8275a444ae876c6dc2a03b2314122c210117535f2d0483d98d70af5",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_C",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_C in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-a",
+      "name": "BC559A (approx.)",
+      "description": "PNP transistor, gain group A. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC559A",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "eaaf9cea-59f9-48c4-8183-a50f8b48e7bc",
+      "sha256": "cdccc87c02516831f4df13718742d04acf1a8f443f42f1e4ab184dc1fcf2f4e7",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_A",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_A in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-b",
+      "name": "BC559B (approx.)",
+      "description": "PNP transistor, gain group B. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC559B",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "eaaf9cea-59f9-48c4-8183-a50f8b48e7bc",
+      "sha256": "cdccc87c02516831f4df13718742d04acf1a8f443f42f1e4ab184dc1fcf2f4e7",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_B",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_B in transistors/gain-classes.lib, SPICE order c, b, e"
+    },
+    {
+      "id": "lp-eaaf9cea-59f9-48c4-8183-a50f8b48e7bc-c",
+      "name": "BC559C (approx.)",
+      "description": "PNP transistor, gain group C. Generic simulation only. No device-specific ratings",
+      "package": "TO-92, 2.54 mm",
+      "package_pins": {
+        "c": "1",
+        "b": "2",
+        "e": "3"
+      },
+      "pin_evidence": "Diotec BC556 series, 2026-03-30, p. 1, transistor diagram C1 B2 E3",
+      "symbol": "Transistor-COM-BJT-PNP",
+      "manufacturer": "Diotec Semiconductor",
+      "order_code": "BC559C",
+      "datasheet": "https://diotec.com/request/datasheet/bc556.pdf",
+      "device": "eaaf9cea-59f9-48c4-8183-a50f8b48e7bc",
+      "sha256": "cdccc87c02516831f4df13718742d04acf1a8f443f42f1e4ab184dc1fcf2f4e7",
+      "simulation": "model",
+      "model_source": "models/transistors/gain-classes.lib",
+      "entry": "OM_PNP_C",
+      "model_permission": "CC0-1.0",
+      "terminals": [
+        "c",
+        "b",
+        "e"
+      ],
+      "terminal_evidence": "OM_PNP_C in transistors/gain-classes.lib, SPICE order c, b, e"
+    }
+  ]
+}

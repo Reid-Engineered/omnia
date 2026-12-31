@@ -711,6 +711,10 @@ amended decision:
   join the same way; `optocoupler-npn` (added 2026-12-17, `fix/optocoupler-model`) is the
   default for `Optocoupler-Omnia-NPN`, a `CC0-1.0` `.subckt` of an LED, a `F` current-controlled
   photocurrent and an NPN phototransistor, with passive LED pins like `diode-signal`.
+- The [additional discrete variants](../librepcb-parts.md) use the existing diode and BJT
+  symbols without changing defaults. Their source ids derive from upstream device UUIDs
+  and the gain group where needed. Names identify approximate simulation bindings. Device
+  metadata and independently authored models are reviewed separately under `PK11`.
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress

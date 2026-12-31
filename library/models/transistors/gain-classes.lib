@@ -1,0 +1,9 @@
+* SPDX-License-Identifier: CC0-1.0
+* Original generic low-current silicon BJT examples for Omnia.
+* Illustrative gain classes only, with no breakdown, noise or thermal fit.
+.model OM_NPN_A NPN(IS=10f BF=150 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)
+.model OM_NPN_B NPN(IS=10f BF=280 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)
+.model OM_NPN_C NPN(IS=10f BF=500 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)
+.model OM_PNP_A PNP(IS=10f BF=150 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)
+.model OM_PNP_B PNP(IS=10f BF=280 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)
+.model OM_PNP_C PNP(IS=10f BF=500 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)

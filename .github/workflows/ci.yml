@@ -223,6 +223,9 @@ jobs:
       - name: Run PII/secrets guard unit tests (RC13)
         run: python -m unittest scripts/test_check_pii_secrets.py -v
 
+      - name: Verify CC0 part records against built-in definitions
+        run: python scripts/import-librepcb.py
+
       - name: Check compiled built-in part library
         run: cargo xtask parts --check
 
@@ -432,6 +435,9 @@ jobs:
 
       - name: Run PII/secrets guard unit tests (RC13)
         run: python -m unittest scripts/test_check_pii_secrets.py -v
+
+      - name: Verify CC0 part records against built-in definitions
+        run: python scripts/import-librepcb.py
 
       - name: Check compiled built-in part library
         run: cargo xtask parts --check

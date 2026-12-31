@@ -1351,8 +1351,8 @@ mod tests {
         let catalog = STATIC_BUILTIN;
         assert_eq!(
             catalog.len(),
-            30,
-            "built-in library has 8 starter parts, 19 analog/rail definitions, and 3 instruments"
+            56,
+            "8 starters, 19 analog/rail definitions, 3 instruments and 26 CC0 variants"
         );
         let symbols = SymbolLibrary::builtin();
 

@@ -72,6 +72,8 @@ and shaped-line caching. [Apache License 2.0](https://github.com/zed-industries/
 Every model file under `library/models/` carries an explicit SPDX licence from the `PK11`
 allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
 
+- `library/models/diodes/rectifier.lib` — `CC0-1.0` (original generic rectifier).
+- `library/models/transistors/gain-classes.lib` — `CC0-1.0` (original generic BJT gain classes).
 - `library/models/diodes/diode-signal.lib` — `CC0-1.0` (authored for Omnia; generic small-signal
   silicon diode model).
 - `library/models/opamps/opamp-generic.lib` — `CC0-1.0` (authored for Omnia; behavioural
@@ -86,6 +88,14 @@ allow-list and is verified by `cargo xtask parts --check` (`PD11`, `PQ7`):
   NPN and PNP silicon BJT models).
 - `library/models/transistors/mosfet-enh.lib` — `CC0-1.0` (authored for Omnia; generic
   small-signal enhancement NMOS and PMOS MOSFET models).
+
+## LibrePCB Base device data
+
+Ordering codes and pad mappings for the additional axial diodes and TO-92 transistors
+come from [LibrePCB Base](https://github.com/LibrePCB-Libraries/LibrePCB_Base.lplib/tree/e0c23b51a6551ac42cda4fce27c2ed087f68d69e)
+under [CC0-1.0](https://github.com/LibrePCB-Libraries/LibrePCB_Base.lplib/blob/e0c23b51a6551ac42cda4fce27c2ed087f68d69e/LICENSE.txt).
+Omnia maps them to its own schematic terminals and generic simulation bindings.
+Manufacturer documents are linked for identification. No vendor decks or drawings are bundled.
 
 ## ngspice (bundled `libngspice`)
 
