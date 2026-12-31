@@ -7,9 +7,10 @@
 * Output stage: 3 V of gate drive, split between the two switches of a bridge. The threshold is half
 * of it, so both are never on together.
 .model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)
-* Input stage: TTL threshold near 1.5 V, internal levels of 0 V and 1 V, inverting
-.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)
-.model OM_DRV_IP PMOS(LEVEL=1 VTO=0.8 KP=2m LAMBDA=0.3)
+* Input stage: threshold near 1.9 V, inside every part's guaranteed levels (low to 1.5 V and high
+* from 2.3 V for the L293D), internal levels of 0 V and 1 V, inverting
+.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)
+.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)
 
 * L293D: four half-bridges, enabled in pairs, with bipolar output drops and clamp diodes
 .subckt OM_DRV_L293D en12 a1 y1 g4 g5 y2 a2 vs en34 a3 y3 g12 g13 y4 a4 vcc

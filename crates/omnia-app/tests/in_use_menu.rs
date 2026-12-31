@@ -60,18 +60,24 @@ fn wheel_to_end(cx: &mut VisualTestContext, list: &'static str) {
         delta: ScrollDelta::Pixels(point(px(0.0), px(-5000.0))),
         ..Default::default()
     });
+    settle(cx);
+}
+
+/// Lets the window draw, and passes the frame that shows it.
+fn settle(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.simulate_next_frame(cx));
     cx.run_until_parked();
 }
 
-/// Two Enter presses that both arrive before the next frame, then that frame.
-fn enter_twice_in_one_frame(cx: &mut VisualTestContext) {
+/// Keys that all arrive before the next frame, then that frame.
+fn keys_in_one_frame(cx: &mut VisualTestContext, keys: [&'static str; 2]) {
     cx.update(|window, cx| {
-        for _ in 0..2 {
-            window.dispatch_keystroke(Keystroke::parse("enter").unwrap(), cx);
+        for key in keys {
+            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
         }
     });
-    cx.run_until_parked();
-    cx.update(|window, cx| window.simulate_next_frame(cx));
+    settle(cx);
 }
 
 #[track_caller]
@@ -97,10 +103,12 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     let entries = in_use_entries(&doc, &SymbolLibrary::builtin());
     let count = entries.len();
     let first = entries[0].source.clone().unwrap();
+    let second = entries[1].source.clone().unwrap();
     let last = entries.last().unwrap().source.clone().unwrap();
     // `debug_bounds` takes only static names.
     let row_id = |source: &str| &*Box::leak(format!("menu-part-{source}").into_boxed_str());
     let (first_row, last_row) = (row_id(&first), row_id(&last));
+    let second_row = row_id(&second);
     assert!(count > 24, "{count} rows would fit without scrolling");
 
     cx.update(|cx| {
@@ -113,7 +121,7 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     });
     cx.simulate_resize(size(px(960.0), px(WINDOW_HEIGHT)));
     cx.update(|window, _| window.activate_window());
-    cx.run_until_parked();
+    settle(cx);
     cx.update(|window, cx| {
         let doc = cx.new(|_| doc);
         let workspace = shell.read(cx).workspace().unwrap().clone();
@@ -122,41 +130,47 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
             opened.unwrap();
         });
     });
-    cx.run_until_parked();
+    settle(cx);
     assert_eq!(placed(&shell, cx).len(), count);
 
     // Place > Part > In use, opened on its first row.
     cx.simulate_keystrokes("alt-p enter up enter");
-    cx.run_until_parked();
+    settle(cx);
     assert_row_visible(cx, PANEL, first_row);
 
     // Up wraps to the last row and down wraps back; each scrolls into view.
     cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    settle(cx);
     assert_row_visible(cx, PANEL, last_row);
     cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    settle(cx);
     assert_row_visible(cx, PANEL, first_row);
 
     // The highlight stays in view when the window shrinks.
     cx.simulate_keystrokes("up");
     cx.simulate_resize(size(px(960.0), px(720.0)));
-    cx.run_until_parked();
+    settle(cx);
     let at = row(cx, last_row);
     assert!(
         at.bottom() > px(WINDOW_HEIGHT),
         "{at:?} needs the taller window"
     );
     cx.simulate_resize(size(px(960.0), px(WINDOW_HEIGHT)));
-    cx.run_until_parked();
+    settle(cx);
     assert_row_visible(cx, PANEL, last_row);
     cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    settle(cx);
 
     // Enter never places a row the wheel has hidden: it shows the row again.
     wheel_to_end(cx, PANEL);
     assert_row_visible(cx, PANEL, last_row);
-    enter_twice_in_one_frame(cx);
+    keys_in_one_frame(cx, ["enter", "enter"]);
+    assert_row_visible(cx, PANEL, first_row);
+    wheel_to_end(cx, PANEL);
+    keys_in_one_frame(cx, ["down", "enter"]);
+    assert_row_visible(cx, PANEL, second_row);
+    cx.simulate_keystrokes("up");
+    settle(cx);
     assert_row_visible(cx, PANEL, first_row);
 
     // The wheel reaches the last row too, and a click on it arms that part.
@@ -164,10 +178,10 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     assert_row_visible(cx, PANEL, last_row);
     let at = row(cx, last_row).center();
     cx.simulate_click(at, Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     assert!(cx.debug_bounds(PANEL).is_none(), "the menu closes");
     cx.simulate_click(point(px(580.0), px(390.0)), Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     let after = placed(&shell, cx);
     assert_eq!(after.len(), count + 1);
     assert_eq!(after.last(), Some(&last));
@@ -179,27 +193,33 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     let at = row(cx, "toolbar-in-use").center();
     cx.simulate_click(at, Modifiers::none());
     cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    settle(cx);
     assert_row_visible(cx, list, picker_row);
     cx.simulate_keystrokes("up");
-    cx.run_until_parked();
+    settle(cx);
     cx.simulate_resize(size(px(960.0), px(460.0)));
-    cx.run_until_parked();
+    settle(cx);
     let last_picker_row = &*Box::leak(format!("picker-in-use-{last}").into_boxed_str());
     assert_row_visible(cx, list, last_picker_row);
     cx.simulate_resize(size(px(960.0), px(WINDOW_HEIGHT)));
     cx.simulate_keystrokes("down");
-    cx.run_until_parked();
+    settle(cx);
     assert_row_visible(cx, list, picker_row);
     wheel_to_end(cx, list);
     assert!(row(cx, picker_row).bottom() < row(cx, list).top());
-    enter_twice_in_one_frame(cx);
+    keys_in_one_frame(cx, ["enter", "enter"]);
+    assert_row_visible(cx, list, picker_row);
+    wheel_to_end(cx, list);
+    keys_in_one_frame(cx, ["down", "enter"]);
+    assert!(cx.debug_bounds(list).is_some(), "nothing hidden is chosen");
+    cx.simulate_keystrokes("up");
+    settle(cx);
     assert_row_visible(cx, list, picker_row);
     cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
+    settle(cx);
     assert!(cx.debug_bounds(list).is_none(), "the popover closes");
     cx.simulate_click(point(px(580.0), px(450.0)), Modifiers::none());
-    cx.run_until_parked();
+    settle(cx);
     let after = placed(&shell, cx);
     assert_eq!(after.len(), count + 2);
     assert_eq!(after.last(), Some(&first));

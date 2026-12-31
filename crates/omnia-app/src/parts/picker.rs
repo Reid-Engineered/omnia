@@ -953,7 +953,8 @@ pub struct PartPicker {
     /// The list child the keyboard last scrolled to, kept in view as the window changes size. The
     /// wheel lets go of it.
     follow: Option<usize>,
-    /// Enter asked for a hidden row to be shown; it chooses nothing until the next frame.
+    /// A key moved to, or asked for, a row outside the list's view. Enter chooses nothing until
+    /// the next frame shows it.
     revealing: bool,
     renders: u64,
     _state_subscription: Subscription,
@@ -1193,6 +1194,18 @@ impl PartPicker {
         }
     }
 
+    /// Whether the highlighted row is outside the list's view as last drawn.
+    fn highlight_hidden(&self) -> bool {
+        self.highlight
+            .is_some_and(|row| scrolled_out(&self.scroll, self.row_child_index(row)))
+    }
+
+    /// Holds Enter until the next frame shows the highlighted row.
+    fn hold_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.revealing = true;
+        cx.on_next_frame(window, |this, _, _| this.revealing = false);
+    }
+
     /// A navigation key while a popover is the key target (UD3, UQ14).
     fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         if self.open.is_none() {
@@ -1212,6 +1225,9 @@ impl PartPicker {
                 if next != self.highlight {
                     self.highlight = next;
                     self.follow = next.map(|row| self.scroll_child_for(row, forward));
+                    if self.highlight_hidden() {
+                        self.hold_confirm(window, cx);
+                    }
                     cx.notify();
                 }
             }
@@ -1220,13 +1236,9 @@ impl PartPicker {
                 if self.revealing {
                     return;
                 }
-                if let Some(child) = self.highlight.map(|row| self.row_child_index(row))
-                    && self.follow.is_none()
-                    && scrolled_out(&self.scroll, child)
-                {
-                    self.follow = Some(child);
-                    self.revealing = true;
-                    cx.on_next_frame(window, |this, _, _| this.revealing = false);
+                if self.highlight_hidden() {
+                    self.follow = self.highlight.map(|row| self.row_child_index(row));
+                    self.hold_confirm(window, cx);
                     cx.notify();
                     return;
                 }

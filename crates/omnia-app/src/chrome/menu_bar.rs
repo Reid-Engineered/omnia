@@ -279,7 +279,8 @@ pub struct MenuBar {
     /// The keyboard moved the highlight last, so the part list keeps it in view as the window
     /// changes size. The pointer and the wheel let go of it.
     part_follows: bool,
-    /// Enter asked for a hidden row to be shown; it chooses nothing until the next frame.
+    /// A key moved to, or asked for, a row outside the list's view. Enter chooses nothing until
+    /// the next frame shows it.
     part_revealing: bool,
     activations: u64,
     renders: u64,
@@ -401,6 +402,7 @@ impl MenuBar {
                 open.entries = Rc::new(menu_entries(TopMenu::Place, &self.library, &self.in_use));
                 open.levels.truncate(1);
                 open.levels[0] = None;
+                self.part_scroll = ScrollHandle::new();
                 cx.notify();
             }
         }
@@ -450,6 +452,7 @@ impl MenuBar {
             entries,
             levels: vec![highlight],
         });
+        self.part_scroll = ScrollHandle::new();
         self.panel_bounds.borrow_mut().clear();
         cx.notify();
     }
@@ -577,6 +580,14 @@ impl MenuBar {
         window.dispatch_action(action, cx);
     }
 
+    /// Brings the highlighted part row into view, and holds Enter until the next frame shows it.
+    fn reveal_part(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.part_follows = true;
+        self.part_revealing = true;
+        cx.on_next_frame(window, |this, _, _| this.part_revealing = false);
+        cx.notify();
+    }
+
     /// A navigation key while the menu bar is the key target (UD2, UD3, UQ14).
     fn nav(&mut self, nav: Nav, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.menus.len();
@@ -606,6 +617,9 @@ impl MenuBar {
                 let forward = matches!(nav, Nav::Down | Nav::Next);
                 open.levels[depth] = step(level_entries, open.levels[depth], forward, &state);
                 self.part_follows = true;
+                if open.levels[depth].is_some_and(|row| scrolled_out(&self.part_scroll, row)) {
+                    self.reveal_part(window, cx);
+                }
                 cx.notify();
             }
             Nav::Right => {
@@ -625,6 +639,7 @@ impl MenuBar {
             Nav::Left => {
                 if depth > 0 {
                     open.levels.pop();
+                    self.part_scroll = ScrollHandle::new();
                     cx.notify();
                 } else {
                     let previous = (open.menu + count - 1) % count;
@@ -636,23 +651,18 @@ impl MenuBar {
                 if self.part_revealing {
                     return;
                 }
-                if let Some(row) = open.levels[depth]
-                    && !self.part_follows
-                    && scrolled_out(&self.part_scroll, row)
-                {
-                    self.part_follows = true;
-                    self.part_revealing = true;
-                    cx.on_next_frame(window, |this, _, _| this.part_revealing = false);
-                    cx.notify();
-                    return;
+                if open.levels[depth].is_some_and(|row| scrolled_out(&self.part_scroll, row)) {
+                    self.reveal_part(window, cx);
+                } else {
+                    self.activate(window, cx);
                 }
-                self.activate(window, cx);
             }
             Nav::Cancel => {
                 // Esc closes one level; from the top level it closes the menu and returns the
                 // key target to where it was (UD2, UINV12).
                 if depth > 0 {
                     open.levels.pop();
+                    self.part_scroll = ScrollHandle::new();
                     cx.notify();
                 } else {
                     self.close(cx);

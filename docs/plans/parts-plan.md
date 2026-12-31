@@ -741,8 +741,9 @@ amended decision:
     current limit, a 555's period, a relay's pull-in. `omnia-sim-risc` and `omnia-sim-ngspice` run
     the same table with the same limits, and a modelled part without a case fails the test.
     Amplifiers, comparators, regulators, timers, drivers and powered sensors also run at 0 to 3 V
-    of supply and through a supply ramp: the output stays between the supply pins, and the part
-    never feeds its supply.
+    of supply and, sample by sample, while the supply rises and falls: the output stays between
+    the supply pins, and the part never feeds its supply. Logic and driver inputs switch between
+    the worst-case levels their data sheets guarantee.
     `ngspice` also runs it with the circuit's ground 3 V above node 0, because it reads any node
     named `gnd` as node 0, even inside a subcircuit; models name their ground pin `gndp`.
   - *Known limits.* The models are generic for a device class. Logic gates have no supply pins and

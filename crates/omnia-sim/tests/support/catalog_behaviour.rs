@@ -51,8 +51,12 @@ enum Check {
     Rises(&'static str, f64, f64, usize, usize),
     /// Largest value of a net after a time.
     Peak(&'static str, f64, f64, f64),
+    /// A net stays between ground and the net `s`, within a margin, at every sample.
+    InsideSupply(&'static str, f64),
+    /// Current entering these pins never exceeds this much towards the supply net `s`.
+    NeverFeeds(&'static str, f64),
 }
-use Check::{I, Peak, Rises, V};
+use Check::{I, InsideSupply, NeverFeeds, Peak, Rises, V};
 
 fn case(
     out: &mut Vec<Case>,
@@ -773,14 +777,14 @@ fn regulators(c: &mut Vec<Case>) {
         "enable pin on a raised ground",
         "ap2112k-3.3",
         Some(3.0 * MS),
-        "V g 0 3\nV in g 5\nR o g 66\nP en g 0 3 1m 1u 1u 5m 10m\nU in=in gnd=g en=en out=o",
+        "V g 0 3\nV in g 5\nR o g 66\nP en g 0.4 1.5 1m 1u 1u 5m 10m\nU in=in gnd=g en=en out=o",
         &[
             V("o", 0.5 * MS, 2.999, 3.05),
             V("o", 3.0 * MS, 6.23, 6.37),
             I("in", 3.0 * MS, 0.0499, 0.052),
         ],
     );
-    let enable = "V in 0 5\nR o 0 66\nP en 0 0 3 1m 1u 1u 5m 10m\nU in=in gnd=0 en=en out=o";
+    let enable = "V in 0 5\nR o 0 66\nP en 0 0.4 1.5 1m 1u 1u 5m 10m\nU in=in gnd=0 en=en out=o";
     case(
         c,
         "enable pin",
@@ -826,6 +830,14 @@ fn low_supply(c: &mut Vec<Case>) {
     for (ids, supply, unit) in [
         (opamps, "v+", "R o 0 10k\nU in+=0 in-=o v+=s v-=0 out=o"),
         (opamps, "v+", "R o 0 10k\nU in+=s in-=o v+=s v-=0 out=o"),
+        (opamps, "v+", "R o 0 10k\nU in+=s in-=0 v+=s v-=0 out=o"),
+        (opamps, "v+", "R o 0 10k\nU in+=0 in-=s v+=s v-=0 out=o"),
+        // A signal that is there before the supply is.
+        (
+            opamps,
+            "v+",
+            "V in 0 1\nR o 0 10k\nU in+=in in-=0 v+=s v-=0 out=o",
+        ),
         (
             comparators,
             "v+",
@@ -898,20 +910,7 @@ fn low_supply(c: &mut Vec<Case>) {
                 ],
             );
         }
-        // The same while a supply behind 10 Ohm ramps from 0 to 5 V between 0.1 and 5.1 ms.
-        case(
-            c,
-            "supply ramp",
-            ids,
-            Some(2.1 * MS),
-            &format!("P r 0 0 5 100u 5m 1u 1 2\nR r s 10\n{unit}"),
-            &[
-                V("s", 0.05 * MS, -0.02, 0.02),
-                V("o", 0.05 * MS, -0.02, 0.02),
-                V("s", 2.1 * MS, 1.8, 2.02),
-                V("o", 2.1 * MS, -0.02, 2.02),
-            ],
-        );
+        supply_cycle(c, ids, 5.0, supply, unit);
     }
     for (ids, unit) in [
         ("lm7905 lm7912 lm7915 79l05", "R o 0 1k\nU in=s gnd=0 out=o"),
@@ -930,7 +929,29 @@ fn low_supply(c: &mut Vec<Case>) {
                 &[V("o", 0.0, -volts - 0.02, 0.02), I("in", 0.0, -20e-3, 1e-5)],
             );
         }
+        supply_cycle(c, ids, -9.0, "in", unit);
     }
+}
+
+/// The supply behind 10 Ohm rises over 2 ms, holds for 1 ms and falls again. At every sample the
+/// output is inside whatever supply the part has just then.
+fn supply_cycle(c: &mut Vec<Case>, ids: &str, volts: f64, supply: &'static str, unit: &str) {
+    let ends = [0.9 * volts, 1.001 * volts];
+    let (low, high) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+    case(
+        c,
+        "supply cycle",
+        ids,
+        Some(5.5 * MS),
+        &format!("P r 0 0 {volts} 100u 2m 2m 1m 1\nR r s 10\n{unit}"),
+        &[
+            V("s", 0.05 * MS, -0.02, 0.02),
+            V("s", 2.9 * MS, low, high),
+            V("s", 5.5 * MS, -0.02, 0.02),
+            InsideSupply("o", 0.05),
+            NeverFeeds(supply, 1e-4),
+        ],
+    );
 }
 
 fn timers(c: &mut Vec<Case>) {
@@ -1394,6 +1415,7 @@ fn switches_and_relays(c: &mut Vec<Case>) {
     }
 }
 
+/// Logic inputs switch between the worst-case levels each data sheet guarantees.
 fn drivers(c: &mut Vec<Case>) {
     let (t1, t2, t3) = (0.5 * MS, 1.5 * MS, 2.5 * MS);
     // Half-bridges 1 and 2 drive a load between them; 3 and 4 are disabled until 2 ms.
@@ -1402,8 +1424,8 @@ fn drivers(c: &mut Vec<Case>) {
         "quad half-bridge",
         "l293d",
         Some(t3),
-        "V vcc 0 5\nV vs 0 12\nP a 0 0 5 1m 1u 1u 5m 1\nP b 0 5 0 1m 1u 1u 5m 1\n\
-         P en 0 0 5 2m 1u 1u 5m 1\nR y1 y2 100\nR y3 0 1k\nR vs y4 1k\n\
+        "V vcc 0 5\nV vs 0 12\nP a 0 1.5 2.3 1m 1u 1u 5m 1\nP b 0 2.3 1.5 1m 1u 1u 5m 1\n\
+         P en 0 1.5 2.3 2m 1u 1u 5m 1\nR y1 y2 100\nR y3 0 1k\nR vs y4 1k\n\
          U en1,2=vcc 1a=a 1y=y1 gnd=0 2y=y2 2a=b vcc2=vs en3,4=en 3a=vcc 3y=y3 4y=y4 4a=0 vcc1=vcc",
         &[
             V("y1", t1, 0.0, 1.8),
@@ -1446,7 +1468,7 @@ fn drivers(c: &mut Vec<Case>) {
         "H-bridge driver",
         "l9110s",
         Some(t2),
-        "V vcc 0 6\nP a 0 0 5 1m 1u 1u 5m 1\nP b 0 5 0 1m 1u 1u 5m 1\nR oa ob 50\n\
+        "V vcc 0 6\nP a 0 0.7 2.5 1m 1u 1u 5m 1\nP b 0 2.5 0.7 1m 1u 1u 5m 1\nR oa ob 50\n\
          U oa=oa vcc=vcc ob=ob gnd=0 ia=a ib=b",
         &[
             V("oa", t1, 0.0, 0.5),
@@ -1460,7 +1482,7 @@ fn drivers(c: &mut Vec<Case>) {
         "dual gate driver",
         "tc4427",
         Some(t3),
-        "V vdd 0 12\nP a 0 0 3 1m 1u 1u 5m 1\nP b 0 0 3 2m 1u 1u 5m 1\nR oa 0 1k\nR ob 0 1k\n\
+        "V vdd 0 12\nP a 0 0.8 2.4 1m 1u 1u 5m 1\nP b 0 0.8 2.4 2m 1u 1u 5m 1\nR oa 0 1k\nR ob 0 1k\n\
          U in_a=a in_b=b out_a=oa out_b=ob vdd=vdd gnd=0",
         &[
             V("oa", t1, -0.001, 0.1),
@@ -1475,7 +1497,7 @@ fn drivers(c: &mut Vec<Case>) {
         "single gate driver",
         "tc4420 mcp1407",
         Some(t2),
-        "V vdd 0 12\nP a 0 0 3 1m 1u 1u 5m 1\nR o 0 100\nU in=a out=o vdd=vdd gnd=0 nc=-",
+        "V vdd 0 12\nP a 0 0.8 2.4 1m 1u 1u 5m 1\nR o 0 100\nU in=a out=o vdd=vdd gnd=0 nc=-",
         &[V("o", t1, -0.001, 0.1), V("o", t2, 11.5, 12.001)],
     );
 }
@@ -1882,12 +1904,12 @@ fn run_case(
     let mut names = BTreeSet::new();
     for check in &case.checks {
         match check {
-            V(net, ..) | Rises(net, ..) | Peak(net, ..) => {
+            V(net, ..) | Rises(net, ..) | Peak(net, ..) | InsideSupply(net, _) => {
                 if names.insert(format!("v_{net}")) {
                     probes.push(ProbeSpec::net_voltage(format!("v_{net}"), *net));
                 }
             }
-            I(function, ..) => {
+            I(function, ..) | NeverFeeds(function, _) => {
                 for pin in pins_named(catalog, &case.id, function) {
                     let name = format!("i_{function}_{pin}");
                     if names.insert(name.clone()) {
@@ -1896,6 +1918,14 @@ fn run_case(
                 }
             }
         }
+    }
+    if case
+        .checks
+        .iter()
+        .any(|check| matches!(check, InsideSupply(..) | NeverFeeds(..)))
+        && names.insert("v_s".to_owned())
+    {
+        probes.push(ProbeSpec::net_voltage("v_s".to_owned(), "s"));
     }
     let analysis = match case.stop {
         None => Analysis::Op,
@@ -1965,6 +1995,37 @@ fn run_case(
                     .fold(f64::NEG_INFINITY, f64::max);
                 if !(lo..=hi).contains(&peak) {
                     problems.push(format!("V({net}) peaks at {peak:.4}, not {lo}..{hi}"));
+                }
+            }
+            InsideSupply(net, margin) => {
+                let supply = samples("v_s");
+                let outside = samples(&format!("v_{net}")).iter().find_map(|sample| {
+                    let (v, s) = (sample.y - raised, at(supply, sample.t) - raised);
+                    let inside = s.min(0.0) - margin..=s.max(0.0) + margin;
+                    (!inside.contains(&v)).then_some((sample.t, v, s))
+                });
+                if let Some((t, v, s)) = outside {
+                    problems.push(format!(
+                        "V({net}) at {t:.3e} s is {v:.5} with the supply at {s:.5}"
+                    ));
+                }
+            }
+            NeverFeeds(function, limit) => {
+                let supply = samples("v_s");
+                let pins: Vec<_> = pins_named(catalog, &case.id, function)
+                    .into_iter()
+                    .map(|pin| samples(&format!("i_{function}_{pin}")))
+                    .collect();
+                let negative = supply.iter().any(|s| s.y - raised < -limit.max(0.01));
+                let fed = pins[0].iter().find_map(|sample| {
+                    let i: f64 = pins.iter().map(|pin| at(pin, sample.t)).sum();
+                    let drawn = if negative { -i } else { i };
+                    (drawn < -limit).then_some((sample.t, i))
+                });
+                if let Some((t, i)) = fed {
+                    problems.push(format!(
+                        "I({function}) at {t:.3e} s is {i:.4e}, feeding the supply"
+                    ));
                 }
             }
         }
