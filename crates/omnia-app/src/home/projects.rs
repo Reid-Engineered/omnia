@@ -12,7 +12,7 @@ use crate::{
     files,
     persist::{ProjectList, RecentFiles},
 };
-use gpui::{Context, SharedString};
+use gpui::{Context, SharedString, Window};
 use omnia_symbols::SymbolLibrary;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -323,10 +323,25 @@ impl HomeScreen {
         cx.notify();
     }
 
-    pub(super) fn show_more_designs(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_more_designs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_project.shown += PROJECT_PAGE;
+        if self.filtered_cards().1.len() <= self.open_project.shown {
+            // `Show more` goes away with the last page, and focus must not go with it (`UINV12`).
+            self.focus_handle.focus(window, cx);
+        }
         self.load_project_previews(cx);
         cx.notify();
+    }
+
+    /// Whether Home waits for nothing it reads in the background: scans, where folders lead, and
+    /// previews. The golden harness captures only then (U9.5).
+    pub fn is_settled(&self) -> bool {
+        let scanned = self.scans.waiting.is_empty() && self.scans.running.is_empty();
+        let read = self.recent_preview_task.as_ref();
+        scanned
+            && !self.real_paths.resolving
+            && !self.open_project.loading
+            && read.is_none_or(gpui::Task::is_ready)
     }
 
     /// Forgets the opened project's cards and previews; a reader still running for it stops at its
@@ -1138,14 +1153,28 @@ mod tests {
         assert!(cx.debug_bounds("home-recent-card-0").is_some());
         assert!(cx.debug_bounds("home-recent-card-1").is_none());
 
-        cx.update(|_, cx| {
+        cx.update(|window, cx| {
             home.update(cx, |home, cx| {
                 home.search_query.clear();
-                home.show_more_designs(cx);
+                home.show_more_designs(window, cx);
             })
         });
         cx.run_until_parked();
         assert_eq!(read(&home, cx), PROJECT_PAGE + 6);
+        assert!(cx.update(|_, cx| home.read(cx).is_settled()));
+        // The button is gone, so the keyboard stays on Home (UINV12).
+        assert!(cx.debug_bounds("home-show-more").is_none());
+        cx.update(|window, cx| assert!(home.read(cx).focus_handle.is_focused(window)));
+
+        let refreshed = cx.update(|_, cx| {
+            home.update(cx, |home, cx| {
+                home.refresh(cx);
+                home.is_settled()
+            })
+        });
+        assert!(!refreshed, "the folder is being scanned again");
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| home.read(cx).is_settled()));
 
         // Leaving the project drops what was read for it.
         click_on(cx, "home-nav-projects");

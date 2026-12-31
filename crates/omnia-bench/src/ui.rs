@@ -35,10 +35,11 @@ use omnia_app::chrome::toolbar::{TOOLBAR_ROW_1_HEIGHT, TOOLBAR_ROW_2_HEIGHT};
 use omnia_app::document::{DocState, Document};
 use omnia_app::files;
 use omnia_app::home::preview::PreviewSummary;
+use omnia_app::home::projects::{PROJECT_SCAN_LIMITS, ProjectContents, ScanLimits, scan_project};
 use omnia_app::instruments::layer::InstrumentLayer;
 use omnia_app::panels::Panel;
 use omnia_app::parts::picker::{PartPicker, PickerPopover};
-use omnia_app::persist::{Prefs, RecentEntry, RecentFiles};
+use omnia_app::persist::{Prefs, ProjectList, RecentEntry, RecentFiles};
 use omnia_app::recovery::{
     self, RecoveryDir, RecoveryMeta, RecoveryOrigin, canvas_has_active_gesture,
     delete_recovery_files, next_recovery_id, try_lock_recovery_id, write_recovery_copy,
@@ -4854,10 +4855,51 @@ pub struct HomeSeed {
     preview: Option<PreviewSummary>,
     parts: u32,
     doc_bytes: Vec<u8>,
+    projects: ProjectList,
+    /// Holds the project folders. Home only reads them, so every run uses the same ones.
+    _project_files: Option<TempStateDir>,
+}
+
+/// What each saved project of `bench start --home --projects N` holds: exactly as much as a scan
+/// examines (`UK19`), over every folder level it enters.
+pub const PROJECT_LIMITS: ScanLimits = PROJECT_SCAN_LIMITS;
+/// Enough to fill Home's scan slots many times; each project is 20,000 files.
+const MAX_SEED_PROJECTS: usize = 8;
+
+/// Writes a project of `PROJECT_LIMITS` size at `root`, and checks that a scan sees all of it.
+fn write_project(root: &Path, design: &[u8]) -> Result<(), String> {
+    let mut folders = vec![root.to_path_buf()];
+    for depth in 1..=PROJECT_LIMITS.depth {
+        folders.push(folders[depth - 1].join(format!("level-{depth}")));
+    }
+    let deepest = &folders[PROJECT_LIMITS.depth];
+    std::fs::create_dir_all(deepest).map_err(|e| format!("create project: {e}"))?;
+    // Each folder below the project is an entry as well.
+    for i in 0..PROJECT_LIMITS.entries - PROJECT_LIMITS.depth {
+        let folder = &folders[i % folders.len()];
+        let (path, bytes) = if i < PROJECT_LIMITS.designs {
+            (folder.join(format!("design-{i:05}.omnia")), design)
+        } else {
+            (folder.join(format!("notes-{i:05}.txt")), &b""[..])
+        };
+        std::fs::write(&path, bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    match scan_project(root, &PROJECT_LIMITS) {
+        ProjectContents::Found { designs, complete } if complete => {
+            if designs.len() == PROJECT_LIMITS.designs {
+                return Ok(());
+            }
+            Err(format!("the seeded project has {} designs", designs.len()))
+        }
+        other => Err(format!("the seeded project scans as {}", other.label())),
+    }
 }
 
 impl HomeSeed {
-    pub fn new(recent: usize) -> Result<Self, String> {
+    pub fn new(recent: usize, projects: usize) -> Result<Self, String> {
+        if projects > MAX_SEED_PROJECTS {
+            return Err(format!("--projects must be 0..={MAX_SEED_PROJECTS}"));
+        }
         if recent == 0 || recent > omnia_app::persist::RECENT_FILES_MAX {
             return Err(format!(
                 "--recent must be 1..={} (UK13)",
@@ -4868,11 +4910,24 @@ impl HomeSeed {
         let preview = PreviewSummary::from_doc(&big);
         let parts = u32::try_from(big.part_count()).map_err(|_| "part count overflows u32")?;
         let (doc_bytes, _) = files::serialize_doc(&Doc::new()).map_err(|e| format!("{e:?}"))?;
+        let mut list = ProjectList::new();
+        let mut project_files = None;
+        if projects > 0 {
+            let files = TempStateDir::new("start-home-projects")?;
+            for i in 0..projects {
+                let root = files.root().join(format!("project-{i}"));
+                write_project(&root, &doc_bytes)?;
+                list.add(root).map_err(|e| format!("{e:?}"))?;
+            }
+            project_files = Some(files);
+        }
         Ok(Self {
             recent,
             preview,
             parts,
             doc_bytes,
+            projects: list,
+            _project_files: project_files,
         })
     }
 
@@ -4910,6 +4965,11 @@ impl HomeSeed {
         recent
             .save(&state.root().join("recent.ron"))
             .map_err(|e| format!("write recent.ron: {e:?}"))?;
+        if !self.projects.is_empty() {
+            self.projects
+                .save(&state.root().join("projects.ron"))
+                .map_err(|e| format!("write projects.ron: {e:?}"))?;
+        }
         let root = state.root().to_path_buf();
         // The child adopts the directory; do not clean it up here.
         std::mem::forget(state);
@@ -4929,6 +4989,7 @@ pub fn start_child_home(
     window_size: (f32, f32),
     state_root: PathBuf,
     recent: usize,
+    projects: usize,
 ) -> Result<(), String> {
     watchdog("start child --home", Duration::from_secs(30));
     let state = Rc::new(TempStateDir::adopt(state_root));
@@ -4948,16 +5009,25 @@ pub fn start_child_home(
             ));
         }
         cx.set_global(recent_files);
+        // Likewise `projects.ron` (`install_projects`). Home starts its scans when it is built.
+        let loaded = ProjectList::load_or_default(&state_for_app.root().join("projects.ron"));
+        if let Some(error) = loaded.error() {
+            return Err(format!("projects.ron is unreadable: {error:?}"));
+        }
+        cx.set_global(loaded.into_value());
         let options = shell_window_options(window_size, cx, false);
         cx.open_window(options, move |window, cx| {
             #[cfg(not(target_os = "linux"))]
             window.resize(size(px(window_size.0), px(window_size.1)));
             let ws = cx.new(|cx| Workspace::new(None).with_empty_sheet(cx));
             let shell = cx.new(|cx| Shell::new_on_home(ws, None, window, cx));
-            let cards = shell.read(cx).home().read(cx).recent_entries().len();
-            if cards != recent {
+            let home = shell.read(cx).home().read(cx);
+            let cards = home.recent_entries().len();
+            let saved = home.saved_projects().len();
+            if (cards, saved) != (recent, projects) {
                 *outcome.borrow_mut() = Some(Err(format!(
-                    "Home shows {cards} recent cards, expected {recent}"
+                    "Home has {cards} recent designs and {saved} saved projects, expected \
+                     {recent} and {projects}"
                 )));
                 cx.quit();
                 return shell;
@@ -5980,9 +6050,9 @@ mod tests {
 
     #[test]
     fn u3_8_home_seed_writes_recent_entries_that_load_back_as_existing_files() {
-        assert!(HomeSeed::new(0).is_err());
-        assert!(HomeSeed::new(omnia_app::persist::RECENT_FILES_MAX + 1).is_err());
-        let seed = HomeSeed::new(20).expect("seed");
+        assert!(HomeSeed::new(0, 0).is_err());
+        assert!(HomeSeed::new(omnia_app::persist::RECENT_FILES_MAX + 1, 0).is_err());
+        let seed = HomeSeed::new(20, 0).expect("seed");
         assert_eq!(seed.recent(), 20);
         assert!(seed.preview_primitives() > 0);
         let root = seed.materialize().expect("materialize");
@@ -5997,8 +6067,31 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].opened > pair[1].opened)
         );
+        assert!(!root.join("projects.ron").exists());
         remove_home_state(&root);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn u9_5_home_seed_saves_projects_at_the_scan_limits() {
+        assert!(HomeSeed::new(20, MAX_SEED_PROJECTS + 1).is_err());
+        let seed = HomeSeed::new(1, 2).expect("seed");
+        let root = seed.materialize().expect("materialize");
+        let saved = ProjectList::load(&root.join("projects.ron")).expect("projects.ron loads");
+        remove_home_state(&root);
+        assert_eq!(saved.entries().len(), 2);
+        let project = saved.entries()[1].path.clone();
+        let extra = project.join("one-more.txt");
+        let complete = |project: &Path| match scan_project(project, &PROJECT_SCAN_LIMITS) {
+            ProjectContents::Found { designs, complete } => (designs.len(), complete),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(complete(&project), (2_000, true));
+        // Nothing more fits, so the seed is at the limit rather than below it.
+        std::fs::write(extra, b"").expect("one more file");
+        assert!(!complete(&project).1);
+        drop(seed);
+        assert!(!project.exists(), "the seed removes its projects");
     }
 
     #[test]
@@ -6894,7 +6987,7 @@ mod tests {
 
         #[test]
         fn u3_8_headless_home_mounts_all_20_seeded_2000_primitive_cards() {
-            let seed = HomeSeed::new(20).expect("seed");
+            let seed = HomeSeed::new(20, 0).expect("seed");
             let root = seed.materialize().expect("materialize");
             let recent = RecentFiles::load(&root.join("recent.ron")).expect("recent.ron loads");
             assert_eq!(recent.len(), 20);

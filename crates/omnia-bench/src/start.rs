@@ -27,12 +27,17 @@ pub struct StartConfig {
     pub shell: bool,
     /// U3.8 (UB1): the child opens Home over this many seeded recent files.
     pub home_recent: Option<usize>,
+    /// U9.5 (UB1): saved projects at the UK19 scan limits; only with `home_recent`.
+    pub home_projects: usize,
 }
 
 pub fn start(config: StartConfig) -> Result<Value, String> {
     let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
     let mut samples_ms = Vec::with_capacity(config.runs as usize);
-    let seed = config.home_recent.map(ui::HomeSeed::new).transpose()?;
+    let seed = config
+        .home_recent
+        .map(|recent| ui::HomeSeed::new(recent, config.home_projects))
+        .transpose()?;
     for run in 0..config.runs {
         let size = format!("{}x{}", config.size.0, config.size.1);
         let mut args = vec![
@@ -48,8 +53,10 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
         // A fresh state directory per run, written before the timed spawn.
         let state_dir = seed.as_ref().map(ui::HomeSeed::materialize).transpose()?;
         let recent_text = config.home_recent.map(|n| n.to_string());
+        let projects_text = config.home_projects.to_string();
         if let (Some(dir), Some(recent)) = (&state_dir, &recent_text) {
-            args.extend(["--home", "--recent", recent, "--state"]);
+            args.extend(["--home", "--recent", recent]);
+            args.extend(["--projects", &projects_text, "--state"]);
             args.push(dir.to_str().ok_or("state directory is not UTF-8")?);
         }
         let begin = Instant::now();
@@ -101,6 +108,9 @@ pub fn start(config: StartConfig) -> Result<Value, String> {
             "shell": config.shell,
             "home": config.home_recent.is_some(),
             "recent": config.home_recent,
+            "projects": config.home_projects,
+            "designs_per_project": ui::PROJECT_LIMITS.designs,
+            "entries_per_project": ui::PROJECT_LIMITS.entries,
             "preview_primitives": seed.as_ref().map(ui::HomeSeed::preview_primitives),
             "runs": config.runs,
             "window_logical": [config.size.0, config.size.1],

@@ -10,6 +10,11 @@
 //! `dialog-error-missing-file`, `dialog-unsaved-single`, `dialog-unsaved-multi` and
 //! `dialog-recovery-offer`.
 //!
+//! U9.5 (UD26, UH8) adds Projects: `home-projects-empty`, `home-projects` (saved projects, one of
+//! them gone, and recent folders), `home-project` and `home-project-missing` (the view of a saved
+//! project) and `dialog-new-project`. Folder scans and previews are read in the background, so
+//! each shot waits for `HomeScreen::is_settled`.
+//!
 //! Everything the screens read is a fixture under `CARGO_TARGET_TMPDIR`: `Prefs`,
 //! `RecentFiles` and `RecoveryDir` are installed as globals before a screen is built, so no
 //! run reads the user's real preferences, recent files or recovery copies, and nothing is
@@ -36,10 +41,12 @@ use gpui::{
 use omnia_app::{
     FileError, FileErrorReport, Shell, Workspace,
     dialogs::{
-        AboutDialog, ErrorDialog, PreferencesDialog, ShortcutsDialog, UnsavedDialog, UnsavedItem,
+        AboutDialog, ErrorDialog, NewProjectDialog, PreferencesDialog, ShortcutsDialog,
+        UnsavedDialog, UnsavedItem,
     },
     files,
-    persist::{Prefs, RecentEntry, RecentFiles},
+    home::HomeSection,
+    persist::{Prefs, ProjectList, RecentEntry, RecentFiles},
     recovery::{
         RecoveryDialog, RecoveryDir, RecoveryMeta, RecoveryOrigin, scan_recovery_dir,
         write_recovery_copy,
@@ -48,7 +55,7 @@ use omnia_app::{
     theme::{self, ActiveTheme, ThemeChoice},
 };
 use omnia_doc::{Command, Doc, GRID_NM, Orient, Pt, Wire};
-use omnia_golden::{Hooks, SCALE_FACTORS, Shot, Suite, scale_tag};
+use omnia_golden::{Hooks, SCALE_FACTORS, Shot, Shots, Suite, scale_tag};
 use omnia_symbols::SymbolLibrary;
 
 const THEMES: [(&str, ThemeChoice); 2] = [
@@ -69,10 +76,15 @@ enum Scene {
     UnsavedSingle,
     UnsavedMulti,
     RecoveryOffer,
+    ProjectsEmpty,
+    Projects,
+    Project,
+    ProjectMissing,
+    NewProject,
 }
 
 impl Scene {
-    const ALL: [Scene; 11] = [
+    const ALL: [Scene; 16] = [
         Scene::Home,
         Scene::HomeEmpty,
         Scene::HomeRecovery,
@@ -84,6 +96,11 @@ impl Scene {
         Scene::UnsavedSingle,
         Scene::UnsavedMulti,
         Scene::RecoveryOffer,
+        Scene::ProjectsEmpty,
+        Scene::Projects,
+        Scene::Project,
+        Scene::ProjectMissing,
+        Scene::NewProject,
     ];
 
     fn name(self) -> &'static str {
@@ -99,7 +116,24 @@ impl Scene {
             Scene::UnsavedSingle => "dialog-unsaved-single",
             Scene::UnsavedMulti => "dialog-unsaved-multi",
             Scene::RecoveryOffer => "dialog-recovery-offer",
+            Scene::ProjectsEmpty => "home-projects-empty",
+            Scene::Projects => "home-projects",
+            Scene::Project => "home-project",
+            Scene::ProjectMissing => "home-project-missing",
+            Scene::NewProject => "dialog-new-project",
         }
+    }
+
+    /// Whether the scene is on Projects; every other one keeps an empty project list.
+    fn on_projects(self) -> bool {
+        matches!(
+            self,
+            Scene::ProjectsEmpty
+                | Scene::Projects
+                | Scene::Project
+                | Scene::ProjectMissing
+                | Scene::NewProject
+        )
     }
 }
 
@@ -160,6 +194,19 @@ const DESIGNS: [Design; 6] = [
         circuit: 5,
     },
 ];
+
+/// The saved project `home-project` opens. No design of it is a recent file, so its cards come from
+/// the scan alone: subfolder, name, age and circuit.
+const PROJECT: &str = "Audio amplifier";
+const PROJECT_DESIGNS: [(&str, &str, Duration, usize); 5] = [
+    ("", "Input stage", Duration::from_secs(20 * MINUTE), 0),
+    ("", "Output stage", Duration::from_secs(5 * HOUR), 3),
+    ("", "Power supply", Duration::from_secs(30 * HOUR), 5),
+    ("Rev B", "Input stage", Duration::from_secs(9 * DAY), 4),
+    ("Rev B", "Output stage", Duration::from_secs(16 * DAY), 1),
+];
+/// A saved project whose folder is not there.
+const MISSING_PROJECT: &str = "Old test rig";
 
 /// A path shown inside a dialog. It is a fixed string with forward slashes, not a path under
 /// the fixture root: a dialog prints it, and the image must not carry this machine's user name,
@@ -261,6 +308,8 @@ struct Fixtures {
     recovery_one: PathBuf,
     /// A recovery directory with two copies (the recovery-offer dialog).
     recovery_two: PathBuf,
+    /// The folder that holds every project.
+    designs: PathBuf,
 }
 
 fn recent_entry(path: PathBuf, age: Duration, doc: &Doc, now: SystemTime) -> RecentEntry {
@@ -330,6 +379,17 @@ fn build_fixtures(root: &Path) -> Fixtures {
         recent_with_missing.record(recent_entry(path, design.age, &doc, now));
     }
 
+    for (subfolder, name, age, variant) in PROJECT_DESIGNS {
+        let folder = root.join("designs").join(PROJECT).join(subfolder);
+        fs::create_dir_all(&folder).expect("create project folder");
+        let path = folder.join(format!("{name}.omnia"));
+        let (bytes, _) = files::serialize_doc(&circuit(variant)).expect("serialize design");
+        files::save_bytes(&path, &bytes).expect("write design");
+        let file = fs::File::options().write(true).open(&path);
+        file.and_then(|file| file.set_modified(now - age))
+            .expect("set the age of a design");
+    }
+
     let recovery_empty = root.join("recovery-empty");
     fs::create_dir_all(&recovery_empty).expect("create empty recovery dir");
     let recovery_one = root.join("recovery-one");
@@ -372,6 +432,7 @@ fn build_fixtures(root: &Path) -> Fixtures {
         recovery_empty,
         recovery_one,
         recovery_two,
+        designs: root.join("designs"),
     }
 }
 
@@ -405,7 +466,9 @@ impl Probe {
             },
         });
         let (recent, recovery) = match scene {
-            Scene::HomeEmpty => (RecentFiles::new(), &self.fixtures.recovery_empty),
+            Scene::HomeEmpty | Scene::ProjectsEmpty => {
+                (RecentFiles::new(), &self.fixtures.recovery_empty)
+            }
             Scene::HomeRecovery => (
                 self.fixtures.recent_with_missing.clone(),
                 &self.fixtures.recovery_one,
@@ -414,6 +477,14 @@ impl Probe {
         };
         cx.set_global(recent);
         cx.set_global(RecoveryDir(recovery.clone()));
+        let mut projects = ProjectList::new();
+        if scene.on_projects() && scene != Scene::ProjectsEmpty {
+            for name in [PROJECT, "Bench PSU", MISSING_PROJECT] {
+                let folder = self.fixtures.designs.join(name);
+                projects.add(folder).expect("save a project");
+            }
+        }
+        cx.set_global(projects);
     }
 
     fn build_shell(
@@ -429,6 +500,20 @@ impl Probe {
         } else {
             cx.new(|cx| Shell::new_on_home(workspace, None, window, cx))
         };
+        if scene.on_projects() {
+            let home = shell.read(cx).home().clone();
+            let opened = match scene {
+                Scene::Project => Some(PROJECT),
+                Scene::ProjectMissing => Some(MISSING_PROJECT),
+                _ => None,
+            };
+            home.update(cx, |home, cx| {
+                home.set_section(HomeSection::Projects, cx);
+                if let Some(name) = opened {
+                    home.show_saved_project(self.fixtures.designs.join(name), cx);
+                }
+            });
+        }
         self.open_dialog(scene, &shell, window, cx);
         shell
     }
@@ -502,13 +587,34 @@ impl Probe {
                 let focus = dialog.read(cx).default_focus().clone();
                 (dialog.into(), focus)
             }
-            Scene::Home | Scene::HomeEmpty | Scene::HomeRecovery | Scene::FirstBoot => return,
+            Scene::NewProject => {
+                // Fixed text, as in `shown_path`.
+                let location = Some(Path::new("/Projects"));
+                let dialog = cx.new(|cx| NewProjectDialog::new(location, window, cx));
+                let focus = dialog.read(cx).default_focus(cx);
+                (dialog.into(), focus)
+            }
+            Scene::Home
+            | Scene::HomeEmpty
+            | Scene::HomeRecovery
+            | Scene::FirstBoot
+            | Scene::ProjectsEmpty
+            | Scene::Projects
+            | Scene::Project
+            | Scene::ProjectMissing => return,
         };
         let modal = shell.read(cx).modal_layer().clone();
         modal.update(cx, |modal, cx| {
             modal.open_dialog(view, focus, |_, _| {}, window, cx);
         });
     }
+}
+
+/// Whether Home of the scene now shown has read everything it shows.
+fn is_settled(probe: &Probe, cx: &App) -> bool {
+    probe.shown.as_ref().is_some_and(|(key, shell)| {
+        *key == probe.current && shell.read(cx).home().read(cx).is_settled()
+    })
 }
 
 impl Render for Probe {
@@ -586,6 +692,6 @@ fn main() {
             render_to_image: |window| window.render_to_image().map_err(|e| e.to_string()),
         },
         build,
-        shots,
+        Shots::when_ready(shots, is_settled),
     );
 }
