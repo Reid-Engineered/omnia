@@ -1708,7 +1708,16 @@ impl<'a> PinKeyCols<'a> {
 #[inline]
 pub(crate) fn make_label_sort_key(doc: &Doc, label_id: LabelId) -> LabelSortKey<'_> {
     let label = doc.label(label_id).expect("live label exists");
+    let priority = if doc
+        .label_kind(label_id)
+        .is_some_and(omnia_doc::LabelKind::is_global)
+    {
+        0
+    } else {
+        1
+    };
     LabelSortKey {
+        priority,
         text: &label.text,
         at: label.at,
         id: label_id,
@@ -1808,27 +1817,31 @@ fn append_net_derived(
 
     let mut has_ground_name_hint = false;
     let mut first_label_text: Option<&Arc<str>> = None;
-    let mut last_seen_text: Option<&str> = None;
 
     for &label_id in inputs.labels {
         let label = inputs.doc.label(label_id).expect("live label exists");
-        // Labels arrive sorted by text, so text-derived facts only change at a new text.
-        let new_text = last_seen_text != Some(label.text.as_ref());
         if label.text.as_ref() == "0" {
             out_ground.push(GroundEvidence::ZeroLabel(label_id));
         }
-        if new_text {
-            if is_ground_name_hint(&label.text) {
-                has_ground_name_hint = true;
-            }
-            if first_label_text.is_none() {
-                first_label_text = Some(&label.text);
-            } else {
-                let cand_str_id = inputs.interner.intern(&label.text);
-                out_candidates.push(cand_str_id);
-            }
-            last_seen_text = Some(&label.text);
+        if is_ground_name_hint(&label.text) {
+            has_ground_name_hint = true;
         }
+        match first_label_text {
+            None => {
+                first_label_text = Some(&label.text);
+            }
+            Some(primary) if primary.as_ref() == label.text.as_ref() => {}
+            Some(_) => {
+                let cand_str_id = inputs.interner.intern(&label.text);
+                if !out_candidates.contains(&cand_str_id) {
+                    out_candidates.push(cand_str_id);
+                }
+            }
+        }
+    }
+    if out_candidates.len() > 1 {
+        let interner = &*inputs.interner;
+        out_candidates.sort_unstable_by(|&a, &b| interner.resolve(a).cmp(interner.resolve(b)));
     }
 
     let (key, display_name_id) = if let Some(text) = first_label_text {

@@ -70,7 +70,8 @@ top-level workspace windows; multi-sheet designs and project containers (UQ3).
 committed generic op-amp carries the default model binding (`PD11`). Whichever of parts `P2.3`
 and `U2.3` merges second wires `SymbolLibrary::check_doc` after `Doc::load` in File > Open and
 bumps `UTC-open-bad` and its app fixture from rejected `version:3` to `version:4` (`PD8`,
-later bumped to `version:5` when plugin `E2.1` landed RON v4).
+later bumped to `version:5` when plugin `E2.1` landed RON v4, and `version:6` when global labels
+landed RON v5).
 
 Repository facts this plan builds on:
 
@@ -316,7 +317,8 @@ while the canvas §10 reference/golden upgrade gate is pending.
 - Menu contents for stage 2, by menu: File (New, Open, Open Recent ▸, Save, Save As, Close
   Tab, Home, Preferences, Quit); Edit (Undo, Redo, Cut, Copy, Paste, Delete, Select All, Rotate,
   Mirror Horizontal, Mirror Vertical); View (Zoom In, Zoom Out, Zoom Area, Fit, Full Screen,
-  Toolbox, Spreadsheet, Results, Theme ▸); Place (Part ▸ by category, Wire, Net Label); Simulate
+  Toolbox, Spreadsheet, Results, Theme ▸); Place (Part ▸ by category, Wire, Net Label, Global
+  Label, Ground); Simulate
   (analysis items, Run, Pause, Stop: all disabled, UD19); Tools (Create component…, U6.4;
   Ask Before Agent Edits, mcp-plan.md 11.6.4), Reports (empty except a disabled
   "Not available yet" item); Window (Next Tab, Previous Tab, open tabs, open instruments); Help

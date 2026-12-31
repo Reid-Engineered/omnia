@@ -27,8 +27,8 @@ use gpui::{
     fill, point, prelude::*, px, size,
 };
 use omnia_doc::{
-    Command, Doc, GRID_NM, ItemId, Label, LabelId, Pt, Rect, SHEET_LIMIT_NM, Snap,
-    command::TextField, snap,
+    Command, Doc, GRID_NM, GlobalLabelShape, ItemId, Label, LabelId, LabelKind, Orient, Pt, Rect,
+    SHEET_LIMIT_NM, Snap, command::TextField, snap,
 };
 use omnia_theme::Theme;
 use std::{borrow::Cow, ops::Range, sync::Arc};
@@ -84,12 +84,28 @@ impl LabelTarget {
     }
 }
 
+/// Whether `ToolState::Labeling` places local net labels or KiCad-style global labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LabelToolMode {
+    /// Local net label: attaches to pins, wire ends, junctions, or wire bodies (never empty grid).
+    #[default]
+    Local,
+    /// Global label: attaches to pins/wires OR standalone empty grid points, with shape + orient.
+    Global,
+}
+
 /// Target being created or edited by an active inline [`LabelEditor`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LabelEditTarget {
-    /// Placing a new net label at `at` (snapped to wire/pin).
+    /// Placing a new local net label at `at` (snapped to wire/pin).
     New { at: Pt },
-    /// Editing an existing net label's text (`Command::SetText`).
+    /// Placing a new KiCad-style global label at `at` (standalone grid or wire/pin).
+    NewGlobal {
+        at: Pt,
+        shape: GlobalLabelShape,
+        orient: Orient,
+    },
+    /// Editing an existing label's text (and shape when global).
     Existing {
         id: LabelId,
         at: Pt,
@@ -109,7 +125,10 @@ impl LabelEditTarget {
     #[inline]
     pub fn at(&self) -> Pt {
         match self {
-            Self::New { at } | Self::Existing { at, .. } | Self::PartField { at, .. } => *at,
+            Self::New { at }
+            | Self::NewGlobal { at, .. }
+            | Self::Existing { at, .. }
+            | Self::PartField { at, .. } => *at,
         }
     }
 
@@ -117,18 +136,24 @@ impl LabelEditTarget {
     #[inline]
     pub fn initial_text(&self) -> &str {
         match self {
-            Self::New { .. } => "",
+            Self::New { .. } | Self::NewGlobal { .. } => "",
             Self::Existing { original, .. } | Self::PartField { original, .. } => original,
         }
     }
 }
 
-/// Pure `Tool::Label` state kept in [`crate::tool::ToolState::Labeling`].
+/// Pure `Tool::Label` / `Tool::GlobalLabel` state kept in [`crate::tool::ToolState::Labeling`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LabelGesture {
-    /// Current valid wire/pin or existing-label target under the cursor.
+    /// Local net label vs KiCad-style global label placement mode.
+    pub mode: LabelToolMode,
+    /// Active global label flag shape (used when `mode == LabelToolMode::Global`).
+    pub shape: GlobalLabelShape,
+    /// Active global label orientation (rotated/mirrored with R/X/Y before clicking).
+    pub orient: Orient,
+    /// Current valid target under the cursor.
     pub target: Option<LabelTarget>,
-    /// Active inline editing target, if open from `Tool::Label`.
+    /// Active inline editing target, if open from `Tool::Label` or `Tool::GlobalLabel`.
     pub editing: Option<LabelEditTarget>,
 }
 
@@ -136,9 +161,47 @@ impl LabelGesture {
     /// Builds a preview gesture directly for golden rendering or programmatic inspection.
     pub fn for_preview(target: Option<LabelTarget>) -> Self {
         Self {
+            mode: LabelToolMode::Local,
+            shape: GlobalLabelShape::default(),
+            orient: Orient::IDENTITY,
             target,
             editing: None,
         }
+    }
+
+    /// Builds a rest-state global label gesture with the given default shape and orientation.
+    pub fn for_global(shape: GlobalLabelShape, orient: Orient) -> Self {
+        Self {
+            mode: LabelToolMode::Global,
+            shape,
+            orient,
+            target: None,
+            editing: None,
+        }
+    }
+
+    /// Returns `true` when this gesture is placing KiCad-style global labels.
+    #[inline]
+    pub fn is_global(&self) -> bool {
+        self.mode == LabelToolMode::Global
+    }
+
+    /// Composes `by` into the preview global label orientation.
+    pub fn reorient(&mut self, by: Orient) -> bool {
+        if !self.is_global() || by == Orient::IDENTITY {
+            return false;
+        }
+        self.orient = self.orient.then(by);
+        true
+    }
+
+    /// Updates the default global label shape for subsequent placements.
+    pub fn set_shape(&mut self, shape: GlobalLabelShape) -> bool {
+        if self.shape == shape {
+            return false;
+        }
+        self.shape = shape;
+        true
     }
 
     /// Active editing anchor if editing, else hovered valid target anchor.
@@ -163,7 +226,8 @@ impl LabelGesture {
 
     /// Like [`Self::update_cursor`], honouring D5 net-label visibility (`T8.2`): when
     /// `net_labels_hidden` is `true`, existing labels are ignored and only wire/pin attachment
-    /// targets resolve. Allocates nothing once `scratch` has capacity (B10).
+    /// targets resolve (plus empty grid in global label mode). Allocates nothing once `scratch`
+    /// has capacity (B10).
     pub(crate) fn update_cursor_with_visibility(
         &mut self,
         doc: Option<&Doc>,
@@ -172,11 +236,14 @@ impl LabelGesture {
         net_labels_hidden: bool,
         scratch: &mut Vec<ItemId>,
     ) -> bool {
-        let next = doc.and_then(|doc| {
-            if net_labels_hidden {
-                find_attach_target(doc, raw_at, radii, scratch)
-            } else {
-                find_label_target(doc, raw_at, radii, scratch)
+        let next = doc.and_then(|doc| match (self.mode, net_labels_hidden) {
+            (LabelToolMode::Local, true) => find_attach_target(doc, raw_at, radii, scratch),
+            (LabelToolMode::Local, false) => find_label_target(doc, raw_at, radii, scratch),
+            (LabelToolMode::Global, true) => {
+                Some(find_global_attach_target(doc, raw_at, radii, scratch))
+            }
+            (LabelToolMode::Global, false) => {
+                Some(find_global_label_target(doc, raw_at, radii, scratch))
             }
         });
         let changed = self.target != next;
@@ -184,8 +251,9 @@ impl LabelGesture {
         changed
     }
 
-    /// Resolves a left click in `Tool::Label`, returning an inline edit request when over an
-    /// existing label or valid wire/pin target. Empty grid clicks open no editor (`INV5`).
+    /// Resolves a left click in `Tool::Label` / `Tool::GlobalLabel`, returning an inline edit
+    /// request when over a valid target. Empty grid clicks open no editor in local mode (`INV5`),
+    /// and open a standalone global label editor in global mode (KiCad-style).
     pub fn click(
         &mut self,
         doc: &Doc,
@@ -197,9 +265,7 @@ impl LabelGesture {
         self.click_with_visibility(doc, doc_key, raw_at, radii, false, scratch)
     }
 
-    /// Like [`Self::click`], honouring D5 net-label visibility (`T8.2`): when `net_labels_hidden`
-    /// is `true`, existing labels are ignored so clicking over one targets the wire or pin
-    /// beneath and places a new label.
+    /// Like [`Self::click`], honouring D5 net-label visibility (`T8.2`).
     pub(crate) fn click_with_visibility(
         &mut self,
         doc: &Doc,
@@ -210,10 +276,15 @@ impl LabelGesture {
         scratch: &mut Vec<ItemId>,
     ) -> (Option<(LabelEditTarget, DocStamp)>, bool) {
         let prev_target = self.target;
-        let resolved = if net_labels_hidden {
-            find_attach_target(doc, raw_at, radii, scratch)
-        } else {
-            find_label_target(doc, raw_at, radii, scratch)
+        let resolved = match (self.mode, net_labels_hidden) {
+            (LabelToolMode::Local, true) => find_attach_target(doc, raw_at, radii, scratch),
+            (LabelToolMode::Local, false) => find_label_target(doc, raw_at, radii, scratch),
+            (LabelToolMode::Global, true) => {
+                Some(find_global_attach_target(doc, raw_at, radii, scratch))
+            }
+            (LabelToolMode::Global, false) => {
+                Some(find_global_label_target(doc, raw_at, radii, scratch))
+            }
         };
         self.target = resolved;
         let preview_changed = self.target != prev_target;
@@ -231,7 +302,14 @@ impl LabelGesture {
                     original: Arc::clone(&label.text),
                 }
             }
-            LabelTarget::Attach(snap) => LabelEditTarget::New { at: snap.at() },
+            LabelTarget::Attach(snap) => match self.mode {
+                LabelToolMode::Local => LabelEditTarget::New { at: snap.at() },
+                LabelToolMode::Global => LabelEditTarget::NewGlobal {
+                    at: snap.at(),
+                    shape: self.shape,
+                    orient: self.orient,
+                },
+            },
         };
         self.editing = Some(edit.clone());
         let base = DocStamp {
@@ -334,11 +412,65 @@ pub fn find_attach_target(
     is_valid_label_snap(snapped).then_some(LabelTarget::Attach(snapped))
 }
 
+/// Resolves the `Tool::GlobalLabel` target at `raw_at`: existing label within `radii.hit`,
+/// else ANY WD5 snap target including standalone `Snap::Grid`. Allocates nothing once `scratch`
+/// has capacity (`B10`).
+pub fn find_global_label_target(
+    doc: &Doc,
+    raw_at: Pt,
+    radii: PointerRadii,
+    scratch: &mut Vec<ItemId>,
+) -> LabelTarget {
+    if let Some((id, at)) = find_existing_label(doc, raw_at, radii.hit, scratch) {
+        return LabelTarget::ExistingLabel { id, at };
+    }
+    let snapped = snap(
+        doc,
+        clamp_in_bounds(raw_at),
+        GRID_NM,
+        radii.snap.max(0),
+        scratch,
+    );
+    if let Some((id, at)) = find_existing_label(doc, snapped.at(), 0, scratch) {
+        return LabelTarget::ExistingLabel { id, at };
+    }
+    LabelTarget::Attach(snapped)
+}
+
+/// Resolves a global-label attachment target ignoring existing labels (used when net labels are
+/// hidden, D5). Allows standalone `Snap::Grid` placement.
+pub fn find_global_attach_target(
+    doc: &Doc,
+    raw_at: Pt,
+    radii: PointerRadii,
+    scratch: &mut Vec<ItemId>,
+) -> LabelTarget {
+    let snapped = snap(
+        doc,
+        clamp_in_bounds(raw_at),
+        GRID_NM,
+        radii.snap.max(0),
+        scratch,
+    );
+    LabelTarget::Attach(snapped)
+}
+
 /// Converts committed inline editor text into one [`Command`], or `None` when cancelled (`INV5`).
 ///
 /// Empty/whitespace-only input and unchanged existing-label text both return `None` so no
 /// redundant history entry or document revision increment occurs.
 pub fn label_commit_command(target: &LabelEditTarget, raw_text: &str) -> Option<Command> {
+    label_commit_command_with_shape(target, raw_text, None, None)
+}
+
+/// Like [`label_commit_command`], also applying an updated [`GlobalLabelShape`] when placing or
+/// editing a global label.
+pub fn label_commit_command_with_shape(
+    target: &LabelEditTarget,
+    raw_text: &str,
+    chosen_shape: Option<GlobalLabelShape>,
+    existing_kind: Option<LabelKind>,
+) -> Option<Command> {
     let trimmed = raw_text.trim();
     if trimmed.is_empty() {
         return None;
@@ -348,15 +480,44 @@ pub fn label_commit_command(target: &LabelEditTarget, raw_text: &str) -> Option<
             at: *at,
             text: Arc::from(trimmed),
         })),
+        LabelEditTarget::NewGlobal { at, shape, orient } => Some(Command::AddGlobalLabel {
+            at: *at,
+            text: Arc::from(trimmed),
+            shape: chosen_shape.unwrap_or(*shape),
+            orient: *orient,
+        }),
         LabelEditTarget::Existing { id, original, .. } => {
-            if raw_text == original.as_ref() || trimmed == original.as_ref() {
-                None
-            } else {
-                Some(Command::SetText {
+            let text_changed = raw_text != original.as_ref() && trimmed != original.as_ref();
+            let shape_cmd = match (chosen_shape, existing_kind) {
+                (Some(new_shape), Some(LabelKind::Global { shape, orient }))
+                    if new_shape != shape =>
+                {
+                    Some(Command::SetLabelKind {
+                        label: *id,
+                        kind: LabelKind::Global {
+                            shape: new_shape,
+                            orient,
+                        },
+                    })
+                }
+                _ => None,
+            };
+            match (text_changed, shape_cmd) {
+                (false, None) => None,
+                (true, None) => Some(Command::SetText {
                     item: ItemId::Label(*id),
                     field: TextField::Label,
                     text: Arc::from(trimmed),
-                })
+                }),
+                (false, Some(cmd)) => Some(cmd),
+                (true, Some(cmd)) => Some(Command::Batch(vec![
+                    Command::SetText {
+                        item: ItemId::Label(*id),
+                        field: TextField::Label,
+                        text: Arc::from(trimmed),
+                    },
+                    cmd,
+                ])),
             }
         }
         LabelEditTarget::PartField {
@@ -382,6 +543,10 @@ pub fn label_commit_command(target: &LabelEditTarget, raw_text: &str) -> Option<
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LabelEditorEvent {
     Submit(Arc<str>),
+    SubmitGlobal {
+        text: Arc<str>,
+        shape: GlobalLabelShape,
+    },
     Cancel,
 }
 
@@ -396,6 +561,8 @@ pub(crate) struct LabelEditor {
     _keystrokes: Subscription,
     text: SharedString,
     placeholder: SharedString,
+    /// When `Some`, shows a KiCad-style 5-shape selector strip beneath the text input.
+    global_shape: Option<GlobalLabelShape>,
     anchor: usize,
     caret: usize,
     marked: Option<Range<usize>>,
@@ -408,11 +575,23 @@ pub(crate) struct LabelEditor {
 impl EventEmitter<LabelEditorEvent> for LabelEditor {}
 
 impl LabelEditor {
+    #[cfg(test)]
     pub(crate) fn new(
         focus: FocusHandle,
         theme: &'static Theme,
         initial_text: &str,
         select_all: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_shape(focus, theme, initial_text, select_all, None, cx)
+    }
+
+    pub(crate) fn new_with_shape(
+        focus: FocusHandle,
+        theme: &'static Theme,
+        initial_text: &str,
+        select_all: bool,
+        global_shape: Option<GlobalLabelShape>,
         cx: &mut Context<Self>,
     ) -> Self {
         let entity = cx.weak_entity();
@@ -446,7 +625,12 @@ impl LabelEditor {
             active: true,
             _keystrokes: keystrokes,
             text,
-            placeholder: SharedString::new_static("Net"),
+            placeholder: SharedString::new_static(if global_shape.is_some() {
+                "Global"
+            } else {
+                "Net"
+            }),
+            global_shape,
             anchor,
             caret,
             marked: None,
@@ -558,10 +742,26 @@ impl LabelEditor {
                 }
                 self.commit(range, "", window, cx);
             }
+            (false, false, "tab") if self.global_shape.is_some() => {
+                if let Some(shape) = self.global_shape {
+                    let idx = GlobalLabelShape::ALL
+                        .iter()
+                        .position(|&s| s == shape)
+                        .unwrap_or(0);
+                    self.global_shape =
+                        Some(GlobalLabelShape::ALL[(idx + 1) % GlobalLabelShape::ALL.len()]);
+                    cx.notify();
+                }
+            }
             (false, false, "enter") => {
                 self.unmark_text(window, cx);
                 self.deactivate();
-                cx.emit(LabelEditorEvent::Submit(Arc::from(self.text.as_ref())));
+                let text = Arc::from(self.text.as_ref());
+                if let Some(shape) = self.global_shape {
+                    cx.emit(LabelEditorEvent::SubmitGlobal { text, shape });
+                } else {
+                    cx.emit(LabelEditorEvent::Submit(text));
+                }
             }
             (false, false, "escape") => {
                 self.deactivate();
@@ -945,13 +1145,27 @@ impl EntityInputHandler for LabelEditor {
     }
 }
 
+fn short_shape_label(shape: GlobalLabelShape) -> &'static str {
+    match shape {
+        GlobalLabelShape::Input => "In",
+        GlobalLabelShape::Output => "Out",
+        GlobalLabelShape::Bidirectional => "Bi",
+        GlobalLabelShape::TriState => "3S",
+        GlobalLabelShape::Passive => "Pas",
+    }
+}
+
 impl Render for LabelEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let input_pill = div()
             .id(("label-editor", cx.entity_id()))
             .occlude()
             .role(Role::TextInput)
-            .aria_label("Net label")
+            .aria_label(if self.global_shape.is_some() {
+                "Global label"
+            } else {
+                "Net label"
+            })
             .aria_value(self.text.clone())
             .font_family("Inter")
             .font_weight(FontWeight::MEDIUM)
@@ -964,7 +1178,63 @@ impl Render for LabelEditor {
             .bg(gpui_color(self.theme.stage_paper))
             .cursor(CursorStyle::IBeam)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
-            .child(LabelTextElement(cx.entity()))
+            .child(LabelTextElement(cx.entity()));
+
+        let Some(active_shape) = self.global_shape else {
+            return input_pill.into_any_element();
+        };
+
+        let theme = self.theme;
+        let shape_bar = div()
+            .occlude()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded(px(4.0))
+            .border_1()
+            .border_color(gpui_color(theme.rule))
+            .bg(gpui_color(theme.bg_panel))
+            .children(GlobalLabelShape::ALL.into_iter().map(|shape| {
+                let selected = shape == active_shape;
+                div()
+                    .id(("global-shape-pill", shape as usize))
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(3.0))
+                    .cursor(CursorStyle::PointingHand)
+                    .font_family("Inter")
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(11.0))
+                    .bg(if selected {
+                        gpui_color(theme.button_primary)
+                    } else {
+                        gpui_color(theme.bg_panel)
+                    })
+                    .text_color(if selected {
+                        gpui_color(theme.button_on_primary)
+                    } else {
+                        gpui_color(theme.text_secondary)
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            this.global_shape = Some(shape);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(short_shape_label(shape))
+            }));
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(input_pill)
+            .child(shape_bar)
+            .into_any_element()
     }
 }
 
@@ -1676,5 +1946,79 @@ mod tests {
         assert_inv10(&doc);
         assert_eq!(doc.net_at(pt(0, 0)), doc.net_at(pt(3, 0)));
         assert_ne!(doc.net_at(pt(0, 0)), doc.net_at(pt(6, 0)));
+    }
+
+    #[test]
+    fn kicad_global_label_standalone_placement_rotation_shapes_and_wire_snap() {
+        let mut doc = Doc::new();
+        let mut m = ToolMachine::new();
+        let radii = PointerRadii {
+            hit: G / 4,
+            snap: G / 2,
+        };
+
+        // 1. Activate GlobalLabel tool, rotate with R, and place standalone on empty grid.
+        m.set_tool(Tool::GlobalLabel);
+        assert_eq!(m.tool(), Tool::GlobalLabel);
+        let rot = m.reorient(Orient::ROT_180);
+        assert!(rot.preview_changed);
+        let mv = m.pointer_move_with_radii(&doc, pt(4, 2), radii, false);
+        assert!(mv.preview_changed);
+        let click = m.pointer_down_with_radii(&doc, 1, pt(4, 2), radii, &[], false);
+        let Some(ToolRequest::OpenLabelEditor { target, .. }) = click.request else {
+            panic!("expected OpenLabelEditor on standalone grid click");
+        };
+        assert_eq!(
+            target,
+            LabelEditTarget::NewGlobal {
+                at: pt(4, 2),
+                shape: GlobalLabelShape::Input,
+                orient: Orient::ROT_180,
+            }
+        );
+
+        // 2. Commit with TriState shape and verify all 5 shapes + sticky shape/orient.
+        let cmd = label_commit_command_with_shape(
+            &target,
+            "SDA_BUS",
+            Some(GlobalLabelShape::TriState),
+            None,
+        )
+        .unwrap();
+        let c = doc.apply(cmd).unwrap();
+        let ItemId::Label(id) = c.added[0] else {
+            panic!("expected added global label");
+        };
+        assert_eq!(doc.label(id).unwrap().at, pt(4, 2));
+        assert_eq!(doc.label(id).unwrap().text.as_ref(), "SDA_BUS");
+        assert_eq!(
+            doc.label_kind(id),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::TriState,
+                orient: Orient::ROT_180,
+            })
+        );
+
+        // 3. Draw a wire to the standalone global label: snaps within snap_radius and terminates.
+        m.set_tool(Tool::Wire);
+        let _ = m.pointer_down_with_radii(&doc, 1, pt(0, 2), radii, &[], false);
+        let near_global = Pt {
+            x: 4 * G + G / 5,
+            y: 2 * G - G / 5,
+        };
+        let wire_click = m.pointer_down_with_radii(&doc, 1, near_global, radii, &[], false);
+        let wire_cmd = wire_click
+            .commit
+            .expect("wire should commit to global label")
+            .command;
+        assert_eq!(
+            wire_cmd,
+            Command::DrawWires(vec![Wire {
+                a: pt(0, 2),
+                b: pt(4, 2),
+            }])
+        );
+        // Wire chain terminated cleanly at the standalone global label anchor.
+        assert!(matches!(m.state(), ToolState::Wiring(w) if w.start.is_none()));
     }
 }

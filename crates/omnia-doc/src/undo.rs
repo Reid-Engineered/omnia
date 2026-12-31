@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use crate::{
-    Change, Doc, ExtEntry, ItemId, Label, LabelId, Orient, ParamValue, Params, PartDefId, PartId,
-    PluginNamespace, Pt, Wire, WireId,
+    Change, Doc, ExtEntry, ItemId, LabelId, LabelKind, Orient, ParamValue, Params, PartDefId,
+    PartId, PluginNamespace, Pt, Wire, WireId,
     command::{self, ChangeAcc, TextField},
-    doc::StoredPart,
+    doc::{StoredLabel, StoredPart},
 };
 
 #[derive(Debug, Clone)]
@@ -32,7 +32,11 @@ pub(crate) enum UndoOp {
     },
     RestoreLabel {
         id: LabelId,
-        label: Label,
+        label: StoredLabel,
+    },
+    SetLabelKind {
+        label: LabelId,
+        kind: LabelKind,
     },
     Move {
         items: Vec<ItemId>,
@@ -46,7 +50,7 @@ pub(crate) enum UndoOp {
     DeleteRestore {
         parts: Vec<(PartId, StoredPart)>,
         wires: Vec<(WireId, Wire)>,
-        labels: Vec<(LabelId, Label)>,
+        labels: Vec<(LabelId, StoredLabel)>,
         item_ext: Vec<(ItemId, Vec<(PluginNamespace, ExtEntry)>)>,
     },
     DeleteRemove(Vec<ItemId>),
@@ -54,7 +58,7 @@ pub(crate) enum UndoOp {
     ReplaceTransformed {
         parts: Vec<(PartId, StoredPart)>,
         wires: Vec<(WireId, Wire)>,
-        labels: Vec<(LabelId, Label)>,
+        labels: Vec<(LabelId, StoredLabel)>,
     },
     SetText {
         item: ItemId,
@@ -331,12 +335,14 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             }
         }
         UndoOp::SetLabelAt { id, at } => {
-            let (mut label, old_bounds) = doc.remove_label_raw(id).expect("planned label exists");
-            acc.snapshot_label_before(id, &label);
-            let old = label.at;
-            label.at = at;
+            let (mut stored, old_bounds) = doc
+                .remove_stored_label_raw(id)
+                .expect("planned label exists");
+            acc.snapshot_label_before(id, &stored);
+            let old = stored.label.at;
+            stored.label.at = at;
             let bounds = doc
-                .restore_label_raw(id, label)
+                .restore_stored_label_raw(id, stored)
                 .expect("validated label point");
             acc.record_dirty(old_bounds);
             acc.record_dirty(bounds);
@@ -348,21 +354,36 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                 !doc.ext.has_item(ItemId::Label(id)),
                 "created label ext must be undone before removing label"
             );
-            let (label, bounds) = doc.remove_label_raw(id).expect("undo label must exist");
-            acc.snapshot_label_before(id, &label);
+            let (stored, bounds) = doc
+                .remove_stored_label_raw(id)
+                .expect("undo label must exist");
+            acc.snapshot_label_before(id, &stored);
             acc.record_dirty(bounds);
             acc.record_removed(ItemId::Label(id));
             acc.nets_changed = true;
-            UndoOp::RestoreLabel { id, label }
+            UndoOp::RestoreLabel { id, label: stored }
         }
         UndoOp::RestoreLabel { id, label } => {
             let bounds = doc
-                .restore_label_raw(id, label)
+                .restore_stored_label_raw(id, label)
                 .expect("undo/redo restore label must target reserved empty slot");
             acc.record_dirty(bounds);
             acc.record_added(ItemId::Label(id));
             acc.nets_changed = true;
             UndoOp::RemoveLabel(id)
+        }
+        UndoOp::SetLabelKind { label, kind } => {
+            if let Some(existing) = doc.labels.get(label.0) {
+                acc.snapshot_label_before(label, existing);
+            }
+            let (old_kind, bounds) = doc
+                .set_label_kind_raw(label, kind)
+                .expect("undo/redo set_label_kind target must remain valid");
+            acc.record_dirty(bounds);
+            UndoOp::SetLabelKind {
+                label,
+                kind: old_kind,
+            }
         }
         UndoOp::Move { items, delta } => {
             command::apply_move_raw(doc, &items, delta, acc);
@@ -412,7 +433,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             }
             for (id, label) in labels {
                 let bounds = doc
-                    .restore_label_raw(id, label)
+                    .restore_stored_label_raw(id, label)
                     .expect("undo delete label must target reserved empty slot");
                 acc.record_dirty(bounds);
                 let item = ItemId::Label(id);
@@ -461,8 +482,9 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
                         wires.push((id, wire));
                     }
                     ItemId::Label(id) => {
-                        let (label, bounds) =
-                            doc.remove_label_raw(id).expect("redo label must exist");
+                        let (label, bounds) = doc
+                            .remove_stored_label_raw(id)
+                            .expect("redo label must exist");
                         acc.snapshot_label_before(id, &label);
                         acc.record_dirty(bounds);
                         acc.record_removed(item);
@@ -508,7 +530,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             }
             for (id, _) in &labels {
                 let (label, bounds) = doc
-                    .remove_label_raw(*id)
+                    .remove_stored_label_raw(*id)
                     .expect("transformed label must exist");
                 acc.snapshot_label_before(*id, &label);
                 acc.record_dirty(bounds);
@@ -534,7 +556,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
             }
             for (id, label) in labels {
                 let bounds = doc
-                    .restore_label_raw(id, label)
+                    .restore_stored_label_raw(id, label)
                     .expect("transformed label restore must target reserved empty slot");
                 acc.record_dirty(bounds);
                 acc.nets_changed = true;
@@ -688,7 +710,7 @@ pub(crate) fn apply_undo_op(doc: &mut Doc, op: UndoOp, acc: &mut ChangeAcc) -> U
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, PlaceDef, Rect, SymbolId, TextField};
+    use crate::{Command, Label, PlaceDef, Rect, SymbolId, TextField};
     use proptest::prelude::*;
     use std::collections::HashMap;
 

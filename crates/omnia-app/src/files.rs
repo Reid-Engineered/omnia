@@ -432,16 +432,16 @@ mod tests {
         assert!(err.is_missing());
         assert_eq!(err.reason(), "The file could not be found.");
 
-        // Version 5 (UTC-open-bad, bumped from v4 in E2.1)
-        let v5_path = dir.path().join("bad_v5.omnia");
+        // Version 6 (UTC-open-bad, bumped from v5 for global labels)
+        let v6_path = dir.path().join("bad_v6.omnia");
         fs::write(
-            &v5_path,
-            "(version: 5, revision: 0, part_defs: [], parts: [], wires: [], labels: [], ext: {})",
+            &v6_path,
+            "(version: 6, revision: 0, part_defs: [], parts: [], wires: [], labels: [], ext: {})",
         )
         .unwrap();
-        let err = load_doc(&v5_path, &library).unwrap_err();
+        let err = load_doc(&v6_path, &library).unwrap_err();
         assert_eq!(err.reason(), "Unsupported file version.");
-        assert!(err.detail().unwrap().contains("5"));
+        assert!(err.detail().unwrap().contains("6"));
 
         // Truncated file
         let trunc_path = dir.path().join("truncated.omnia");

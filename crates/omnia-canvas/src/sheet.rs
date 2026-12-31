@@ -17,6 +17,7 @@
 //! The grid walks the lattice directly. Document paint reuses its query and paint buffers
 //! and uses prebuilt raster keys and SVG bytes (B10, INV7).
 
+pub(crate) mod global_label;
 mod instruments;
 pub(crate) mod lod;
 pub(crate) mod symbols;
@@ -764,11 +765,12 @@ impl SheetView {
                             ink_secondary,
                             theme: self.theme,
                         };
-                        document
-                            .cache
-                            .text
-                            .borrow_mut()
-                            .paint(&text_frame, window, scope);
+                        document.cache.text.borrow_mut().paint_with_flags(
+                            &text_frame,
+                            Some((&document.cache.masks, cx)),
+                            window,
+                            scope,
+                        );
                     });
                 }
             });

@@ -913,7 +913,9 @@ impl OverlayView {
             .is_some_and(|active| match active.target {
                 tool::LabelEditTarget::Existing { .. } => !layers.net_names,
                 tool::LabelEditTarget::PartField { field, .. } => field_hidden(field),
-                tool::LabelEditTarget::New { .. } => false,
+                tool::LabelEditTarget::New { .. } | tool::LabelEditTarget::NewGlobal { .. } => {
+                    false
+                }
             });
         if edit_hidden {
             self.close_label_editor(Some(cx));
@@ -1355,9 +1357,26 @@ impl OverlayView {
             target,
             tool::LabelEditTarget::Existing { .. } | tool::LabelEditTarget::PartField { .. }
         );
+        let global_shape = match &target {
+            tool::LabelEditTarget::NewGlobal { shape, .. } => Some(*shape),
+            tool::LabelEditTarget::Existing { id, .. } => self
+                .doc
+                .read(cx)
+                .label_kind(*id)
+                .and_then(omnia_doc::LabelKind::shape),
+            tool::LabelEditTarget::New { .. } | tool::LabelEditTarget::PartField { .. } => None,
+        };
         let initial = target.initial_text().to_owned();
-        let editor =
-            cx.new(|cx| tool::label::LabelEditor::new(focus, theme, &initial, select_all, cx));
+        let editor = cx.new(|cx| {
+            tool::label::LabelEditor::new_with_shape(
+                focus,
+                theme,
+                &initial,
+                select_all,
+                global_shape,
+                cx,
+            )
+        });
         let sub = cx.subscribe(&editor, |this, emitter, event, cx| {
             let Some(active) = this.label_editor.as_ref() else {
                 return;
@@ -1371,6 +1390,25 @@ impl OverlayView {
             match event {
                 tool::label::LabelEditorEvent::Submit(raw) => {
                     if let Some(command) = tool::label::label_commit_command(&target, raw) {
+                        tool::apply(this, tool::Commit { command, base }, cx);
+                    }
+                    this.refresh_label_target(cx);
+                    cx.notify();
+                }
+                tool::label::LabelEditorEvent::SubmitGlobal { text, shape } => {
+                    this.tools.set_global_label_shape(*shape);
+                    let existing_kind = match &target {
+                        tool::LabelEditTarget::Existing { id, .. } => {
+                            this.doc.read(cx).label_kind(*id)
+                        }
+                        _ => None,
+                    };
+                    if let Some(command) = tool::label::label_commit_command_with_shape(
+                        &target,
+                        text,
+                        Some(*shape),
+                        existing_kind,
+                    ) {
                         tool::apply(this, tool::Commit { command, base }, cx);
                     }
                     this.refresh_label_target(cx);
@@ -1639,6 +1677,24 @@ impl OverlayView {
             hit_tolerance_nm(&self.camera),
             (prefer_label, self.layers),
         )
+    }
+
+    fn hit_test_global_label_at(
+        &self,
+        screen_pos: gpui::Point<f64>,
+        cx: &App,
+    ) -> Option<(omnia_doc::LabelId, Pt)> {
+        let sheet = self.sheet.read(cx);
+        let text_cache = sheet.text_cache()?;
+        let doc = self.doc.read(cx);
+        let id = text_cache.borrow_mut().hit_test_global_label(
+            doc,
+            &self.camera,
+            screen_pos,
+            self.layers,
+        )?;
+        let at = doc.label(id)?.at;
+        Some((id, at))
     }
 
     pub(crate) fn end_gesture(
@@ -1989,15 +2045,16 @@ impl OverlayView {
         self.pointer_screen = Some(screen_pos);
         let world = self.camera.screen_to_world(screen_pos);
         let radii = self.pointer_radii();
-        // T7.2: double-clicking an existing net label in `Tool::Select` opens inline editing
-        // via one `Command::SetText` without starting a drag.
+        // T7.2: double-clicking an existing net or global label in `Tool::Select` opens inline
+        // editing without starting a drag.
         if self.tools.tool() == tool::Tool::Select
             && event.click_count == 2
             && !event.modifiers.shift
             && self.layers.net_names
-            && let Some((id, at)) =
-                self.tools
-                    .find_existing_label(self.doc.read(cx), world, radii.hit)
+            && let Some((id, at)) = self
+                .tools
+                .find_existing_label(self.doc.read(cx), world, radii.hit)
+                .or_else(|| self.hit_test_global_label_at(screen_pos, cx))
             && let Some(label) = self.doc.read(cx).label(id)
         {
             let base = tool::DocStamp {
@@ -2110,13 +2167,38 @@ impl OverlayView {
         } else {
             None
         };
-        let outcome = self.tools.pointer_down_with_radii_and_modifiers(
-            self.doc.read(cx),
-            tool::doc_key(&self.doc),
+        let global_label_hit = if self.tools.tool() == tool::Tool::Select
+            && event.button == MouseButton::Left
+            && self.layers.net_names
+        {
+            self.hit_test_global_label_at(screen_pos, cx)
+                .map(|(id, _)| ItemId::Label(id))
+        } else {
+            None
+        };
+        if event.modifiers.shift
+            && let Some(item) = global_label_hit
+            && self
+                .state
+                .hit_test_at(self.doc.read(cx), &self.camera, world)
+                .is_none()
+        {
+            let mut next: Vec<ItemId> = self.state.selection().to_vec();
+            if let Some(pos) = next.iter().position(|&existing| existing == item) {
+                next.remove(pos);
+            } else {
+                next.push(item);
+            }
+            self.set_selection(next, cx);
+            return false;
+        }
+        let outcome = self.tools.pointer_down_with_hit_override(
+            (self.doc.read(cx), tool::doc_key(&self.doc)),
             world,
             radii,
             self.state.selection(),
             event.modifiers,
+            global_label_hit,
         );
         if outcome.handled {
             let pressed = match self.tools.state() {
@@ -2317,7 +2399,17 @@ impl OverlayView {
                 }
                 u
             } else {
-                self.state.mouse_move(doc, &self.camera, event)
+                let mut u = self.state.mouse_move(doc, &self.camera, event);
+                if hovered
+                    && self.tools.tool() == tool::Tool::Select
+                    && !self.state.is_rubber_banding()
+                    && self.state.hovered().is_none()
+                    && let Some((id, _)) = self.hit_test_global_label_at(screen_pos, cx)
+                    && self.state.set_hovered(Some(ItemId::Label(id)))
+                {
+                    u.visual_changed = true;
+                }
+                u
             };
             if part_label_changed {
                 update.visual_changed = true;
@@ -3111,6 +3203,48 @@ fn padded_rect_dev(
     )
 }
 
+/// Computes the device-pixel frame around a label: full flag box for global labels,
+/// or a compact square around the anchor point for local net labels.
+fn label_highlight_rect_dev(
+    doc: &Doc,
+    id: omnia_doc::LabelId,
+    text_cache: Option<&std::cell::RefCell<crate::sheet::text::TextCache>>,
+    camera: &Camera,
+    sf: f32,
+    clip: (f64, f64, f64, f64),
+) -> Option<DevRect> {
+    let label = doc.label(id)?;
+    if let Some(omnia_doc::LabelKind::Global { shape, orient }) = doc.label_kind(id) {
+        let layout = text_cache
+            .and_then(|tc| tc.borrow().global_label_layout(doc, id, camera))
+            .unwrap_or_else(|| {
+                let zoom = camera.zoom();
+                crate::sheet::global_label::GlobalLabelLayout::compute(
+                    label.at,
+                    crate::sheet::global_label::estimate_text_width_px(&label.text, zoom),
+                    crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
+                    crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                    shape,
+                    orient,
+                    camera,
+                )
+            });
+        let pad = 2.0;
+        let left = round_device(to_device(layout.outer.0 - pad, sf));
+        let top = round_device(to_device(layout.outer.1 - pad, sf));
+        let right = round_device(to_device(layout.outer.2 + pad, sf));
+        let bottom = round_device(to_device(layout.outer.3 + pad, sf));
+        return DevRect::from_edges(
+            left,
+            top,
+            right.max(left + 1.0),
+            bottom.max(top + 1.0),
+            clip,
+        );
+    }
+    label_rect_dev(label.at, LABEL_HALF_PX, camera, sf, clip)
+}
+
 /// Computes the device-pixel frame around a label anchor point.
 fn label_rect_dev(
     at: Pt,
@@ -3740,9 +3874,8 @@ fn paint_overlay(
                                 }
                             }
                             ItemId::Label(id) => {
-                                if let Some(label) = doc.label(id)
-                                    && let Some(rect) =
-                                        label_rect_dev(label.at, LABEL_HALF_PX, camera, sf, clip)
+                                if let Some(rect) =
+                                    label_highlight_rect_dev(doc, id, text_cache, camera, sf, clip)
                                 {
                                     paint_quad_scoped(
                                         window,
@@ -3813,9 +3946,8 @@ fn paint_overlay(
                                 }
                             }
                             ItemId::Label(id) => {
-                                if let Some(label) = doc.label(id)
-                                    && let Some(rect) =
-                                        label_rect_dev(label.at, LABEL_HALF_PX, camera, sf, clip)
+                                if let Some(rect) =
+                                    label_highlight_rect_dev(doc, id, text_cache, camera, sf, clip)
                                 {
                                     paint_quad_scoped(
                                         window,
@@ -3896,9 +4028,8 @@ fn paint_overlay(
                             }
                             ItemId::Wire(_) => {}
                             ItemId::Label(id) => {
-                                if let Some(label) = doc.label(id)
-                                    && let Some(rect) =
-                                        label_rect_dev(label.at, LABEL_HALF_PX, camera, sf, clip)
+                                if let Some(rect) =
+                                    label_highlight_rect_dev(doc, id, text_cache, camera, sf, clip)
                                 {
                                     paint_solid_outline(
                                         rect,
@@ -3980,9 +4111,9 @@ fn paint_overlay(
                             }
                             ItemId::Label(id) => {
                                 if let Some(label) = doc.label(id) {
-                                    if let Some(rect) =
-                                        label_rect_dev(label.at, LABEL_HALF_PX, camera, sf, clip)
-                                    {
+                                    if let Some(rect) = label_highlight_rect_dev(
+                                        doc, id, text_cache, camera, sf, clip,
+                                    ) {
                                         paint_solid_outline(
                                             rect,
                                             select_outline_dev,
@@ -4165,9 +4296,46 @@ fn paint_overlay(
                 snap_marker::paint_wire_preview(&wire, &wire_params, window);
             }
 
-            // T7.2: label-tool target markers and active editing anchor in `stage/snap`
-            // (D7, INV6, INV11, B10, WD5).
+            // T7.2: label-tool target markers, active editing anchor, and live KiCad-style
+            // global label placement ghost preview (`INV6`, `INV11`, `B10`, `WD5`).
             if has_label_preview {
+                if let Some(gesture) = label_preview
+                    && gesture.is_global()
+                    && gesture.editing.is_none()
+                    && label_edit_at.is_none()
+                    && let Some(tool::LabelTarget::Attach(snap)) = gesture.target
+                    && let Some(masks) = masks
+                {
+                    let zoom = camera.zoom();
+                    let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
+                        snap.at(),
+                        crate::sheet::global_label::estimate_text_width_px("GLOBAL", zoom),
+                        crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
+                        crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                        gesture.shape,
+                        gesture.orient,
+                        camera,
+                    );
+                    if layout.intersects_viewport(bounds) {
+                        window.paint_layer(|window| {
+                            run_omnia(scope, || {
+                                crate::sheet::global_label::paint_global_label_flag(
+                                    &layout,
+                                    crate::sheet::global_label::FlagPaintStyle {
+                                        fill: gpui_color(theme.stage_instrument_body).opacity(0.72),
+                                        stroke: select_color.opacity(0.85),
+                                        scale_factor: sf,
+                                        draw_anchor_dot: true,
+                                    },
+                                    masks,
+                                    window,
+                                    cx,
+                                    &(),
+                                );
+                            });
+                        });
+                    }
+                }
                 let label_params = snap_marker::WirePaintParams {
                     camera,
                     bounds,

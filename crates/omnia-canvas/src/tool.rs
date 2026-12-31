@@ -46,7 +46,7 @@ pub mod place;
 pub mod segment;
 pub mod wire;
 
-pub use label::{LabelEditTarget, LabelGesture, LabelTarget, TEXT_FIELD_CONTEXT};
+pub use label::{LabelEditTarget, LabelGesture, LabelTarget, LabelToolMode, TEXT_FIELD_CONTEXT};
 pub use move_::{DragGesture, FOLLOW_PREVIEW_CAP, FollowPreview};
 pub use paste::{CanvasClipboard, PasteGesture};
 pub use place::{PlacePrefixProvider, PlaceProvider, PlaceRequest};
@@ -63,7 +63,7 @@ use crate::overlay::{GestureEndReason, OverlayView};
 use crate::selection::hit_test_visible;
 use gpui::{App, Context, Div, Entity, InteractiveElement, SharedString, Window};
 use omnia_doc::{
-    Change, Clip, Command, CommandError, Doc, ItemId, Orient, Pt, Rect, SymbolId,
+    Change, Clip, Command, CommandError, Doc, GlobalLabelShape, ItemId, Orient, Pt, Rect, SymbolId,
     prefs::WiringPrefs,
 };
 use std::{rc::Weak, sync::Arc};
@@ -78,8 +78,10 @@ pub enum Tool {
     Wire,
     /// Placing a part of this symbol. T5.3 commits through the placement provider.
     Place(SymbolId),
-    /// Placing and editing net labels (T7.2, WD5, WD9).
+    /// Placing and editing local net labels (T7.2, WD5, WD9).
     Label,
+    /// Placing and editing KiCad-style global labels (standalone or attached, 5 shapes, rotatable).
+    GlobalLabel,
     /// Drag a rectangle and animate the camera to fit it (K13, T5.6).
     ZoomArea,
 }
@@ -279,6 +281,10 @@ pub struct ToolMachine {
     /// D5 / T8.2: net labels are hidden, so `Tool::Select` skips them when picking and
     /// `Tool::Label` ignores existing labels to target wire/pin attachments beneath.
     net_labels_hidden: bool,
+    /// Sticky global-label shape remembered across placements in `Tool::GlobalLabel`.
+    global_label_shape: GlobalLabelShape,
+    /// Sticky global-label orientation remembered across placements in `Tool::GlobalLabel`.
+    global_label_orient: Orient,
     scratch: Vec<ItemId>,
     segment_scratch: omnia_doc::route::SegmentDragScratch,
     follow_scratch: omnia_doc::FollowScratch,
@@ -475,11 +481,28 @@ impl ToolMachine {
         }
     }
 
-    fn rest_state(tool: Tool) -> ToolState {
+    /// Remembers `shape` for subsequent `Tool::GlobalLabel` placements and updates any active
+    /// global-label gesture.
+    pub fn set_global_label_shape(&mut self, shape: GlobalLabelShape) -> bool {
+        let mut changed = self.global_label_shape != shape;
+        self.global_label_shape = shape;
+        if let ToolState::Labeling(label) = &mut self.state
+            && label.is_global()
+        {
+            changed |= label.set_shape(shape);
+        }
+        changed
+    }
+
+    fn rest_state_for(&self, tool: Tool) -> ToolState {
         match tool {
             Tool::Select => ToolState::Idle,
             Tool::Wire => ToolState::Wiring(WireGesture::default()),
             Tool::Label => ToolState::Labeling(LabelGesture::default()),
+            Tool::GlobalLabel => ToolState::Labeling(LabelGesture::for_global(
+                self.global_label_shape,
+                self.global_label_orient,
+            )),
             Tool::Place(symbol) => ToolState::Placing(PlaceGesture {
                 symbol,
                 at: None,
@@ -494,7 +517,7 @@ impl ToolMachine {
     /// Returns to the current tool's rest state with no edit.
     fn reset(&mut self) -> ToolOutcome {
         let release = self.holds_capture();
-        let next = Self::rest_state(self.tool);
+        let next = self.rest_state_for(self.tool);
         let changed = self.state != next;
         self.state = next;
         ToolOutcome {
@@ -624,6 +647,21 @@ impl ToolMachine {
         selection: &[ItemId],
         modifiers: gpui::Modifiers,
     ) -> ToolOutcome {
+        self.pointer_down_with_hit_override((doc, doc_key), at, radii, selection, modifiers, None)
+    }
+
+    /// Like [`Self::pointer_down_with_radii_and_modifiers`], allowing the caller to supply an
+    /// explicit screen-space hit override (e.g. clicking the flag body of a global label outside
+    /// its anchor radius).
+    pub(crate) fn pointer_down_with_hit_override(
+        &mut self,
+        (doc, doc_key): (&Doc, u64),
+        at: Pt,
+        radii: PointerRadii,
+        selection: &[ItemId],
+        modifiers: gpui::Modifiers,
+        hit_override: Option<ItemId>,
+    ) -> ToolOutcome {
         let stale = if self.holds_capture()
             || matches!(
                 self.state,
@@ -635,16 +673,21 @@ impl ToolMachine {
         };
         let mut outcome = match &mut self.state {
             ToolState::Idle | ToolState::Hovering(_) => {
-                if self.tool != Tool::Select || modifiers.shift {
-                    ToolOutcome::default()
-                } else if let Some(hit) = hit_test_visible(
-                    doc,
-                    at,
-                    radii.hit,
-                    self.net_labels_hidden,
-                    &mut self.scratch,
-                ) {
-                    let items: Vec<ItemId> = if selection.contains(&hit.item) {
+                let hit_item = if self.tool != Tool::Select || modifiers.shift {
+                    None
+                } else {
+                    hit_test_visible(
+                        doc,
+                        at,
+                        radii.hit,
+                        self.net_labels_hidden,
+                        &mut self.scratch,
+                    )
+                    .map(|h| h.item)
+                    .or(hit_override)
+                };
+                if let Some(hit_item) = hit_item {
+                    let items: Vec<ItemId> = if selection.contains(&hit_item) {
                         selection
                             .iter()
                             .copied()
@@ -653,7 +696,7 @@ impl ToolMachine {
                             })
                             .collect()
                     } else {
-                        vec![hit.item]
+                        vec![hit_item]
                     };
                     let base = DocStamp {
                         key: doc_key,
@@ -669,7 +712,7 @@ impl ToolMachine {
                         self.state = ToolState::Dragging(DragGesture::start(
                             doc,
                             items,
-                            hit.item,
+                            hit_item,
                             at,
                             base,
                             self.prefs,
@@ -1183,6 +1226,11 @@ impl ToolMachine {
             }
             ToolState::Pasting(paste) => {
                 paste.reorient(by);
+                ToolOutcome::preview()
+            }
+            ToolState::Labeling(label) if label.is_global() && label.editing.is_none() => {
+                label.reorient(by);
+                self.global_label_orient = label.orient;
                 ToolOutcome::preview()
             }
             ToolState::Idle | ToolState::Hovering(_) if self.tool == Tool::Select => ToolOutcome {
@@ -2194,6 +2242,7 @@ mod tests {
                 first_leg: None,
                 bend: None,
                 blocker: None,
+                snapped_global_label: None,
             })
         );
         assert!(m.cancel().handled);

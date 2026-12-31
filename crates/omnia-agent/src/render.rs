@@ -104,6 +104,7 @@ struct ViewBox {
 struct Palette {
     paper_hex: String,
     paper_opacity: Option<String>,
+    flag_fill_hex: String,
     grid_hex: String,
     grid_opacity: Option<String>,
     rule_hex: String,
@@ -117,6 +118,7 @@ struct Palette {
 impl Palette {
     fn from_theme(theme: &Theme) -> Self {
         let (paper_hex, paper_opacity) = format_rgba(theme.stage_paper);
+        let (flag_fill_hex, _) = format_rgba(theme.stage_instrument_body);
         let (grid_hex, grid_opacity) = format_rgba(theme.stage_grid);
         let (rule_hex, rule_opacity) = format_rgba(theme.rule);
         let (ink_hex, ink_opacity) = format_rgba(theme.stage_ink);
@@ -124,6 +126,7 @@ impl Palette {
         Self {
             paper_hex,
             paper_opacity,
+            flag_fill_hex,
             grid_hex,
             grid_opacity,
             rule_hex,
@@ -172,6 +175,7 @@ struct LabelEntry<'a> {
     id: LabelId,
     at: Pt,
     text: &'a str,
+    kind: omnia_doc::LabelKind,
 }
 
 struct Scene<'a> {
@@ -226,6 +230,7 @@ fn collect_scene<'a>(
                             id,
                             at: label.at,
                             text: &label.text,
+                            kind: doc.label_kind(id).unwrap_or(omnia_doc::LabelKind::Local),
                         });
                     }
                 }
@@ -245,11 +250,12 @@ fn collect_scene<'a>(
         for (id, wire) in doc.wires() {
             wires.push(normalized_wire(id, wire.a, wire.b));
         }
-        for (id, label) in doc.labels() {
+        for (id, label, kind) in doc.labels_with_kind() {
             labels.push(LabelEntry {
                 id,
                 at: label.at,
                 text: &label.text,
+                kind,
             });
         }
         let full_sheet = Rect {
@@ -1199,24 +1205,147 @@ fn write_labels(
         if label.text.is_empty() {
             continue;
         }
-        let x = nm_to_px(label.at.x) + 2.0;
-        let y = nm_to_px(label.at.y);
-        let _ = write!(
-            out,
-            r#"<text x="{}" y="{}" font-size="{sec_font}" font-weight="500" fill="{}""#,
-            format_num(x),
-            format_num(y),
-            palette.ink_secondary_hex
-        );
-        if let Some(op) = &palette.ink_secondary_opacity {
-            let _ = write!(out, r#" fill-opacity="{op}""#);
+        match label.kind {
+            omnia_doc::LabelKind::Local => {
+                let x = nm_to_px(label.at.x) + 2.0;
+                let y = nm_to_px(label.at.y);
+                let _ = write!(
+                    out,
+                    r#"<text x="{}" y="{}" font-size="{sec_font}" font-weight="500" fill="{}""#,
+                    format_num(x),
+                    format_num(y),
+                    palette.ink_secondary_hex
+                );
+                if let Some(op) = &palette.ink_secondary_opacity {
+                    let _ = write!(out, r#" fill-opacity="{op}""#);
+                }
+                out.push('>');
+                push_xml_escaped(out, label.text);
+                out.push_str("</text>");
+            }
+            omnia_doc::LabelKind::Global { shape, orient } => {
+                write_global_label_svg(out, label, shape, orient, &sec_font, palette);
+            }
         }
-        out.push('>');
-        push_xml_escaped(out, label.text);
-        out.push_str("</text>");
     }
 
     out.push_str("</g>");
+}
+
+fn write_global_label_svg(
+    out: &mut String,
+    label: &LabelEntry<'_>,
+    shape: omnia_doc::GlobalLabelShape,
+    orient: omnia_doc::Orient,
+    sec_font: &str,
+    palette: &Palette,
+) {
+    use std::fmt::Write as _;
+    let ax = nm_to_px(label.at.x);
+    let ay = nm_to_px(label.at.y);
+    let h = 20.0_f64;
+    let half_h = h * 0.5;
+    let text_w = (label.text.chars().count() as f64 * 7.8).max(16.0);
+    let left_cap = match shape {
+        omnia_doc::GlobalLabelShape::Input
+        | omnia_doc::GlobalLabelShape::Bidirectional
+        | omnia_doc::GlobalLabelShape::TriState => half_h,
+        omnia_doc::GlobalLabelShape::Output | omnia_doc::GlobalLabelShape::Passive => 0.0,
+    };
+    let right_cap = match shape {
+        omnia_doc::GlobalLabelShape::Output
+        | omnia_doc::GlobalLabelShape::Bidirectional
+        | omnia_doc::GlobalLabelShape::TriState => half_h,
+        omnia_doc::GlobalLabelShape::Input | omnia_doc::GlobalLabelShape::Passive => 0.0,
+    };
+    let pad = 6.0;
+    let body_start = left_cap;
+    let body_end = left_cap + pad + text_w + pad;
+    let total_w = body_end + right_cap;
+
+    let mut local_pts: Vec<(f64, f64)> = Vec::with_capacity(6);
+    match shape {
+        omnia_doc::GlobalLabelShape::Input => {
+            local_pts.extend_from_slice(&[
+                (0.0, 0.0),
+                (half_h, -half_h),
+                (total_w, -half_h),
+                (total_w, half_h),
+                (half_h, half_h),
+            ]);
+        }
+        omnia_doc::GlobalLabelShape::Output => {
+            local_pts.extend_from_slice(&[
+                (0.0, -half_h),
+                (body_end, -half_h),
+                (total_w, 0.0),
+                (body_end, half_h),
+                (0.0, half_h),
+            ]);
+        }
+        omnia_doc::GlobalLabelShape::Bidirectional => {
+            local_pts.extend_from_slice(&[
+                (0.0, 0.0),
+                (half_h, -half_h),
+                (body_end, -half_h),
+                (total_w, 0.0),
+                (body_end, half_h),
+                (half_h, half_h),
+            ]);
+        }
+        omnia_doc::GlobalLabelShape::TriState => {
+            local_pts.extend_from_slice(&[
+                (0.0, 0.0),
+                (half_h, -half_h),
+                (total_w, -half_h),
+                (body_end, 0.0),
+                (total_w, half_h),
+                (half_h, half_h),
+            ]);
+        }
+        omnia_doc::GlobalLabelShape::Passive => {
+            local_pts.extend_from_slice(&[
+                (0.0, -half_h),
+                (total_w, -half_h),
+                (total_w, half_h),
+                (0.0, half_h),
+            ]);
+        }
+    }
+
+    let u = orient.apply(Pt { x: 1, y: 0 });
+    let v = orient.apply(Pt { x: 0, y: 1 });
+    let map = |lx: f64, ly: f64| -> (f64, f64) {
+        (
+            ax + lx * f64::from(u.x) + ly * f64::from(v.x),
+            ay + lx * f64::from(u.y) + ly * f64::from(v.y),
+        )
+    };
+
+    out.push_str(r#"<polygon points=""#);
+    for (i, &(lx, ly)) in local_pts.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        let (wx, wy) = map(lx, ly);
+        let _ = write!(out, "{},{}", format_num(wx), format_num(wy));
+    }
+    let _ = write!(
+        out,
+        r#"" fill="{}" stroke="{}" stroke-width="1.5" stroke-linejoin="round"/>"#,
+        palette.flag_fill_hex, palette.ink_hex
+    );
+
+    let (tx, ty) = map((body_start + body_end) * 0.5, 0.0);
+    let _ = write!(
+        out,
+        r#"<text x="{}" y="{}" font-size="{sec_font}" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="{}">"#,
+        format_num(tx),
+        format_num(ty),
+        palette.ink_hex
+    );
+    push_xml_escaped(out, label.text);
+    out.push_str("</text>");
 }
 
 /// Returns `true` for scalar values forbidden in XML 1.0 §2.2 documents (even as

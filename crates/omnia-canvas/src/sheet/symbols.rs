@@ -17,6 +17,16 @@ const DOT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"
 // HOP_RADIUS_NM = 1,270,000 nm. Outer radius fills the 64-unit box on the right.
 const HOP: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 0C32 20 60.8 18 60.8 32C60.8 46 32 44 32 64" fill="none" stroke="currentColor" stroke-width="6.4" stroke-linecap="butt" stroke-linejoin="round"/></svg>"#;
 
+// KiCad-style global label cap masks on a 64x64 viewBox (INV7: paint_svg alpha masks, zero
+// vector-path tessellation, zero per-frame allocation). Stroke 4.8/64 = 1.5 px at 20 px flag height.
+// Pointed cap extends into the left half [0, 32] with tip at (0, 32) and join line at x = 32.
+const CAP_POINT_FILL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><polygon points="0,32 32,0 32,64"/></svg>"#;
+const CAP_POINT_STROKE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><polyline points="32,2.4 2.4,32 32,61.6" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linecap="square" stroke-linejoin="miter"/></svg>"#;
+// Notched cap (Tri-State far end) extends into the right half [32, 64] from join line x = 32
+// with outer corners (64, 0) / (64, 64) and inward V-notch at (32, 32).
+const CAP_NOTCH_FILL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><polygon points="32,0 64,0 32,32 64,64 32,64"/></svg>"#;
+const CAP_NOTCH_STROKE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><path d="M32 2.4 H61.6 L33.7 32 L61.6 61.6 H32" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linecap="square" stroke-linejoin="miter"/></svg>"#;
+
 #[derive(Debug)]
 pub(crate) struct Mask {
     pub(crate) key: SharedString,
@@ -30,6 +40,10 @@ pub(crate) struct Masks {
     symbols: Vec<Mask>,
     dot: Mask,
     hops: Vec<Mask>,
+    cap_point_fill: Vec<Mask>,
+    cap_point_stroke: Vec<Mask>,
+    cap_notch_fill: Vec<Mask>,
+    cap_notch_stroke: Vec<Mask>,
 }
 
 impl Masks {
@@ -62,16 +76,23 @@ impl Masks {
                 })
             })
             .collect();
-        let hops = (0..=MAX_BUCKET)
-            .map(|bucket| {
-                let side = (2f64.powf(f64::from(bucket) / 4.0).floor() as u32).max(1);
-                Mask {
-                    key: format!("omnia-sheet-hop-{bucket}").into(),
-                    svg: HOP.to_vec(),
-                    side,
-                }
-            })
-            .collect();
+        let bucketed = |prefix: &str, svg: &[u8]| -> Vec<Mask> {
+            (0..=MAX_BUCKET)
+                .map(|bucket| {
+                    let side = (2f64.powf(f64::from(bucket) / 4.0).floor() as u32).max(1);
+                    Mask {
+                        key: format!("{prefix}-{bucket}").into(),
+                        svg: svg.to_vec(),
+                        side,
+                    }
+                })
+                .collect()
+        };
+        let hops = bucketed("omnia-sheet-hop", HOP);
+        let cap_point_fill = bucketed("omnia-global-cap-point-fill", CAP_POINT_FILL);
+        let cap_point_stroke = bucketed("omnia-global-cap-point-stroke", CAP_POINT_STROKE);
+        let cap_notch_fill = bucketed("omnia-global-cap-notch-fill", CAP_NOTCH_FILL);
+        let cap_notch_stroke = bucketed("omnia-global-cap-notch-stroke", CAP_NOTCH_STROKE);
         Self {
             library,
             symbols,
@@ -81,6 +102,10 @@ impl Masks {
                 side: 16,
             },
             hops,
+            cap_point_fill,
+            cap_point_stroke,
+            cap_notch_fill,
+            cap_notch_stroke,
         }
     }
 
@@ -134,14 +159,70 @@ impl Masks {
 
     /// WK11: right-bulging semicircular hop mask centered on a wire crossing.
     pub(crate) fn hop(&self, x: f64, y: f64, diameter: f64, sf: f32) -> Shape<'_> {
-        let device_side = (diameter * f64::from(sf)).max(1.0);
+        self.bucketed_shape(&self.hops, x, y, diameter, Orient::IDENTITY, sf)
+    }
+
+    pub(crate) fn cap_point_fill(
+        &self,
+        x: f64,
+        y: f64,
+        side: f64,
+        orient: Orient,
+        sf: f32,
+    ) -> Shape<'_> {
+        self.bucketed_shape(&self.cap_point_fill, x, y, side, orient, sf)
+    }
+
+    pub(crate) fn cap_point_stroke(
+        &self,
+        x: f64,
+        y: f64,
+        side: f64,
+        orient: Orient,
+        sf: f32,
+    ) -> Shape<'_> {
+        self.bucketed_shape(&self.cap_point_stroke, x, y, side, orient, sf)
+    }
+
+    pub(crate) fn cap_notch_fill(
+        &self,
+        x: f64,
+        y: f64,
+        side: f64,
+        orient: Orient,
+        sf: f32,
+    ) -> Shape<'_> {
+        self.bucketed_shape(&self.cap_notch_fill, x, y, side, orient, sf)
+    }
+
+    pub(crate) fn cap_notch_stroke(
+        &self,
+        x: f64,
+        y: f64,
+        side: f64,
+        orient: Orient,
+        sf: f32,
+    ) -> Shape<'_> {
+        self.bucketed_shape(&self.cap_notch_stroke, x, y, side, orient, sf)
+    }
+
+    fn bucketed_shape<'a>(
+        &'a self,
+        table: &'a [Mask],
+        x: f64,
+        y: f64,
+        side: f64,
+        orient: Orient,
+        sf: f32,
+    ) -> Shape<'a> {
+        let device_side = (side * f64::from(sf)).max(1.0);
         let bucket = ((device_side.log2() * 4.0).floor() as i32).clamp(0, MAX_BUCKET as i32) as u32;
         Shape {
             x: x * f64::from(sf),
             y: y * f64::from(sf),
-            logical_side: diameter,
-            orient: Orient::IDENTITY,
-            mask: &self.hops[bucket as usize],
+            logical_side: side,
+            orient,
+            mask: &table[bucket as usize],
         }
     }
 }

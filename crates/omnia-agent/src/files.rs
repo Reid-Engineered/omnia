@@ -851,15 +851,15 @@ mod tests {
         let base = TempDir::new("ak2");
         let roots = Roots::new([base.path()]).unwrap();
 
-        // Unsupported versions (v5 and v1, `PTC-version-refuse`, bumped from v4 in E2.1).
+        // Unsupported versions (v6 and v1, `PTC-version-refuse`, bumped from v5 for global labels).
         for (name, body) in [
             (
-                "v5.ron",
-                "(version:5,revision:0,parts:[],wires:[],labels:[])",
+                "v6.ron",
+                "(version:6,revision:0,parts:[],wires:[],labels:[])",
             ),
             (
-                "v5_v4shape.ron",
-                "(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},extra:1)",
+                "v6_v5shape.ron",
+                "(version:6,revision:0,part_defs:[],parts:[],wires:[],labels:[],ext:{},extra:1)",
             ),
             ("v1.ron", "(version:1,parts:[],wires:[],labels:[])"),
         ] {

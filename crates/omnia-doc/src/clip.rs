@@ -5,12 +5,13 @@ use std::sync::Arc;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::{
-    Doc, EmbeddedPartDef, GRID_NM, ItemId, Label, LabelId, Orient, Params, Part, PartId, Pt, Rect,
-    SHEET_LIMIT_NM, Wire, WireId,
+    Doc, EmbeddedPartDef, GRID_NM, ItemId, Label, LabelId, LabelKind, Orient, Params, Part, PartId,
+    Pt, Rect, SHEET_LIMIT_NM, Wire, WireId,
     command::{
         ChangeAcc, CommandError, apply_wire_plan, insert_part_with_def_raw,
         part_label_offset_in_range,
     },
+    doc::StoredLabel,
     part_def::{validate, validate_instance},
     snap_to,
     undo::UndoOp,
@@ -45,6 +46,7 @@ pub struct Clip {
     parts: Vec<ClipPart>,
     wires: Vec<Wire>,
     labels: Vec<Label>,
+    label_kinds: Vec<LabelKind>,
 }
 
 #[inline]
@@ -105,6 +107,11 @@ impl Clip {
         &self.labels
     }
 
+    /// Copied label kinds aligned 1:1 with [`Self::labels`].
+    pub fn label_kinds(&self) -> &[LabelKind] {
+        &self.label_kinds
+    }
+
     /// Clip-local position of the anchor pin (pin 0 of the first copied part that has pins),
     /// used for [`GRID_NM`] snapping during ghost placement (K2).
     pub fn anchor_pin(&self) -> Option<Pt> {
@@ -159,10 +166,22 @@ impl Clip {
                 text: Arc::clone(&l.text),
             })
             .collect();
+        let label_kinds = self
+            .label_kinds
+            .iter()
+            .map(|&kind| match kind {
+                LabelKind::Local => LabelKind::Local,
+                LabelKind::Global { shape, orient } => LabelKind::Global {
+                    shape,
+                    orient: orient.then(by),
+                },
+            })
+            .collect();
         Self {
             parts,
             wires,
             labels,
+            label_kinds,
         }
     }
 }
@@ -273,21 +292,22 @@ impl Doc {
             })
             .collect();
 
-        let labels = label_ids
-            .into_iter()
-            .map(|id| {
-                let label = self.label(id).expect("live copied label");
-                Label {
-                    at: label.at - origin,
-                    text: Arc::clone(&label.text),
-                }
-            })
-            .collect();
+        let mut labels = Vec::with_capacity(label_ids.len());
+        let mut label_kinds = Vec::with_capacity(label_ids.len());
+        for id in label_ids {
+            let stored = self.labels.get(id.0).expect("live copied label");
+            labels.push(Label {
+                at: stored.label.at - origin,
+                text: Arc::clone(&stored.label.text),
+            });
+            label_kinds.push(stored.kind);
+        }
 
         Clip {
             parts,
             wires,
             labels,
+            label_kinds,
         }
     }
 }
@@ -441,11 +461,16 @@ pub(crate) fn apply_paste(
     }
 
     let mut resolved_labels = Vec::with_capacity(clip.labels.len());
+    let mut kinds = clip.label_kinds.into_iter();
     for l in clip.labels {
         let new_at = offset_pt(at, l.at)?;
-        resolved_labels.push(Label {
-            at: new_at,
-            text: l.text,
+        let kind = kinds.next().unwrap_or(LabelKind::Local);
+        resolved_labels.push(StoredLabel {
+            label: Label {
+                at: new_at,
+                text: l.text,
+            },
+            kind,
         });
     }
 
@@ -499,10 +524,10 @@ pub(crate) fn apply_paste(
         landed.extend_from_slice(doc.pins(id).expect("inserted part exists"));
     }
 
-    for label in resolved_labels {
-        let label_at = label.at;
+    for stored in resolved_labels {
+        let label_at = stored.label.at;
         let (id, bounds) = doc
-            .insert_label_raw(label)
+            .insert_stored_label_raw(stored)
             .expect("pre-validated paste label must insert");
         acc.record_dirty(bounds);
         let item = ItemId::Label(id);

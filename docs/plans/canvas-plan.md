@@ -522,6 +522,8 @@ pub struct Part { pub symbol: SymbolId, pub at: Pt, pub orient: Orient,
 // holds def: PartDefId and params (non-default overrides), read via part_def_id/part_params.
 pub struct Wire { pub a: Pt, pub b: Pt }                  // INV1
 pub struct Label { pub at: Pt, pub text: Arc<str> }
+pub enum GlobalLabelShape { Input, Output, Bidirectional, TriState, Passive } // KiCad-style flag shapes
+pub enum LabelKind { Local, Global { shape: GlobalLabelShape, orient: Orient } } // stored per label; RON v5 when global labels are present
 
 pub enum TextField { Designator, Value, Label }
 pub enum PlaceDef { Unmodelled, Existing(PartDefId), Embed(Arc<EmbeddedPartDef>) } // P2.2 (parts-plan.md PD8)
@@ -536,6 +538,8 @@ pub enum Command {
     PlacePart { part: Part, local_pins: Vec<Pt>, local_bounds: Rect, def: PlaceDef, params: Params }, // P2.2 (parts-plan.md PD8)
     AddWires(Vec<Wire>),
     AddLabel(Label), // T7.2 (WD9): splits wire interiors containing label.at; undo restores wires first (INV4)
+    AddGlobalLabel { at: Pt, text: Arc<str>, shape: GlobalLabelShape, orient: Orient }, // KiCad-style global label (standalone or on wire/pin)
+    SetLabelKind { label: LabelId, kind: LabelKind }, // switches local/global, shape, or orientation atomically
     Move { items: Vec<ItemId>, delta: Pt, follow: FollowPolicy }, // follow added in W2.2 (WD3); until then T5.1 detaches
     Reorient { items: Vec<ItemId>, pivot: Pt, by: Orient, follow: FollowPolicy }, // follow added in W2.2 (WD3)
     Transform { items: Vec<ItemId>, delta: Pt, pivot: Pt, by: Orient, follow: FollowPolicy }, // T5.5: pivot + by(p - pivot) + delta, planned and normalised once
@@ -756,7 +760,7 @@ impl Camera {
     pub fn scale(&self) -> f64;
     pub fn set_viewport(&mut self, viewport: Bounds<Pixels>);
 }
-pub enum Tool { Select, Wire, Place(SymbolId), Label, ZoomArea } // T5.2 (tool.rs); ZoomArea delivered in T5.6
+pub enum Tool { Select, Wire, Place(SymbolId), Label, GlobalLabel, ZoomArea } // T5.2 (tool.rs); ZoomArea delivered in T5.6; GlobalLabel adds KiCad-style directional flags
 // T8.2 (lib.rs): render-only layer flags (D5, ui-plan UD22); Default is every flag on.
 // Shape chosen by T8.2 with U7.2 not yet started (logged for U7.2): plain public fields, Copy,
 // Hash, and `ALL` (= Default) so the shell can map its five prefs fields one to one.
