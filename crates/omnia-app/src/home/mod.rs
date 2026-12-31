@@ -728,18 +728,12 @@ impl Render for HomeScreen {
         if showing_examples {
             self.ensure_template_previews();
         }
-        let viewport = window.viewport_size();
-        let inset = if cfg!(target_os = "linux") {
-            f32::from(window.client_inset().unwrap_or_default()) * 2.0
-        } else {
-            0.0
-        };
         let sidebar_width = if self.sidebar_collapsed {
             SIDEBAR_COLLAPSED_WIDTH
         } else {
             SIDEBAR_WIDTH
         };
-        let total_width = (f32::from(viewport.width) - inset).max(0.0);
+        let (total_width, _) = crate::screen_size(window, cx);
         let main_panel_width = (total_width - sidebar_width - HOME_EDGE_INSET).max(0.0);
 
         // UK8 Option B: the sidebar runs the full height (its top row holds the traffic lights);

@@ -39,7 +39,7 @@ use gpui::{
     ParentElement, PlatformInput, Render, Styled, Window, div, point, px, size,
 };
 use omnia_app::{
-    FileError, FileErrorReport, Shell, Workspace,
+    FileError, FileErrorReport, ScreenSizeOverride, Shell, Workspace,
     dialogs::{
         AboutDialog, ErrorDialog, NewProjectDialog, PreferencesDialog, ShortcutsDialog,
         UnsavedDialog, UnsavedItem,
@@ -672,12 +672,16 @@ fn main() {
     }
 
     let fixture_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("u3-7-fixtures");
-    let build = move |window: &mut Window, cx: &mut App| -> Entity<Probe> {
+    // Cards print the folder of a design, with the home directory as `~`. The images must not carry
+    // where this checkout is, so the fixtures are at home.
+    // SAFETY: nothing has started a thread yet.
+    unsafe { std::env::set_var("HOME", &fixture_root) };
+    let build = move |_: &mut Window, cx: &mut App| -> Entity<Probe> {
         omnia_app::load_fonts(cx).expect("register bundled Omnia fonts");
         cx.set_global(ActiveTheme::new(THEMES[0].1));
-        // Home and First boot lay themselves out from the window's size, so the window is the
-        // box: the harness opens it larger to hold the box at 1.5 on any display.
-        window.resize(content);
+        // Home and First boot lay themselves out from the window's size, but the harness opens the
+        // window larger than the box, to hold it at 1.5 on any display.
+        cx.set_global(ScreenSizeOverride(content));
         let fixtures = build_fixtures(&fixture_root);
         let fixture_root = fixture_root.clone();
         cx.new(|_| Probe {

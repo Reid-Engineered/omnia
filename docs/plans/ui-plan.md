@@ -154,7 +154,7 @@ the task that builds them, which also edits the constants they replace (roadmap 
 | ID | Constant | Value |
 | --- | --- | --- |
 | UK19 | Project scan (UD26) | Per project: 8 folder levels below it, 2,000 designs, 20,000 directory entries examined. |
-| UK20 | Project view (UD26, chosen in U9.2, not yet reviewed by the owner) | At most 2 projects are scanned at a time. An opened project draws 60 designs, and `Show more` adds 60. |
+| UK20 | Project view (UD26, chosen in U9.2, approved by the owner 2026-12-31) | At most 2 projects are scanned at a time. An opened project draws 60 designs, and `Show more` adds 60. |
 
 ## 4. GPUI facts
 
