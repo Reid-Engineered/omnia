@@ -722,6 +722,9 @@ amended decision:
   `library/models/` (verified in both `ngspice` and `RIS-C`) and `SimClassification`
   metadata (`Verified`, `Behavioural`, `Approximate`, `SchematicOnly`) surfaced in the
   searchable Component Library Browser (`Place > Browse Components…`).
+  The browser has three columns: family, component (under the search field), and the selected
+  part's symbol, function and model. It shows only what every definition carries, so it has no
+  footprint, manufacturer or link field.
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress

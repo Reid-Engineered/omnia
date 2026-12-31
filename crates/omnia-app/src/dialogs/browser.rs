@@ -1,9 +1,12 @@
-//! Searchable, categorised Component Library Browser styled after the ERC issues popover
-//! (`sim/erc_bar.rs`, `design/omnia-5-erc.figcraft`; `PD7`, `UD5`, `UINV1`, `UINV12`, `UINV13`).
+//! Searchable, categorised Component Library Browser (`PD7`, `UD5`, `UINV1`, `UINV12`, `UINV13`).
 //!
-//! Uses the same 11 px floating popover card, edge-to-edge 1 px `rule` hairlines, 42 px header
-//! bar, quiet section labels, 52 px two-line rows with right chevrons, and 43 px action footer
-//! as the ERC popup window.
+//! Three columns, the usual arrangement of a schematic editor's component picker: family, then
+//! component (with the search field on top of the list it filters), then the selected part's
+//! symbol, function and simulation model. Only what every catalog entry really carries is shown;
+//! there is no footprint, manufacturer or link column because the catalog has no such data.
+//!
+//! The card keeps the ERC issues popover's look (`sim/erc_bar.rs`, `design/omnia-5-erc.figcraft`):
+//! 11 px radius, edge-to-edge 1 px `rule` hairlines, 42 px header and 43 px action footer.
 
 use crate::{
     keymap::{NavCancel, NavConfirm, NavDown, NavUp},
@@ -15,35 +18,41 @@ use crate::{
     },
 };
 use gpui::{
-    AnyElement, BoxShadow, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, SharedString,
-    Subscription, Window, div, point, prelude::*, px,
+    AnyElement, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, ScrollStrategy,
+    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, div, point, prelude::*,
+    px, uniform_list,
 };
+use omnia_doc::part_def::EmbeddedSimBinding;
 use omnia_parts::{Catalog, PartQuery, PartSummary, SimClassification};
 use omnia_theme::Theme;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::sync::Arc;
 
-/// Floating popover width (176 px category rail + 376 px ERC-proportioned list).
-pub const BROWSER_DIALOG_WIDTH: f32 = 552.0;
-/// Total popover height (42 header + 44 search + 34 filter + 300 list + 43 footer).
-pub const BROWSER_DIALOG_HEIGHT: f32 = 463.0;
+/// Floating popover width (184 px families + 244 px components + 292 px details).
+pub const BROWSER_DIALOG_WIDTH: f32 = 720.0;
+/// Total popover height (42 header + 34 filter + 321 columns + 43 footer); it fits under the
+/// toolbar at the minimum window size.
+pub const BROWSER_DIALOG_HEIGHT: f32 = 440.0;
 /// Corner radius matching `ERC_POPOVER_RADIUS` (`design/omnia-5-erc.figcraft`).
 const BROWSER_POPOVER_RADIUS: f32 = 11.0;
 /// Header and footer bar height matching `ERC_POPOVER_BAR_HEIGHT`.
 const BROWSER_BAR_HEIGHT: f32 = 42.0;
-/// Flush search row height (leaves crisp breathing room around the focused `TextField`).
-const SEARCH_BAR_HEIGHT: f32 = 44.0;
 /// Flush simulation-fidelity filter strip height.
 const FILTER_BAR_HEIGHT: f32 = 34.0;
-/// Scrollable body height (cleanly frames 5 full ERC rows and 10 category rows without clipping).
-const BODY_LIST_HEIGHT: f32 = 300.0;
-/// Left category rail width.
-const SIDEBAR_WIDTH: f32 = 176.0;
-/// Result row height matching `ERC_ROW_HEIGHT`.
-const RESULT_ROW_HEIGHT: f32 = 52.0;
-/// Maximum rows rendered in one slice to keep UI painting snappy even with 600+ matches.
-const MAX_RENDERED_ROWS: usize = 200;
+/// Family column width.
+const FAMILY_WIDTH: f32 = 184.0;
+/// Component column width.
+const COMPONENT_WIDTH: f32 = 244.0;
+/// Search row at the top of the component column.
+const SEARCH_BAR_HEIGHT: f32 = 40.0;
+/// Row height in the family and component lists.
+const ROW_HEIGHT: f32 = 28.0;
+/// Height of the box the selected part's symbol is drawn in.
+const SYMBOL_BOX_HEIGHT: f32 = 100.0;
+/// Side of the symbol drawing inside that box.
+const SYMBOL_SIZE: f32 = crate::assets::SYMBOL_PREVIEW_SIZE;
 
 /// Event emitted by [`ComponentBrowserDialog`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +63,7 @@ pub enum ComponentBrowserEvent {
     Cancel,
 }
 
-/// Floating ERC-style searchable component browser backed by [`Catalog::builtin`].
+/// Floating three-column component browser backed by [`Catalog::builtin`].
 pub struct ComponentBrowserDialog {
     all_parts: Vec<PartSummary>,
     filtered: Vec<usize>,
@@ -62,8 +71,10 @@ pub struct ComponentBrowserDialog {
     selected_category: Option<String>,
     selected_fidelity: Option<SimClassification>,
     selected_index: Option<usize>,
+    /// The selected part's model, resolved when the selection changes and not while painting.
+    selected_model: Option<SharedString>,
     search: Entity<TextField>,
-    list_scroll: ScrollHandle,
+    list_scroll: UniformListScrollHandle,
     cat_scroll: ScrollHandle,
     theme_observer: ThemeObserver,
     _subscriptions: Vec<Subscription>,
@@ -78,10 +89,7 @@ impl ComponentBrowserDialog {
         let search = cx.new(|cx| {
             TextField::new(
                 "Search components".to_owned(),
-                format!(
-                    "Search {} parts (555, MOSFET, 5V regulator)…",
-                    all_parts.len()
-                ),
+                format!("Search {} parts", all_parts.len()),
                 cx,
             )
             .chromeless()
@@ -109,8 +117,9 @@ impl ComponentBrowserDialog {
             selected_category: None,
             selected_fidelity: None,
             selected_index: None,
+            selected_model: None,
             search,
-            list_scroll: ScrollHandle::new(),
+            list_scroll: UniformListScrollHandle::new(),
             cat_scroll: ScrollHandle::new(),
             theme_observer: ThemeObserver::default(),
             _subscriptions: vec![search_sub],
@@ -174,18 +183,24 @@ impl ComponentBrowserDialog {
     }
 
     fn refresh_filter(&mut self, cx: &gpui::App) {
-        let query_text = self.search.read(cx).text().trim().to_owned();
-        let terms: Vec<String> = query_text
+        let terms: Vec<String> = self
+            .search
+            .read(cx)
+            .text()
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
 
         let mut cat_counts: BTreeMap<String, usize> = BTreeMap::new();
-        let mut text_and_fidelity_matches: Vec<(u8, usize)> = Vec::new();
-
+        // The chosen family stays listed when nothing in it matches, so it can be seen and left.
+        if let Some(cat) = &self.selected_category {
+            cat_counts.insert(cat.clone(), 0);
+        }
+        let mut matches: Vec<(u8, usize)> = Vec::new();
         for (idx, part) in self.all_parts.iter().enumerate() {
-            if let Some(fid) = self.selected_fidelity
-                && part.sim_classification != fid
+            if self
+                .selected_fidelity
+                .is_some_and(|fid| part.sim_classification != fid)
             {
                 continue;
             }
@@ -193,69 +208,51 @@ impl ComponentBrowserDialog {
                 continue;
             };
             *cat_counts.entry(part.category.to_string()).or_insert(0) += 1;
-            text_and_fidelity_matches.push((rank, idx));
+            matches.push((rank, idx));
         }
 
-        if terms.is_empty() {
-            // Browse mode: group by category then alphabetical so ERC section headers stay
-            // contiguous without repeating a category heading.
-            text_and_fidelity_matches.sort_by(|&(_, ia), &(_, ib)| {
-                let a = &self.all_parts[ia];
-                let b = &self.all_parts[ib];
-                a.category
-                    .cmp(&b.category)
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                    .then_with(|| a.source_id.cmp(&b.source_id))
-            });
-        } else {
-            // Search mode: highest-relevance matches first, then alphabetical.
-            text_and_fidelity_matches.sort_by(|&(ra, ia), &(rb, ib)| {
-                let a = &self.all_parts[ia];
-                let b = &self.all_parts[ib];
-                ra.cmp(&rb)
-                    .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                    .then_with(|| a.source_id.cmp(&b.source_id))
-            });
-        }
+        // Highest-relevance matches first, then alphabetical; with no search every rank is equal.
+        matches.sort_by_cached_key(|&(rank, idx)| {
+            let part = &self.all_parts[idx];
+            (rank, part.name.to_lowercase(), Arc::clone(&part.source_id))
+        });
 
         self.categories = cat_counts
             .into_iter()
             .map(|(cat, count)| (SharedString::from(cat), count))
             .collect();
-
-        self.filtered = text_and_fidelity_matches
+        self.filtered = matches
             .into_iter()
-            .filter_map(|(_, idx)| {
-                if let Some(cat) = &self.selected_category
-                    && !self.all_parts[idx].category.eq_ignore_ascii_case(cat)
-                {
-                    return None;
-                }
-                Some(idx)
+            .map(|(_, idx)| idx)
+            .filter(|&idx| {
+                self.selected_category
+                    .as_deref()
+                    .is_none_or(|cat| *self.all_parts[idx].category == *cat)
             })
             .collect();
 
-        self.selected_index = if self.filtered.is_empty() {
-            None
-        } else {
-            Some(0)
-        };
-        self.list_scroll.set_offset(point(px(0.0), px(0.0)));
+        self.select((!self.filtered.is_empty()).then_some(0));
+        self.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    fn select(&mut self, index: Option<usize>) {
+        self.selected_index = index;
+        self.selected_model = self
+            .selected_part()
+            .and_then(|part| model_text(&part.source_id));
     }
 
     fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.filtered.len().min(MAX_RENDERED_ROWS);
-        if len == 0 {
+        let Some(last) = self.filtered.len().checked_sub(1) else {
             return;
-        }
-        let next = match self.selected_index {
-            Some(cur) => (cur as isize + delta).clamp(0, (len - 1) as isize) as usize,
-            None => 0,
         };
+        let next = self
+            .selected_index
+            .map_or(0, |cur| cur.saturating_add_signed(delta).min(last));
         if self.selected_index != Some(next) {
-            self.selected_index = Some(next);
-            let target_y = (next as f32 * RESULT_ROW_HEIGHT - 80.0).max(0.0);
-            self.list_scroll.set_offset(point(px(0.0), px(-target_y)));
+            self.select(Some(next));
+            self.list_scroll
+                .scroll_to_item(next, ScrollStrategy::Nearest);
             cx.notify();
         }
     }
@@ -266,13 +263,17 @@ impl ComponentBrowserDialog {
         }
     }
 
-    fn fidelity_dot_color(fid: SimClassification, active: &Theme) -> gpui::Hsla {
-        match fid {
-            SimClassification::Verified => theme::color(active.accent_mint),
-            SimClassification::Behavioural => theme::color(active.probe_a),
-            SimClassification::Approximate => theme::color(active.status_warning),
-            SimClassification::SchematicOnly => theme::color(active.text_muted),
-        }
+    fn fidelity_dot(fid: SimClassification, active: &Theme) -> Div {
+        div()
+            .flex_none()
+            .size(px(6.0))
+            .rounded_full()
+            .bg(theme::color(match fid {
+                SimClassification::Verified => active.accent_mint,
+                SimClassification::Behavioural => active.probe_a,
+                SimClassification::Approximate => active.status_warning,
+                SimClassification::SchematicOnly => active.text_muted,
+            }))
     }
 
     fn render_fidelity_tab(
@@ -284,183 +285,296 @@ impl ComponentBrowserDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selected_fidelity == fid;
-        let mut tab = div()
+        div()
             .id(id)
             .debug_selector(move || id.to_owned())
             .h(px(24.0))
             .px(px(8.0))
             .rounded(px(6.0))
             .flex()
-            .flex_row()
             .items_center()
             .gap(px(5.0))
             .cursor_pointer()
             .when(selected, |el| el.bg(theme::color(active.bg_raised)))
-            .hover(|s| s.bg(theme::color(active.bg_raised)));
+            .hover(|s| s.bg(theme::color(active.bg_raised)))
+            .children(fid.map(|fid| Self::fidelity_dot(fid, active)))
+            .child(label_text(label, 11.5, selected, active))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| this.set_fidelity(fid, cx)),
+            )
+            .into_any_element()
+    }
 
-        if let Some(f) = fid {
-            tab = tab.child(
-                div()
-                    .w(px(6.0))
-                    .h(px(6.0))
-                    .rounded_full()
-                    .bg(Self::fidelity_dot_color(f, active)),
-            );
-        }
-
-        tab.child(
+    fn render_family_row(
+        &self,
+        id: SharedString,
+        label: SharedString,
+        count: usize,
+        category: Option<String>,
+        active: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let selected = self.selected_category == category;
+        let selector = id.to_string();
+        no_pointer_focus(
             div()
-                .font_family(crate::fonts::UI)
-                .font_weight(if selected {
-                    FontWeight::MEDIUM
-                } else {
-                    FontWeight::NORMAL
-                })
-                .text_size(px(11.5))
-                .text_color(theme::color(if selected {
-                    active.text_primary
-                } else {
-                    active.text_secondary
-                }))
-                .child(label),
+                .id(id)
+                .debug_selector(move || selector)
+                .role(Role::ListItem)
+                .aria_label(label.clone())
+                .aria_selected(selected),
         )
+        .flex_none()
+        .mx(px(6.0))
+        .h(px(ROW_HEIGHT))
+        .px(px(10.0))
+        .rounded(px(7.0))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .when(selected, |el| el.bg(theme::color(active.bg_raised)))
+        .hover(|s| s.bg(theme::color(active.bg_raised)))
+        .child(
+            label_text(label, 12.0, selected, active)
+                .flex_1()
+                .min_w_0()
+                .truncate(),
+        )
+        .child(label_text(count.to_string(), 11.0, false, active).flex_none())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(move |this, _, _, cx| {
-                this.set_fidelity(fid, cx);
-            }),
+            cx.listener(move |this, _, _, cx| this.set_category(category.clone(), cx)),
         )
-        .into_any_element()
+    }
+
+    fn render_part_rows(
+        &self,
+        range: Range<usize>,
+        active: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        range
+            .filter_map(|row| {
+                let part = self.all_parts.get(*self.filtered.get(row)?)?;
+                Some(self.render_part_row(row, part, active, cx))
+            })
+            .collect()
     }
 
     fn render_part_row(
         &self,
-        row_idx: usize,
+        row: usize,
         part: &PartSummary,
-        is_sel: bool,
         active: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let sym_name = part.symbol_name.clone();
-        let source_for_dbl = Arc::clone(&part.source_id);
-        let dot_color = Self::fidelity_dot_color(part.sim_classification, active);
-        let fid_label = match part.sim_classification {
-            SimClassification::SchematicOnly => "Schematic",
-            other => other.label(),
-        };
-        let row_id = SharedString::from(format!("browser-row-{row_idx}"));
-        let selector = row_id.to_string();
-
-        no_pointer_focus(
+        let selected = self.selected_index == Some(row);
+        let source_id = Arc::clone(&part.source_id);
+        let item = no_pointer_focus(
             div()
-                .id(row_id)
-                .debug_selector(move || selector)
-                .role(Role::MenuItem)
+                .id(("browser-row", row))
+                .debug_selector(move || format!("browser-row-{row}"))
+                .role(Role::ListItem)
                 .aria_label(part.name.to_string())
-                .aria_description(part.description.to_string()),
+                .aria_description(part.sim_classification.label())
+                .aria_selected(selected),
         )
-        .flex_none()
-        .mx(px(6.0))
-        .h(px(RESULT_ROW_HEIGHT))
-        .pl(px(10.0))
-        .pr(px(12.0))
+        .h_full()
+        .px(px(9.0))
         .rounded(px(7.0))
         .flex()
-        .flex_row()
         .items_center()
-        .gap(px(13.0))
+        .gap(px(8.0))
         .cursor_pointer()
         // Always draw the 1 px border so keyboard highlight never shifts layout (as ERC rows).
         .border_1()
-        .border_color(theme::color(if is_sel {
-            active.focus_ring
+        .border_color(if selected {
+            theme::color(active.focus_ring)
         } else {
-            active.bg_card
-        }))
-        .when(is_sel, |row| row.bg(theme::color(active.bg_raised)))
+            gpui::transparent_black()
+        })
+        .when(selected, |el| el.bg(theme::color(active.bg_raised)))
         .hover(|s| s.bg(theme::color(active.bg_raised)))
         .child(
-            div()
-                .size(px(18.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    gpui::svg()
-                        .path(crate::assets::symbol_thumb_path(&sym_name))
-                        .size(px(18.0))
-                        .text_color(theme::color(active.text_primary)),
-                ),
-        )
-        .child(
-            div()
+            label_text(part.name.to_string(), 12.5, selected, active)
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(7.0))
-                        .child(
-                            div()
-                                .truncate()
-                                .font_family(crate::fonts::UI)
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_size(px(13.0))
-                                .text_color(theme::color(active.text_primary))
-                                .child(part.name.to_string()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.0))
-                                .child(div().w(px(5.0)).h(px(5.0)).rounded_full().bg(dot_color))
-                                .child(
-                                    div()
-                                        .font_family(crate::fonts::UI)
-                                        .text_size(px(11.0))
-                                        .text_color(theme::color(active.text_secondary))
-                                        .child(fid_label),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .font_family(crate::fonts::UI)
-                        .text_size(px(11.5))
-                        .text_color(theme::color(active.text_secondary))
-                        .child(part.description.to_string()),
-                ),
+                .truncate()
+                .text_color(theme::color(active.text_primary)),
         )
-        .child(
-            Icon::new("chevron-right")
-                .size(px(14.0))
-                .color(active.text_secondary),
-        )
+        .child(Self::fidelity_dot(part.sim_classification, active))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                this.selected_index = Some(row_idx);
+                this.select(Some(row));
                 if event.click_count >= 2 {
-                    cx.emit(ComponentBrowserEvent::Place(Arc::clone(&source_for_dbl)));
+                    cx.emit(ComponentBrowserEvent::Place(Arc::clone(&source_id)));
                 } else {
                     cx.notify();
                 }
             }),
+        );
+        // `uniform_list` places rows edge to edge, so the inset is a wrapper's.
+        div()
+            .w_full()
+            .h(px(ROW_HEIGHT))
+            .px(px(6.0))
+            .child(item)
+            .into_any_element()
+    }
+
+    /// The selected part's symbol, function and model.
+    fn render_details(&self, active: &Theme) -> Stateful<Div> {
+        let column = div()
+            .id("browser-details")
+            .debug_selector(|| "browser-details".to_owned())
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .px(px(16.0))
+            .pt(px(10.0))
+            .pb(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0));
+        let Some(part) = self.selected_part() else {
+            return column;
+        };
+        let value = |text: String| {
+            div()
+                .flex_none()
+                .font_family(crate::fonts::UI)
+                .text_size(px(12.0))
+                .line_height(px(17.0))
+                .text_color(theme::color(active.text_primary))
+                .child(text)
+        };
+        column
+            .child(label_text("Symbol", 11.5, false, active).flex_none())
+            .child(
+                div()
+                    .flex_none()
+                    .h(px(SYMBOL_BOX_HEIGHT))
+                    .rounded(px(7.0))
+                    .bg(theme::color(active.bg_inset))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        gpui::svg()
+                            .path(crate::assets::symbol_preview_path(&part.symbol_name))
+                            .size(px(SYMBOL_SIZE))
+                            .text_color(theme::color(active.text_primary)),
+                    ),
+            )
+            .child(
+                label_text("Function", 11.5, false, active)
+                    .flex_none()
+                    .pt(px(4.0)),
+            )
+            .child(value(part.description.to_string()))
+            .child(
+                label_text("Model", 11.5, false, active)
+                    .flex_none()
+                    .pt(px(4.0)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::fidelity_dot(part.sim_classification, active))
+                    .child(value(part.sim_classification.label().to_owned())),
+            )
+            .children(self.selected_model.clone().map(|model| {
+                div()
+                    .flex_none()
+                    .truncate()
+                    .font_family(crate::fonts::MONO)
+                    .text_size(px(11.5))
+                    .text_color(theme::color(active.text_secondary))
+                    .child(model)
+            }))
+    }
+
+    fn render_footer(&self, active: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let bar = |id: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .flex_none()
+                .h(px(BROWSER_BAR_HEIGHT + 1.0))
+                .px(px(16.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(13.0))
+                .border_t_1()
+                .border_color(theme::color(active.rule))
+                .rounded_b(px(BROWSER_POPOVER_RADIUS - 1.0))
+        };
+        let Some(part) = self.selected_part() else {
+            return bar("browser-place-empty").child(label_text(
+                "Select a component to place",
+                12.5,
+                false,
+                active,
+            ));
+        };
+        let label = SharedString::from(format!("Place {}", part.name));
+        no_pointer_focus(
+            bar("browser-place")
+                .role(Role::Button)
+                .aria_label(label.clone()),
         )
-        .into_any_element()
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::color(active.bg_raised)))
+        .child(label_text(label, 12.5, true, active).min_w_0().truncate())
+        .child(
+            Icon::new("arrow-up-right")
+                .size(px(14.0))
+                .color(active.text_secondary),
+        )
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.place_selected(cx)),
+        )
+    }
+}
+
+/// One line of interface text: `emphasis` is medium and primary, the rest regular and secondary.
+fn label_text(text: impl Into<SharedString>, size: f32, emphasis: bool, active: &Theme) -> Div {
+    let (weight, color) = if emphasis {
+        (FontWeight::MEDIUM, active.text_primary)
+    } else {
+        (FontWeight::NORMAL, active.text_secondary)
+    };
+    div()
+        .font_family(crate::fonts::UI)
+        .font_weight(weight)
+        .text_size(px(size))
+        .text_color(theme::color(color))
+        .child(text.into())
+}
+
+/// What simulates `source_id`: its SPICE card and entry name, or that Omnia's own primitive does.
+/// `None` when the part has no simulation model.
+fn model_text(source_id: &str) -> Option<SharedString> {
+    let def = Catalog::builtin().resolve(source_id).ok()?;
+    match &def.embedded.sim {
+        EmbeddedSimBinding::None => None,
+        EmbeddedSimBinding::Primitive { .. } => Some("Built-in primitive".into()),
+        EmbeddedSimBinding::Model { entry, .. } => Some(format!(".model {entry}").into()),
+        EmbeddedSimBinding::Subckt { entry, .. } => Some(format!(".subckt {entry}").into()),
     }
 }
 
@@ -513,18 +627,14 @@ impl Render for ComponentBrowserDialog {
         let active = self.theme_observer.theme(cx);
         let total = self.all_parts.len();
         let matched = self.filtered.len();
-        let visible = matched.min(MAX_RENDERED_ROWS);
-        let is_searching = !self.search.read(cx).text().trim().is_empty();
+        let is_searching = !self.search.read(cx).text().is_empty();
 
         let status_text = if matched == total {
             format!("{total} parts")
-        } else if matched == 1 {
-            format!("1 of {total} parts")
         } else {
             format!("{matched} of {total} parts")
         };
 
-        // 1. ERC-style flush header bar (42 px, 16 px padding, 1 px bottom rule).
         let header = div()
             .id("browser-popover-header")
             .debug_selector(|| "browser-popover-header".to_owned())
@@ -537,12 +647,8 @@ impl Render for ComponentBrowserDialog {
             .border_b_1()
             .border_color(theme::color(active.rule))
             .child(
-                div()
-                    .font_family(crate::fonts::UI)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.0))
-                    .text_color(theme::color(active.text_primary))
-                    .child("Component library"),
+                label_text("Component library", 13.0, true, active)
+                    .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 div()
@@ -550,29 +656,103 @@ impl Render for ComponentBrowserDialog {
                     .debug_selector(|| "browser-popover-status".to_owned())
                     .role(Role::Status)
                     .aria_label(status_text.clone())
-                    .font_family(crate::fonts::UI)
-                    .text_size(px(11.5))
-                    .text_color(theme::color(active.text_secondary))
-                    .child(status_text),
+                    .child(label_text(status_text, 11.5, false, active)),
             );
 
-        // 2. Flush inline search row (40 px, 16 px padding, 1 px bottom rule — no inset box).
-        let search_bar = div()
+        let filter_bar = div()
             .flex_none()
-            .h(px(SEARCH_BAR_HEIGHT))
-            .px(px(16.0))
+            .h(px(FILTER_BAR_HEIGHT))
+            .px(px(8.0))
             .border_b_1()
             .border_color(theme::color(active.rule))
             .flex()
-            .flex_row()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(2.0))
+            .children(
+                [
+                    ("browser-fid-all", "All", None),
+                    (
+                        "browser-fid-verified",
+                        "Verified",
+                        Some(SimClassification::Verified),
+                    ),
+                    (
+                        "browser-fid-behavioural",
+                        "Behavioural",
+                        Some(SimClassification::Behavioural),
+                    ),
+                    (
+                        "browser-fid-approximate",
+                        "Approximate",
+                        Some(SimClassification::Approximate),
+                    ),
+                    (
+                        "browser-fid-schematic",
+                        "Schematic only",
+                        Some(SimClassification::SchematicOnly),
+                    ),
+                ]
+                .map(|(id, label, fid)| self.render_fidelity_tab(id, label, fid, active, cx)),
+            );
+
+        let all_count = self.categories.iter().map(|(_, count)| count).sum();
+        let mut families = div()
+            .id("browser-categories")
+            .debug_selector(|| "browser-categories".to_owned())
+            .role(Role::List)
+            .aria_label("Families")
+            .track_scroll(&self.cat_scroll)
+            .overflow_y_scroll()
+            .flex_none()
+            .w(px(FAMILY_WIDTH))
+            .h_full()
+            .border_r_1()
+            .border_color(theme::color(active.rule))
+            .flex()
+            .flex_col()
+            .py(px(6.0))
+            .child(self.render_family_row(
+                "browser-cat-all".into(),
+                "All families".into(),
+                all_count,
+                None,
+                active,
+                cx,
+            ));
+        for (idx, (label, count)) in self.categories.iter().enumerate() {
+            families = families.child(self.render_family_row(
+                format!("browser-cat-{idx}").into(),
+                label.clone(),
+                *count,
+                Some(label.to_string()),
+                active,
+                cx,
+            ));
+        }
+
+        let search_bar = div()
+            .flex_none()
+            .h(px(SEARCH_BAR_HEIGHT))
+            .pl(px(14.0))
+            .pr(px(8.0))
+            .border_b_1()
+            .border_color(theme::color(active.rule))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
             .child(
                 Icon::new("search")
-                    .size(px(15.0))
+                    .size(px(14.0))
                     .color(active.text_secondary),
             )
-            .child(div().flex_1().min_w_0().child(self.search.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(crate::fonts::UI)
+                    .text_size(px(12.5))
+                    .child(self.search.clone()),
+            )
             .when(is_searching, |row| {
                 row.child(
                     no_pointer_focus(
@@ -581,6 +761,7 @@ impl Render for ComponentBrowserDialog {
                             .debug_selector(|| "browser-clear-search".to_owned())
                             .role(Role::Button)
                             .aria_label("Clear search")
+                            .flex_none()
                             .size(px(22.0))
                             .rounded(px(5.0))
                             .flex()
@@ -600,401 +781,49 @@ impl Render for ComponentBrowserDialog {
                 )
             });
 
-        // 3. Quiet flat fidelity filter bar (34 px, 1 px bottom rule — no pill borders).
-        let filter_bar = div()
-            .flex_none()
-            .h(px(FILTER_BAR_HEIGHT))
-            .px(px(10.0))
-            .border_b_1()
-            .border_color(theme::color(active.rule))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .child(self.render_fidelity_tab("browser-fid-all", "All", None, active, cx))
-            .child(self.render_fidelity_tab(
-                "browser-fid-verified",
-                "Verified",
-                Some(SimClassification::Verified),
-                active,
-                cx,
-            ))
-            .child(self.render_fidelity_tab(
-                "browser-fid-behavioural",
-                "Behavioural",
-                Some(SimClassification::Behavioural),
-                active,
-                cx,
-            ))
-            .child(self.render_fidelity_tab(
-                "browser-fid-approximate",
-                "Approximate",
-                Some(SimClassification::Approximate),
-                active,
-                cx,
-            ))
-            .child(self.render_fidelity_tab(
-                "browser-fid-schematic",
-                "Schematic",
-                Some(SimClassification::SchematicOnly),
-                active,
-                cx,
-            ));
-
-        // 4a. Left category sidebar (ERC-style compact rows).
-        let all_cat_count: usize = self.categories.iter().map(|(_, c)| *c).sum();
-        let all_selected = self.selected_category.is_none();
-
-        let mut cat_list = div()
-            .id("browser-categories")
-            .debug_selector(|| "browser-categories".to_owned())
-            .track_scroll(&self.cat_scroll)
-            .overflow_y_scroll()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .py(px(6.0))
-            .gap(px(1.0));
-
-        cat_list = cat_list.child(
-            no_pointer_focus(div().id("browser-cat-all"))
-                .flex_none()
-                .mx(px(6.0))
-                .h(px(28.0))
-                .px(px(10.0))
-                .rounded(px(7.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .cursor_pointer()
-                .when(all_selected, |el| el.bg(theme::color(active.bg_raised)))
-                .hover(|s| s.bg(theme::color(active.bg_raised)))
-                .child(
-                    div()
-                        .font_family(crate::fonts::UI)
-                        .font_weight(if all_selected {
-                            FontWeight::MEDIUM
-                        } else {
-                            FontWeight::NORMAL
-                        })
-                        .text_size(px(12.0))
-                        .text_color(theme::color(if all_selected {
-                            active.text_primary
-                        } else {
-                            active.text_secondary
-                        }))
-                        .child("All categories"),
-                )
-                .child(
-                    div()
-                        .font_family(crate::fonts::UI)
-                        .text_size(px(11.0))
-                        .text_color(theme::color(active.text_secondary))
-                        .child(all_cat_count.to_string()),
-                )
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| this.set_category(None, cx)),
-                ),
-        );
-
-        for (idx, (cat_label, count)) in self.categories.iter().enumerate() {
-            let is_sel = self
-                .selected_category
-                .as_deref()
-                .is_some_and(|c| c.eq_ignore_ascii_case(cat_label.as_ref()));
-            let cat_owned = cat_label.to_string();
-            let row_id = SharedString::from(format!("browser-cat-{idx}"));
-            cat_list = cat_list.child(
-                no_pointer_focus(div().id(row_id))
-                    .flex_none()
-                    .mx(px(6.0))
-                    .h(px(28.0))
-                    .px(px(10.0))
-                    .rounded(px(7.0))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(6.0))
-                    .cursor_pointer()
-                    .when(is_sel, |el| el.bg(theme::color(active.bg_raised)))
-                    .hover(|s| s.bg(theme::color(active.bg_raised)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(crate::fonts::UI)
-                            .font_weight(if is_sel {
-                                FontWeight::MEDIUM
-                            } else {
-                                FontWeight::NORMAL
-                            })
-                            .text_size(px(12.0))
-                            .text_color(theme::color(if is_sel {
-                                active.text_primary
-                            } else {
-                                active.text_secondary
-                            }))
-                            .child(cat_label.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(crate::fonts::UI)
-                            .text_size(px(11.0))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(count.to_string()),
-                    )
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_category(Some(cat_owned.clone()), cx);
-                        }),
-                    ),
-            );
-        }
-
-        // 4b. Right ERC-style scrollable results list with quiet section headers.
-        let mut results_list = div()
+        let results = div()
             .id("browser-results")
             .debug_selector(|| "browser-results".to_owned())
             .role(Role::List)
             .aria_label("Matching components")
             .flex_1()
-            .min_w_0()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.list_scroll)
+            .pt(px(6.0))
+            .map(|list| {
+                if matched == 0 {
+                    list.child(
+                        label_text("No matching components", 12.0, false, active)
+                            .id("browser-empty-state")
+                            .debug_selector(|| "browser-empty-state".to_owned())
+                            .role(Role::Status)
+                            .px(px(16.0))
+                            .py(px(6.0)),
+                    )
+                } else {
+                    list.child(
+                        uniform_list(
+                            "browser-result-rows",
+                            matched,
+                            cx.processor(move |this, range, _, cx| {
+                                this.render_part_rows(range, active, cx)
+                            }),
+                        )
+                        .track_scroll(&self.list_scroll)
+                        .size_full(),
+                    )
+                }
+            });
+
+        let components = div()
+            .flex_none()
+            .w(px(COMPONENT_WIDTH))
+            .h_full()
+            .border_r_1()
+            .border_color(theme::color(active.rule))
             .flex()
             .flex_col()
-            .pb(px(6.0));
-
-        if visible == 0 {
-            // Exact ERC empty state geometry.
-            results_list = results_list.child(
-                div()
-                    .id("browser-empty-state")
-                    .debug_selector(|| "browser-empty-state".to_owned())
-                    .role(Role::Status)
-                    .flex_none()
-                    .mt(px(6.0))
-                    .mx(px(6.0))
-                    .h(px(RESULT_ROW_HEIGHT + 12.0))
-                    .px(px(10.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(13.0))
-                    .child(
-                        Icon::new("info-circle")
-                            .size(px(18.0))
-                            .color(active.text_secondary),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_family(crate::fonts::UI)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_size(px(13.0))
-                                    .text_color(theme::color(active.text_primary))
-                                    .child("No matching components"),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_family(crate::fonts::UI)
-                                    .text_size(px(11.5))
-                                    .text_color(theme::color(active.text_secondary))
-                                    .child("Try another part number, keyword, or filter."),
-                            ),
-                    ),
-            );
-        } else if is_searching {
-            // Search mode: single quiet section header, relevance-ranked rows.
-            let heading = match &self.selected_category {
-                Some(cat) => format!("{cat} · {matched}"),
-                None => format!("Matches · {matched}"),
-            };
-            results_list = results_list.child(
-                div()
-                    .flex_none()
-                    .px(px(16.0))
-                    .pt(px(12.0))
-                    .pb(px(6.0))
-                    .font_family(crate::fonts::UI)
-                    .text_size(px(11.5))
-                    .text_color(theme::color(active.text_secondary))
-                    .child(heading),
-            );
-            for row_idx in 0..visible {
-                let part = &self.all_parts[self.filtered[row_idx]];
-                let is_sel = self.selected_index == Some(row_idx);
-                results_list =
-                    results_list.child(self.render_part_row(row_idx, part, is_sel, active, cx));
-            }
-        } else {
-            // Browse mode: exact ERC-style category sections with 1 px hairline dividers.
-            let mut prev_cat: Option<&str> = None;
-            for row_idx in 0..visible {
-                let part = &self.all_parts[self.filtered[row_idx]];
-                let cat = part.category.as_ref();
-                if prev_cat != Some(cat) {
-                    if prev_cat.is_some() {
-                        results_list = results_list.child(
-                            div()
-                                .mx(px(16.0))
-                                .mt(px(4.0))
-                                .h(px(1.0))
-                                .flex_none()
-                                .bg(theme::color(active.rule)),
-                        );
-                    }
-                    let count = self
-                        .categories
-                        .iter()
-                        .find(|(c, _)| c.as_ref() == cat)
-                        .map_or(0, |(_, n)| *n);
-                    results_list = results_list.child(
-                        div()
-                            .flex_none()
-                            .px(px(16.0))
-                            .pt(px(12.0))
-                            .pb(px(6.0))
-                            .font_family(crate::fonts::UI)
-                            .text_size(px(11.5))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(format!("{cat} · {count}")),
-                    );
-                    prev_cat = Some(cat);
-                }
-                let is_sel = self.selected_index == Some(row_idx);
-                results_list =
-                    results_list.child(self.render_part_row(row_idx, part, is_sel, active, cx));
-            }
-        }
-
-        if matched > MAX_RENDERED_ROWS {
-            results_list = results_list.child(
-                div()
-                    .flex_none()
-                    .px(px(16.0))
-                    .py(px(8.0))
-                    .font_family(crate::fonts::UI)
-                    .text_size(px(11.5))
-                    .text_color(theme::color(active.text_secondary))
-                    .child(format!(
-                        "Showing first {MAX_RENDERED_ROWS} of {matched} · search or pick a category"
-                    )),
-            );
-        }
-
-        // 5. ERC-style flush action footer bar (43 px, 1 px top rule, full-bleed hover).
-        let footer = if let Some(part) = self.selected_part() {
-            let sym_name = part.symbol_name.clone();
-            let part_name = part.name.to_string();
-            let fid_label = part.sim_classification.label();
-            let source_id = part.source_id.to_string();
-            no_pointer_focus(
-                div()
-                    .id("browser-place")
-                    .debug_selector(|| "browser-place".to_owned())
-                    .role(Role::MenuItem)
-                    .aria_label(format!("Place {part_name}")),
-            )
-            .flex_none()
-            .h(px(BROWSER_BAR_HEIGHT + 1.0))
-            .px(px(16.0))
-            .flex()
-            .items_center()
-            .gap(px(13.0))
-            .border_t_1()
-            .border_color(theme::color(active.rule))
-            .rounded_b(px(BROWSER_POPOVER_RADIUS - 1.0))
-            .cursor_pointer()
-            .hover(|style| style.bg(theme::color(active.bg_raised)))
-            .child(
-                div()
-                    .size(px(16.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        gpui::svg()
-                            .path(crate::assets::symbol_thumb_path(&sym_name))
-                            .size(px(16.0))
-                            .text_color(theme::color(active.text_secondary)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(crate::fonts::UI)
-                            .text_size(px(12.5))
-                            .text_color(theme::color(active.text_primary))
-                            .child(format!("Place {part_name}")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_family(crate::fonts::UI)
-                            .text_size(px(11.5))
-                            .text_color(theme::color(active.text_secondary))
-                            .child(format!("· {fid_label} · {source_id}")),
-                    ),
-            )
-            .child(
-                Icon::new("arrow-up-right")
-                    .size(px(14.0))
-                    .color(active.text_secondary),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.place_selected(cx)),
-            )
-        } else {
-            div()
-                .id("browser-place-empty")
-                .flex_none()
-                .h(px(BROWSER_BAR_HEIGHT + 1.0))
-                .px(px(16.0))
-                .flex()
-                .items_center()
-                .gap(px(13.0))
-                .border_t_1()
-                .border_color(theme::color(active.rule))
-                .rounded_b(px(BROWSER_POPOVER_RADIUS - 1.0))
-                .child(
-                    div()
-                        .font_family(crate::fonts::UI)
-                        .text_size(px(12.0))
-                        .text_color(theme::color(active.text_secondary))
-                        .child("Select a component to place"),
-                )
-        };
+            .child(search_bar)
+            .child(results);
 
         // Outer floating popover card — exact ERC popover styling (`Popover` + `ERC_POPOVER_RADIUS`).
         div()
@@ -1004,6 +833,7 @@ impl Render for ComponentBrowserDialog {
             .aria_label("Component library")
             .occlude()
             .w(px(BROWSER_DIALOG_WIDTH))
+            .h(px(BROWSER_DIALOG_HEIGHT))
             .rounded(px(BROWSER_POPOVER_RADIUS))
             .bg(theme::color(active.bg_card))
             .border_1()
@@ -1031,28 +861,17 @@ impl Render for ComponentBrowserDialog {
                 cx.emit(ComponentBrowserEvent::Cancel);
             }))
             .child(header)
-            .child(search_bar)
             .child(filter_bar)
             .child(
                 div()
-                    .h(px(BODY_LIST_HEIGHT))
-                    .flex()
-                    .flex_row()
+                    .flex_1()
                     .min_h_0()
-                    .child(
-                        div()
-                            .w(px(SIDEBAR_WIDTH))
-                            .flex_none()
-                            .min_h_0()
-                            .border_r_1()
-                            .border_color(theme::color(active.rule))
-                            .flex()
-                            .flex_col()
-                            .child(cat_list),
-                    )
-                    .child(results_list),
+                    .flex()
+                    .child(families)
+                    .child(components)
+                    .child(self.render_details(active)),
             )
-            .child(footer)
+            .child(self.render_footer(active, cx))
     }
 }
 
@@ -1149,6 +968,82 @@ mod tests {
             *emitted.borrow(),
             vec![ComponentBrowserEvent::Place(Arc::from("omnia:ne555"))]
         );
+    }
+
+    #[gpui::test]
+    fn details_and_families_follow_the_selection(cx: &mut TestAppContext) {
+        cx.update(|cx| cx.set_global(ActiveTheme::default()));
+        let window = cx.add_window(ComponentBrowserDialog::new);
+        window
+            .update(cx, |dialog, window, cx| {
+                for (query, name, model) in [
+                    ("ne555", "NE555", Some(".subckt OM_TIMER_555")),
+                    ("bat54", "BAT54", Some(".model OM_SCHOTTKY_SIG")),
+                    ("atmega328p", "ATmega328P", None),
+                ] {
+                    dialog.set_search_text(query, Some(window), cx);
+                    let part = dialog.selected_part().expect("a match");
+                    assert!(part.name.starts_with(name), "{query}: {}", part.name);
+                    assert_eq!(dialog.selected_model.as_deref(), model, "{query}");
+                }
+
+                // Every part is reachable from the keyboard, with no cap on the list.
+                dialog.set_search_text("", Some(window), cx);
+                dialog.move_selection(isize::MAX, cx);
+                assert_eq!(dialog.selected_index, Some(dialog.total_count() - 1));
+                dialog.move_selection(isize::MIN, cx);
+                assert_eq!(dialog.selected_index, Some(0));
+
+                // A family with no matches stays listed, and the details empty with the list.
+                dialog.set_category(Some("Relays".to_owned()), cx);
+                assert_eq!(dialog.match_count(), 6);
+                dialog.set_search_text("ne555", Some(window), cx);
+                assert_eq!(dialog.match_count(), 0);
+                assert!(dialog.categories.contains(&("Relays".into(), 0)));
+                assert!(dialog.selected_part().is_none() && dialog.selected_model.is_none());
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn the_browser_fits_the_minimum_window(cx: &mut TestAppContext) {
+        let (h, cx) = crate::shell::test_support::open(cx);
+        let min = crate::chrome::title_bar::MIN_WINDOW_SIZE;
+        cx.simulate_resize(min);
+        cx.update(|window, cx| {
+            h.shell
+                .update(cx, |shell, cx| shell.open_component_browser(window, cx));
+        });
+        cx.run_until_parked();
+        let card = cx.debug_bounds("dialog-component-browser").expect("card");
+        assert!(
+            card.left() >= px(0.0) && card.right() <= min.width,
+            "{card:?}"
+        );
+        assert!(card.bottom() <= min.height, "{card:?}");
+        let place = cx.debug_bounds("browser-place").expect("footer");
+        assert!(place.bottom() <= card.bottom(), "{place:?} in {card:?}");
+    }
+
+    /// Every built-in part fills all three detail sections: a drawable symbol, a function, and a
+    /// model exactly when it is not schematic only.
+    #[test]
+    fn every_part_has_the_details_the_browser_shows() {
+        use gpui::AssetSource as _;
+        for part in Catalog::builtin().search(&PartQuery::default()) {
+            let id = &part.source_id;
+            let preview = crate::assets::symbol_preview_path(&part.symbol_name);
+            assert!(
+                crate::assets::Assets.load(&preview).unwrap().is_some(),
+                "{id}: no symbol"
+            );
+            assert!(!part.description.trim().is_empty(), "{id}: no function");
+            assert_eq!(
+                model_text(id).is_some(),
+                part.sim_classification.is_simulatable(),
+                "{id}: model"
+            );
+        }
     }
 
     #[gpui::test]
