@@ -1,7 +1,7 @@
 # Continuous integration for Omnia (roadmap T0.7).
 #
 # Runs the standard checks from canvas-roadmap.md on hosted Windows, Linux
-# (ubuntu-latest, x86_64) and macOS (arm64 and x86_64) runners. Hosted
+# (ubuntu-latest, x86_64) and macOS (arm64, and x86_64 after merge) runners. Hosted
 # runners have no interactive desktop session and no GPU, so any test that
 # opens a window or calls `render_to_image` fails there; tests like that
 # must be gated to the reference machine by the tasks that add them, not
@@ -231,19 +231,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: ubuntu-latest
-            runner: ubuntu-latest
-            os: linux
-            ngspice_lib: libngspice.so
-          - label: macos-arm64
-            runner: macos-latest
-            os: macos
-            ngspice_lib: libngspice.dylib
-          - label: macos-x86_64
-            runner: macos-15-intel
-            os: macos
-            ngspice_lib: libngspice.dylib
+        # Pull requests skip the Intel macOS job, the slowest by far; it runs on every push to
+        # main and by hand (workflow_dispatch, on any branch).
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '[
+            {"label": "ubuntu-latest", "runner": "ubuntu-latest", "os": "linux", "ngspice_lib": "libngspice.so"},
+            {"label": "macos-arm64", "runner": "macos-latest", "os": "macos", "ngspice_lib": "libngspice.dylib"}
+          ]' || '[
+            {"label": "ubuntu-latest", "runner": "ubuntu-latest", "os": "linux", "ngspice_lib": "libngspice.so"},
+            {"label": "macos-arm64", "runner": "macos-latest", "os": "macos", "ngspice_lib": "libngspice.dylib"},
+            {"label": "macos-x86_64", "runner": "macos-15-intel", "os": "macos", "ngspice_lib": "libngspice.dylib"}
+          ]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
