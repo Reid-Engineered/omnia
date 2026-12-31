@@ -13,17 +13,23 @@
 
 .model OM_OA_SEL D(IS=1e-8 N=0.1)
 .model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)
+* Supply current: a depletion transistor drawing 100 uA per unit of width above 1 V of supply,
+* and less below it.
+.model OM_OA_IQ NMOS(LEVEL=1 VTO=-1 KP=200u LAMBDA=0)
 
-* Single-supply dual/quad bipolar op-amp (LM358 / LM324 class: AOL=100k, GBW=1 MHz, Rin=2 MOhm)
+* Each op-amp below has the bandwidth and the supply current per amplifier of the parts it names.
+* Slew rate, offset and noise are not modelled.
+
+* LM358 / LM324 / LM258 / LM2904: 1 MHz gain-bandwidth, 300 uA
 .subckt OM_OPAMP_LM358 inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 40k
+Mq vcc vee vee vee OM_OA_IQ W=3u L=1u
 Rin inp inn 2e6
 Ricm1 inp mid 1e9
 Ricm2 inn mid 1e9
 G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
-Cgain gain mid 159.15e-12
+Cgain gain mid 159.2e-12
 Ehr hr vee vcc vee 1.0
 Vhi hr hr1 1.4
 Vlo lr1 vee 0.002
@@ -42,16 +48,16 @@ Eout out_int mid gain mid 1.0
 Rout out_int out 100
 .ends OM_OPAMP_LM358
 
-* Classic general-purpose bipolar op-amp (LM741 / uA741 / RC4558 class: AOL=200k, GBW=1 MHz, Rin=2 MOhm)
+* LM741 / uA741: 1 MHz gain-bandwidth, 1700 uA
 .subckt OM_OPAMP_741 inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 15k
+Mq vcc vee vee vee OM_OA_IQ W=17u L=1u
 Rin inp inn 2e6
 Ricm1 inp mid 1e9
 Ricm2 inn mid 1e9
 G1 mid gain inp inn 1e-3
 Rgain gain mid 2e8
-Cgain gain mid 159.15e-12
+Cgain gain mid 159.2e-12
 Ehr hr vee vcc vee 1.0
 Vhi hr hr1 1.5
 Vlo lr1 vee 1.5
@@ -70,10 +76,38 @@ Eout out_int mid gain mid 1.0
 Rout out_int out 75
 .ends OM_OPAMP_741
 
-* JFET-input audio/general op-amp (TL071 / TL072 / TL074 / TL082 / LF353 class: AOL=200k, GBW=3 MHz, Rin=1 TOhm)
+* RC4558: 3 MHz gain-bandwidth, 1250 uA
+.subckt OM_OPAMP_RC4558 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=12.5u L=1u
+Rin inp inn 2e6
+Ricm1 inp mid 1e9
+Ricm2 inn mid 1e9
+G1 mid gain inp inn 1e-3
+Rgain gain mid 2e8
+Cgain gain mid 53.05e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.5
+Vlo lr1 vee 1.5
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 75
+.ends OM_OPAMP_RC4558
+
+* TL07x / TL08x: 3 MHz gain-bandwidth, 1400 uA
 .subckt OM_OPAMP_TL07X inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 18k
+Mq vcc vee vee vee OM_OA_IQ W=14u L=1u
 Rin inp inn 1e12
 Ricm1 inp mid 1e12
 Ricm2 inn mid 1e12
@@ -98,10 +132,66 @@ Eout out_int mid gain mid 1.0
 Rout out_int out 60
 .ends OM_OPAMP_TL07X
 
-* Low-noise audio op-amp (NE5532 / NE5534 / OPA2134 / NJM4580 class: AOL=100k, GBW=10 MHz, Rout=30 Ohm)
+* LF353 / LF411: 4 MHz gain-bandwidth, 1800 uA
+.subckt OM_OPAMP_LF353 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=18u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 2e8
+Cgain gain mid 39.79e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.5
+Vlo lr1 vee 1.5
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 60
+.ends OM_OPAMP_LF353
+
+* LF356: 5 MHz gain-bandwidth, 5000 uA
+.subckt OM_OPAMP_LF356 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=50u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 2e8
+Cgain gain mid 31.83e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.5
+Vlo lr1 vee 1.5
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 60
+.ends OM_OPAMP_LF356
+
+* NE5532 / NE5534: 10 MHz gain-bandwidth, 4000 uA
 .subckt OM_OPAMP_AUDIO inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 5k
+Mq vcc vee vee vee OM_OA_IQ W=40u L=1u
 Rin inp inn 3e5
 Ricm1 inp mid 1e9
 Ricm2 inn mid 1e9
@@ -126,10 +216,122 @@ Eout out_int mid gain mid 1.0
 Rout out_int out 30
 .ends OM_OPAMP_AUDIO
 
-* Rail-to-rail CMOS op-amp (MCP6002 / TLV2372 / OPA340 / AD8605 class: AOL=100k, GBW=1-5 MHz, Rin=10 TOhm)
-.subckt OM_OPAMP_RRIO inp inn vcc vee out
+* OPA2134 / OPA2132: 8 MHz gain-bandwidth, 4000 uA
+.subckt OM_OPAMP_OPA2134 inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 50k
+Mq vcc vee vee vee OM_OA_IQ W=40u L=1u
+Rin inp inn 3e5
+Ricm1 inp mid 1e9
+Ricm2 inn mid 1e9
+G1 mid gain inp inn 2e-3
+Rgain gain mid 5e7
+Cgain gain mid 39.79e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.5
+Vlo lr1 vee 1.5
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 30
+.ends OM_OPAMP_OPA2134
+
+* NJM4580: 15 MHz gain-bandwidth, 3000 uA
+.subckt OM_OPAMP_NJM4580 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=30u L=1u
+Rin inp inn 3e5
+Ricm1 inp mid 1e9
+Ricm2 inn mid 1e9
+G1 mid gain inp inn 2e-3
+Rgain gain mid 5e7
+Cgain gain mid 21.22e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 1.5
+Vlo lr1 vee 1.5
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 30
+.ends OM_OPAMP_NJM4580
+
+* MCP600x / LMV358: 1 MHz gain-bandwidth, 100 uA
+.subckt OM_OPAMP_MCP6001 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=1u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 1e8
+Cgain gain mid 159.2e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.002
+Vlo lr1 vee 0.002
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 45
+.ends OM_OPAMP_MCP6001
+
+* MCP602: 2.8 MHz gain-bandwidth, 230 uA
+.subckt OM_OPAMP_MCP602 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=2.3u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 1e8
+Cgain gain mid 56.84e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.002
+Vlo lr1 vee 0.002
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 45
+.ends OM_OPAMP_MCP602
+
+* TLV2372: 3 MHz gain-bandwidth, 550 uA
+.subckt OM_OPAMP_TLV2372 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=5.5u L=1u
 Rin inp inn 1e12
 Ricm1 inp mid 1e12
 Ricm2 inn mid 1e12
@@ -152,18 +354,102 @@ Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
 Rout out_int out 45
-.ends OM_OPAMP_RRIO
+.ends OM_OPAMP_TLV2372
 
-* High-speed wideband op-amp (AD8051 / LM6171 / OPA211 class: AOL=50k, GBW=50 MHz)
+* OPA340: 5.5 MHz gain-bandwidth, 750 uA
+.subckt OM_OPAMP_OPA340 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=7.5u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 1e8
+Cgain gain mid 28.94e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.002
+Vlo lr1 vee 0.002
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 45
+.ends OM_OPAMP_OPA340
+
+* AD8605: 10 MHz gain-bandwidth, 1000 uA
+.subckt OM_OPAMP_AD8605 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=10u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 1e8
+Cgain gain mid 15.92e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.002
+Vlo lr1 vee 0.002
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 45
+.ends OM_OPAMP_AD8605
+
+* AD820: 1.9 MHz gain-bandwidth, 650 uA
+.subckt OM_OPAMP_AD820 inp inn vcc vee out
+Emid mid vee vcc vee 0.5
+Mq vcc vee vee vee OM_OA_IQ W=6.5u L=1u
+Rin inp inn 1e12
+Ricm1 inp mid 1e12
+Ricm2 inn mid 1e12
+G1 mid gain inp inn 1e-3
+Rgain gain mid 1e8
+Cgain gain mid 83.77e-12
+Ehr hr vee vcc vee 1.0
+Vhi hr hr1 0.002
+Vlo lr1 vee 0.002
+Dh1 hr1 hx OM_OA_SEL
+Dh2 mid hx OM_OA_SEL
+Dl1 lx lr1 OM_OA_SEL
+Dl2 lx mid OM_OA_SEL
+Rhl hx lx 1e8
+Ehi hb vee hx vee 1.0
+Vch hb vhi 0.06
+Elo lb vee lx vee 1.0
+Vcl vlo lb 0.06
+Dcp gain vhi OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP
+Eout out_int mid gain mid 1.0
+Rout out_int out 45
+.ends OM_OPAMP_AD820
+
+* AD8051: 110 MHz gain-bandwidth, 4400 uA
 .subckt OM_OPAMP_HSPEED inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 3k
+Mq vcc vee vee vee OM_OA_IQ W=44u L=1u
 Rin inp inn 1e6
 Ricm1 inp mid 1e9
 Ricm2 inn mid 1e9
 G1 mid gain inp inn 5e-3
 Rgain gain mid 1e7
-Cgain gain mid 15.92e-12
+Cgain gain mid 7.234e-12
 Ehr hr vee vcc vee 1.0
 Vhi hr hr1 0.017
 Vlo lr1 vee 0.017
@@ -182,16 +468,16 @@ Eout out_int mid gain mid 1.0
 Rout out_int out 20
 .ends OM_OPAMP_HSPEED
 
-* Precision instrumentation/low-offset op-amp (OP07 / LT1001 / AD820 class: AOL=400k, GBW=0.6 MHz)
+* OP07: 0.6 MHz gain-bandwidth, 2500 uA
 .subckt OM_OPAMP_PREC inp inn vcc vee out
 Emid mid vee vcc vee 0.5
-Rq vcc vee 25k
+Mq vcc vee vee vee OM_OA_IQ W=25u L=1u
 Rin inp inn 5e7
 Ricm1 inp mid 1e10
 Ricm2 inn mid 1e10
 G1 mid gain inp inn 1e-3
 Rgain gain mid 4e8
-Cgain gain mid 265.26e-12
+Cgain gain mid 265.3e-12
 Ehr hr vee vcc vee 1.0
 Vhi hr hr1 1.5
 Vlo lr1 vee 1.5
@@ -223,7 +509,7 @@ Rout out_int out 50
 Rin inp inn 1e7
 Ricm1 inp vee 1e9
 Ricm2 inn vee 1e9
-Rq vcc vee 12k
+Mq vcc vee vee vee OM_OA_IQ W=2u L=1u
 Gd x g inn inp 5m
 Rg g x 4k
 Cg g x 50p
@@ -233,12 +519,12 @@ M2 x vcc vee vee OM_CMP_PWR W=1u L=1u
 Rx x vee 1e6
 .ends OM_COMP_OC
 
-* Push-pull comparator (TLC3702 / TLV3701 / MCP6541 class): swings between vee and vcc
+* Push-pull comparator, swinging between vee and vcc: TLC3702, 10 uA per comparator
 .subckt OM_COMP_PP inp inn vcc vee out
 Rin inp inn 1e10
 Ricm1 inp vee 1e10
 Ricm2 inn vee 1e10
-Rq vcc vee 1e6
+Mq vcc vee vee vee OM_OA_IQ W=0.1u L=1u
 Gu out gh inp inn 5m
 Ru gh out 4k
 Cu gh out 50p
@@ -253,6 +539,26 @@ M3 x vcc vee vee OM_CMP_PWR W=1u L=1u
 Rx x vee 1e6
 .ends OM_COMP_PP
 
+* The same with the 0.6 uA of the TLV3701 and MCP6541
+.subckt OM_COMP_PP_NANO inp inn vcc vee out
+Rin inp inn 1e10
+Ricm1 inp vee 1e10
+Ricm2 inn vee 1e10
+Mq vcc vee vee vee OM_OA_IQ W=0.1u L=16u
+Gu out gh inp inn 5m
+Ru gh out 4k
+Cu gh out 50p
+Rhi vcc y1 40
+M1 y1 gh out out OM_CMP_N0 W=1u L=1u
+Gd x g inn inp 5m
+Rg g x 4k
+Cg g x 50p
+Ik x g PULSE(0 20u 0 5n 5n 500n 1e6)
+M2 out g x vee OM_CMP_N0 W=1u L=1u
+M3 x vcc vee vee OM_CMP_PWR W=1u L=1u
+Rx x vee 1e6
+.ends OM_COMP_PP_NANO
+
 * LM311 / LT1011: pins (emit, inp, inn, vee, bal, strb, col, vcc)
 * The output transistor sits between the open COL and EMIT pins. Pulling STRB below the middle
 * of the supply switches the output off; left open, STRB is inactive.
@@ -260,7 +566,7 @@ Rx x vee 1e6
 Rin inp inn 1e7
 Ricm1 inp vee 1e9
 Ricm2 inn vee 1e9
-Rq vcc vee 6k
+Mq vcc vee vee vee OM_OA_IQ W=35u L=1u
 Rbal vcc bal 10k
 Rstrb vcc strb 10k
 Emid mid vee vcc vee 0.5

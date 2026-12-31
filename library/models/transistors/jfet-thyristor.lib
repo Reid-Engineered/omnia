@@ -38,47 +38,169 @@ Dgs s g OM_JFET_GATE_D
 Dgd d g OM_JFET_GATE_D
 .ends OM_PJFET_GP
 
-* Regenerative two-transistor SCR behavioural model (sensitive & standard gate). OFF starts the
-* operating point from the blocking state, which is where a device without gate current sits.
-.model OM_SCR_NPN NPN(IS=1e-13 BF=40 BR=2 VAF=100 RC=0.3 RE=0.1 CJE=25p CJC=15p)
-.model OM_SCR_PNP PNP(IS=1e-13 BF=12 BR=2 VAF=100 RC=0.3 RE=0.1 CJE=25p CJC=15p)
+* SCRs. M1 conducts while its gate `ctl` is above 0.3 V. Current in the gate junction Dg raises
+* `ctl`, and so does anode current above the holding current, so a part that has been fired stays
+* on until its anode current stops. Rgk sets most of the trigger current. Da blocks reverse voltage
+* and, with Ron, gives the on-state drop. Turn-on by a fast-rising anode voltage is not modelled.
+* An operating point has two answers, blocking and latched. The feedback from the anode current
+* closes 0.1 us into a transient run, so an operating point always shows the blocking one unless
+* the gate is driven.
+.model OM_SCR_G D(IS=1e-14 N=1)
+.model OM_SCR_CL D(IS=1e-12 N=1)
+.model OM_SCR_A D(IS=1e-12 N=1)
+.model OM_SCR_A_P D(IS=1e-11 N=1)
+.model OM_SCR_M NMOS(LEVEL=1 VTO=0.3 KP=3000 LAMBDA=0)
+.model OM_SCR_FB SW(RON=1 ROFF=1e6 VT=0.5)
+.model OM_SCR_OP SW(RON=1e6 ROFF=1 VT=0.5)
 
+* 0.8 A, triggers below 0.2 mA, holds above 1 mA
 .subckt OM_SCR_SENS a k g
-Q1 n1 n2 a OM_SCR_PNP OFF
-Q2 n2 n1 k OM_SCR_NPN OFF
+Ron a ax 0.35
+Da ax nx OM_SCR_A
+Rda ax nx 5e6
+Vs nx d 0
+Rdk d k 5e6
+M1 d ctl k k OM_SCR_M W=1u L=1u
+Fh k fb Vs 0.013
+Sfb fb ctl lt k OM_SCR_FB
+Sop fb k lt k OM_SCR_OP
+Rc ctl k 30k
+Cc ctl k 1n
+Dc ctl k OM_SCR_CL
+Vlt lt k PULSE(0 1 100n 100n 100n 1e6 2e6)
 Rg g n1 100
-Rgk n1 k 2.2k
+Rgk n1 k 10k
+Vg n1 ng 0
+Dg ng k OM_SCR_G
+Fg k ctl Vg 1
 Rleak a k 1e7
 .ends OM_SCR_SENS
 
+* C106D / TIC106D: 4 to 5 A, triggers below 0.2 mA, holds above 1 mA
+.subckt OM_SCR_SENS_4A a k g
+Ron a ax 0.02
+Da ax nx OM_SCR_A_P
+Rda ax nx 5e6
+Vs nx d 0
+Rdk d k 5e6
+M1 d ctl k k OM_SCR_M W=1u L=1u
+Fh k fb Vs 0.013
+Sfb fb ctl lt k OM_SCR_FB
+Sop fb k lt k OM_SCR_OP
+Rc ctl k 30k
+Cc ctl k 1n
+Dc ctl k OM_SCR_CL
+Vlt lt k PULSE(0 1 100n 100n 100n 1e6 2e6)
+Rg g n1 100
+Rgk n1 k 10k
+Vg n1 ng 0
+Dg ng k OM_SCR_G
+Fg k ctl Vg 1
+Rleak a k 1e7
+.ends OM_SCR_SENS_4A
+
+* BT151: 7.5 A average, triggers below 15 mA, holds above 7 mA
 .subckt OM_SCR_STD a k g
-Q1 n1 n2 a OM_SCR_PNP OFF
-Q2 n2 n1 k OM_SCR_NPN OFF
-Rg g n1 47
-Rgk n1 k 470
+Ron a ax 0.02
+Da ax nx OM_SCR_A_P
+Rda ax nx 5e6
+Vs nx d 0
+Rdk d k 5e6
+M1 d ctl k k OM_SCR_M W=1u L=1u
+Fh k fb Vs 0.002
+Sfb fb ctl lt k OM_SCR_FB
+Sop fb k lt k OM_SCR_OP
+Rc ctl k 30k
+Cc ctl k 1n
+Dc ctl k OM_SCR_CL
+Vlt lt k PULSE(0 1 100n 100n 100n 1e6 2e6)
+Rg g n1 20
+Rgk n1 k 200
+Vg n1 ng 0
+Dg ng k OM_SCR_G
+Fg k ctl Vg 0.05
 Rleak a k 1e7
 .ends OM_SCR_STD
 
-* Behavioural TRIAC: an anti-parallel SCR pair. Gate current of either polarity, measured between
-* the gate and MT1, triggers whichever half faces the applied voltage. An idle gate triggers
-* neither, so the part blocks in both directions until it is fired.
-.model OM_TRIAC_GD D(IS=1e-12 N=1.2 RS=5)
+* TRIACs: an anti-parallel SCR pair. Gate current of either polarity, measured between the gate and
+* MT1, triggers whichever half faces the applied voltage. An idle gate triggers neither, so the
+* part blocks in both directions until it is fired.
+* 4 to 16 A, triggers below 10 mA, holds above 7 mA
 .subckt OM_TRIAC mt1 mt2 g
-Q1 n1 n2 mt2 OM_SCR_PNP OFF
-Q2 n2 n1 mt1 OM_SCR_NPN OFF
-Q3 n3 n4 mt1 OM_SCR_PNP OFF
-Q4 n4 n3 mt2 OM_SCR_NPN OFF
-Rg g gx 47
-Rgk gx mt1 470
-Dgp gx gp OM_TRIAC_GD
+Ron1 mt2 a1x 0.02
+Da1 a1x nx1 OM_SCR_A_P
+Rda1 a1x nx1 5e6
+Vs1 nx1 d1 0
+Rdk1 d1 mt1 5e6
+M1 d1 ctl1 mt1 mt1 OM_SCR_M W=1u L=1u
+Fh1 mt1 fb1 Vs1 0.002
+Sfb1 fb1 ctl1 lt mt1 OM_SCR_FB
+Sop1 fb1 mt1 lt mt1 OM_SCR_OP
+Rc1 ctl1 mt1 30k
+Cc1 ctl1 mt1 1n
+Dc1 ctl1 mt1 OM_SCR_CL
+Ron2 mt1 a2x 0.02
+Da2 a2x nx2 OM_SCR_A_P
+Rda2 a2x nx2 5e6
+Vs2 nx2 d2 0
+Rdk2 d2 mt2 5e6
+M2 d2 ctl2 mt2 mt2 OM_SCR_M W=1u L=1u
+Fh2 mt2 fb2 Vs2 0.002
+Sfb2 fb2 ctl2 lt mt1 OM_SCR_FB
+Sop2 fb2 mt2 lt mt1 OM_SCR_OP
+Rc2 ctl2 mt2 30k
+Cc2 ctl2 mt2 1n
+Dc2 ctl2 mt2 OM_SCR_CL
+Vlt lt mt1 PULSE(0 1 100n 100n 100n 1e6 2e6)
+Rg g n1 47
+Rgk n1 mt1 470
+Dgp n1 gp OM_SCR_G
 Vgp gp mt1 0
-Dgn gn gx OM_TRIAC_GD
+Dgn gn n1 OM_SCR_G
 Vgn mt1 gn 0
-F1 mt1 n1 Vgp 0.5
-F2 mt1 n1 Vgn 0.5
-F3 mt2 n3 Vgp 0.5
-F4 mt2 n3 Vgn 0.5
-Rgk1 n1 mt1 470
-Rgk2 n3 mt2 470
+Fp1 mt1 ctl1 Vgp 0.05
+Fn1 mt1 ctl1 Vgn 0.05
+Fp2 mt2 ctl2 Vgp 0.05
+Fn2 mt2 ctl2 Vgn 0.05
 Rleak mt1 mt2 1e7
 .ends OM_TRIAC
+
+* MAC97A6: 0.6 A, triggers below 5 mA, holds above 5 mA
+.subckt OM_TRIAC_SMALL mt1 mt2 g
+Ron1 mt2 a1x 0.35
+Da1 a1x nx1 OM_SCR_A
+Rda1 a1x nx1 5e6
+Vs1 nx1 d1 0
+Rdk1 d1 mt1 5e6
+M1 d1 ctl1 mt1 mt1 OM_SCR_M W=1u L=1u
+Fh1 mt1 fb1 Vs1 0.0027
+Sfb1 fb1 ctl1 lt mt1 OM_SCR_FB
+Sop1 fb1 mt1 lt mt1 OM_SCR_OP
+Rc1 ctl1 mt1 30k
+Cc1 ctl1 mt1 1n
+Dc1 ctl1 mt1 OM_SCR_CL
+Ron2 mt1 a2x 0.35
+Da2 a2x nx2 OM_SCR_A
+Rda2 a2x nx2 5e6
+Vs2 nx2 d2 0
+Rdk2 d2 mt2 5e6
+M2 d2 ctl2 mt2 mt2 OM_SCR_M W=1u L=1u
+Fh2 mt2 fb2 Vs2 0.0027
+Sfb2 fb2 ctl2 lt mt1 OM_SCR_FB
+Sop2 fb2 mt2 lt mt1 OM_SCR_OP
+Rc2 ctl2 mt2 30k
+Cc2 ctl2 mt2 1n
+Dc2 ctl2 mt2 OM_SCR_CL
+Vlt lt mt1 PULSE(0 1 100n 100n 100n 1e6 2e6)
+Rg g n1 47
+Rgk n1 mt1 470
+Dgp n1 gp OM_SCR_G
+Vgp gp mt1 0
+Dgn gn n1 OM_SCR_G
+Vgn mt1 gn 0
+Fp1 mt1 ctl1 Vgp 0.05
+Fn1 mt1 ctl1 Vgn 0.05
+Fp2 mt2 ctl2 Vgp 0.05
+Fn2 mt2 ctl2 Vgn 0.05
+Rleak mt1 mt2 1e7
+.ends OM_TRIAC_SMALL

@@ -5,7 +5,7 @@
 * General-purpose small-signal NPN (2N3904 / MMBT3904 class, Ic max 200 mA, hFE ~180)
 .model OM_NPN_SS_GP NPN(IS=1e-14 BF=180 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)
 
-* Switching small-signal NPN (2N2222A / PN2222A / MMBT2222A / BC337 / S8050 class, Ic max 600-800 mA, hFE ~200)
+* Switching small-signal NPN (2N2222A / PN2222A / MMBT2222A / S8050 class, Ic max 600-800 mA, hFE ~200)
 .model OM_NPN_SS_SW NPN(IS=1.5e-14 BF=200 BR=4 VAF=90 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)
 
 * High-gain low-noise NPN (BC549C / 2N5088 / 2SC1815 / SS9014 class, hFE ~420)
@@ -26,7 +26,7 @@
 * General-purpose small-signal PNP (2N3906 / MMBT3906 class, hFE ~180)
 .model OM_PNP_SS_GP PNP(IS=1e-14 BF=180 BR=4 VAF=90 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=10p CJC=5p TF=0.45n TR=60n)
 
-* Switching small-signal PNP (2N2907A / PN2907A / BC327 / S8550 class, hFE ~200)
+* Switching small-signal PNP (2N2907A / PN2907A / S8550 class, hFE ~200)
 .model OM_PNP_SS_SW PNP(IS=1.5e-14 BF=200 BR=4 VAF=85 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)
 
 * High-gain low-noise PNP (2N5087 / 2SA1015 / SS9015 class, hFE ~400)
@@ -40,6 +40,15 @@
 
 * High-power PNP (MJ2955 / MJE2955 / 2SA1943 class, hFE ~50)
 .model OM_PNP_PWR PNP(IS=2e-12 BF=50 BR=3 VAF=65 IKF=5.0 RB=1.0 RC=0.10 RE=0.03 CJE=320p CJC=130p TF=40n TR=900n)
+
+* Gain groups: BC548B (200-450) and BC548C (420-800) at 2 mA, BC337 and BC327 -25 (160-400) and
+* -40 (250-630) at 100 mA
+.model OM_NPN_SS_B NPN(IS=1e-14 BF=310 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)
+.model OM_NPN_SS_C NPN(IS=1e-14 BF=600 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)
+.model OM_NPN_SW_25 NPN(IS=1.5e-14 BF=300 BR=4 VAF=90 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)
+.model OM_NPN_SW_40 NPN(IS=1.5e-14 BF=500 BR=4 VAF=90 IKF=0.6 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)
+.model OM_PNP_SW_25 PNP(IS=1.5e-14 BF=300 BR=4 VAF=85 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)
+.model OM_PNP_SW_40 PNP(IS=1.5e-14 BF=500 BR=4 VAF=85 IKF=0.6 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)
 
 * Small-signal NPN Darlington (MPSA13 / MPSA14 / BC517 class, hFE ~10000)
 .subckt OM_DARL_NPN_SS c b e

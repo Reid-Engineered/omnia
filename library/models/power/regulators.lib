@@ -15,6 +15,8 @@
 .model OM_REG_FLOOR D(IS=1e-12 N=0.1)
 * Adjust-pin current: 50 uA per unit width above 1 V, none without an input.
 .model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)
+* Quiescent current: 1 mA per unit width from 1 V of input upwards.
+.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)
 .model OM_REG_N NMOS(LEVEL=1 VTO=0.8 KP=1m LAMBDA=0.02)
 .model OM_REG_NPN NPN(IS=1e-14 BF=100 VAF=100 RE=0.5)
 
@@ -35,7 +37,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1200
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_5V
 
@@ -56,7 +58,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1300
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_6V
 
@@ -77,7 +79,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1500
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_8V
 
@@ -98,7 +100,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1600
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_9V
 
@@ -119,7 +121,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1900
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_12V
 
@@ -140,7 +142,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 2200
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_15V
 
@@ -161,7 +163,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 2500
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_18V
 
@@ -182,7 +184,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 3100
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_78_24V
 
@@ -203,7 +205,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 8k
+Mq in gndp gndp gndp OM_REG_IQ W=3u L=1u
 Rb out gndp 100k
 .ends OM_REG_78L_5V
 
@@ -224,7 +226,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 12k
+Mq in gndp gndp gndp OM_REG_IQ W=3u L=1u
 Rb out gndp 100k
 .ends OM_REG_78L_9V
 
@@ -245,7 +247,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 15k
+Mq in gndp gndp gndp OM_REG_IQ W=3u L=1u
 Rb out gndp 100k
 .ends OM_REG_78L_12V
 
@@ -266,7 +268,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
-Rq in gndp 5k
+Mq gndp in in in OM_REG_IQ W=1.5u L=1u
 Rb out gndp 100k
 .ends OM_REG_79_5V
 
@@ -287,7 +289,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
-Rq in gndp 12k
+Mq gndp in in in OM_REG_IQ W=1.5u L=1u
 Rb out gndp 100k
 .ends OM_REG_79_12V
 
@@ -308,7 +310,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
-Rq in gndp 15k
+Mq gndp in in in OM_REG_IQ W=1.5u L=1u
 Rb out gndp 100k
 .ends OM_REG_79_15V
 
@@ -329,7 +331,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass out in ni 0 0.01
-Rq in gndp 5k
+Mq gndp in in in OM_REG_IQ W=2u L=1u
 Rb out gndp 100k
 .ends OM_REG_79L_5V
 
@@ -350,7 +352,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1.5k
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_1117_1V8
 
@@ -371,7 +373,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1.5k
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_1117_2V5
 
@@ -392,7 +394,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1.5k
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_1117_3V3
 
@@ -413,7 +415,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1.5k
+Mq in gndp gndp gndp OM_REG_IQ W=5u L=1u
 Rb out gndp 100k
 .ends OM_REG_1117_5V
 
@@ -434,7 +436,7 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 1k
+Mq in gndp gndp gndp OM_REG_IQ W=10u L=1u
 Rb out gndp 100k
 .ends OM_REG_2940_5V
 
@@ -456,7 +458,7 @@ Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 3e6
-Rb out gndp 100k
+Rb out gndp 1e7
 .ends OM_REG_1700_3V3
 
 * MCP1700, +5.0 V, 250 mA micropower LDO (0.18 V dropout, 300 mA limit)
@@ -477,7 +479,7 @@ Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
 Rq in gndp 3e6
-Rb out gndp 100k
+Rb out gndp 1e7
 .ends OM_REG_1700_5V
 
 * LP2950, +3.3 V, 100 mA LDO (0.38 V dropout, 160 mA limit)
@@ -497,8 +499,8 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni 0 0.01
-Rq in gndp 60k
-Rb out gndp 100k
+Mq in gndp gndp gndp OM_REG_IQ W=0.075u L=1u
+Rb out gndp 1e7
 .ends OM_REG_2950_3V3
 
 * AP2112K, +3.3 V, 600 mA LDO with active-high enable (0.25 V dropout, 700 mA limit)
@@ -527,8 +529,10 @@ Dlim ni nl OM_REG_D
 Vmin nz gndp 0.03
 Dmin nz ni OM_REG_FLOOR
 Gpass in out ni gndp 0.01
-Rq in gndp 60k
-Rb out gndp 100k
+* 55 uA while enabled, none in shutdown
+Rq in nq 90k
+Mq nq en gndp gndp OM_REG_N W=4u L=1u
+Rb out gndp 1e7
 .ends OM_REG_2112_3V3
 
 * LM317: holds OUT 1.25 V above ADJ (2 V dropout, 2.2 A limit, 50 uA adjust current)

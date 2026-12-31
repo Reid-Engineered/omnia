@@ -12,11 +12,17 @@
 * The 1 GOhm links (Rz) from internal nodes to the output carry no useful current. They keep a
 * settled node in proportion to the rest of the circuit when the solver checks its result.
 *
-* Storage nodes sit between two clamps with a small positive-feedback conductance (Gk) that
-* holds them at 0 V or 1 V until something stronger drives them. For the operating point and the
-* first 500 ns a power-up switch (Mr) overrides Gk, so that every circuit starts from one definite
-* state: flip-flops with Q low, Schmitt inputs without hysteresis.
+* The hysteresis of a Schmitt input sits between two clamps with a small positive-feedback
+* conductance (Gk) that holds it at 0 V or 1 V until the input drives it over. For the operating
+* point and the first 500 ns a power-up switch (Mr) overrides the storage nodes, so that every
+* circuit starts from one definite state: flip-flops with Q low, Schmitt inputs without hysteresis.
 .model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)
+* Holding transistors of a flip-flop's two latches, weak enough for a pass transistor to override.
+* Each latch is held by an inverter pair rather than by Gk: at a slow clock a solver step can be
+* far longer than the latch takes to settle, and with Gk it could then land halfway between the
+* two states. The low state is 0.05 V, not zero, which keeps RIS-C's step size up.
+.model OM_HLDN NMOS(LEVEL=1 VTO=0.3 KP=10u LAMBDA=0)
+.model OM_HLDP PMOS(LEVEL=1 VTO=-0.3 KP=10u LAMBDA=0)
 .model OM_PASS NMOS(LEVEL=1 VTO=0.2 KP=2m LAMBDA=0)
 * The power-up switch is a depletion device: it conducts at zero gate voltage, so it is already on
 * when a solver ramps the sources up from zero.
@@ -288,11 +294,10 @@ Rind d 0 1e7
 Rinclk clk 0 1e7
 Rinset vdd set 1e6
 Rinrst vdd rst 1e6
-Vhf hf 0 0.5
 Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
 Rznd nd q 1e9
 M1 nd d v1 v1 OM_IP_5V W=1u L=1u
-M2 nd d 0 0 OM_IN_5V W=1u L=1u
+M2 nd d hl hl OM_IN_5V W=1u L=1u
 Rznc nc q 1e9
 M3 nc clk v1 v1 OM_IP_5V W=1u L=1u
 M4 nc clk 0 0 OM_IN_5V W=1u L=1u
@@ -313,20 +318,22 @@ G4 0 cs nc 0 -0.003
 Mpm m cm nd 0 OM_PASS W=1u L=1u
 Mrm m por 0 0 OM_POR W=0.005u L=1u
 Cm m 0 10p
-Gkm 0 m m hf 1e-05
 Rzm m q 1e9
-Mam m m v1 0 OM_LCH W=1u L=1u
-Mbm 0 0 m 0 OM_LCH W=1u L=1u
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
 Rmb mb 0 1000
-G5 0 mb v1 0 0.001
+G5 0 mb v1 0 0.00105
 G6 0 mb m 0 -0.001
 Mps s cs mb 0 OM_PASS W=1u L=1u
 Mrs s por 0 0 OM_POR W=0.005u L=1u
 Cs s 0 10p
-Gks 0 s s hf 1e-05
 Rzs s q 1e9
-Mas s s v1 0 OM_LCH W=1u L=1u
-Mbs 0 0 s 0 OM_LCH W=1u L=1u
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
 * Set drives Q high and wins over reset, which drives Q low
 Rgs gs 0 1000
 G7 0 gs ns 0 0.003
@@ -558,11 +565,10 @@ Rind d 0 1e7
 Rinclk clk 0 1e7
 Rinset set 0 1e6
 Rinrst rst 0 1e6
-Vhf hf 0 0.5
 Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
 Rznd nd q 1e9
 M1 nd d v1 v1 OM_IP_CD4000 W=1u L=1u
-M2 nd d 0 0 OM_IN_CD4000 W=1u L=1u
+M2 nd d hl hl OM_IN_CD4000 W=1u L=1u
 Rznc nc q 1e9
 M3 nc clk v1 v1 OM_IP_CD4000 W=1u L=1u
 M4 nc clk 0 0 OM_IN_CD4000 W=1u L=1u
@@ -583,20 +589,22 @@ G4 0 cs nc 0 -0.003
 Mpm m cm nd 0 OM_PASS W=1u L=1u
 Mrm m por 0 0 OM_POR W=0.005u L=1u
 Cm m 0 10p
-Gkm 0 m m hf 1e-05
 Rzm m q 1e9
-Mam m m v1 0 OM_LCH W=1u L=1u
-Mbm 0 0 m 0 OM_LCH W=1u L=1u
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
 Rmb mb 0 1000
-G5 0 mb v1 0 0.001
+G5 0 mb v1 0 0.00105
 G6 0 mb m 0 -0.001
 Mps s cs mb 0 OM_PASS W=1u L=1u
 Mrs s por 0 0 OM_POR W=0.005u L=1u
 Cs s 0 10p
-Gks 0 s s hf 1e-05
 Rzs s q 1e9
-Mas s s v1 0 OM_LCH W=1u L=1u
-Mbs 0 0 s 0 OM_LCH W=1u L=1u
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
 * Set drives Q high and wins over reset, which drives Q low
 Rgs gs 0 1000
 G7 0 gs v1 0 0.003
@@ -771,11 +779,10 @@ Rind d 0 1e7
 Rinclk clk 0 1e7
 Rinset vdd set 1e6
 Rinrst vdd rst 1e6
-Vhf hf 0 0.5
 Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
 Rznd nd q 1e9
 M1 nd d v1 v1 OM_IP_HCT W=1u L=1u
-M2 nd d 0 0 OM_IN_HCT W=1u L=1u
+M2 nd d hl hl OM_IN_HCT W=1u L=1u
 Rznc nc q 1e9
 M3 nc clk v1 v1 OM_IP_HCT W=1u L=1u
 M4 nc clk 0 0 OM_IN_HCT W=1u L=1u
@@ -796,20 +803,22 @@ G4 0 cs nc 0 -0.003
 Mpm m cm nd 0 OM_PASS W=1u L=1u
 Mrm m por 0 0 OM_POR W=0.005u L=1u
 Cm m 0 10p
-Gkm 0 m m hf 1e-05
 Rzm m q 1e9
-Mam m m v1 0 OM_LCH W=1u L=1u
-Mbm 0 0 m 0 OM_LCH W=1u L=1u
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
 Rmb mb 0 1000
-G5 0 mb v1 0 0.001
+G5 0 mb v1 0 0.00105
 G6 0 mb m 0 -0.001
 Mps s cs mb 0 OM_PASS W=1u L=1u
 Mrs s por 0 0 OM_POR W=0.005u L=1u
 Cs s 0 10p
-Gks 0 s s hf 1e-05
 Rzs s q 1e9
-Mas s s v1 0 OM_LCH W=1u L=1u
-Mbs 0 0 s 0 OM_LCH W=1u L=1u
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
 * Set drives Q high and wins over reset, which drives Q low
 Rgs gs 0 1000
 G7 0 gs ns 0 0.003
@@ -982,11 +991,10 @@ Rind vdd d 20k
 Rinclk vdd clk 20k
 Rinset vdd set 1e6
 Rinrst vdd rst 1e6
-Vhf hf 0 0.5
 Vpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)
 Rznd nd q 1e9
 M1 nd d v1 v1 OM_IP_LS W=1u L=1u
-M2 nd d 0 0 OM_IN_LS W=1u L=1u
+M2 nd d hl hl OM_IN_LS W=1u L=1u
 Rznc nc q 1e9
 M3 nc clk v1 v1 OM_IP_LS W=1u L=1u
 M4 nc clk 0 0 OM_IN_LS W=1u L=1u
@@ -1007,20 +1015,22 @@ G4 0 cs nc 0 -0.003
 Mpm m cm nd 0 OM_PASS W=1u L=1u
 Mrm m por 0 0 OM_POR W=0.005u L=1u
 Cm m 0 10p
-Gkm 0 m m hf 1e-05
 Rzm m q 1e9
-Mam m m v1 0 OM_LCH W=1u L=1u
-Mbm 0 0 m 0 OM_LCH W=1u L=1u
+Vhl hl 0 0.05
+Mam m mb v1 v1 OM_HLDP W=1u L=1u
+Mbm m mb hl hl OM_HLDN W=1u L=1u
 Rmb mb 0 1000
-G5 0 mb v1 0 0.001
+G5 0 mb v1 0 0.00105
 G6 0 mb m 0 -0.001
 Mps s cs mb 0 OM_PASS W=1u L=1u
 Mrs s por 0 0 OM_POR W=0.005u L=1u
 Cs s 0 10p
-Gks 0 s s hf 1e-05
 Rzs s q 1e9
-Mas s s v1 0 OM_LCH W=1u L=1u
-Mbs 0 0 s 0 OM_LCH W=1u L=1u
+Rsb sb 0 1000
+Gsb1 0 sb v1 0 0.00105
+Gsb2 0 sb s 0 -0.001
+Mas s sb v1 v1 OM_HLDP W=1u L=1u
+Mbs s sb hl hl OM_HLDN W=1u L=1u
 * Set drives Q high and wins over reset, which drives Q low
 Rgs gs 0 1000
 G7 0 gs ns 0 0.003
@@ -1194,8 +1204,10 @@ Cy y 0 50p
 * Pins: gnd trig out rst ctrl thr dis vcc
 * Priority follows the real device: RESET overrides TRIGGER, and TRIGGER overrides THRESHOLD.
 * The latch runs at internal levels of 0 V and 1 V; only the output follows VCC.
-.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.03 KP=0.2 LAMBDA=0)
-.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.03 KP=0.2 LAMBDA=0)
+.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)
+.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)
+.model OM_555_LCH NMOS(LEVEL=1 VTO=0.7 KP=2.2m LAMBDA=0)
+.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.7 KP=2.2m LAMBDA=0)
 .model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)
 .model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)
 .model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)
@@ -1205,29 +1217,36 @@ Rq vcc gndp 1.9k
 Rdiv1 vcc ctrl 5k
 Rdiv2 ctrl vlo 5k
 Rdiv3 vlo gndp 5k
-Rtrig trig gndp 1e7
-Rthr thr gndp 1e7
+Rtrig trig gndp 5e7
+Rthr thr gndp 5e7
 * An open reset pin is inactive.
 Rrst vcc rst 100k
 V1 v1 gndp 1.0
-Vhf hf gndp 0.5
 * Latch: q is 1 V while the output is high. Series resistances set the priority.
-* It regenerates in about 2 us, so a slow RC ramp cannot leave it half switched.
-Cq q gndp 200p
+* One holding switch is fully on at rest and both are off half way, so solver error on q
+* cannot flip it and it cannot rest half switched.
+Cq q gndp 0.02p
 Rz q out 1e9
-Gkq gndp q q hf 100u
-Maq q q v1 gndp OM_LCH W=1u L=1u
-Mbq gndp gndp q gndp OM_LCH W=1u L=1u
-* THR above the upper threshold clears it
+Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
+Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
+* THR above the upper threshold clears it. Once the latch moves, the threshold follows it by
+* 1 V, here and at TRIG, so a slow ramp cannot stop half way or turn back. The thresholds that
+* set the timing are those before it moves.
 Gt gndp ct thr ctrl 1m
+Gth gndp ct v1 q 1m
 Rt ct gndp 1k
 Mt qt ct gndp gndp OM_555_CMP W=1u L=1u
-Rqt q qt 2k
+Rqt q qt 4k
 * TRIG below the lower threshold sets it
 Gs v1 cs trig vlo 1m
 Rs cs v1 1k
 Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
-Rqs q qs 400
+Rqs q qs 800
+Gsh v1 csh trig vlo 1m
+Gsq csh v1 q gndp 1m
+Rsh csh v1 1k
+Msh qsh csh v1 v1 OM_555_CMPP W=1u L=1u
+Rqsh q qsh 20k
 * RST below about 0.7 V overrides both
 Gr gndp cr gndp rst 1m
 Rr cr gndp 1k
@@ -1243,7 +1262,10 @@ Gl gndp qb v1 q 1m
 Rl qb gndp 1k
 Mhi vcc gh out out OM_555_OUT W=1u L=1u
 Mlo out qb gndp gndp OM_555_OUT W=1u L=1u
-Mdis dis qb gndp gndp OM_555_DIS W=1u L=1u
+* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
+Rdg qb dg 10k
+Cdg dg gndp 25p
+Mdis dis dg gndp gndp OM_555_DIS W=1u L=1u
 .ends OM_TIMER_555
 
 * The CMOS parts have a 100k-100k-100k divider and draw under 0.1 mA from 5 V, so a resistor on
@@ -1253,29 +1275,36 @@ Rq vcc gndp 100k
 Rdiv1 vcc ctrl 100k
 Rdiv2 ctrl vlo 100k
 Rdiv3 vlo gndp 100k
-Rtrig trig gndp 1e7
-Rthr thr gndp 1e7
+Rtrig trig gndp 1e10
+Rthr thr gndp 1e10
 * An open reset pin is inactive.
 Rrst vcc rst 100k
 V1 v1 gndp 1.0
-Vhf hf gndp 0.5
 * Latch: q is 1 V while the output is high. Series resistances set the priority.
-* It regenerates in about 2 us, so a slow RC ramp cannot leave it half switched.
-Cq q gndp 200p
+* One holding switch is fully on at rest and both are off half way, so solver error on q
+* cannot flip it and it cannot rest half switched.
+Cq q gndp 0.02p
 Rz q out 1e9
-Gkq gndp q q hf 100u
-Maq q q v1 gndp OM_LCH W=1u L=1u
-Mbq gndp gndp q gndp OM_LCH W=1u L=1u
-* THR above the upper threshold clears it
+Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
+Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
+* THR above the upper threshold clears it. Once the latch moves, the threshold follows it by
+* 1 V, here and at TRIG, so a slow ramp cannot stop half way or turn back. The thresholds that
+* set the timing are those before it moves.
 Gt gndp ct thr ctrl 1m
+Gth gndp ct v1 q 1m
 Rt ct gndp 1k
 Mt qt ct gndp gndp OM_555_CMP W=1u L=1u
-Rqt q qt 2k
+Rqt q qt 4k
 * TRIG below the lower threshold sets it
 Gs v1 cs trig vlo 1m
 Rs cs v1 1k
 Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
-Rqs q qs 400
+Rqs q qs 800
+Gsh v1 csh trig vlo 1m
+Gsq csh v1 q gndp 1m
+Rsh csh v1 1k
+Msh qsh csh v1 v1 OM_555_CMPP W=1u L=1u
+Rqsh q qsh 20k
 * RST below about 0.7 V overrides both
 Gr gndp cr gndp rst 1m
 Rr cr gndp 1k
@@ -1291,5 +1320,8 @@ Gl gndp qb v1 q 1m
 Rl qb gndp 1k
 Mhi vcc gh out out OM_555_OUT W=1u L=1u
 Mlo out qb gndp gndp OM_555_OUT W=1u L=1u
-Mdis dis qb gndp gndp OM_555_DIS W=1u L=1u
+* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.
+Rdg qb dg 10k
+Cdg dg gndp 25p
+Mdis dis dg gndp gndp OM_555_DIS W=1u L=1u
 .ends OM_TIMER_555_CMOS

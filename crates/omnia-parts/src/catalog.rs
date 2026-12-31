@@ -1665,6 +1665,8 @@ mod tests {
             ("Relay-IEEE-SPDT-Pkg-G5LE", "g5le-1-5v"),
             ("Relay-IEEE-SPDT-Pkg-G2R", "g2r-1-24v"),
             ("Diode-COM-Standard-Pkg-KA", "1n4001g"),
+            ("Diode-COM-Varicap-Pkg-AK", "mv209"),
+            ("Diode-COM-Photodiode-Pkg-AK", "sfh203"),
         ];
         assert_eq!(defaults_by_symbol.len(), expected_defaults.len());
         for (sym_name, expected_part_id) in expected_defaults {

@@ -23,13 +23,14 @@ R2 com nc 0.02
 
 * Electromechanical relays. The contacts follow the coil current, sensed as the voltage across
 * the coil resistance, so either coil polarity works and the inductance delays the contacts.
-* Pull-in is about 72% of the rated voltage and drop-out about 15%.
-.model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.2 VH=1.4)
-.model OM_RLY_5V_NC SW(RON=1e8 ROFF=0.025 VT=2.2 VH=1.4)
-.model OM_RLY_12V_NO SW(RON=0.05 ROFF=1e8 VT=5.2 VH=3.4)
-.model OM_RLY_12V_NC SW(RON=1e8 ROFF=0.025 VT=5.2 VH=3.4)
-.model OM_RLY_24V_NO SW(RON=0.05 ROFF=1e8 VT=10.4 VH=6.8)
-.model OM_RLY_24V_NC SW(RON=1e8 ROFF=0.025 VT=10.4 VH=6.8)
+* Pull-in is about 62% of the rated voltage and drop-out about 20%, inside the guaranteed 70% (must
+* operate) and 15% (must release).
+.model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.05 VH=1.05)
+.model OM_RLY_5V_NC SW(RON=1e8 ROFF=0.025 VT=2.05 VH=1.05)
+.model OM_RLY_12V_NO SW(RON=0.05 ROFF=1e8 VT=4.92 VH=2.52)
+.model OM_RLY_12V_NC SW(RON=1e8 ROFF=0.025 VT=4.92 VH=2.52)
+.model OM_RLY_24V_NO SW(RON=0.05 ROFF=1e8 VT=9.85 VH=5.05)
+.model OM_RLY_24V_NC SW(RON=1e8 ROFF=0.025 VT=9.85 VH=5.05)
 
 .subckt OM_RELAY_SPST_5V c1 c2 com no
 Rcoil c1 n1 70
@@ -54,6 +55,16 @@ Snc1 com n2 c1 n1 OM_RLY_5V_NC
 Snc2 n2 nc n1 c1 OM_RLY_5V_NC
 .ends OM_RELAY_SPDT_5V
 
+* G5LE-1: 63 Ohm coil
+.subckt OM_RELAY_G5LE_5V c1 c2 com nc no
+Rcoil c1 n1 63
+Lcoil n1 c2 0.12
+Sno1 com no c1 n1 OM_RLY_5V_NO
+Sno2 com no n1 c1 OM_RLY_5V_NO
+Snc1 com n2 c1 n1 OM_RLY_5V_NC
+Snc2 n2 nc n1 c1 OM_RLY_5V_NC
+.ends OM_RELAY_G5LE_5V
+
 .subckt OM_RELAY_SPDT_12V c1 c2 com nc no
 Rcoil c1 n1 400
 Lcoil n1 c2 0.55
@@ -64,7 +75,7 @@ Snc2 n2 nc n1 c1 OM_RLY_12V_NC
 .ends OM_RELAY_SPDT_12V
 
 .subckt OM_RELAY_SPDT_24V c1 c2 com nc no
-Rcoil c1 n1 1600
+Rcoil c1 n1 1100
 Lcoil n1 c2 2.0
 Sno1 com no c1 n1 OM_RLY_24V_NO
 Sno2 com no n1 c1 OM_RLY_24V_NO

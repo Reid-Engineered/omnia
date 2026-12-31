@@ -28,7 +28,7 @@ role = "ground"
 [sim]
 kind = "subckt"
 file = "models/sensors/sensor-families.lib"
-entry = "OM_SENS_TMP36"
+entry = "OM_SENS_MCP9700"
 pins = ["1", "2", "3"]
 
 [license]

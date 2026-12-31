@@ -39,7 +39,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
-entry = "OM_COMP_PP"
+entry = "OM_COMP_PP_NANO"
 pins = ["3", "2", "7", "4", "6"]
 
 [license]

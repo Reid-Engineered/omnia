@@ -1412,3 +1412,25 @@ pins = [
   { number = "2", at = [0.0, 75.0] },
   { number = "1", at = [150.0, 75.0] },
 ]
+
+# MV209 (TO-92, two leads): anode 1, cathode 2.
+[symbols.Diode-COM-Varicap-Pkg-AK]
+id = 126
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Varicap.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]
+
+# SFH203: anode 1, cathode 2.
+[symbols.Diode-COM-Photodiode-Pkg-AK]
+id = 127
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Photodiode.svg"
+pins = [
+  { number = "1", at = [0.0, 75.0] },
+  { number = "2", at = [150.0, 75.0] },
+]

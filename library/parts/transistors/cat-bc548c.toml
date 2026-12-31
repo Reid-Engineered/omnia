@@ -29,7 +29,7 @@ role = "passive"
 kind = "model"
 spice_prefix = "Q"
 file = "models/transistors/bjt-families.lib"
-entry = "OM_NPN_LN"
+entry = "OM_NPN_SS_C"
 pins = ["1", "2", "3"]
 
 [license]

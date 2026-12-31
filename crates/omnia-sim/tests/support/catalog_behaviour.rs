@@ -182,6 +182,26 @@ fn diodes(c: &mut Vec<Case>) {
             &[V("x", 0.0, 0.5, 1.0)],
         );
     }
+    // The 1 W types at the test current their data sheet gives, within its 5 %.
+    for (id, nominal, test_current) in [
+        ("1n4728a", 3.3, "76m"),
+        ("1n4732a", 4.7, "53m"),
+        ("1n4733a", 5.1, "49m"),
+        ("1n4735a", 6.2, "41m"),
+        ("1n4739a", 9.1, "28m"),
+        ("1n4742a", 12.0, "21m"),
+        ("1n4744a", 15.0, "17m"),
+        ("1n4749a", 24.0, "10.5m"),
+    ] {
+        case(
+            c,
+            "zener voltage at its test current",
+            id,
+            None,
+            &format!("I 0 x {test_current}\nU a=0 k=x"),
+            &[V("x", 0.0, nominal * 0.95, nominal * 1.05)],
+        );
+    }
     // A TVS diode stands off its rated voltage, breaks down within the range its data sheet gives
     // at the test current, and clamps below its rated maximum at the 10/1000 us peak current.
     for (id, standoff, test_current, lo, hi, peak, clamp) in [
@@ -367,6 +387,29 @@ fn transistors(c: &mut Vec<Case>) {
         pnp_deck,
         &[V("x", off, -0.001, 0.1), V("x", on, 4.6, 5.0)],
     );
+    // Current gain at the data sheet's test current, inside the range of the part's gain group.
+    for (ids, base, lo, hi) in [
+        ("bc547a", 10e-6, 110.0, 220.0),
+        ("bc548b", 10e-6, 200.0, 450.0),
+        ("bc548c", 5e-6, 420.0, 800.0),
+        ("bc337-25", 0.4e-3, 160.0, 400.0),
+        ("bc337-40", 0.3e-3, 250.0, 630.0),
+        ("bc327-25", -0.4e-3, 160.0, 400.0),
+        ("bc327-40", -0.3e-3, 250.0, 630.0),
+    ] {
+        let ends: [f64; 2] = [lo * base, hi * base];
+        case(
+            c,
+            "current gain group",
+            ids,
+            None,
+            &format!(
+                "V vc 0 {}\nI 0 b {base}\nU c=vc b=b e=0",
+                5.0_f64.copysign(base)
+            ),
+            &[I("c", 0.0, ends[0].min(ends[1]), ends[0].max(ends[1]))],
+        );
+    }
     // A Darlington saturates one base-emitter drop above a single transistor and needs two to
     // turn on.
     case(
@@ -415,6 +458,31 @@ fn transistors(c: &mut Vec<Case>) {
         "V vdd 0 10\nR x 0 1k\nP g 0 10 0 1m 1u 1u 5m 10m\nU d=x g=g s=vdd",
         &[V("x", off, -0.001, 0.1), V("x", on, 9.8, 10.001)],
     );
+    // On-resistance at 10 A and 10 V of gate drive is below the data sheet's maximum.
+    for (id, sign, ohms) in [
+        ("irf3205", 1.0, 8e-3),
+        ("irf1404", 1.0, 4e-3),
+        ("irlb8721", 1.0, 8.7e-3),
+        ("irlz44n", 1.0, 22e-3),
+        ("stp55nf06l", 1.0, 18e-3),
+        ("irf640n", 1.0, 0.15),
+        ("irf4905", -1.0, 20e-3),
+        ("spp80p06p", -1.0, 23e-3),
+    ] {
+        let limit: f64 = sign * 10.0 * ohms;
+        case(
+            c,
+            "MOSFET on-resistance",
+            id,
+            None,
+            &format!(
+                "V g 0 {}\nV vdd 0 {}\nR vdd x 1\nU d=x g=g s=0",
+                10.0 * sign,
+                10.0 * sign
+            ),
+            &[V("x", 0.0, limit.min(0.0), limit.max(0.0))],
+        );
+    }
     // A JFET conducts with its gate at the source and pinches off with reverse gate bias.
     let njfet = "2n5457 2n5458 j202 2n5459 j309 j310 mpf102 j201 2n3819 bf245a bf245b bf245c";
     case(
@@ -476,7 +544,79 @@ fn thyristors(c: &mut Vec<Case>) {
             V("x", after, -12.001, -11.9),
         ],
     );
+    // The largest gate current the data sheet allows for triggering is enough, a hundredth of it is
+    // not, and the voltage at a high on-state current is below the data sheet's maximum.
+    for (ids, gate, amps, volts) in [
+        ("2n5060 2n5064", 200e-6, 1.2, 1.7),
+        ("mcr100-6", 200e-6, 1.0, 1.7),
+        ("c106d", 200e-6, 4.0, 2.2),
+        ("tic106d", 200e-6, 5.0, 1.7),
+        ("bt151-500r", 15e-3, 23.0, 1.75),
+    ] {
+        let load = 100.0 / amps;
+        for (name, current, on) in [
+            ("SCR gate trigger current", gate, (0.5, volts)),
+            (
+                "SCR ignores a small gate current",
+                gate / 100.0,
+                (99.0, 100.001),
+            ),
+        ] {
+            case(
+                c,
+                name,
+                ids,
+                Some(after),
+                &format!(
+                    "V vcc 0 100\nR vcc x {load}\nP g 0 0 {current} 1m 1u 1u 100u 10m current\n\
+                     U a=x k=0 g=g"
+                ),
+                &[V("x", before, 99.0, 100.001), V("x", after, on.0, on.1)],
+            );
+        }
+    }
+    for (ids, amps, volts) in [
+        ("bt136-600", 5.0, 1.7),
+        ("bt137-600", 10.0, 1.65),
+        ("bt138-600", 15.0, 1.65),
+        ("bt139-600", 20.0, 1.6),
+        ("bta16-600b", 22.5, 1.55),
+        ("mac97a6", 0.85, 1.9),
+    ] {
+        case(
+            c,
+            "TRIAC on-state voltage",
+            ids,
+            Some(after),
+            &format!(
+                "V vcc 0 100\nR vcc x {}\nP p 0 0 5 1m 1u 1u 200u 10m\nR p g 100\n\
+                 U mt1=0 mt2=x g=g",
+                100.0 / amps
+            ),
+            &[V("x", before, 99.0, 100.001), V("x", after, 0.5, volts)],
+        );
+    }
     let triac = "bt136-600 bt137-600 bt138-600 bt139-600 bta16-600b mac97a6";
+    // Phase control at 50 Hz: fired a quarter of the way through every half cycle, a TRIAC carries
+    // the rest of each half and an SCR the rest of the positive ones. Both let go at zero crossing.
+    for (ids, unit, negative) in [
+        (scr, "U a=x k=0 g=g", (-17.2, -15.2)),
+        (triac, "U mt1=0 mt2=x g=g", (-2.0, -0.3)),
+    ] {
+        case(
+            c,
+            "mains phase control",
+            ids,
+            Some(60.0 * MS),
+            &format!("S s 0 20 50\nR s x 100\nP g 0 0 20m 5m 1u 1u 100u 10m current\n{unit}"),
+            &[
+                V("x", 43.0 * MS, 15.2, 17.2),
+                V("x", 47.0 * MS, 0.3, 2.0),
+                V("x", 53.0 * MS, -17.2, -15.2),
+                V("x", 57.0 * MS, negative.0, negative.1),
+            ],
+        );
+    }
     for (name, supply, gate) in [
         ("TRIAC quadrant I", 20.0, 5.0),
         ("TRIAC quadrant II", 20.0, -5.0),
@@ -523,6 +663,86 @@ fn amplifiers(c: &mut Vec<Case>) {
             V("o", 4.0 * MS, 3.0, 5.001),
         ],
     );
+    // At a tenth of its gain-bandwidth product a gain of ten has fallen by 3 dB, to 70.7 mV.
+    for (ids, hertz) in [
+        ("op07", 60e3),
+        (
+            "lm358 lm258 lm2904 lm324 lm741 ua741 mcp6002 mcp6004 mcp6001 lmv358",
+            100e3,
+        ),
+        ("ad820", 190e3),
+        ("mcp602", 280e3),
+        ("rc4558 tl071 tl072 tl074 tl081 tl082 tl084 tlv2372", 300e3),
+        ("lf353 lf411", 400e3),
+        ("lf356", 500e3),
+        ("opa340", 550e3),
+        ("opa2134 opa2132", 800e3),
+        ("ne5532 ne5534 ad8605", 1e6),
+        ("njm4580", 1.5e6),
+        ("ad8051", 11e6),
+    ] {
+        let period = 1.0 / hertz;
+        case(
+            c,
+            "bandwidth",
+            ids,
+            Some(8.0 * period),
+            &format!(
+                "V vp 0 2.5\nV vn 0 -2.5\nS a 0 10m {hertz}\nR s 0 1k\nR s o 9k\n\
+                 U in+=a in-=s v+=vp v-=vn out=o"
+            ),
+            &[Peak("o", 5.0 * period, 0.062, 0.079)],
+        );
+    }
+    // Supply current per amplifier or comparator, nothing connected to the output, between about
+    // half the typical figure and the data sheet's maximum.
+    for (ids, supply, lo, hi) in [
+        ("lm358 lm258 lm2904 lm324", 5.0, 150e-6, 600e-6),
+        ("rc4558", 30.0, 0.6e-3, 2.8e-3),
+        ("njm4580", 30.0, 1.5e-3, 4.5e-3),
+        ("ne5532 ne5534", 30.0, 2e-3, 8e-3),
+        ("tl071 tl072 tl074 tl081 tl082 tl084", 30.0, 0.7e-3, 2.5e-3),
+        ("lf353 lf411", 30.0, 0.9e-3, 3.4e-3),
+        ("lf356", 30.0, 2.5e-3, 10e-3),
+        ("opa2134 opa2132", 30.0, 2e-3, 5e-3),
+        ("lm741 ua741", 30.0, 0.8e-3, 2.8e-3),
+        ("op07", 30.0, 1.2e-3, 4e-3),
+        ("ad820", 30.0, 300e-6, 900e-6),
+        ("mcp6001 mcp6002 mcp6004", 5.0, 50e-6, 170e-6),
+        ("mcp602", 5.0, 115e-6, 325e-6),
+        ("lmv358", 5.0, 50e-6, 170e-6),
+        ("tlv2372", 5.0, 275e-6, 800e-6),
+        ("opa340", 5.0, 375e-6, 950e-6),
+        ("ad8605", 5.0, 0.5e-3, 1.2e-3),
+        ("ad8051", 5.0, 2.2e-3, 5e-3),
+    ] {
+        case(
+            c,
+            "supply current",
+            ids,
+            None,
+            &format!(
+                "V vcc 0 {supply}\nV ref 0 {}\nU in+=ref in-=o v+=vcc v-=0 out=o",
+                supply / 2.0
+            ),
+            &[I("v+", 0.0, lo, hi)],
+        );
+    }
+    for (ids, lo, hi) in [
+        ("lm393 lm2903 lm339 lm2901", 100e-6, 600e-6),
+        ("tlc3702", 4e-6, 20e-6),
+        ("tlv3701", 0.28e-6, 0.8e-6),
+        ("mcp6541", 0.3e-6, 1e-6),
+    ] {
+        case(
+            c,
+            "supply current",
+            ids,
+            None,
+            "V vcc 0 5\nV ref 0 2.5\nV in 0 2.4\nU in+=in in-=ref v+=vcc v-=0 out=-",
+            &[I("v+", 0.0, lo, hi)],
+        );
+    }
     // Output swing on a single 5 V supply, overdriven by 2 V in each direction.
     for (ids, low, high) in [
         (
@@ -788,6 +1008,45 @@ fn regulators(c: &mut Vec<Case>) {
             &[I("out", 0.0, short_lo, short_hi)],
         );
     }
+    // Quiescent current with nothing on the output, up to the data sheet's maximum.
+    for (ids, input, lo, hi) in [
+        (
+            "lm7805 lm7806 lm7808 lm7809 lm7812 lm7815 lm7818 lm7824",
+            30.0,
+            2e-3,
+            8.5e-3,
+        ),
+        ("78l05 78l09 78l12", 17.0, 1e-3, 6.5e-3),
+        (
+            "ams1117-1.8 ams1117-2.5 ams1117-3.3 ams1117-5.0",
+            8.0,
+            2e-3,
+            11e-3,
+        ),
+        ("ld1117v33", 8.0, 2e-3, 10e-3),
+        ("lm2940-5.0", 9.0, 5e-3, 15e-3),
+        ("lp2950-3.3", 6.0, 35e-6, 120e-6),
+        ("mcp1700-33 mcp1700-50", 6.0, 0.8e-6, 4e-6),
+    ] {
+        case(
+            c,
+            "quiescent current",
+            ids,
+            None,
+            &format!("V in 0 {input}\nU in=in gnd=0 out=-"),
+            &[I("in", 0.0, lo, hi)],
+        );
+    }
+    for (enable, lo, hi) in [("in", 27e-6, 80e-6), ("0", 0.0, 1e-6)] {
+        case(
+            c,
+            "quiescent current",
+            "ap2112k-3.3",
+            None,
+            &format!("V in 0 5\nU in=in gnd=0 en={enable} out=-"),
+            &[I("in", 0.0, lo, hi)],
+        );
+    }
     // 1.25 V x (1 + 720 / 240) = 5 V, plus the adjust pin current in 720 Ohm.
     case(
         c,
@@ -921,10 +1180,27 @@ fn low_supply(c: &mut Vec<Case>) {
             "vcc",
             "R o 0 100k\nR f 0 1e9\nU ip+=0 ip-=0 gnd=0 filter=f viout=o vcc=s",
         ),
+        // Its primary conductor carries current whether or not it has a supply.
+        (
+            "acs712-05b acs712-20a",
+            "vcc",
+            "I 0 p 5\nR p 0 1\nR o 0 100k\nU ip+=p ip-=0 gnd=0 filter=- viout=o vcc=s",
+        ),
+        (
+            "acs712-05b acs712-20a",
+            "vcc",
+            "I p 0 5\nR p 0 1\nR o 0 100k\nU ip+=p ip-=0 gnd=0 filter=- viout=o vcc=s",
+        ),
+        // The motor supply on its own, with the logic supply there first or never.
         (
             "l293d",
             "vcc2",
-            "R o 0 1k\nU en1,2=s 1a=s 1y=o gnd=0 2y=- 2a=0 vcc2=s en3,4=0 3a=0 3y=- 4y=- 4a=0 vcc1=s",
+            "V l 0 5\nR o 0 1k\nU en1,2=l 1a=l 1y=o gnd=0 2y=- 2a=0 vcc2=s en3,4=0 3a=0 3y=- 4y=- 4a=0 vcc1=l",
+        ),
+        (
+            "l293d",
+            "vcc2",
+            "R o 0 1k\nU en1,2=0 1a=0 1y=o gnd=0 2y=- 2a=0 vcc2=s en3,4=0 3a=0 3y=- 4y=- 4a=0 vcc1=0",
         ),
         (
             "l9110s",
@@ -962,6 +1238,24 @@ fn low_supply(c: &mut Vec<Case>) {
             }
         }
         supply_cycle(c, ids, 5.0, supply, unit);
+    }
+    // The logic supply of a half-bridge driver comes and goes while its motor supply stays.
+    for input in ["0", "l"] {
+        case(
+            c,
+            "logic supply cycle",
+            "l293d",
+            Some(5.5 * MS),
+            &format!(
+                "V s 0 24\nP r 0 0 5 100u 2m 2m 1m 1\nR r l 10\nR o 0 1k\n\
+                 U en1,2=l 1a={input} 1y=o gnd=0 2y=- 2a=0 vcc2=s en3,4=0 3a=0 3y=- 4y=- 4a=0 vcc1=l"
+            ),
+            &[
+                V("l", 2.9 * MS, 4.0, 5.001),
+                InsideSupply("o", 0.005),
+                NeverFeeds("vcc2", 1e-4),
+            ],
+        );
     }
     for (ids, unit) in [
         ("lm7905 lm7912 lm7915 79l05", "R o 0 1k\nU in=s gnd=0 out=o"),
@@ -1023,6 +1317,54 @@ fn timers(c: &mut Vec<Case>) {
             Rises("o", 2.5, 0.0, 31, 36),
             Peak("t", MS, 3.25, 3.5),
             V("ct", 5.0 * MS, 3.2, 3.45),
+        ],
+    );
+    // The period stays right over the range of timing parts, with no extra edges on slow ramps.
+    // Each run covers 12 periods of 0.693 (Ra + 2 Rb) C, the first a little longer.
+    for (ra, rb, cap) in [
+        (1e3, 10e3, 1e-9),
+        (1e3, 470.0, 100e-9),
+        (10e3, 100e3, 100e-9),
+        (100e3, 100e3, 1e-6),
+        (1e3, 1e6, 10e-6),
+        (1e6, 1e6, 1e-6),
+    ] {
+        case(
+            c,
+            "astable timing range",
+            all,
+            Some(12.0 * 0.693 * (ra + 2.0 * rb) * cap),
+            &format!(
+                "V vcc 0 5\nR vcc d {ra}\nR d t {rb}\nC t 0 {cap}\nC ct 0 10n\nR o 0 10k\n\
+                 U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc"
+            ),
+            &[Rises("o", 2.5, 0.0, 11, 13)],
+        );
+    }
+    // The CMOS parts still oscillate, at 1.2 MHz or more, in the data sheet's test circuit for
+    // their maximum frequency.
+    case(
+        c,
+        "maximum astable frequency",
+        "tlc555 lmc555 icm7555",
+        Some(10.0 * US),
+        "V vcc 0 5\nR vcc d 470\nR d t 200\nC t 0 200p\nC ct 0 10n\nR o 0 10k\n\
+         U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
+        &[Rises("o", 2.5, 1e-6, 11, 27)],
+    );
+    // THR ends the pulse although TRIG waits only a little above its own threshold.
+    case(
+        c,
+        "monostable with a low trigger bias",
+        all,
+        Some(4.0 * MS),
+        "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\nP tr 0 1.9 0 1m 1u 1u 50u 10m\n\
+         U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc",
+        &[
+            V("o", 0.9 * MS, -0.001, 0.2),
+            V("o", 2.0 * MS, 4.5, 5.001),
+            V("o", 2.25 * MS, -0.001, 0.2),
+            V("o", 4.0 * MS, -0.001, 0.2),
         ],
     );
     // CTRL driven to 2.5 V through 10 kOhm: the CMOS parts' divider is far weaker. The supply
@@ -1294,6 +1636,25 @@ fn logic(c: &mut Vec<Case>) {
             checks.push(l.check("qn", t * US, !q));
         }
         case(c, "D flip-flop", id, Some(156.0 * US), &deck, &checks);
+        // Dividing a slow clock by two: a solver step is then far longer than an edge, and the
+        // latches must neither miss one nor count one twice.
+        for period in [1.0 * MS, 50.0 * MS, 400.0 * MS] {
+            case(
+                c,
+                "D flip-flop, slow clock",
+                id,
+                Some(20.3 * period),
+                &format!(
+                    "P clk 0 {lo} {hi} {delay} 1u 1u {width} {period}\nV idle 0 {idle}\n\
+                     R q 0 100k\nU d=qn clk=clk set=idle rst=idle q=q qn=qn",
+                    lo = l.low,
+                    hi = l.high,
+                    delay = 0.5 * period,
+                    width = 0.5 * period - 1e-6,
+                ),
+                &[Rises("q", 1.5, 0.0, 10, 10)],
+            );
+        }
         // Asynchronous reset and set with the clock idle.
         let deck = format!(
             "P clk 0 {lo} {hi} 20u 100n 100n 20u 1\nV d1 0 {hi}\n\
@@ -1463,6 +1824,20 @@ fn optos_and_sensors(c: &mut Vec<Case>) {
             &[V("o", 0.0, -0.01, 0.01)],
         );
     }
+    for (ids, lo, hi) in [
+        ("lm35", 28e-6, 131e-6),
+        ("tmp36", 0.0, 50e-6),
+        ("mcp9700", 3e-6, 12e-6),
+    ] {
+        case(
+            c,
+            "temperature sensor supply current",
+            ids,
+            None,
+            "V vcc 0 5\nU vcc=vcc out=- gnd=0",
+            &[I("vcc", 0.0, lo, hi)],
+        );
+    }
     for (id, amps, volts) in [("acs712-05b", 5.0, 0.185), ("acs712-20a", 20.0, 0.1)] {
         for sign in [1.0, -1.0] {
             let expected = 2.5 + sign * amps * volts;
@@ -1540,6 +1915,41 @@ fn switches_and_relays(c: &mut Vec<Case>) {
                 ]);
             }
             case(c, name, ids, Some(50.0 * MS), &deck, &checks);
+        }
+    }
+    // Coil current from the rated coil resistance. A relay must pull in at the data sheet's
+    // operating voltage and must have let go at its release voltage.
+    for (id, volts, ohms, operate, release) in [
+        ("srd-05vdc-sl-c", 5.0, 70.0, 0.75, 0.1),
+        ("srd-12vdc-sl-c", 12.0, 400.0, 0.75, 0.1),
+        ("g5le-1-5v", 5.0, 63.0, 0.75, 0.1),
+        ("g2r-1-24v", 24.0, 1100.0, 0.7, 0.15),
+    ] {
+        let unit = "V vl 0 12\nR no 0 100\nR nc 0 100\nU coil+=c coil-=0 com=vl no=no nc=nc";
+        let amps = volts / ohms;
+        case(
+            c,
+            "relay coil current",
+            id,
+            None,
+            &format!("V c 0 {volts}\n{unit}"),
+            &[I("coil+", 0.0, amps * 0.9, amps * 1.1)],
+        );
+        for (name, from, to, before, after) in [
+            ("relay operates", 0.0, operate, 0.0, 12.0),
+            ("relay releases", 1.0, release, 12.0, 0.0),
+        ] {
+            case(
+                c,
+                name,
+                id,
+                Some(50.0 * MS),
+                &format!("P c 0 {} {} 5m 1u 1u 1 2\n{unit}", from * volts, to * volts),
+                &[
+                    V("no", 4.0 * MS, before - 0.1, before + 0.1),
+                    V("no", 50.0 * MS, after - 0.1, after + 0.1),
+                ],
+            );
         }
     }
 }

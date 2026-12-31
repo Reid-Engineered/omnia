@@ -38,7 +38,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
-entry = "OM_OPAMP_AUDIO"
+entry = "OM_OPAMP_NJM4580"
 pins = ["3", "2", "8", "4", "1"]
 
 [sim.supply]

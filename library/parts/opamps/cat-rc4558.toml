@@ -3,7 +3,7 @@ schema = 1
 id = "rc4558"
 name = "RC4558"
 category = "Op-Amps"
-description = "Dual general-purpose audio bipolar op-amp. Shows amplifier A of 2 (8-pin package). Behavioural SPICE macromodel."
+description = "Dual general-purpose audio bipolar op-amp (3 MHz GBW). Shows amplifier A of 2 (8-pin package). Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "audio", "dual"]
 designator_prefix = "U"
 
@@ -38,7 +38,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
-entry = "OM_OPAMP_741"
+entry = "OM_OPAMP_RC4558"
 pins = ["3", "2", "8", "4", "1"]
 
 [sim.supply]

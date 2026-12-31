@@ -24,7 +24,7 @@ role = "passive"
 kind = "model"
 spice_prefix = "D"
 file = "models/diodes/zener-tvs.lib"
-entry = "OM_ZENER_3V3"
+entry = "OM_ZENER_3V3_1W"
 pins = ["2", "1"]
 
 [license]

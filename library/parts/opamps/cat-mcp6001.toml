@@ -39,7 +39,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
-entry = "OM_OPAMP_RRIO"
+entry = "OM_OPAMP_MCP6001"
 pins = ["3", "4", "5", "2", "1"]
 
 [sim.supply]

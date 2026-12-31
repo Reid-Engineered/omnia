@@ -6855,6 +6855,98 @@ static DIODE_COM_STANDARD_PKG_KA_ART: SymbolArt = SymbolArt {
 #[allow(dead_code)]
 pub const DIODE_COM_STANDARD_PKG_KA: SymbolId = SymbolId(125);
 
+static DIODE_COM_VARICAP_PKG_AK_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static DIODE_COM_VARICAP_PKG_AK_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 92.75 75 L 42.75 106.25 L 42.75 43.75 L 92.75 75 Z M 42.75 75 L 0 75 M 108.25 75 L 150 75 M 95.75 112.5 L 95.75 37.5 M 108.25 112.5 L 108.25 37.5",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_COM_VARICAP_PKG_AK_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_VARICAP_PKG_AK_PATHS,
+};
+
+/// `Diode-COM-Varicap-Pkg-AK` (`SymbolId(126)`).
+#[allow(dead_code)]
+pub const DIODE_COM_VARICAP_PKG_AK: SymbolId = SymbolId(126);
+
+static DIODE_COM_PHOTODIODE_PKG_AK_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "1",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "2",
+    },
+];
+
+static DIODE_COM_PHOTODIODE_PKG_AK_PATHS: &[ArtPath] = &[
+    ArtPath {
+        d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75 M 137.5 31.25 L 118.75 50",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 115.01 43.16 L 111.14 57.61 L 125.59 53.74 L 115.01 43.16 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+    ArtPath {
+        d: "M 118.75 12.5 L 100 31.25",
+        fill: false,
+        stroke: true,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 10.0,
+    },
+    ArtPath {
+        d: "M 96.26 24.41 L 92.39 38.86 L 106.84 34.99 L 96.26 24.41 Z",
+        fill: true,
+        stroke: false,
+        linecap: LineCap::Butt,
+        linejoin: LineJoin::Miter,
+        miterlimit: 4.0,
+    },
+];
+
+static DIODE_COM_PHOTODIODE_PKG_AK_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_PHOTODIODE_PKG_AK_PATHS,
+};
+
+/// `Diode-COM-Photodiode-Pkg-AK` (`SymbolId(127)`).
+#[allow(dead_code)]
+pub const DIODE_COM_PHOTODIODE_PKG_AK: SymbolId = SymbolId(127);
+
 pub static SYMBOLS: &[SymbolDef] = &[
     SymbolDef {
         id: SymbolId(0),
@@ -8994,5 +9086,39 @@ pub static SYMBOLS: &[SymbolDef] = &[
         },
         pins: DIODE_COM_STANDARD_PKG_KA_PINS,
         art: &DIODE_COM_STANDARD_PKG_KA_ART,
+    },
+    SymbolDef {
+        id: SymbolId(126),
+        name: "Diode-COM-Varicap-Pkg-AK",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_VARICAP_PKG_AK_PINS,
+        art: &DIODE_COM_VARICAP_PKG_AK_ART,
+    },
+    SymbolDef {
+        id: SymbolId(127),
+        name: "Diode-COM-Photodiode-Pkg-AK",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_PHOTODIODE_PKG_AK_PINS,
+        art: &DIODE_COM_PHOTODIODE_PKG_AK_ART,
     },
 ];

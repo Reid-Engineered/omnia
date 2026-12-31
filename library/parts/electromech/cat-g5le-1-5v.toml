@@ -39,7 +39,7 @@ role = "passive"
 [sim]
 kind = "subckt"
 file = "models/electromech/switches-relays-magnetics.lib"
-entry = "OM_RELAY_SPDT_5V"
+entry = "OM_RELAY_G5LE_5V"
 pins = ["2", "5", "1", "4", "3"]
 
 [license]

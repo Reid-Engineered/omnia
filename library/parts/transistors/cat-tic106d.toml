@@ -28,7 +28,7 @@ role = "input"
 [sim]
 kind = "subckt"
 file = "models/transistors/jfet-thyristor.lib"
-entry = "OM_SCR_STD"
+entry = "OM_SCR_SENS_4A"
 pins = ["2", "1", "3"]
 
 [license]

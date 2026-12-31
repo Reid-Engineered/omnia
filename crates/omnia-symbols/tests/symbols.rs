@@ -222,6 +222,8 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
         ("Relay-IEEE-SPDT-Pkg-G5LE", SymbolClass::Component),
         ("Relay-IEEE-SPDT-Pkg-G2R", SymbolClass::Component),
         ("Diode-COM-Standard-Pkg-KA", SymbolClass::Component),
+        ("Diode-COM-Varicap-Pkg-AK", SymbolClass::Component),
+        ("Diode-COM-Photodiode-Pkg-AK", SymbolClass::Component),
     ];
     assert_eq!(lib.len(), expected.len());
     assert!(!lib.is_empty());
