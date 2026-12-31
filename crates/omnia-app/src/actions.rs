@@ -12,6 +12,7 @@ gpui::actions!(
     omnia,
     [
         NewDocument,
+        NewProject,
         Open,
         Save,
         SaveAs,
@@ -489,13 +490,28 @@ pub static ACTIONS: &[ActionSpec] = &[
         checked: never,
     },
     action_spec! {
+        id: "file.new_project",
+        label: "New Project...",
+        icon: None,
+        menu: MenuPlace::At {
+            menu: TopMenu::File,
+            group: 0,
+            order: 1,
+        },
+        toolbar: ToolbarPlace::None,
+        bindings: &[b("ctrl-shift-n", KeyContext::Shell)],
+        action: NewProject,
+        enabled: not_first_boot,
+        checked: never,
+    },
+    action_spec! {
         id: "file.open",
         label: "Open...",
         icon: Some("folder-open"),
         menu: MenuPlace::At {
             menu: TopMenu::File,
             group: 0,
-            order: 1,
+            order: 2,
         },
         toolbar: ToolbarPlace::At {
             group: ToolbarGroup::File,
@@ -1947,6 +1963,10 @@ mod tests {
         let expected_enabled: &[(&str, [bool; 9])] = &[
             (
                 "file.new",
+                [false, true, true, true, true, true, true, true, true],
+            ),
+            (
+                "file.new_project",
                 [false, true, true, true, true, true, true, true, true],
             ),
             (

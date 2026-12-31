@@ -185,6 +185,8 @@ pub enum HomeEvent {
     DiscardRecovery(RecoveryEntry),
     RemoveRecent(PathBuf),
     OpenTemplate(TemplateItem),
+    /// Opens the New project dialog (`UD26`).
+    NewProject,
     /// Asks for a folder to save as a project (`UD26`).
     AddFolder,
     /// Saves a folder as a project (`UD26`).

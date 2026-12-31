@@ -89,6 +89,8 @@ pub struct Document {
     doc: Entity<Doc>,
     canvas: Entity<SheetCanvas>,
     path: Option<PathBuf>,
+    /// The project folder Save As offers until the design has a path (`UD26`).
+    save_folder: Option<PathBuf>,
     name: SharedString,
     saved: HistoryMark,
     state: DocState,
@@ -187,6 +189,7 @@ impl Document {
             doc,
             canvas,
             path,
+            save_folder: None,
             name,
             saved: HistoryMark::Cursor(0),
             state: DocState::Loading,
@@ -238,6 +241,7 @@ impl Document {
             doc: spec.doc,
             canvas: mounted.canvas,
             path: spec.path,
+            save_folder: None,
             name: spec.name,
             saved,
             state: DocState::Ready,
@@ -415,6 +419,15 @@ impl Document {
 
     pub fn saved_mark(&self) -> HistoryMark {
         self.saved
+    }
+
+    /// The project folder a design was started in, until it is saved somewhere (`UD26`).
+    pub fn save_folder(&self) -> Option<&Path> {
+        self.save_folder.as_deref()
+    }
+
+    pub fn set_save_folder(&mut self, folder: Option<PathBuf>) {
+        self.save_folder = folder;
     }
 
     pub fn is_untitled(&self) -> bool {
@@ -637,6 +650,7 @@ impl Document {
         let next_name = Self::name_for_path(&path);
         let renamed = next_name != self.name;
         self.path = Some(path);
+        self.save_folder = None;
         if renamed {
             self.name = next_name;
             cx.emit(DocumentEvent::Renamed);
