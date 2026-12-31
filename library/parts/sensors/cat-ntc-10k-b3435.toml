@@ -3,8 +3,8 @@ schema = 1
 id = "ntc-10k-b3435"
 name = "NTC 10k B3435"
 category = "Sensors"
-description = "10 kOhm @ 25 C NTC thermistor (B=3435 K). Nominal 25 C / ambient SPICE model."
-tags = ["sensor", "behavioural-model", "thermistor", "temperature", "NTC"]
+description = "10 kOhm @ 25 C NTC thermistor (B=3435 K). The model is a fixed resistance at 25 C: it does not follow temperature."
+tags = ["sensor", "approximate-model", "thermistor", "temperature", "NTC"]
 designator_prefix = "RT"
 
 [symbol]

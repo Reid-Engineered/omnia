@@ -5,7 +5,33 @@
 //! units lists the pins of the unit its symbol shows, plus the supply pins when they are drawn.
 
 pub const PINOUTS: &[(&str, &str, &str)] = &[
-    // Diodes
+    // Diodes. The band marks lead 1, the cathode. A bidirectional TVS diode has no polarity.
+    (
+        "Axial and radial two-lead diodes",
+        "1:k 2:a",
+        "1n4001g 1n4004g 1n4007g 1n5400 1n5401 1n5402 1n5404 1n5406 1n5408 6a10 p600j fr104 \
+         fr107 her108 mur120 mur460 uf4001 uf4004 uf4007 uf5408 1n4448 1n914 bav21 1n5711 \
+         1n5817 1n5818 1n5819 1n5820 1n5821 1n5822 bat42 bat43 bat85 sb540 sb560 p6ke15a \
+         mv209 bb139 bb910 bzx55c2v4 bzx55c2v7 bzx55c3v0 bzx55c3v3 bzx55c3v6 bzx55c3v9 \
+         bzx55c4v3 bzx55c4v7 bzx55c5v1 bzx55c5v6 bzx55c6v2 bzx55c6v8 bzx55c7v5 bzx55c8v2 \
+         bzx55c9v1 bzx55c10v bzx55c11v bzx55c12v bzx55c13v bzx55c15v bzx55c16v bzx55c18v \
+         bzx55c20v bzx55c22v bzx55c24v bzx55c27v bzx55c30v bzx55c33v 1n4728a 1n4732a \
+         1n4733a 1n4735a 1n4739a 1n4742a 1n4744a 1n4749a",
+    ),
+    (
+        "SMA, SMB, SMC and SOD-123 diodes",
+        "1:k 2:a",
+        "s1m s3m ss14 ss24 ss34 mbr140 smbj5.0a smbj5.0ca smbj6.8a smbj12a smbj12ca smbj15a \
+         smbj18a smbj24a smbj24ca smbj33a",
+    ),
+    (
+        "Photodiodes and light-emitting diodes",
+        "1:k 2:a",
+        "bpw34 bpw41n sfh203 led-0603-blue led-0603-green led-0603-red led-0603-white \
+         led-0603-yellow led-0805-blue led-0805-green led-0805-red led-amber-5mm \
+         led-blue-5mm led-green-5mm led-hp-white-1w led-ir-850nm led-ir-940nm \
+         led-puregreen-5mm led-red-5mm led-uv-5mm led-warmwhite-5mm led-white-5mm led-yellow-5mm",
+    ),
     (
         "SOT-23 single diode, pin 2 not connected",
         "1:a 3:k",

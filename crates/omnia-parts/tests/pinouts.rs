@@ -7,10 +7,10 @@ use omnia_parts::{Catalog, PartQuery};
 #[path = "support/pinouts.rs"]
 mod pinouts;
 
-/// Parts with three or more pins that stand for no single numbered package: generic devices,
+/// Parts with three or more pins, or a cathode, that stand for no single numbered package: generic devices,
 /// controlled sources, instruments, transformers, connectors, switches and the relays whose
 /// maker prints no terminal numbers.
-const NO_PACKAGE_NUMBERS: &str = "bjt-npn-gp bjt-pnp-gp mosfet-nmos-enh mosfet-pmos-enh \
+const NO_PACKAGE_NUMBERS: &str = "diode-signal bjt-npn-gp bjt-pnp-gp mosfet-nmos-enh mosfet-pmos-enh \
     opamp-generic opamp-gp opamp-jfet optocoupler-npn potentiometer vccs vcvs xfmr-1-1 xfmr-1-2 \
     xfmr-2-1 xfmr-4-1 xfmr-10-1 xfmr-19-1 xfmr-audio-600 xfmr-ct-10-1 xfmr-ct-20-1 hdr-1x4 \
     jst-xh-4pin term-4pin sw-spdt-a sw-spdt-b sw-slide-spdt relay-spst-5v relay-spst-12v \
@@ -90,8 +90,9 @@ fn pinv3_to92_transistors_name_their_lead_order() {
     assert!(checked > 0);
 }
 
-/// A new part cannot skip the table: anything with three pins or a package-specific symbol is
-/// either in it, a CBE transistor from the LibrePCB import, or listed as having no numbering.
+/// A new part cannot skip the table: anything with three pins, a cathode or a package-specific
+/// symbol is either in it, from the LibrePCB import (CBE transistors, and diodes with their cathode
+/// on pin 1), or listed as having no numbering.
 #[test]
 fn pinv3_every_multi_lead_part_has_a_recorded_pinout() {
     let catalog = Catalog::builtin();
@@ -100,7 +101,8 @@ fn pinv3_every_multi_lead_part_has_a_recorded_pinout() {
     for part in catalog.search(&PartQuery::default()) {
         let id = part.source_id.strip_prefix("omnia:").unwrap();
         let pins = catalog_pins(&catalog, &part.source_id);
-        if pins.len() < 3 && !part.symbol_name.contains("-Pkg-") {
+        let polarised = pins.iter().any(|(_, name)| name == "k");
+        if pins.len() < 3 && !polarised && !part.symbol_name.contains("-Pkg-") {
             continue;
         }
         if exempt.contains(id) {
@@ -111,7 +113,11 @@ fn pinv3_every_multi_lead_part_has_a_recorded_pinout() {
             used.insert(id.to_owned());
         } else if id.starts_with("lp-") {
             let pin = |number: &str, name: &str| (number.to_owned(), name.to_owned());
-            assert_eq!(pins, [pin("1", "c"), pin("2", "b"), pin("3", "e")], "{id}");
+            if polarised {
+                assert_eq!(pins, [pin("1", "k"), pin("2", "a")], "{id}");
+            } else {
+                assert_eq!(pins, [pin("1", "c"), pin("2", "b"), pin("3", "e")], "{id}");
+            }
         } else {
             assert!(
                 pinouts::pinout(id).is_some(),

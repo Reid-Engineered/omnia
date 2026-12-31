@@ -1,14 +1,16 @@
 # Diode and transistor variants
 
-Place a diode, NPN or PNP transistor, select it, then choose the order code under
-**Model** in the inspector. Placement still uses the original generic default.
+Place an NPN or PNP transistor, select it, then choose the order code under **Model** in the
+inspector, or search for the code in `Place > Browse Components…`. The diodes number their
+cathode 1, unlike the generic diode, so place them from the browser. Placement still uses the
+original generic default.
 The 26 variants use eight generic SPICE models. The “approx.” suffix stays in
 the part name when you save a project. No vendor deck is included.
 
 | Order codes | Physical connections | Omnia pin and SPICE order | Approximation |
 | --- | --- | --- | --- |
-| [1N4001 through 1N4007, -E3/54](https://www.vishay.com/docs/88503/1n4001.pdf) | DO-41, banded cathode on library pad 1 | 1 anode, 2 cathode | Shared rectifier |
-| [1N4148](https://diotec.com/request/datasheet/1n4148.pdf) | DO-35, banded cathode on library pad 1 | 1 anode, 2 cathode | Existing signal diode |
+| [1N4001 through 1N4007, -E3/54](https://www.vishay.com/docs/88503/1n4001.pdf) | DO-41, banded cathode on library pad 1 | 1 cathode, 2 anode; SPICE order anode, cathode | Shared rectifier |
+| [1N4148](https://diotec.com/request/datasheet/1n4148.pdf) | DO-35, banded cathode on library pad 1 | 1 cathode, 2 anode; SPICE order anode, cathode | Existing signal diode |
 | [BC546B, BC547B/C, BC549A/B/C](https://diotec.com/request/datasheet/bc546.pdf) | TO-92 wide, 1 collector, 2 base, 3 emitter | 1 collector, 2 base, 3 emitter | NPN gain groups A, B, C |
 | [BC556 through BC559, each A/B/C](https://diotec.com/request/datasheet/bc556.pdf) | TO-92 wide, 1 collector, 2 base, 3 emitter | 1 collector, 2 base, 3 emitter | PNP gain groups A, B, C |
 

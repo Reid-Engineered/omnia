@@ -221,6 +221,7 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
         ("Sensor-Omnia-3Pin-Pkg-VGO", SymbolClass::Component),
         ("Relay-IEEE-SPDT-Pkg-G5LE", SymbolClass::Component),
         ("Relay-IEEE-SPDT-Pkg-G2R", SymbolClass::Component),
+        ("Diode-COM-Standard-Pkg-KA", SymbolClass::Component),
     ];
     assert_eq!(lib.len(), expected.len());
     assert!(!lib.is_empty());

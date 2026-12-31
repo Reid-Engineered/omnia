@@ -27,7 +27,7 @@ fn sd3_discrete_variants_have_correct_polarity_and_gain() {
             .map(|&i| def.pins[usize::from(i)].name.as_ref())
             .collect();
         let (circuit, expected) = match part.symbol_name.as_ref() {
-            "Diode-COM-Standard" => {
+            "Diode-COM-Standard-Pkg-KA" => {
                 counts[0] += 1;
                 assert_eq!(*spice_prefix, 'D');
                 assert_eq!(pins, ["a", "k"]);

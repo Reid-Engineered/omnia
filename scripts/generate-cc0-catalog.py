@@ -37,11 +37,11 @@ SYMBOLS = tomllib.loads(
 # derives every `-Pkg-` variant from the lead positions the artwork shares.
 SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
     "Diode-COM-Standard": [("1", "a", "passive"), ("2", "k", "passive")],
-    "Diode-COM-Shottky": [("1", "a", "passive"), ("2", "k", "passive")],
-    "Diode-COM-Zener": [("1", "a", "passive"), ("2", "k", "passive")],
-    "Diode-COM-LED": [("1", "a", "passive"), ("2", "k", "passive")],
-    "Diode-COM-Photodiode": [("1", "a", "passive"), ("2", "k", "passive")],
-    "Diode-COM-Varicap": [("1", "a", "passive"), ("2", "k", "passive")],
+    "Diode-COM-Shottky": [("2", "a", "passive"), ("1", "k", "passive")],
+    "Diode-COM-Zener": [("2", "a", "passive"), ("1", "k", "passive")],
+    "Diode-COM-LED": [("2", "a", "passive"), ("1", "k", "passive")],
+    "Diode-COM-Photodiode": [("2", "a", "passive"), ("1", "k", "passive")],
+    "Diode-COM-Varicap": [("2", "a", "passive"), ("1", "k", "passive")],
     "Capacitor-IEEE-NonPolarized": [("1", "a", "passive"), ("2", "b", "passive")],
     "Capacitor-IEC-NonPolarized": [("1", "a", "passive"), ("2", "b", "passive")],
     "Capacitor-IEEE-Polarized": [("1", "pos", "passive"), ("2", "neg", "passive")],
@@ -404,7 +404,8 @@ def build_all() -> dict[Path, str]:
             folder="diodes", part_id=pid, name=name, category="Diodes",
             description=f"{desc}. Generic SPICE approximation.",
             tags=["diode", "approximate-model", *tags], prefix="D",
-            symbol="Diode-COM-Standard", sim_kind="model", spice_prefix="D",
+            symbol="Diode-COM-Standard-Pkg-KA", default=first_of("Diode-COM-Standard-Pkg-KA"),
+            sim_kind="model", spice_prefix="D",
             model_file="models/diodes/power-rectifiers.lib", entry=entry,
         )
 
@@ -412,11 +413,11 @@ def build_all() -> dict[Path, str]:
     # 2. SIGNAL & SCHOTTKY DIODES
     # =========================================================================
     sig_schottky = [
-        ("1n914", "1N914", "100 V 200 mA fast switching signal diode (DO-35)", "Diode-COM-Standard", "OM_SIG_FAST", False, ["signal", "switching", "1N914"]),
-        ("1n4448", "1N4448", "100 V 250 mA high-speed switching diode (DO-35)", "Diode-COM-Standard", "OM_SIG_FAST", False, ["signal", "switching", "1N4448"]),
+        ("1n914", "1N914", "100 V 200 mA fast switching signal diode (DO-35)", "Diode-COM-Standard-Pkg-KA", "OM_SIG_FAST", False, ["signal", "switching", "1N914"]),
+        ("1n4448", "1N4448", "100 V 250 mA high-speed switching diode (DO-35)", "Diode-COM-Standard-Pkg-KA", "OM_SIG_FAST", False, ["signal", "switching", "1N4448"]),
         ("bas16", "BAS16", "75 V 200 mA SMD fast switching diode (SOT-23)", "Diode-COM-Standard-Pkg-SOT23", "OM_SIG_FAST", False, ["signal", "SMD", "SOT-23"]),
         ("bav99", "BAV99", "70 V fast switching diodes, series pair (SOT-23)", "Diode-Omnia-SeriesPair", "OM_SIG_FAST_PAIR", True, ["signal", "SMD", "BAV99"]),
-        ("bav21", "BAV21", "250 V 200 mA high-voltage signal diode (DO-35)", "Diode-COM-Standard", "OM_SIG_HV", False, ["signal", "high-voltage", "BAV21"]),
+        ("bav21", "BAV21", "250 V 200 mA high-voltage signal diode (DO-35)", "Diode-COM-Standard-Pkg-KA", "OM_SIG_HV", False, ["signal", "high-voltage", "BAV21"]),
         ("bas116", "BAS116", "75 V low-leakage signal diode (SOT-23)", "Diode-COM-Standard-Pkg-SOT23", "OM_SIG_LOWLEAK", False, ["signal", "low-leakage", "SMD"]),
         ("bav199", "BAV199", "70 V ultra-low-leakage diodes, series pair (SOT-23)", "Diode-Omnia-SeriesPair", "OM_SIG_LOWLEAK_PAIR", False, ["signal", "low-leakage", "SMD"]),
         ("1n5819", "1N5819", "40 V 1 A Schottky barrier rectifier (DO-41)", "Diode-COM-Shottky", "OM_SCHOTTKY_1A", True, ["schottky", "1A", "40V"]),
@@ -979,9 +980,9 @@ def build_all() -> dict[Path, str]:
     timers = [
         ("ne555", "NE555", "Classic precision bipolar 555 timer IC (DIP-8)", "OM_TIMER_555", True, ["555", "timer", "oscillator", "astable", "monostable"]),
         ("lm555", "LM555", "General-purpose bipolar 555 timer IC", "OM_TIMER_555", False, ["555", "timer", "oscillator"]),
-        ("tlc555", "TLC555", "Low-power LinCMOS 555 timer IC (2-15 V)", "OM_TIMER_555", False, ["555", "cmos", "low-power"]),
-        ("lmc555", "LMC555", "1.5 V ultra-low-power CMOS 555 timer IC", "OM_TIMER_555", False, ["555", "cmos", "low-voltage"]),
-        ("icm7555", "ICM7555", "General-purpose CMOS 555 timer IC", "OM_TIMER_555", False, ["555", "cmos"]),
+        ("tlc555", "TLC555", "Low-power LinCMOS 555 timer IC (2-15 V)", "OM_TIMER_555_CMOS", False, ["555", "cmos", "low-power"]),
+        ("lmc555", "LMC555", "1.5 V ultra-low-power CMOS 555 timer IC", "OM_TIMER_555_CMOS", False, ["555", "cmos", "low-voltage"]),
+        ("icm7555", "ICM7555", "General-purpose CMOS 555 timer IC", "OM_TIMER_555_CMOS", False, ["555", "cmos"]),
         ("sa555", "SA555", "Industrial-temperature precision 555 timer IC", "OM_TIMER_555", False, ["555", "industrial"]),
         ("se555", "SE555", "Extended-temperature precision 555 timer IC", "OM_TIMER_555", False, ["555", "precision"]),
         ("ne556", "NE556", "Dual precision 555 timer IC. Shows timer 1 of 2 (14-pin package)", "OM_TIMER_555", False, ["555", "556", "dual-timer"]),
@@ -1081,17 +1082,17 @@ def build_all() -> dict[Path, str]:
     # =========================================================================
     optos = [
         ("pc817", "PC817", "General-purpose 4-pin phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["PC817", "isolation"]),
-        ("pc817a", "PC817A", "Phototransistor optocoupler, rank A (CTR 80-160%)", "OM_OPTO_CTR130", ["PC817", "rank-A"]),
-        ("pc817b", "PC817B", "Phototransistor optocoupler, rank B (CTR 130-260%)", "OM_OPTO_CTR130", ["PC817", "rank-B"]),
-        ("pc817c", "PC817C", "Phototransistor optocoupler, rank C (CTR 200-400%)", "OM_OPTO_CTR250", ["PC817", "rank-C"]),
-        ("pc817d", "PC817D", "Phototransistor optocoupler, rank D (CTR 300-600%)", "OM_OPTO_CTR400", ["PC817", "rank-D"]),
+        ("pc817a", "PC817A", "Phototransistor optocoupler, rank A (CTR 80-160%)", "OM_OPTO_CTR120", ["PC817", "rank-A"]),
+        ("pc817b", "PC817B", "Phototransistor optocoupler, rank B (CTR 130-260%)", "OM_OPTO_CTR195", ["PC817", "rank-B"]),
+        ("pc817c", "PC817C", "Phototransistor optocoupler, rank C (CTR 200-400%)", "OM_OPTO_CTR300", ["PC817", "rank-C"]),
+        ("pc817d", "PC817D", "Phototransistor optocoupler, rank D (CTR 300-600%)", "OM_OPTO_CTR450", ["PC817", "rank-D"]),
         ("4n25", "4N25", "Classic phototransistor optocoupler (CTR ~50%)", "OM_OPTO6_CTR50", ["4N25", "isolation"]),
         ("4n26", "4N26", "General-purpose phototransistor optocoupler (CTR ~50%)", "OM_OPTO6_CTR50", ["4N26", "isolation"]),
         ("4n35", "4N35", "High-CTR phototransistor optocoupler (CTR ~130%)", "OM_OPTO6_CTR130", ["4N35", "isolation"]),
         ("4n36", "4N36", "Phototransistor optocoupler (CTR ~130%)", "OM_OPTO6_CTR130", ["4N36", "isolation"]),
-        ("ltv-817", "LTV-817", "4-pin DIP/SMD phototransistor optocoupler", "OM_OPTO_CTR130", ["LTV-817", "isolation"]),
-        ("tlp521", "TLP521", "4-pin phototransistor optocoupler", "OM_OPTO_CTR130", ["TLP521", "isolation"]),
-        ("el817", "EL817", "High-isolation 4-pin phototransistor optocoupler", "OM_OPTO_CTR250", ["EL817", "isolation"]),
+        ("ltv-817", "LTV-817", "4-pin DIP/SMD phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["LTV-817", "isolation"]),
+        ("tlp521", "TLP521", "4-pin phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["TLP521", "isolation"]),
+        ("el817", "EL817", "High-isolation 4-pin phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["EL817", "isolation"]),
     ]
     for pid, name, desc, entry, tags in optos:
         six_pin = entry.startswith("OM_OPTO6")
@@ -1120,10 +1121,13 @@ def build_all() -> dict[Path, str]:
         ("ldr-gl5539", "GL5539 LDR", "High-dark-resistance CdS photoresistor (~50 kOhm ambient)", "Resistor-IEEE-Photoresistor", "OM_LDR_50K", False, ["ldr", "photoresistor", "light"]),
     ]
     for pid, name, desc, sym, entry, is_def, tags in sensors_2pin:
+        fixed = "The model is a fixed resistance at 25 C: it does not follow temperature."
+        if sym == "Resistor-IEEE-Photoresistor":
+            fixed = "The model is a fixed resistance in room light: it does not follow the light."
         add(
             folder="sensors", part_id=pid, name=name, category="Sensors",
-            description=f"{desc}. Nominal 25 C / ambient SPICE model.",
-            tags=["sensor", "behavioural-model", *tags], prefix="RT" if "Thermistor" in sym else "R",
+            description=f"{desc}. {fixed}",
+            tags=["sensor", "approximate-model", *tags], prefix="RT" if "Thermistor" in sym else "R",
             symbol=sym, default=is_def, sim_kind="subckt",
             model_file="models/sensors/sensor-families.lib", entry=entry,
         )
@@ -1136,8 +1140,8 @@ def build_all() -> dict[Path, str]:
     ]:
         add(
             folder="sensors", part_id=pid, name=name, category="Sensors",
-            description=f"{desc}. Behavioural SPICE model.",
-            tags=["sensor", "behavioural-model", *tags], prefix="D" if "Diode" in sym else "Q",
+            description=f"{desc}. The model does not follow the light.",
+            tags=["sensor", "approximate-model", *tags], prefix="D" if "Diode" in sym else "Q",
             symbol=sym, default=is_def, sim_kind="subckt",
             model_file=mfile, entry=entry,
         )
@@ -1149,8 +1153,8 @@ def build_all() -> dict[Path, str]:
     ]:
         add(
             folder="sensors", part_id=pid, name=name, category="Sensors",
-            description=f"{desc}. Behavioural SPICE model at a fixed 25 C.",
-            tags=["sensor", "behavioural-model", *tags], prefix="U",
+            description=f"{desc}. The model is fixed at 25 C: it does not follow temperature.",
+            tags=["sensor", "approximate-model", *tags], prefix="U",
             symbol="Sensor-Omnia-3Pin", default=is_def, sim_kind="subckt",
             model_file="models/sensors/sensor-families.lib", entry=entry,
         )
@@ -1263,20 +1267,25 @@ def build_all() -> dict[Path, str]:
         ("xtal-16mhz", "Crystal 16 MHz", "16.000 MHz MCU clock quartz crystal (BVD model)", "Miscellaneous-COM-Crystal_Oscillator", "OM_XTAL_16M", True, "Y", ["crystal", "16MHz"]),
         ("xtal-20mhz", "Crystal 20 MHz", "20.000 MHz fundamental quartz crystal (BVD model)", "Miscellaneous-COM-Crystal_Oscillator", "OM_XTAL_20M", False, "Y", ["crystal", "20MHz"]),
         ("xtal-25mhz", "Crystal 25 MHz", "25.000 MHz Ethernet/MCU quartz crystal (BVD model)", "Miscellaneous-COM-Crystal_Oscillator", "OM_XTAL_25M", False, "Y", ["crystal", "25MHz"]),
-        ("fuse-250ma", "Fuse 250mA", "250 mA fast-blow glass/SMD fuse (intact resistance 0.8 Ohm)", "Fuse-IEC", "OM_FUSE_250MA", False, "F", ["fuse", "protection", "250mA"]),
-        ("fuse-500ma", "Fuse 500mA", "500 mA fast-blow fuse (intact resistance 0.35 Ohm)", "Fuse-IEC", "OM_FUSE_500MA", False, "F", ["fuse", "protection", "500mA"]),
-        ("fuse-1a", "Fuse 1A", "1 A fast-blow circuit protection fuse (0.15 Ohm)", "Fuse-IEC", "OM_FUSE_1A", True, "F", ["fuse", "protection", "1A"]),
-        ("fuse-2a", "Fuse 2A", "2 A fast-blow circuit protection fuse (60 mOhm)", "Fuse-IEC", "OM_FUSE_2A", False, "F", ["fuse", "protection", "2A"]),
-        ("fuse-5a", "Fuse 5A", "5 A power circuit protection fuse (20 mOhm)", "Fuse-IEC", "OM_FUSE_5A", False, "F", ["fuse", "protection", "5A"]),
-        ("ptc-fuse-500ma", "Polyfuse 500mA PTC", "500 mA hold resettable PTC polyfuse (0.45 Ohm cold)", "Fuse-IEC", "OM_PTC_FUSE_500MA", False, "F", ["polyfuse", "ptc", "resettable"]),
+        ("fuse-250ma", "Fuse 250mA", "250 mA fast-blow glass/SMD fuse, 0.8 Ohm", "Fuse-IEC", "OM_FUSE_250MA", False, "F", ["fuse", "protection", "250mA"]),
+        ("fuse-500ma", "Fuse 500mA", "500 mA fast-blow fuse, 0.35 Ohm", "Fuse-IEC", "OM_FUSE_500MA", False, "F", ["fuse", "protection", "500mA"]),
+        ("fuse-1a", "Fuse 1A", "1 A fast-blow circuit protection fuse, 0.15 Ohm", "Fuse-IEC", "OM_FUSE_1A", True, "F", ["fuse", "protection", "1A"]),
+        ("fuse-2a", "Fuse 2A", "2 A fast-blow circuit protection fuse, 60 mOhm", "Fuse-IEC", "OM_FUSE_2A", False, "F", ["fuse", "protection", "2A"]),
+        ("fuse-5a", "Fuse 5A", "5 A power circuit protection fuse, 20 mOhm", "Fuse-IEC", "OM_FUSE_5A", False, "F", ["fuse", "protection", "5A"]),
+        ("ptc-fuse-500ma", "Polyfuse 500mA PTC", "500 mA hold resettable PTC polyfuse, 0.45 Ohm cold", "Fuse-IEC", "OM_PTC_FUSE_500MA", False, "F", ["polyfuse", "ptc", "resettable"]),
         ("mov-07d220k", "MOV-07D220K Varistor", "Metal-oxide surge varistor, 22 V varistor voltage at 1 mA (clamping model)", "Resistor-IEEE-Varistor", "OM_VARISTOR_22V", False, "RV", ["varistor", "mov", "surge"]),
         ("mov-14d471k", "MOV-14D471K Varistor", "Mains surge metal-oxide varistor, 470 V varistor voltage at 1 mA (clamping model)", "Resistor-IEEE-Varistor", "OM_VARISTOR_470V", True, "RV", ["varistor", "mov", "mains"]),
     ]
     for pid, name, desc, sym, entry, is_def, pfx, tags in spec_passives:
+        note, fidelity = "Behavioural SPICE model.", "behavioural-model"
+        if sym == "Fuse-IEC":
+            # A fixed resistance leaves out what a fuse is for, so say so.
+            note = "The model is a fixed resistance: it does not open on an overload."
+            fidelity = "approximate-model"
         add(
             folder="passives", part_id=pid, name=name, category="Passives",
-            description=f"{desc}. Behavioural SPICE model.",
-            tags=["passive", "behavioural-model", *tags], prefix=pfx,
+            description=f"{desc}. {note}",
+            tags=["passive", fidelity, *tags], prefix=pfx,
             symbol=sym, default=is_def, sim_kind="subckt",
             model_file="models/passives/specialized-passives.lib", entry=entry,
         )

@@ -132,7 +132,7 @@ C0 a b 5p
 Rdc a b 1e10
 .ends OM_XTAL_25M
 
-* Fuses (cold-resistance intact link models)
+* Fuses and PTC: the resistance of an intact link. They never open, whatever the current.
 .subckt OM_FUSE_250MA a b
 Rf a b 0.80
 .ends OM_FUSE_250MA

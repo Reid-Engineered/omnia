@@ -26,7 +26,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -47,7 +47,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -68,7 +68,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -89,7 +89,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -110,7 +110,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -131,7 +131,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -152,7 +152,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -173,7 +173,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -194,7 +194,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.06
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -215,7 +215,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.06
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -236,7 +236,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 2.06
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -257,7 +257,7 @@ Edo nd gndp in gndp 1.0
 Vdo nc nd 2.36
 Rdo nc ndo 1k
 Ddo ndo vreg OM_REG_D
-Vfl gndp nfl 0.055
+Vfl gndp nfl 0.049
 Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
@@ -278,7 +278,7 @@ Edo nd gndp in gndp 1.0
 Vdo nc nd 2.36
 Rdo nc ndo 1k
 Ddo ndo vreg OM_REG_D
-Vfl gndp nfl 0.055
+Vfl gndp nfl 0.049
 Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
@@ -299,7 +299,7 @@ Edo nd gndp in gndp 1.0
 Vdo nc nd 2.36
 Rdo nc ndo 1k
 Ddo ndo vreg OM_REG_D
-Vfl gndp nfl 0.055
+Vfl gndp nfl 0.049
 Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
@@ -320,7 +320,7 @@ Edo nd gndp in gndp 1.0
 Vdo nc nd 2.06
 Rdo nc ndo 1k
 Ddo ndo vreg OM_REG_D
-Vfl gndp nfl 0.055
+Vfl gndp nfl 0.049
 Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8
@@ -341,7 +341,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -362,7 +362,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -383,7 +383,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -404,7 +404,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 1.46
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -425,7 +425,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 0.86
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -446,7 +446,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 0.54
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -467,7 +467,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 0.54
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -488,7 +488,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 0.74
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -509,7 +509,7 @@ Edo nd gndp in gndp 1.0
 Vdo nd nc 0.61
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl gndp 0.055
+Vfl nfl gndp 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Ren en gndp 3e6
 * Below about 1 V on EN, enb rises, pulls the target voltage to ground and turns the pass
@@ -539,7 +539,7 @@ Edo nd adj in adj 1.0
 Vdo nd nc 2.36
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl adj 0.055
+Vfl nfl adj 0.0525
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -561,7 +561,7 @@ Edo nd adj in adj 1.0
 Vdo nd nc 1.46
 Rdo nc ndo 1k
 Ddo vreg ndo OM_REG_D
-Vfl nfl adj 0.055
+Vfl nfl adj 0.049
 Dfl nfl vreg OM_REG_FLOOR
 Gerr 0 ni vreg out 5e-5
 Rni ni 0 1e8
@@ -583,7 +583,7 @@ Edo nd adj in adj 1.0
 Vdo nc nd 2.36
 Rdo nc ndo 1k
 Ddo ndo vreg OM_REG_D
-Vfl adj nfl 0.055
+Vfl adj nfl 0.0525
 Dfl vreg nfl OM_REG_FLOOR
 Gerr 0 ni out vreg 5e-5
 Rni ni 0 1e8

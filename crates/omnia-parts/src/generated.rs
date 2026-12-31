@@ -9,8 +9,8 @@ use crate::catalog::{
 };
 
 static SPICE_DECKS: &[&str] = &[
-    ".model OM_RECT_1A D(IS=2.5e-9 N=1.85 RS=0.045 CJO=18p VJ=0.7 M=0.33 TT=4u BV=1000 IBV=10u)\n",
-    ".model OM_SIG_FAST D(IS=2.5e-9 N=1.75 RS=0.55 CJO=4p VJ=0.75 M=0.33 TT=6n BV=100 IBV=5u)\n",
+    ".model OM_RECT_1A D(IS=2.5e-9 N=1.85 RS=0.045 CJO=18p VJ=0.7 M=0.33 TT=4u BV=1100 IBV=10u)\n",
+    ".model OM_SIG_FAST D(IS=2.5e-9 N=1.75 RS=0.55 CJO=4p VJ=0.75 M=0.33 TT=6n BV=110 IBV=5u)\n",
     ".model OM_ZENER_3V3 D(IS=1e-12 N=1.2 RS=2.8 CJO=150p BV=3.3 IBV=5m)\n",
     ".model OM_ZENER_4V7 D(IS=1e-12 N=1.2 RS=1.8 CJO=120p BV=4.7 IBV=5m)\n",
     ".model OM_ZENER_5V1 D(IS=1e-12 N=1.2 RS=1.5 CJO=110p BV=5.1 IBV=5m)\n",
@@ -19,8 +19,8 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_ZENER_12V D(IS=1e-12 N=1.2 RS=1.2 CJO=60p BV=12.0 IBV=5m)\n",
     ".model OM_ZENER_15V D(IS=1e-12 N=1.2 RS=1.4 CJO=50p BV=15.0 IBV=5m)\n",
     ".model OM_ZENER_24V D(IS=1e-12 N=1.2 RS=2.2 CJO=38p BV=24.0 IBV=5m)\n",
-    ".model OM_RECT_3A D(IS=8e-9 N=1.85 RS=0.020 CJO=45p VJ=0.7 M=0.33 TT=6u BV=1000 IBV=20u)\n",
-    ".model OM_SCHOTTKY_SIG D(IS=2.5e-7 N=1.08 RS=1.8 CJO=8p VJ=0.45 M=0.35 TT=500p BV=40 IBV=20u)\n",
+    ".model OM_RECT_3A D(IS=8e-9 N=1.85 RS=0.020 CJO=45p VJ=0.7 M=0.33 TT=6u BV=1100 IBV=20u)\n",
+    ".model OM_SCHOTTKY_SIG D(IS=2.5e-7 N=1.08 RS=1.8 CJO=8p VJ=0.45 M=0.35 TT=500p BV=80 IBV=20u)\n",
     ".model OM_SCHOTTKY_1A D(IS=1.2e-5 N=1.10 RS=0.08 CJO=90p VJ=0.45 M=0.40 TT=2n BV=45 IBV=500u)\n",
     ".model OM_SCHOTTKY_3A D(IS=3.0e-5 N=1.12 RS=0.038 CJO=220p VJ=0.45 M=0.40 TT=4n BV=60 IBV=1m)\n",
     ".model OM_NPN_SS_SW NPN(IS=1.5e-14 BF=200 BR=4 VAF=90 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)\n",
@@ -38,9 +38,9 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_NPN_HV NPN(IS=8e-15 BF=120 BR=3 VAF=150 IKF=0.2 RB=12 RC=2.5 RE=0.5 CJE=15p CJC=5p TF=0.6n TR=90n)\n",
     ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_SS_MOD NMOS(LEVEL=1 VTO=1.8 KP=0.22 LAMBDA=0.015 RD=0.8 RS=0.6 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.subckt OM_NMOS_SS d g s\nM1 d g s s OM_NMOS_SS_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_SS\n",
     ".model OM_PNP_PWR PNP(IS=2e-12 BF=50 BR=3 VAF=65 IKF=5.0 RB=1.0 RC=0.10 RE=0.03 CJE=320p CJC=130p TF=40n TR=900n)\n",
-    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)\n.subckt OM_OPTO6_CTR50 a k e c b\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0025\nRbe b e 1e6\nRiso k e 1e11\n.ends OM_OPTO6_CTR50\n",
-    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)\n.subckt OM_OPTO6_CTR130 a k e c b\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0065\nRbe b e 1e6\nRiso k e 1e11\n.ends OM_OPTO6_CTR130\n",
-    ".model OM_RECT_6A D(IS=2e-8 N=1.88 RS=0.010 CJO=95p VJ=0.7 M=0.33 TT=8u BV=1000 IBV=50u)\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO6_CTR50 a k e c b\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0025\nRbe b e 1e6\nRiso k e 1e11\n.ends OM_OPTO6_CTR50\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO6_CTR130 a k e c b\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0065\nRbe b e 1e6\nRiso k e 1e11\n.ends OM_OPTO6_CTR130\n",
+    ".model OM_RECT_6A D(IS=2e-8 N=1.88 RS=0.010 CJO=95p VJ=0.7 M=0.33 TT=8u BV=1100 IBV=50u)\n",
     ".model OM_IN_5V NMOS(LEVEL=1 VTO=2.05 KP=2m LAMBDA=0.3)\n.model OM_IP_5V PMOS(LEVEL=1 VTO=1.95 KP=2m LAMBDA=0.3)\n.model OM_ON_5V NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_5V PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_NAND_5V a b y\nVdd vdd 0 5.0\nV1 v1 0 1.0\nRina a 0 1e7\nRinb b 0 1e7\nRzna na y 1e9\nM1 na a v1 v1 OM_IP_5V W=1u L=1u\nM2 na a 0 0 OM_IN_5V W=1u L=1u\nRznb nb y 1e9\nM3 nb b v1 v1 OM_IP_5V W=1u L=1u\nM4 nb b 0 0 OM_IN_5V W=1u L=1u\nRu u 0 1000\nG1 0 u v1 0 0.003\nG2 0 u na 0 -0.003\nG3 0 u nb 0 -0.003\nM5 y u vdd vdd OM_OP_5V W=14.71u L=1u\nM6 y u 0 0 OM_ON_5V W=14.71u L=1u\nIk 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)\nCy y 0 50p\n.ends OM_GATE_NAND_5V\n",
     ".model OM_IN_5V NMOS(LEVEL=1 VTO=2.05 KP=2m LAMBDA=0.3)\n.model OM_IP_5V PMOS(LEVEL=1 VTO=1.95 KP=2m LAMBDA=0.3)\n.model OM_ON_5V NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_5V PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_NOR_5V a b y\nVdd vdd 0 5.0\nV1 v1 0 1.0\nRina a 0 1e7\nRinb b 0 1e7\nRzna na y 1e9\nM1 na a v1 v1 OM_IP_5V W=1u L=1u\nM2 na a 0 0 OM_IN_5V W=1u L=1u\nRznb nb y 1e9\nM3 nb b v1 v1 OM_IP_5V W=1u L=1u\nM4 nb b 0 0 OM_IN_5V W=1u L=1u\nRu u 0 1000\nG1 0 u v1 0 0.006\nG2 0 u na 0 -0.003\nG3 0 u nb 0 -0.003\nM5 y u vdd vdd OM_OP_5V W=14.71u L=1u\nM6 y u 0 0 OM_ON_5V W=14.71u L=1u\nIk 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)\nCy y 0 50p\n.ends OM_GATE_NOR_5V\n",
     ".model OM_DN_5V NMOS(LEVEL=1 VTO=2.05 KP=1m LAMBDA=0.05)\n.model OM_DP_5V PMOS(LEVEL=1 VTO=-2.05 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_INV_5V a y\nVdd vdd 0 5.0\nRina a 0 1e7\nM1 y a vdd vdd OM_DP_5V W=8.475u L=1u\nM2 y a 0 0 OM_DN_5V W=8.475u L=1u\nIk 0 y PULSE(0 0.001 0 5n 5n 500n 1e6)\nCy y 0 50p\n.ends OM_GATE_INV_5V\n",
@@ -69,22 +69,22 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_IN_LS NMOS(LEVEL=1 VTO=0.85 KP=2m LAMBDA=0.3)\n.model OM_IP_LS PMOS(LEVEL=1 VTO=0.75 KP=2m LAMBDA=0.3)\n.model OM_ON_LS NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_LS PMOS(LEVEL=1 VTO=-1.8 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_OR_LS a b y\nVdd vdd 0 3.5\nV1 v1 0 1.0\nRina vdd a 20k\nRinb vdd b 20k\nRzna na y 1e9\nM1 na a v1 v1 OM_IP_LS W=1u L=1u\nM2 na a 0 0 OM_IN_LS W=1u L=1u\nRznb nb y 1e9\nM3 nb b v1 v1 OM_IP_LS W=1u L=1u\nM4 nb b 0 0 OM_IN_LS W=1u L=1u\nRu u 0 1000\nG1 0 u v1 0 -0.003\nG2 0 u na 0 0.003\nG3 0 u nb 0 0.003\nM5 y u vdd vdd OM_OP_LS W=5.882u L=1u\nM6 y u 0 0 OM_ON_LS W=14.71u L=1u\nCy y 0 50p\n.ends OM_GATE_OR_LS\n",
     ".model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)\n.model OM_PASS NMOS(LEVEL=1 VTO=0.2 KP=2m LAMBDA=0)\n.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_IN_LS NMOS(LEVEL=1 VTO=0.85 KP=2m LAMBDA=0.3)\n.model OM_IP_LS PMOS(LEVEL=1 VTO=0.75 KP=2m LAMBDA=0.3)\n.model OM_ON_LS NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_LS PMOS(LEVEL=1 VTO=-1.8 KP=1m LAMBDA=0.05)\n.subckt OM_DFF_LS d clk set rst q qn\nVdd vdd 0 3.5\nV1 v1 0 1.0\nRind vdd d 20k\nRinclk vdd clk 20k\nRinset vdd set 1e6\nRinrst vdd rst 1e6\nVhf hf 0 0.5\nVpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)\nRznd nd q 1e9\nM1 nd d v1 v1 OM_IP_LS W=1u L=1u\nM2 nd d 0 0 OM_IN_LS W=1u L=1u\nRznc nc q 1e9\nM3 nc clk v1 v1 OM_IP_LS W=1u L=1u\nM4 nc clk 0 0 OM_IN_LS W=1u L=1u\nRzns ns q 1e9\nM5 ns set v1 v1 OM_IP_LS W=1u L=1u\nM6 ns set 0 0 OM_IN_LS W=1u L=1u\nRznr nr q 1e9\nM7 nr rst v1 v1 OM_IP_LS W=1u L=1u\nM8 nr rst 0 0 OM_IN_LS W=1u L=1u\n* Pass transistors: the master follows D while the clock is low, the slave follows the\n* master while it is high.\nRcm cm 0 1000\nG1 0 cm v1 0 -0.001\nG2 0 cm nc 0 0.003\nRcs cs 0 1000\nG3 0 cs v1 0 0.002\nG4 0 cs nc 0 -0.003\nMpm m cm nd 0 OM_PASS W=1u L=1u\nMrm m por 0 0 OM_POR W=0.005u L=1u\nCm m 0 10p\nGkm 0 m m hf 1e-05\nRzm m q 1e9\nMam m m v1 0 OM_LCH W=1u L=1u\nMbm 0 0 m 0 OM_LCH W=1u L=1u\nRmb mb 0 1000\nG5 0 mb v1 0 0.001\nG6 0 mb m 0 -0.001\nMps s cs mb 0 OM_PASS W=1u L=1u\nMrs s por 0 0 OM_POR W=0.005u L=1u\nCs s 0 10p\nGks 0 s s hf 1e-05\nRzs s q 1e9\nMas s s v1 0 OM_LCH W=1u L=1u\nMbs 0 0 s 0 OM_LCH W=1u L=1u\n* Set drives Q high and wins over reset, which drives Q low\nRgs gs 0 1000\nG7 0 gs ns 0 0.003\nRgr gr 0 1000\nG8 0 gr nr 0 0.003\nG9 0 gr ns 0 -0.003\nM9 m gs 0 0 OM_PASS W=20u L=1u\nM10 v1 gs s 0 OM_PASS W=20u L=1u\nM11 v1 gr m 0 OM_PASS W=20u L=1u\nM12 s gr 0 0 OM_PASS W=20u L=1u\nRu u 0 1000\nG10 0 u v1 0 0.003\nG11 0 u s 0 -0.003\nM13 q u vdd vdd OM_OP_LS W=5.882u L=1u\nM14 q u 0 0 OM_ON_LS W=14.71u L=1u\nRw w 0 1000\nG12 0 w s 0 0.003\nG13 0 w nr 0 -0.003\nM15 qn w vdd vdd OM_OP_LS W=5.882u L=1u\nM16 qn w 0 0 OM_ON_LS W=14.71u L=1u\nCq q 0 50p\nCqn qn 0 50p\n.ends OM_DFF_LS\n",
     ".model OM_IN_LS NMOS(LEVEL=1 VTO=0.85 KP=2m LAMBDA=0.3)\n.model OM_IP_LS PMOS(LEVEL=1 VTO=0.75 KP=2m LAMBDA=0.3)\n.model OM_ON_LS NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_LS PMOS(LEVEL=1 VTO=-1.8 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_XOR_LS a b y\nVdd vdd 0 3.5\nV1 v1 0 1.0\nRina vdd a 20k\nRinb vdd b 20k\nRzna na y 1e9\nM1 na a v1 v1 OM_IP_LS W=1u L=1u\nM2 na a 0 0 OM_IN_LS W=1u L=1u\nRznb nb y 1e9\nM3 nb b v1 v1 OM_IP_LS W=1u L=1u\nM4 nb b 0 0 OM_IN_LS W=1u L=1u\nRu u 0 1000\nG1 0 u v1 0 -0.003\nG2 0 u na 0 0.003\nG3 0 u nb 0 0.003\nRw w 0 1000\nG4 0 w v1 0 0.003\nG5 0 w na 0 -0.003\nG6 0 w nb 0 -0.003\nRx x vdd 1e6\nM5 x u vdd vdd OM_OP_LS W=11.76u L=1u\nM6 y w x vdd OM_OP_LS W=11.76u L=1u\nM7 y u 0 0 OM_ON_LS W=14.71u L=1u\nM8 y w 0 0 OM_ON_LS W=14.71u L=1u\nCy y 0 50p\n.ends OM_GATE_XOR_LS\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78L_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.06\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 8k\nRb out gndp 100k\n.ends OM_REG_78L_5V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78L_9V in gndp out\nVref nr gndp 9.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.06\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 12k\nRb out gndp 100k\n.ends OM_REG_78L_9V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78L_12V in gndp out\nVref nr gndp 12.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.06\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 15k\nRb out gndp 100k\n.ends OM_REG_78L_12V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79L_5V in gndp out\nVref gndp nr 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.06\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.055\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 5k\nRb out gndp 100k\n.ends OM_REG_79L_5V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78L_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.06\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 8k\nRb out gndp 100k\n.ends OM_REG_78L_5V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78L_9V in gndp out\nVref nr gndp 9.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.06\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 12k\nRb out gndp 100k\n.ends OM_REG_78L_9V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78L_12V in gndp out\nVref nr gndp 12.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.06\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 15k\nRb out gndp 100k\n.ends OM_REG_78L_12V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79L_5V in gndp out\nVref gndp nr 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.06\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.049\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 15.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 5k\nRb out gndp 100k\n.ends OM_REG_79L_5V\n",
     ".subckt OM_SENS_ACS712_05B ip1 ip2 im3 im4 gndp filt out vcc\nR1 ip1 np 0.2m\nR2 ip2 np 0.2m\nVsense np nc 0\nRc nc nm 1.0m\nR3 nm im3 0.2m\nR4 nm im4 0.2m\nRiso nm gndp 1e9\nRq vcc gndp 500\nEmid n1 gndp vcc gndp 0.5\nHsens n2 n1 Vsense 0.185\nRfilt n2 filt 1.7k\nCfilt filt gndp 10p\nEbuf n3 gndp filt gndp 1.0\nRout n3 out 2\n.ends OM_SENS_ACS712_05B\n",
     ".subckt OM_SENS_ACS712_20A ip1 ip2 im3 im4 gndp filt out vcc\nR1 ip1 np 0.2m\nR2 ip2 np 0.2m\nVsense np nc 0\nRc nc nm 1.0m\nR3 nm im3 0.2m\nR4 nm im4 0.2m\nRiso nm gndp 1e9\nRq vcc gndp 500\nEmid n1 gndp vcc gndp 0.5\nHsens n2 n1 Vsense 0.100\nRfilt n2 filt 1.7k\nCfilt filt gndp 10p\nEbuf n3 gndp filt gndp 1.0\nRout n3 out 2\n.ends OM_SENS_ACS712_20A\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.subckt OM_OPAMP_HSPEED inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nRq vcc vee 3k\nRin inp inn 1e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 5e-3\nRgain gain mid 1e7\nCgain gain mid 15.92e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 0.017\nVlo lr1 vee 0.017\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 20\n.ends OM_OPAMP_HSPEED\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.subckt OM_OPAMP_RRIO inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nRq vcc vee 50k\nRin inp inn 1e12\nRicm1 inp mid 1e12\nRicm2 inn mid 1e12\nG1 mid gain inp inn 1e-3\nRgain gain mid 1e8\nCgain gain mid 53.05e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 0.002\nVlo lr1 vee 0.002\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 45\n.ends OM_OPAMP_RRIO\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_1V8 in gndp out\nVref nr gndp 1.8\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_1V8\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_2V5 in gndp out\nVref nr gndp 2.5\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_2V5\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_3V3\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_5V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_1117_ADJ in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_1117_ADJ\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_1V8 in gndp out\nVref nr gndp 1.8\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_1V8\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_2V5 in gndp out\nVref nr gndp 2.5\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_2V5\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_3V3\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1117_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1.5k\nRb out gndp 100k\n.ends OM_REG_1117_5V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_1117_ADJ in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_1117_ADJ\n",
     ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_SMD_LL_MOD NMOS(LEVEL=1 VTO=1.0 KP=12.0 LAMBDA=0.01 RD=0.02 RS=0.015 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.subckt OM_NMOS_SMD_LL d g s\nM1 d g s s OM_NMOS_SMD_LL_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_SMD_LL\n",
     ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_PMOS_SMD_LL_MOD PMOS(LEVEL=1 VTO=-1.0 KP=8.0 LAMBDA=0.01 RD=0.035 RS=0.020 CGSO=280p CGDO=100p CBD=160p CBS=160p)\n.subckt OM_PMOS_SMD_LL d g s\nM1 d g s s OM_PMOS_SMD_LL_MOD\nD1 d s OM_BODY_DIODE\n.ends OM_PMOS_SMD_LL\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_N NMOS(LEVEL=1 VTO=0.8 KP=1m LAMBDA=0.02)\n.subckt OM_REG_2112_3V3 in gndp en out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.61\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nRen en gndp 3e6\n* Below about 1 V on EN, enb rises, pulls the target voltage to ground and turns the pass\n* element off. The control node is referred to the gndp pin, which the enable transistors use.\nVen ven gndp 3.0\nRenb ven enb 100k\nMen enb en gndp gndp OM_REG_N W=4u L=1u\nCenb enb gndp 1p\nMoff vreg enb gndp gndp OM_REG_N W=1u L=1u\nMpass ni enb gndp gndp OM_REG_N W=20u L=1u\nGerr gndp ni vreg out 5e-5\nRni ni gndp 1e8\nVlim nl gndp 70.0\nDlim ni nl OM_REG_D\nVmin nz gndp 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni gndp 0.01\nRq in gndp 60k\nRb out gndp 100k\n.ends OM_REG_2112_3V3\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_N NMOS(LEVEL=1 VTO=0.8 KP=1m LAMBDA=0.02)\n.subckt OM_REG_2112_3V3 in gndp en out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.61\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nRen en gndp 3e6\n* Below about 1 V on EN, enb rises, pulls the target voltage to ground and turns the pass\n* element off. The control node is referred to the gndp pin, which the enable transistors use.\nVen ven gndp 3.0\nRenb ven enb 100k\nMen enb en gndp gndp OM_REG_N W=4u L=1u\nCenb enb gndp 1p\nMoff vreg enb gndp gndp OM_REG_N W=1u L=1u\nMpass ni enb gndp gndp OM_REG_N W=20u L=1u\nGerr gndp ni vreg out 5e-5\nRni ni gndp 1e8\nVlim nl gndp 70.0\nDlim ni nl OM_REG_D\nVmin nz gndp 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni gndp 0.01\nRq in gndp 60k\nRb out gndp 100k\n.ends OM_REG_2112_3V3\n",
     ".model OM_SIG_LOWLEAK D(IS=1.2e-11 N=1.65 RS=1.2 CJO=2p VJ=0.75 M=0.33 TT=800n BV=85 IBV=1u)\n",
     ".subckt OM_BATT_LIION_1S pos neg\nVemf n1 neg 3.7\nRint pos n1 0.05\n.ends OM_BATT_LIION_1S\n",
     ".subckt OM_BATT_9V pos neg\nVemf n1 neg 9.0\nRint pos n1 1.5\n.ends OM_BATT_9V\n",
@@ -98,8 +98,8 @@ static SPICE_DECKS: &[&str] = &[
     ".subckt OM_BATT_NIMH pos neg\nVemf n1 neg 1.2\nRint pos n1 0.03\n.ends OM_BATT_NIMH\n",
     ".subckt OM_BATT_SLA_12V pos neg\nVemf n1 neg 12.6\nRint pos n1 0.02\n.ends OM_BATT_SLA_12V\n",
     ".model OM_SIG_LOWLEAK D(IS=1.2e-11 N=1.65 RS=1.2 CJO=2p VJ=0.75 M=0.33 TT=800n BV=85 IBV=1u)\n.subckt OM_SIG_LOWLEAK_PAIR a k com\nD1 a com OM_SIG_LOWLEAK\nD2 com k OM_SIG_LOWLEAK\n.ends OM_SIG_LOWLEAK_PAIR\n",
-    ".model OM_SIG_HV D(IS=3.5e-9 N=1.80 RS=0.65 CJO=3.5p VJ=0.75 M=0.33 TT=50n BV=250 IBV=5u)\n",
-    ".model OM_SIG_FAST D(IS=2.5e-9 N=1.75 RS=0.55 CJO=4p VJ=0.75 M=0.33 TT=6n BV=100 IBV=5u)\n.subckt OM_SIG_FAST_PAIR a k com\nD1 a com OM_SIG_FAST\nD2 com k OM_SIG_FAST\n.ends OM_SIG_FAST_PAIR\n",
+    ".model OM_SIG_HV D(IS=3.5e-9 N=1.80 RS=0.65 CJO=3.5p VJ=0.75 M=0.33 TT=50n BV=275 IBV=5u)\n",
+    ".model OM_SIG_FAST D(IS=2.5e-9 N=1.75 RS=0.55 CJO=4p VJ=0.75 M=0.33 TT=6n BV=110 IBV=5u)\n.subckt OM_SIG_FAST_PAIR a k com\nD1 a com OM_SIG_FAST\nD2 com k OM_SIG_FAST\n.ends OM_SIG_FAST_PAIR\n",
     ".model OM_VARICAP_29P D(IS=5e-12 N=1.1 RS=0.8 CJO=139p VJ=0.636 M=0.9 BV=32 IBV=10u)\n",
     ".model OM_VARICAP_40P D(IS=5e-12 N=1.1 RS=0.6 CJO=61.3p VJ=0.823 M=0.9 BV=32 IBV=10u)\n",
     ".model OM_NPN_SS_GP NPN(IS=1e-14 BF=180 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)\n.model OM_NPN_SS_SW NPN(IS=1.5e-14 BF=200 BR=4 VAF=90 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=20p CJC=8p TF=0.4n TR=60n)\n.subckt OM_DARL_NPN_SS c b e\nQ1 c b n1 OM_NPN_SS_GP\nQ2 c n1 e OM_NPN_SS_SW\nR1 b n1 25k\nR2 n1 e 5k\n.ends OM_DARL_NPN_SS\n",
@@ -158,13 +158,13 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_IN_CD4000 NMOS(LEVEL=1 VTO=2.05 KP=2m LAMBDA=0.3)\n.model OM_IP_CD4000 PMOS(LEVEL=1 VTO=1.95 KP=2m LAMBDA=0.3)\n.model OM_ON_CD4000 NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_CD4000 PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_AND_CD4000 a b y\nVdd vdd 0 5.0\nV1 v1 0 1.0\nRina a 0 1e7\nRinb b 0 1e7\nRzna na y 1e9\nM1 na a v1 v1 OM_IP_CD4000 W=1u L=1u\nM2 na a 0 0 OM_IN_CD4000 W=1u L=1u\nRznb nb y 1e9\nM3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u\nM4 nb b 0 0 OM_IN_CD4000 W=1u L=1u\nRu u 0 1000\nG1 0 u na 0 0.003\nG2 0 u nb 0 0.003\nM5 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u\nM6 y u 0 0 OM_ON_CD4000 W=1.471u L=1u\nCy y 0 50p\n.ends OM_GATE_AND_CD4000\n",
     ".model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)\n.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_ON_CD4000 NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_CD4000 PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_SCHMITT_NAND_CD4000 a b y\nVdd vdd 0 5.0\nV1 v1 0 1.0\nRina a 0 1e7\nRinb b 0 1e7\nVhf hf 0 0.5\nVpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMrqa qa por hf 0 OM_POR W=0.05u L=1u\nCqa qa 0 20p\nGkqa 0 qa qa hf 0.0001\nRzqa qa y 1e9\nMaqa qa qa v1 0 OM_LCH W=1u L=1u\nMbqa 0 0 qa 0 OM_LCH W=1u L=1u\nGqai 0 qa a 0 0.0001\nIqat qa 0 DC 0.00024\nIqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)\nMrqb qb por hf 0 OM_POR W=0.05u L=1u\nCqb qb 0 20p\nGkqb 0 qb qb hf 0.0001\nRzqb qb y 1e9\nMaqb qb qb v1 0 OM_LCH W=1u L=1u\nMbqb 0 0 qb 0 OM_LCH W=1u L=1u\nGqbi 0 qb b 0 0.0001\nIqbt qb 0 DC 0.00024\nIqbk 0 qb PULSE(0 5u 0 5n 5n 1u 1e6)\nRu u 0 1000\nG1 0 u v1 0 -0.003\nG2 0 u qa 0 0.003\nG3 0 u qb 0 0.003\nM1 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u\nM2 y u 0 0 OM_ON_CD4000 W=1.471u L=1u\n.ends OM_GATE_SCHMITT_NAND_CD4000\n",
     ".model DIODE_SIGNAL D(\n+ IS=2.52e-9 N=1.752 RS=0.568 CJO=4e-12 VJ=0.7 M=0.333\n+ TT=20e-9 BV=100 IBV=1e-4)\n",
-    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)\n.subckt OM_OPTO_CTR250 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0125\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR250\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO_CTR130 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0075\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR130\n",
     ".subckt OM_FERRITE_120R a b\nRdc a n1 0.15\nL1 n1 b 0.25u\nRac n1 b 120\n.ends OM_FERRITE_120R\n",
     ".subckt OM_FERRITE_1K a b\nRdc a n1 0.50\nL1 n1 b 2.2u\nRac n1 b 1000\n.ends OM_FERRITE_1K\n",
     ".subckt OM_FERRITE_600R a b\nRdc a n1 0.35\nL1 n1 b 1.2u\nRac n1 b 600\n.ends OM_FERRITE_600R\n",
     ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_PMOS_PWR_MOD PMOS(LEVEL=1 VTO=-3.0 KP=6.0 LAMBDA=0.01 RD=0.07 RS=0.04 CGSO=850p CGDO=320p CBD=420p CBS=420p)\n.subckt OM_PMOS_PWR d g s\nM1 d g s s OM_PMOS_PWR_MOD\nD1 d s OM_BODY_DIODE\n.ends OM_PMOS_PWR\n",
     ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_LL_MOD NMOS(LEVEL=1 VTO=1.6 KP=18.0 LAMBDA=0.008 RD=0.015 RS=0.010 CGSO=900p CGDO=350p CBD=400p CBS=400p)\n.subckt OM_NMOS_PWR_LL d g s\nM1 d g s s OM_NMOS_PWR_LL_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_LL\n",
-    ".model OM_RECT_FAST_1A D(IS=4e-9 N=1.9 RS=0.055 CJO=15p VJ=0.7 M=0.33 TT=250n BV=1000 IBV=10u)\n",
+    ".model OM_RECT_FAST_1A D(IS=4e-9 N=1.9 RS=0.055 CJO=15p VJ=0.7 M=0.33 TT=250n BV=1100 IBV=10u)\n",
     ".subckt OM_FUSE_1A a b\nRf a b 0.15\n.ends OM_FUSE_1A\n",
     ".subckt OM_FUSE_250MA a b\nRf a b 0.80\n.ends OM_FUSE_250MA\n",
     ".subckt OM_FUSE_2A a b\nRf a b 0.06\n.ends OM_FUSE_2A\n",
@@ -172,12 +172,12 @@ static SPICE_DECKS: &[&str] = &[
     ".subckt OM_FUSE_5A a b\nRf a b 0.02\n.ends OM_FUSE_5A\n",
     ".model OM_RLY_24V_NO SW(RON=0.05 ROFF=1e8 VT=10.4 VH=6.8)\n.model OM_RLY_24V_NC SW(RON=1e8 ROFF=0.025 VT=10.4 VH=6.8)\n.subckt OM_RELAY_SPDT_24V c1 c2 com nc no\nRcoil c1 n1 1600\nLcoil n1 c2 2.0\nSno1 com no c1 n1 OM_RLY_24V_NO\nSno2 com no n1 c1 OM_RLY_24V_NO\nSnc1 com n2 c1 n1 OM_RLY_24V_NC\nSnc2 n2 nc n1 c1 OM_RLY_24V_NC\n.ends OM_RELAY_SPDT_24V\n",
     ".model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.2 VH=1.4)\n.model OM_RLY_5V_NC SW(RON=1e8 ROFF=0.025 VT=2.2 VH=1.4)\n.subckt OM_RELAY_SPDT_5V c1 c2 com nc no\nRcoil c1 n1 70\nLcoil n1 c2 0.12\nSno1 com no c1 n1 OM_RLY_5V_NO\nSno2 com no n1 c1 OM_RLY_5V_NO\nSnc1 com n2 c1 n1 OM_RLY_5V_NC\nSnc2 n2 nc n1 c1 OM_RLY_5V_NC\n.ends OM_RELAY_SPDT_5V\n",
-    ".model OM_RECT_UFAST_1A D(IS=6e-9 N=1.92 RS=0.060 CJO=12p VJ=0.7 M=0.33 TT=55n BV=600 IBV=10u)\n",
-    ".model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)\n.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.03 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.03 KP=0.2 LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)\n.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc\n* 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo\nRdiv1 vcc ctrl 5k\nRdiv2 ctrl vlo 5k\nRdiv3 vlo gndp 5k\nRtrig trig gndp 1e7\nRthr thr gndp 1e7\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\nVhf hf gndp 0.5\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* It regenerates in about 2 us, so a slow RC ramp cannot leave it half switched.\nCq q gndp 200p\nRz q out 1e9\nGkq gndp q q hf 100u\nMaq q q v1 gndp OM_LCH W=1u L=1u\nMbq gndp gndp q gndp OM_LCH W=1u L=1u\n* THR above the upper threshold clears it\nGt gndp ct thr ctrl 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 2k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 400\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\nMdis dis qb gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555\n",
+    ".model OM_RECT_UFAST_1A D(IS=6e-9 N=1.92 RS=0.060 CJO=12p VJ=0.7 M=0.33 TT=55n BV=1100 IBV=10u)\n",
+    ".model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)\n.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.03 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.03 KP=0.2 LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)\n.subckt OM_TIMER_555_CMOS gndp trig out rst ctrl thr dis vcc\nRq vcc gndp 100k\nRdiv1 vcc ctrl 100k\nRdiv2 ctrl vlo 100k\nRdiv3 vlo gndp 100k\nRtrig trig gndp 1e7\nRthr thr gndp 1e7\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\nVhf hf gndp 0.5\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* It regenerates in about 2 us, so a slow RC ramp cannot leave it half switched.\nCq q gndp 200p\nRz q out 1e9\nGkq gndp q q hf 100u\nMaq q q v1 gndp OM_LCH W=1u L=1u\nMbq gndp gndp q gndp OM_LCH W=1u L=1u\n* THR above the upper threshold clears it\nGt gndp ct thr ctrl 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 2k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 400\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\nMdis dis qb gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555_CMOS\n",
     ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_STD_MOD NMOS(LEVEL=1 VTO=3.0 KP=14.0 LAMBDA=0.008 RD=0.020 RS=0.010 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.subckt OM_NMOS_PWR_STD d g s\nM1 d g s s OM_NMOS_PWR_STD_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_STD\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_HV_MOD NMOS(LEVEL=1 VTO=3.2 KP=2.5 LAMBDA=0.005 RD=0.35 RS=0.15 CGSO=600p CGDO=180p CBD=250p CBS=250p)\n.subckt OM_NMOS_PWR_HV d g s\nM1 d g s s OM_NMOS_PWR_HV_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_HV\n",
+    ".model OM_BODY_DIODE_HV D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=700 IBV=100u)\n.model OM_NMOS_PWR_HV_MOD NMOS(LEVEL=1 VTO=3.2 KP=2.5 LAMBDA=0.005 RD=0.35 RS=0.15 CGSO=600p CGDO=180p CBD=250p CBS=250p)\n.subckt OM_NMOS_PWR_HV d g s\nM1 d g s s OM_NMOS_PWR_HV_MOD\nD1 s d OM_BODY_DIODE_HV\n.ends OM_NMOS_PWR_HV\n",
     ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_PJFET_GP_MOD PMOS(LEVEL=1 VTO=2.5 KP=2.0m LAMBDA=0.015 RD=12 RS=12 CGSO=6p CGDO=3p)\n.subckt OM_PJFET_GP d g s\nM1 d g s g OM_PJFET_GP_MOD\nDgs s g OM_JFET_GATE_D\nDgd d g OM_JFET_GATE_D\n.ends OM_PJFET_GP\n",
-    ".model OM_DRV_D D(IS=1e-9 N=1.3 RS=0.15)\n.model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)\n.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)\n.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)\n.subckt OM_DRV_L293D en12 a1 y1 g4 g5 y2 a2 vs en34 a3 y3 g12 g13 y4 a4 vcc\nRg1 g5 g4 20m\nRg2 g12 g4 20m\nRg3 g13 g4 20m\nRq vcc g4 500\nRqs vs g4 5k\nV1 v1 g4 1.0\n* nv is low while the logic supply is present\nRnv v1 nv 20k\nMnv nv vcc g4 g4 OM_DRV_IN W=4u L=1u\n* The 1 GOhm links from the input stages to the outputs carry no useful current. They keep a\n* settled input stage in proportion to the rest of the circuit when the solver checks its result.\nRnl nv y1 1e9\n* ne1 is low while en12 is high\nRe1 en12 g4 100k\nRp1 v1 ne1 20k\nMne1 ne1 en12 g4 g4 OM_DRV_IN W=4u L=1u\nRnl1 ne1 y1 1e9\n* ne2 is low while en34 is high\nRe2 en34 g4 100k\nRp2 v1 ne2 20k\nMne2 ne2 en34 g4 g4 OM_DRV_IN W=4u L=1u\nRnl2 ne2 y3 1e9\n* Half-bridge 1\nRa1 a1 g4 100k\nMpna1 na1 a1 v1 v1 OM_DRV_IP W=1u L=1u\nMnna1 na1 a1 g4 g4 OM_DRV_IN W=1u L=1u\nRna1 na1 y1 1e9\nGh1 hs1 gh1 v1 na1 3m\nGe1 gh1 hs1 ne1 g4 3m\nGv1 gh1 hs1 nv g4 3m\nGw1 gl1 g4 nv g4 3m\nRh1 gh1 hs1 1k\nGl1 g4 gl1 na1 ne1 3m\nRl1 gl1 g4 1k\nMh1 vs gh1 hs1 hs1 OM_DRV_N W=500u L=1u\nRx1 hs1 g4 1e6\nDh1 hs1 y1 OM_DRV_D\nDl1 y1 ls1 OM_DRV_D\nMl1 ls1 gl1 g4 g4 OM_DRV_N W=500u L=1u\nRw1 ls1 g4 1e6\nDc1 y1 vs OM_DRV_D\nDg1 g4 y1 OM_DRV_D\nRy1 y1 g4 1e7\nCo1 y1 g4 1n\n* Half-bridge 2\nRa2 a2 g4 100k\nMpna2 na2 a2 v1 v1 OM_DRV_IP W=1u L=1u\nMnna2 na2 a2 g4 g4 OM_DRV_IN W=1u L=1u\nRna2 na2 y2 1e9\nGh2 hs2 gh2 v1 na2 3m\nGe2 gh2 hs2 ne1 g4 3m\nGv2 gh2 hs2 nv g4 3m\nGw2 gl2 g4 nv g4 3m\nRh2 gh2 hs2 1k\nGl2 g4 gl2 na2 ne1 3m\nRl2 gl2 g4 1k\nMh2 vs gh2 hs2 hs2 OM_DRV_N W=500u L=1u\nRx2 hs2 g4 1e6\nDh2 hs2 y2 OM_DRV_D\nDl2 y2 ls2 OM_DRV_D\nMl2 ls2 gl2 g4 g4 OM_DRV_N W=500u L=1u\nRw2 ls2 g4 1e6\nDc2 y2 vs OM_DRV_D\nDg2 g4 y2 OM_DRV_D\nRy2 y2 g4 1e7\nCo2 y2 g4 1n\n* Half-bridge 3\nRa3 a3 g4 100k\nMpna3 na3 a3 v1 v1 OM_DRV_IP W=1u L=1u\nMnna3 na3 a3 g4 g4 OM_DRV_IN W=1u L=1u\nRna3 na3 y3 1e9\nGh3 hs3 gh3 v1 na3 3m\nGe3 gh3 hs3 ne2 g4 3m\nGv3 gh3 hs3 nv g4 3m\nGw3 gl3 g4 nv g4 3m\nRh3 gh3 hs3 1k\nGl3 g4 gl3 na3 ne2 3m\nRl3 gl3 g4 1k\nMh3 vs gh3 hs3 hs3 OM_DRV_N W=500u L=1u\nRx3 hs3 g4 1e6\nDh3 hs3 y3 OM_DRV_D\nDl3 y3 ls3 OM_DRV_D\nMl3 ls3 gl3 g4 g4 OM_DRV_N W=500u L=1u\nRw3 ls3 g4 1e6\nDc3 y3 vs OM_DRV_D\nDg3 g4 y3 OM_DRV_D\nRy3 y3 g4 1e7\nCo3 y3 g4 1n\n* Half-bridge 4\nRa4 a4 g4 100k\nMpna4 na4 a4 v1 v1 OM_DRV_IP W=1u L=1u\nMnna4 na4 a4 g4 g4 OM_DRV_IN W=1u L=1u\nRna4 na4 y4 1e9\nGh4 hs4 gh4 v1 na4 3m\nGe4 gh4 hs4 ne2 g4 3m\nGv4 gh4 hs4 nv g4 3m\nGw4 gl4 g4 nv g4 3m\nRh4 gh4 hs4 1k\nGl4 g4 gl4 na4 ne2 3m\nRl4 gl4 g4 1k\nMh4 vs gh4 hs4 hs4 OM_DRV_N W=500u L=1u\nRx4 hs4 g4 1e6\nDh4 hs4 y4 OM_DRV_D\nDl4 y4 ls4 OM_DRV_D\nMl4 ls4 gl4 g4 g4 OM_DRV_N W=500u L=1u\nRw4 ls4 g4 1e6\nDc4 y4 vs OM_DRV_D\nDg4 g4 y4 OM_DRV_D\nRy4 y4 g4 1e7\nCo4 y4 g4 1n\n.ends OM_DRV_L293D\n",
+    ".model OM_DRV_D D(IS=1e-9 N=1.3 RS=0.15)\n.model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)\n.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)\n.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)\n.subckt OM_DRV_L293D en12 a1 y1 g4 g5 y2 a2 vs en34 a3 y3 g12 g13 y4 a4 vcc\nRg1 g5 g4 20m\nRg2 g12 g4 20m\nRg3 g13 g4 20m\nRq vcc g4 500\nRqs vs g4 5k\nV1 v1 g4 1.0\n* nv is low while the logic supply is present\nRnv v1 nv 20k\nMnv nv vcc g4 g4 OM_DRV_IN W=4u L=1u\n* The 1 GOhm links from the input stages to the outputs carry no useful current. They keep a\n* settled input stage in proportion to the rest of the circuit when the solver checks its result.\nRnl nv y1 1e9\n* ne1 is low while en12 is high\nRe1 en12 g4 100k\nRp1 v1 ne1 20k\nMne1 ne1 en12 g4 g4 OM_DRV_IN W=4u L=1u\nRnl1 ne1 y1 1e9\n* ne2 is low while en34 is high\nRe2 en34 g4 100k\nRp2 v1 ne2 20k\nMne2 ne2 en34 g4 g4 OM_DRV_IN W=4u L=1u\nRnl2 ne2 y3 1e9\n* Half-bridge 1\nRa1 a1 g4 100k\nMpna1 na1 a1 v1 v1 OM_DRV_IP W=1u L=1u\nMnna1 na1 a1 g4 g4 OM_DRV_IN W=1u L=1u\nRna1 na1 y1 1e9\nGh1 hs1 gh1 v1 na1 3m\nGe1 gh1 hs1 ne1 g4 3m\nGv1 gh1 hs1 nv g4 3m\nGw1 gl1 g4 nv g4 3m\nRh1 gh1 hs1 1k\nGl1 g4 gl1 na1 ne1 3m\nRl1 gl1 g4 1k\nMh1 vs gh1 hs1 hs1 OM_DRV_N W=500u L=1u\nRx1 hs1 g4 1e6\nDh1 hs1 y1 OM_DRV_D\nDl1 y1 ls1 OM_DRV_D\nMl1 ls1 gl1 g4 g4 OM_DRV_N W=500u L=1u\nRw1 ls1 g4 1e6\nDc1 y1 vs OM_DRV_D\nDg1 g4 y1 OM_DRV_D\nRy1 y1 g4 1e7\n* Half-bridge 2\nRa2 a2 g4 100k\nMpna2 na2 a2 v1 v1 OM_DRV_IP W=1u L=1u\nMnna2 na2 a2 g4 g4 OM_DRV_IN W=1u L=1u\nRna2 na2 y2 1e9\nGh2 hs2 gh2 v1 na2 3m\nGe2 gh2 hs2 ne1 g4 3m\nGv2 gh2 hs2 nv g4 3m\nGw2 gl2 g4 nv g4 3m\nRh2 gh2 hs2 1k\nGl2 g4 gl2 na2 ne1 3m\nRl2 gl2 g4 1k\nMh2 vs gh2 hs2 hs2 OM_DRV_N W=500u L=1u\nRx2 hs2 g4 1e6\nDh2 hs2 y2 OM_DRV_D\nDl2 y2 ls2 OM_DRV_D\nMl2 ls2 gl2 g4 g4 OM_DRV_N W=500u L=1u\nRw2 ls2 g4 1e6\nDc2 y2 vs OM_DRV_D\nDg2 g4 y2 OM_DRV_D\nRy2 y2 g4 1e7\n* Half-bridge 3\nRa3 a3 g4 100k\nMpna3 na3 a3 v1 v1 OM_DRV_IP W=1u L=1u\nMnna3 na3 a3 g4 g4 OM_DRV_IN W=1u L=1u\nRna3 na3 y3 1e9\nGh3 hs3 gh3 v1 na3 3m\nGe3 gh3 hs3 ne2 g4 3m\nGv3 gh3 hs3 nv g4 3m\nGw3 gl3 g4 nv g4 3m\nRh3 gh3 hs3 1k\nGl3 g4 gl3 na3 ne2 3m\nRl3 gl3 g4 1k\nMh3 vs gh3 hs3 hs3 OM_DRV_N W=500u L=1u\nRx3 hs3 g4 1e6\nDh3 hs3 y3 OM_DRV_D\nDl3 y3 ls3 OM_DRV_D\nMl3 ls3 gl3 g4 g4 OM_DRV_N W=500u L=1u\nRw3 ls3 g4 1e6\nDc3 y3 vs OM_DRV_D\nDg3 g4 y3 OM_DRV_D\nRy3 y3 g4 1e7\n* Half-bridge 4\nRa4 a4 g4 100k\nMpna4 na4 a4 v1 v1 OM_DRV_IP W=1u L=1u\nMnna4 na4 a4 g4 g4 OM_DRV_IN W=1u L=1u\nRna4 na4 y4 1e9\nGh4 hs4 gh4 v1 na4 3m\nGe4 gh4 hs4 ne2 g4 3m\nGv4 gh4 hs4 nv g4 3m\nGw4 gl4 g4 nv g4 3m\nRh4 gh4 hs4 1k\nGl4 g4 gl4 na4 ne2 3m\nRl4 gl4 g4 1k\nMh4 vs gh4 hs4 hs4 OM_DRV_N W=500u L=1u\nRx4 hs4 g4 1e6\nDh4 hs4 y4 OM_DRV_D\nDl4 y4 ls4 OM_DRV_D\nMl4 ls4 gl4 g4 g4 OM_DRV_N W=500u L=1u\nRw4 ls4 g4 1e6\nDc4 y4 vs OM_DRV_D\nDg4 g4 y4 OM_DRV_D\nRy4 y4 g4 1e7\n.ends OM_DRV_L293D\n",
     ".model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)\n.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)\n.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)\n.subckt OM_DRV_L9110S oa vcc2 vcc3 ob g5 ia ib g8\nRv vcc3 vcc2 5m\nRg g8 g5 5m\nRq vcc2 g5 10k\nRia ia g5 100k\nRib ib g5 100k\nV1 v1 g5 1.0\nMpna na ia v1 v1 OM_DRV_IP W=1u L=1u\nMnna na ia g5 g5 OM_DRV_IN W=1u L=1u\nMpnb nb ib v1 v1 OM_DRV_IP W=1u L=1u\nMnnb nb ib g5 g5 OM_DRV_IN W=1u L=1u\nGha oa gha v1 na 3m\nRha gha oa 1k\nGla g5 gla na g5 3m\nRla gla g5 1k\nMha vcc2 gha oa oa OM_DRV_N W=555.6u L=1u\nMla oa gla g5 g5 OM_DRV_N W=1250u L=1u\nCoa oa g5 1n\nGhb ob ghb v1 nb 3m\nRhb ghb ob 1k\nGlb g5 glb nb g5 3m\nRlb glb g5 1k\nMhb vcc2 ghb ob ob OM_DRV_N W=555.6u L=1u\nMlb ob glb g5 g5 OM_DRV_N W=1250u L=1u\nCob ob g5 1n\n.ends OM_DRV_L9110S\n",
     ".subckt OM_LAMP_12V a b\nRfil a b 120\n.ends OM_LAMP_12V\n",
     ".subckt OM_LAMP_5V a b\nRfil a b 50\n.ends OM_LAMP_5V\n",
@@ -196,24 +196,25 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_LED_UV D(IS=1e-22 N=3.05 RS=5.5 CJO=20p BV=5 IBV=10u)\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.subckt OM_OPAMP_TL07X inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nRq vcc vee 18k\nRin inp inn 1e12\nRicm1 inp mid 1e12\nRicm2 inn mid 1e12\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 53.05e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 60\n.ends OM_OPAMP_TL07X\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.subckt OM_OPAMP_LM358 inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nRq vcc vee 40k\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 1e-3\nRgain gain mid 1e8\nCgain gain mid 159.15e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.4\nVlo lr1 vee 0.002\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 100\n.ends OM_OPAMP_LM358\n",
-    ".model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)\n.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)\n.subckt OM_COMP_OC inp inn vcc vee out\nRin inp inn 1e7\nRicm1 inp vee 1e9\nRicm2 inn vee 1e9\nRq vcc vee 12k\nGd vee g inn inp 5m\nRg g vee 1k\nCg g vee 200p\nIk vee g PULSE(0 20u 0 5n 5n 500n 1e6)\nM1 out g x vee OM_CMP_N0 W=1u L=1u\nM2 x vcc vee vee OM_CMP_PWR W=1u L=1u\nRx x vee 1e6\n.ends OM_COMP_OC\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_2940_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.86\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 160.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1k\nRb out gndp 100k\n.ends OM_REG_2940_5V\n",
-    ".model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)\n.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)\n.subckt OM_COMP_311 emit inp inn vee bal strb col vcc\nRin inp inn 1e7\nRicm1 inp vee 1e9\nRicm2 inn vee 1e9\nRq vcc vee 6k\nRbal vcc bal 10k\nRstrb vcc strb 10k\nEmid mid vee vcc vee 0.5\n* Three transistors in series: input balance, strobe and supply. Their gate drives ride on EMIT.\nGd emit g1 inn inp 5m\nRg1 g1 emit 1k\nCg1 g1 emit 200p\nIk emit g1 PULSE(0 20u 0 5n 5n 500n 1e6)\nGst emit g2 strb mid 1m\nRg2 g2 emit 1k\nGpw emit g3 vcc vee 1m\nRg3 g3 emit 1k\nM1 col g1 n1 emit OM_CMP_N0 W=1u L=1u\nM2 n1 g2 n2 emit OM_CMP_N0 W=1u L=1u\nM3 n2 g3 emit emit OM_CMP_PWR W=1.5u L=1u\nRn1 n1 emit 1e6\nRn2 n2 emit 1e6\nRcol col emit 1e8\n.ends OM_COMP_311\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_317 in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_317\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_337 in adj out\nVref adj nr 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl adj nfl 0.055\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRadj in adj 1e6\nMadj adj in in in OM_REG_ADJ W=1.3u L=1u\nRb out adj 1e6\n.ends OM_REG_337\n",
+    ".model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)\n.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)\n.subckt OM_COMP_OC inp inn vcc vee out\nRin inp inn 1e7\nRicm1 inp vee 1e9\nRicm2 inn vee 1e9\nRq vcc vee 12k\nGd x g inn inp 5m\nRg g x 4k\nCg g x 50p\nIk x g PULSE(0 20u 0 5n 5n 500n 1e6)\nM1 out g x vee OM_CMP_N0 W=1u L=1u\nM2 x vcc vee vee OM_CMP_PWR W=1u L=1u\nRx x vee 1e6\n.ends OM_COMP_OC\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_2940_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.86\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 160.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1k\nRb out gndp 100k\n.ends OM_REG_2940_5V\n",
+    ".model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)\n.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)\n.subckt OM_COMP_311 emit inp inn vee bal strb col vcc\nRin inp inn 1e7\nRicm1 inp vee 1e9\nRicm2 inn vee 1e9\nRq vcc vee 6k\nRbal vcc bal 10k\nRstrb vcc strb 10k\nEmid mid vee vcc vee 0.5\n* Three transistors in series: input balance, strobe and supply. Each gate drive rides on its\n* transistor's source or on EMIT.\nGd n1 g1 inn inp 5m\nRg1 g1 n1 4k\nCg1 g1 n1 50p\nIk n1 g1 PULSE(0 20u 0 5n 5n 500n 1e6)\nGst emit g2 strb mid 1m\nRg2 g2 emit 1k\nGpw emit g3 vcc vee 1m\nRg3 g3 emit 1k\nM1 col g1 n1 emit OM_CMP_N0 W=1u L=1u\nM2 n1 g2 n2 emit OM_CMP_N0 W=1u L=1u\nM3 n2 g3 emit emit OM_CMP_PWR W=1.5u L=1u\nRn1 n1 emit 1e6\nRn2 n2 emit 1e6\nRcol col emit 1e8\n.ends OM_COMP_311\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_317 in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.0525\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_317\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_337 in adj out\nVref adj nr 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl adj nfl 0.0525\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRadj in adj 1e6\nMadj adj in in in OM_REG_ADJ W=1.3u L=1u\nRb out adj 1e6\n.ends OM_REG_337\n",
     ".model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)\n.subckt OM_SENS_LM35 vcc out gndp\nRq vcc gndp 80k\nVout n1 gndp 0.25\nM1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u\nRout n2 out 10\nRpd out gndp 1e6\n.ends OM_SENS_LM35\n",
+    ".model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)\n.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.03 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.03 KP=0.2 LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)\n.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc\n* 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.\nRq vcc gndp 1.9k\nRdiv1 vcc ctrl 5k\nRdiv2 ctrl vlo 5k\nRdiv3 vlo gndp 5k\nRtrig trig gndp 1e7\nRthr thr gndp 1e7\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\nVhf hf gndp 0.5\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* It regenerates in about 2 us, so a slow RC ramp cannot leave it half switched.\nCq q gndp 200p\nRz q out 1e9\nGkq gndp q q hf 100u\nMaq q q v1 gndp OM_LCH W=1u L=1u\nMbq gndp gndp q gndp OM_LCH W=1u L=1u\n* THR above the upper threshold clears it\nGt gndp ct thr ctrl 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 2k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 400\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\nMdis dis qb gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.subckt OM_OPAMP_741 inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nRq vcc vee 15k\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 159.15e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OM_OPAMP_741\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1200\nRb out gndp 100k\n.ends OM_REG_78_5V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_6V in gndp out\nVref nr gndp 6.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1300\nRb out gndp 100k\n.ends OM_REG_78_6V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_8V in gndp out\nVref nr gndp 8.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1500\nRb out gndp 100k\n.ends OM_REG_78_8V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_9V in gndp out\nVref nr gndp 9.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1600\nRb out gndp 100k\n.ends OM_REG_78_9V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_12V in gndp out\nVref nr gndp 12.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1900\nRb out gndp 100k\n.ends OM_REG_78_12V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_15V in gndp out\nVref nr gndp 15.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 2200\nRb out gndp 100k\n.ends OM_REG_78_15V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_18V in gndp out\nVref nr gndp 18.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 2500\nRb out gndp 100k\n.ends OM_REG_78_18V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_24V in gndp out\nVref nr gndp 24.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 3100\nRb out gndp 100k\n.ends OM_REG_78_24V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79_5V in gndp out\nVref gndp nr 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.055\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 5k\nRb out gndp 100k\n.ends OM_REG_79_5V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79_12V in gndp out\nVref gndp nr 12.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.055\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 12k\nRb out gndp 100k\n.ends OM_REG_79_12V\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79_15V in gndp out\nVref gndp nr 15.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.055\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 15k\nRb out gndp 100k\n.ends OM_REG_79_15V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1200\nRb out gndp 100k\n.ends OM_REG_78_5V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_6V in gndp out\nVref nr gndp 6.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1300\nRb out gndp 100k\n.ends OM_REG_78_6V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_8V in gndp out\nVref nr gndp 8.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1500\nRb out gndp 100k\n.ends OM_REG_78_8V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_9V in gndp out\nVref nr gndp 9.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1600\nRb out gndp 100k\n.ends OM_REG_78_9V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_12V in gndp out\nVref nr gndp 12.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 1900\nRb out gndp 100k\n.ends OM_REG_78_12V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_15V in gndp out\nVref nr gndp 15.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 2200\nRb out gndp 100k\n.ends OM_REG_78_15V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_18V in gndp out\nVref nr gndp 18.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 2500\nRb out gndp 100k\n.ends OM_REG_78_18V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_78_24V in gndp out\nVref nr gndp 24.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 3100\nRb out gndp 100k\n.ends OM_REG_78_24V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79_5V in gndp out\nVref gndp nr 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.049\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 5k\nRb out gndp 100k\n.ends OM_REG_79_5V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79_12V in gndp out\nVref gndp nr 12.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.049\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 12k\nRb out gndp 100k\n.ends OM_REG_79_12V\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_79_15V in gndp out\nVref gndp nr 15.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl gndp nfl 0.049\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRq in gndp 15k\nRb out gndp 100k\n.ends OM_REG_79_15V\n",
     ".model OM_RECT D(IS=15n N=1.9 RS=0.04 CJO=25p VJ=0.7 M=0.4 TT=2u)\n",
     ".model OM_NPN_B NPN(IS=10f BF=280 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
     ".model OM_PNP_A PNP(IS=10f BF=150 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
@@ -221,19 +222,18 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_PNP_C PNP(IS=10f BF=500 VAF=60 IKF=0.07 RB=25 CJE=15p CJC=5p TF=600p)\n",
     ".model OM_NPN_C NPN(IS=10f BF=500 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
     ".model OM_NPN_A NPN(IS=10f BF=150 VAF=80 IKF=0.08 RB=20 CJE=12p CJC=4p TF=500p)\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_2950_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.74\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 16.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 60k\nRb out gndp 100k\n.ends OM_REG_2950_3V3\n",
-    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)\n.subckt OM_OPTO_CTR130 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0065\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR130\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_2950_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.74\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 16.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 60k\nRb out gndp 100k\n.ends OM_REG_2950_3V3\n",
     ".model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)\n.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)\n.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)\n.subckt OM_DRV_TC4420 vdd1 in g4 g5 o6 o7 vdd8\nRv vdd8 vdd1 5m\nRg g5 g4 5m\nRo o7 o6 5m\nRin in g4 1e6\nRq vdd1 g4 20k\nV1 v1 g4 1.0\nMpna na in v1 v1 OM_DRV_IP W=1u L=1u\nMnna na in g4 g4 OM_DRV_IN W=1u L=1u\nGha o6 gha v1 na 3m\nRha gha o6 1k\nGla g4 gla na g4 3m\nRla gla g4 1k\nMha vdd1 gha o6 o6 OM_DRV_N W=238.1u L=1u\nMla o6 gla g4 g4 OM_DRV_N W=333.3u L=1u\nCoa o6 g4 1n\n.ends OM_DRV_TC4420\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1700_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.54\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 30.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 3e6\nRb out gndp 100k\n.ends OM_REG_1700_3V3\n",
-    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1700_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.54\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.055\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 30.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 3e6\nRb out gndp 100k\n.ends OM_REG_1700_5V\n",
-    ".model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)\n.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)\n.subckt OM_COMP_PP inp inn vcc vee out\nRin inp inn 1e10\nRicm1 inp vee 1e10\nRicm2 inn vee 1e10\nRq vcc vee 1e6\nGu out gh inp inn 5m\nRu gh out 1k\nCu gh out 200p\nRhi vcc y1 40\nM1 y1 gh out out OM_CMP_N0 W=1u L=1u\nGd vee g inn inp 5m\nRg g vee 1k\nCg g vee 200p\nIk vee g PULSE(0 20u 0 5n 5n 500n 1e6)\nM2 out g x vee OM_CMP_N0 W=1u L=1u\nM3 x vcc vee vee OM_CMP_PWR W=1u L=1u\nRx x vee 1e6\n.ends OM_COMP_PP\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1700_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.54\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 30.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 3e6\nRb out gndp 100k\n.ends OM_REG_1700_3V3\n",
+    ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.subckt OM_REG_1700_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.54\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 30.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRq in gndp 3e6\nRb out gndp 100k\n.ends OM_REG_1700_5V\n",
+    ".model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)\n.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)\n.subckt OM_COMP_PP inp inn vcc vee out\nRin inp inn 1e10\nRicm1 inp vee 1e10\nRicm2 inn vee 1e10\nRq vcc vee 1e6\nGu out gh inp inn 5m\nRu gh out 4k\nCu gh out 50p\nRhi vcc y1 40\nM1 y1 gh out out OM_CMP_N0 W=1u L=1u\nGd x g inn inp 5m\nRg g x 4k\nCg g x 50p\nIk x g PULSE(0 20u 0 5n 5n 500n 1e6)\nM2 out g x vee OM_CMP_N0 W=1u L=1u\nM3 x vcc vee vee OM_CMP_PWR W=1u L=1u\nRx x vee 1e6\n.ends OM_COMP_PP\n",
     ".model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)\n.subckt OM_SENS_TMP36 vcc out gndp\nRq vcc gndp 100k\nVout n1 gndp 0.75\nM1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u\nRout n2 out 50\nRpd out gndp 1e6\n.ends OM_SENS_TMP36\n",
     ".subckt OM_MIC_ELECTRET p n\nMmic p n n n OM_MIC_JFET\nCmic p n 100p\n.ends OM_MIC_ELECTRET\n.model OM_MIC_JFET NMOS(LEVEL=1 VTO=-0.6 KP=1.67m LAMBDA=0.01)\n",
     ".model MOSFET_NMOS_ENH_MOD NMOS(\n+ LEVEL=1 VTO=2.0 KP=0.12 LAMBDA=0.01 RD=1.0 RS=0.5\n+ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)\n.subckt MOSFET_NMOS_ENH d g s\nM1 d g s s MOSFET_NMOS_ENH_MOD\n.ends MOSFET_NMOS_ENH\n",
     ".model MOSFET_PMOS_ENH_MOD PMOS(\n+ LEVEL=1 VTO=-2.0 KP=0.06 LAMBDA=0.01 RD=1.5 RS=0.8\n+ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)\n.subckt MOSFET_PMOS_ENH d g s\nM1 d g s s MOSFET_PMOS_ENH_MOD\n.ends MOSFET_PMOS_ENH\n",
     ".model OM_MOV_22V D(IS=1e-10 N=1.5 RS=0.5 CJO=400p BV=22 IBV=1m)\n.subckt OM_VARISTOR_22V a b\nD1 a mid OM_MOV_22V\nD2 b mid OM_MOV_22V\nR1 mid a 1e9\nR2 mid b 1e9\n.ends OM_VARISTOR_22V\n",
     ".model OM_MOV_470V D(IS=1e-10 N=1.5 RS=0.8 CJO=250p BV=470 IBV=1m)\n.subckt OM_VARISTOR_470V a b\nD1 a mid OM_MOV_470V\nD2 b mid OM_MOV_470V\nR1 mid a 1e9\nR2 mid b 1e9\n.ends OM_VARISTOR_470V\n",
-    ".model OM_RECT_UFAST_3A D(IS=1.5e-8 N=1.92 RS=0.028 CJO=32p VJ=0.7 M=0.33 TT=75n BV=600 IBV=20u)\n",
+    ".model OM_RECT_UFAST_3A D(IS=1.5e-8 N=1.92 RS=0.028 CJO=32p VJ=0.7 M=0.33 TT=75n BV=1100 IBV=20u)\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.subckt OM_OPAMP_AUDIO inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nRq vcc vee 5k\nRin inp inn 3e5\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 2e-3\nRgain gain mid 5e7\nCgain gain mid 31.83e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 30\n.ends OM_OPAMP_AUDIO\n",
     ".subckt OM_NTC_100K a b\nR1 a b 100k\n.ends OM_NTC_100K\n",
     ".subckt OM_NTC_10K a b\nR1 a b 10k\n.ends OM_NTC_10K\n",
@@ -244,14 +244,17 @@ static SPICE_DECKS: &[&str] = &[
     ".model OPAMP_JFET_CLAMP D(IS=1e-12 N=1 RS=1)\n.subckt OPAMP_JFET inp inn vcc vee out\n* Stiff mid-supply reference: output return current must not shift the clamps.\nEmid mid vee vcc vee 0.5\n* DC supply path and 120 uA idle current at a 24 V supply span.\nRq vcc vee 200k\n* High-impedance JFET input stage\nRin inp inn 1e12\nRicm1 inp mid 1e12\nRicm2 inn mid 1e12\n* Dominant-pole gain stage: gm = 1 mS, Rgain = 200 MOhm -> A_OL = 2e5,\n* f_p = 15 Hz -> Cgain = 53.0516 pF -> GBW = 3 MHz\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 53.0516e-12\n* Supply-referenced rail clamps (~1.5 V headroom on +/-12 V supplies)\nEhi vhi mid vcc mid 0.875\nElo vlo mid vee mid 0.875\nDcp gain vhi OPAMP_JFET_CLAMP\nDcn vlo gain OPAMP_JFET_CLAMP\n* Buffered output stage with 100 Ohm output resistance\nEout out_int mid gain mid 1.0\nRout out_int out 100\n.ends OPAMP_JFET\n",
     ".model OPTO_LED D(IS=5e-14 N=1.8 RS=1 CJO=20e-12 BV=6 IBV=1e-5)\n.model OPTO_PT NPN(\n+ IS=1e-14 BF=200 NF=1.0 VAF=100 IKF=0.1\n+ BR=5 NR=1.0 RB=10 RC=5 RE=0.5\n+ CJE=10e-12 VJE=0.75 MJE=0.35 TF=1e-9\n+ CJC=20e-12 VJC=0.75 MJC=0.33 TR=1e-6)\n.subckt OPTO_NPN a k e c\n* Zero-volt source senses the LED forward current.\nVsense a a1 0\nDled a1 k OPTO_LED\n* Photocurrent from collector into the base, proportional to the LED current.\nFph c b Vsense 0.005\nQpt c b e OPTO_PT\n* Isolation leakage keeps both sides DC-defined when one side floats.\nRiso a e 1e12\n.ends OPTO_NPN\n",
     ".model OM_TVS_UNI_BR15V D(IS=5e-11 N=1.3 RS=0.186 CJO=420p BV=15.0 IBV=1m)\n",
-    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)\n.subckt OM_OPTO_CTR400 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.020\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR400\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO_CTR120 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0071\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR120\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO_CTR195 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0105\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR195\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO_CTR300 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0155\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR300\n",
+    ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO_CTR450 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0225\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR450\n",
     ".subckt OM_RTD_PT100 a b\nR1 a b 109.73\n.ends OM_RTD_PT100\n",
     ".subckt OM_RTD_PT1000 a b\nR1 a b 1097.3\n.ends OM_RTD_PT1000\n",
     ".subckt OM_PTC_1K a b\nR1 a b 1k\n.ends OM_PTC_1K\n",
     ".subckt OM_PTC_FUSE_500MA a b\nRf a b 0.45\n.ends OM_PTC_FUSE_500MA\n",
     ".model OM_RLY_12V_NO SW(RON=0.05 ROFF=1e8 VT=5.2 VH=3.4)\n.subckt OM_RELAY_SPST_12V c1 c2 com no\nRcoil c1 n1 400\nLcoil n1 c2 0.55\nSno1 com no c1 n1 OM_RLY_12V_NO\nSno2 com no n1 c1 OM_RLY_12V_NO\n.ends OM_RELAY_SPST_12V\n",
     ".model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.2 VH=1.4)\n.subckt OM_RELAY_SPST_5V c1 c2 com no\nRcoil c1 n1 70\nLcoil n1 c2 0.12\nSno1 com no c1 n1 OM_RLY_5V_NO\nSno2 com no n1 c1 OM_RLY_5V_NO\n.ends OM_RELAY_SPST_5V\n",
-    ".model OM_SCHOTTKY_5A D(IS=4.5e-5 N=1.15 RS=0.025 CJO=350p VJ=0.45 M=0.40 TT=5n BV=60 IBV=1m)\n",
+    ".model OM_SCHOTTKY_5A D(IS=4.5e-5 N=1.15 RS=0.025 CJO=350p VJ=0.45 M=0.40 TT=5n BV=70 IBV=1m)\n",
     ".model OM_TVS_UNI_12V D(IS=5e-11 N=1.3 RS=0.164 CJO=450p BV=14.0 IBV=1m)\n",
     ".model OM_TVS_HALF_12V D(IS=5e-11 N=1.3 RS=0.0769 CJO=450p BV=13.4 IBV=1m)\n.subckt OM_TVS_BI_12V a b\nD1 a mid OM_TVS_HALF_12V\nD2 b mid OM_TVS_HALF_12V\nR1 mid a 1e9\nR2 mid b 1e9\n.ends OM_TVS_BI_12V\n",
     ".model OM_TVS_UNI_15V D(IS=5e-11 N=1.3 RS=0.233 CJO=380p BV=17.6 IBV=1m)\n",
@@ -311,12 +314,12 @@ static PART_1N4001G_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4001G_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -334,12 +337,12 @@ static PART_1N4004G_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4004G_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -357,12 +360,12 @@ static PART_1N4007G_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4007G_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -380,12 +383,12 @@ static PART_1N4448_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4448_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -403,12 +406,12 @@ static PART_1N4728A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4728A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -426,12 +429,12 @@ static PART_1N4732A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4732A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -449,12 +452,12 @@ static PART_1N4733A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4733A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -472,12 +475,12 @@ static PART_1N4735A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4735A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -495,12 +498,12 @@ static PART_1N4739A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4739A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -518,12 +521,12 @@ static PART_1N4742A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4742A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -541,12 +544,12 @@ static PART_1N4744A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4744A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -564,12 +567,12 @@ static PART_1N4749A_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N4749A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -587,12 +590,12 @@ static PART_1N5400_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5400_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -610,12 +613,12 @@ static PART_1N5401_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5401_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -633,12 +636,12 @@ static PART_1N5402_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5402_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -656,12 +659,12 @@ static PART_1N5404_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5404_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -679,12 +682,12 @@ static PART_1N5406_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5406_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -702,12 +705,12 @@ static PART_1N5408_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5408_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -725,12 +728,12 @@ static PART_1N5711_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5711_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -748,12 +751,12 @@ static PART_1N5817_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5817_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -771,12 +774,12 @@ static PART_1N5818_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5818_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -794,12 +797,12 @@ static PART_1N5819_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5819_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -817,12 +820,12 @@ static PART_1N5820_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5820_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -840,12 +843,12 @@ static PART_1N5821_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5821_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -863,12 +866,12 @@ static PART_1N5822_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N5822_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -886,12 +889,12 @@ static PART_1N914_LOCAL_PINS: &[Pt] = &[
 
 static PART_1N914_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -1955,12 +1958,12 @@ static PART_6A10_LOCAL_PINS: &[Pt] = &[
 
 static PART_6A10_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -3740,12 +3743,12 @@ static PART_BAT42_LOCAL_PINS: &[Pt] = &[
 
 static PART_BAT42_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -3763,12 +3766,12 @@ static PART_BAT43_LOCAL_PINS: &[Pt] = &[
 
 static PART_BAT43_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -3809,12 +3812,12 @@ static PART_BAT85_LOCAL_PINS: &[Pt] = &[
 
 static PART_BAT85_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -4137,12 +4140,12 @@ static PART_BAV21_LOCAL_PINS: &[Pt] = &[
 
 static PART_BAV21_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -4189,12 +4192,12 @@ static PART_BB139_LOCAL_PINS: &[Pt] = &[
 
 static PART_BB139_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -4212,12 +4215,12 @@ static PART_BB910_LOCAL_PINS: &[Pt] = &[
 
 static PART_BB910_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -4808,12 +4811,12 @@ static PART_BPW34_LOCAL_PINS: &[Pt] = &[
 
 static PART_BPW34_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -4831,12 +4834,12 @@ static PART_BPW41N_LOCAL_PINS: &[Pt] = &[
 
 static PART_BPW41N_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5267,12 +5270,12 @@ static PART_BZX55C10V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C10V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5290,12 +5293,12 @@ static PART_BZX55C11V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C11V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5313,12 +5316,12 @@ static PART_BZX55C12V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C12V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5336,12 +5339,12 @@ static PART_BZX55C13V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C13V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5359,12 +5362,12 @@ static PART_BZX55C15V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C15V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5382,12 +5385,12 @@ static PART_BZX55C16V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C16V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5405,12 +5408,12 @@ static PART_BZX55C18V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C18V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5428,12 +5431,12 @@ static PART_BZX55C20V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C20V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5451,12 +5454,12 @@ static PART_BZX55C22V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C22V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5474,12 +5477,12 @@ static PART_BZX55C24V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C24V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5497,12 +5500,12 @@ static PART_BZX55C27V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C27V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5520,12 +5523,12 @@ static PART_BZX55C2V4_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C2V4_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5543,12 +5546,12 @@ static PART_BZX55C2V7_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C2V7_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5566,12 +5569,12 @@ static PART_BZX55C30V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C30V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5589,12 +5592,12 @@ static PART_BZX55C33V_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C33V_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5612,12 +5615,12 @@ static PART_BZX55C3V0_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C3V0_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5635,12 +5638,12 @@ static PART_BZX55C3V3_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C3V3_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5658,12 +5661,12 @@ static PART_BZX55C3V6_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C3V6_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5681,12 +5684,12 @@ static PART_BZX55C3V9_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C3V9_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5704,12 +5707,12 @@ static PART_BZX55C4V3_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C4V3_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5727,12 +5730,12 @@ static PART_BZX55C4V7_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C4V7_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5750,12 +5753,12 @@ static PART_BZX55C5V1_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C5V1_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5773,12 +5776,12 @@ static PART_BZX55C5V6_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C5V6_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5796,12 +5799,12 @@ static PART_BZX55C6V2_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C6V2_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5819,12 +5822,12 @@ static PART_BZX55C6V8_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C6V8_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5842,12 +5845,12 @@ static PART_BZX55C7V5_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C7V5_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5865,12 +5868,12 @@ static PART_BZX55C8V2_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C8V2_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -5888,12 +5891,12 @@ static PART_BZX55C9V1_LOCAL_PINS: &[Pt] = &[
 
 static PART_BZX55C9V1_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -7028,12 +7031,12 @@ static PART_FR104_LOCAL_PINS: &[Pt] = &[
 
 static PART_FR104_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -7051,12 +7054,12 @@ static PART_FR107_LOCAL_PINS: &[Pt] = &[
 
 static PART_FR107_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -7369,12 +7372,12 @@ static PART_HER108_LOCAL_PINS: &[Pt] = &[
 
 static PART_HER108_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9272,12 +9275,12 @@ static PART_LED_H0603_HBLUE_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0603_HBLUE_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9295,12 +9298,12 @@ static PART_LED_H0603_HGREEN_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0603_HGREEN_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9318,12 +9321,12 @@ static PART_LED_H0603_HRED_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0603_HRED_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9341,12 +9344,12 @@ static PART_LED_H0603_HWHITE_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0603_HWHITE_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9364,12 +9367,12 @@ static PART_LED_H0603_HYELLOW_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0603_HYELLOW_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9387,12 +9390,12 @@ static PART_LED_H0805_HBLUE_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0805_HBLUE_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9410,12 +9413,12 @@ static PART_LED_H0805_HGREEN_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0805_HGREEN_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9433,12 +9436,12 @@ static PART_LED_H0805_HRED_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_H0805_HRED_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9456,12 +9459,12 @@ static PART_LED_HAMBER_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HAMBER_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9479,12 +9482,12 @@ static PART_LED_HBLUE_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HBLUE_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9502,12 +9505,12 @@ static PART_LED_HGREEN_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HGREEN_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9525,12 +9528,12 @@ static PART_LED_HHP_HWHITE_H1W_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HHP_HWHITE_H1W_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9548,12 +9551,12 @@ static PART_LED_HIR_H850NM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HIR_H850NM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9571,12 +9574,12 @@ static PART_LED_HIR_H940NM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HIR_H940NM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9594,12 +9597,12 @@ static PART_LED_HPUREGREEN_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HPUREGREEN_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9617,12 +9620,12 @@ static PART_LED_HRED_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HRED_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9640,12 +9643,12 @@ static PART_LED_HUV_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HUV_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9663,12 +9666,12 @@ static PART_LED_HWARMWHITE_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HWARMWHITE_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9686,12 +9689,12 @@ static PART_LED_HWHITE_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HWHITE_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -9709,12 +9712,12 @@ static PART_LED_HYELLOW_H5MM_LOCAL_PINS: &[Pt] = &[
 
 static PART_LED_HYELLOW_H5MM_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11521,12 +11524,12 @@ static PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11544,12 +11547,12 @@ static PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11567,12 +11570,12 @@ static PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11590,12 +11593,12 @@ static PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11613,12 +11616,12 @@ static PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11776,12 +11779,12 @@ static PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -11974,12 +11977,12 @@ static PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -12102,12 +12105,12 @@ static PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_LOCAL_PINS: &[Pt] = &[
 
 static PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -12523,12 +12526,12 @@ static PART_MBR140_LOCAL_PINS: &[Pt] = &[
 
 static PART_MBR140_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -13674,12 +13677,12 @@ static PART_MUR120_LOCAL_PINS: &[Pt] = &[
 
 static PART_MUR120_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -13697,12 +13700,12 @@ static PART_MUR460_LOCAL_PINS: &[Pt] = &[
 
 static PART_MUR460_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -13720,12 +13723,12 @@ static PART_MV209_LOCAL_PINS: &[Pt] = &[
 
 static PART_MV209_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -14652,12 +14655,12 @@ static PART_P600J_LOCAL_PINS: &[Pt] = &[
 
 static PART_P600J_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -14675,12 +14678,12 @@ static PART_P6KE15A_LOCAL_PINS: &[Pt] = &[
 
 static PART_P6KE15A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15492,12 +15495,12 @@ static PART_S1M_LOCAL_PINS: &[Pt] = &[
 
 static PART_S1M_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15515,12 +15518,12 @@ static PART_S3M_LOCAL_PINS: &[Pt] = &[
 
 static PART_S3M_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15688,12 +15691,12 @@ static PART_SB540_LOCAL_PINS: &[Pt] = &[
 
 static PART_SB540_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15711,12 +15714,12 @@ static PART_SB560_LOCAL_PINS: &[Pt] = &[
 
 static PART_SB560_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15814,12 +15817,12 @@ static PART_SFH203_LOCAL_PINS: &[Pt] = &[
 
 static PART_SFH203_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15968,12 +15971,12 @@ static PART_SMBJ12A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ12A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -15991,12 +15994,12 @@ static PART_SMBJ12CA_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ12CA_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16014,12 +16017,12 @@ static PART_SMBJ15A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ15A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16037,12 +16040,12 @@ static PART_SMBJ18A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ18A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16060,12 +16063,12 @@ static PART_SMBJ24A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ24A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16083,12 +16086,12 @@ static PART_SMBJ24CA_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ24CA_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16106,12 +16109,12 @@ static PART_SMBJ33A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ33A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16129,12 +16132,12 @@ static PART_SMBJ5_D0A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ5_D0A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16152,12 +16155,12 @@ static PART_SMBJ5_D0CA_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ5_D0CA_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16175,12 +16178,12 @@ static PART_SMBJ6_D8A_LOCAL_PINS: &[Pt] = &[
 
 static PART_SMBJ6_D8A_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16637,12 +16640,12 @@ static PART_SS14_LOCAL_PINS: &[Pt] = &[
 
 static PART_SS14_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16660,12 +16663,12 @@ static PART_SS24_LOCAL_PINS: &[Pt] = &[
 
 static PART_SS24_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -16683,12 +16686,12 @@ static PART_SS34_LOCAL_PINS: &[Pt] = &[
 
 static PART_SS34_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -18444,12 +18447,12 @@ static PART_UF4001_LOCAL_PINS: &[Pt] = &[
 
 static PART_UF4001_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -18467,12 +18470,12 @@ static PART_UF4004_LOCAL_PINS: &[Pt] = &[
 
 static PART_UF4004_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -18490,12 +18493,12 @@ static PART_UF4007_LOCAL_PINS: &[Pt] = &[
 
 static PART_UF4007_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -18513,12 +18516,12 @@ static PART_UF5408_LOCAL_PINS: &[Pt] = &[
 
 static PART_UF5408_PINS: &[BuiltinPin] = &[
     BuiltinPin {
-        number: "1",
+        number: "2",
         name: "a",
         role: PinRole::Passive,
     },
     BuiltinPin {
-        number: "2",
+        number: "1",
         name: "k",
         role: PinRole::Passive,
     },
@@ -20046,9 +20049,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4001g",
         source_id: "omnia:1n4001g",
         content_hash: [
-            0xc1, 0x91, 0x3b, 0x36, 0xd0, 0x57, 0x8a, 0x62, 0x4e, 0x73, 0xf6, 0x2f, 0xd3, 0x1d,
-            0xe4, 0x65, 0x42, 0x5a, 0x25, 0xfc, 0x92, 0x0b, 0x39, 0x30, 0xc8, 0x53, 0xce, 0x90,
-            0x3a, 0x67, 0x60, 0x11,
+            0x64, 0xa6, 0x92, 0x0b, 0xaa, 0x88, 0xce, 0x7c, 0xeb, 0xe6, 0xcb, 0x89, 0xa9, 0x0d,
+            0x9f, 0x04, 0xf4, 0x2e, 0x12, 0x23, 0x2d, 0x4e, 0x52, 0x39, 0x99, 0x0b, 0x91, 0x86,
+            0x09, 0x62, 0x46, 0x44,
         ],
         name: "1N4001G",
         category: "Diodes",
@@ -20063,8 +20066,8 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
-        symbol_default: false,
+        symbol: SymbolId(125),
+        symbol_default: true,
         local_pins: PART_1N4001G_LOCAL_PINS,
         local_bounds: Rect {
             min: Pt {
@@ -20095,9 +20098,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4004g",
         source_id: "omnia:1n4004g",
         content_hash: [
-            0xf9, 0x3b, 0x00, 0x25, 0xa6, 0x50, 0xc4, 0xcf, 0x0a, 0xa0, 0x1c, 0x73, 0x12, 0xa4,
-            0x9f, 0xe2, 0xb2, 0x03, 0x32, 0x0a, 0xf9, 0x46, 0x08, 0x1a, 0x08, 0x61, 0xe0, 0x4f,
-            0x24, 0x76, 0x16, 0x01,
+            0xa1, 0xa0, 0x29, 0x8d, 0x8d, 0x4b, 0x6d, 0xec, 0xb6, 0xb5, 0x9a, 0xde, 0x0c, 0xa1,
+            0xf4, 0x52, 0xce, 0x86, 0x0d, 0xcb, 0xf3, 0x45, 0x44, 0x72, 0x90, 0x60, 0x57, 0xaf,
+            0x35, 0x6a, 0x5a, 0x5b,
         ],
         name: "1N4004G",
         category: "Diodes",
@@ -20112,7 +20115,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N4004G_LOCAL_PINS,
         local_bounds: Rect {
@@ -20144,9 +20147,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4007g",
         source_id: "omnia:1n4007g",
         content_hash: [
-            0x94, 0x99, 0x89, 0x89, 0xea, 0x28, 0x69, 0x59, 0xfc, 0xd5, 0x6a, 0x38, 0x29, 0xe1,
-            0x1e, 0x41, 0x84, 0x27, 0x85, 0xed, 0xf9, 0x36, 0xcf, 0xad, 0x4a, 0xc5, 0x41, 0x5e,
-            0xa5, 0x9b, 0xbd, 0x07,
+            0xa4, 0x92, 0x1b, 0xe4, 0xa7, 0xde, 0x2b, 0x4a, 0x9e, 0x5f, 0xb7, 0x33, 0xf9, 0x1d,
+            0xf6, 0x3e, 0xec, 0xe6, 0x53, 0x78, 0x1a, 0x36, 0x5c, 0x7e, 0x97, 0x5d, 0xa2, 0x16,
+            0x9d, 0x6f, 0x8d, 0x52,
         ],
         name: "1N4007G",
         category: "Diodes",
@@ -20161,7 +20164,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N4007G_LOCAL_PINS,
         local_bounds: Rect {
@@ -20193,9 +20196,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4448",
         source_id: "omnia:1n4448",
         content_hash: [
-            0x01, 0x62, 0x9b, 0xcc, 0xa0, 0xcf, 0x9c, 0xdf, 0xb1, 0x96, 0xce, 0xd4, 0x8d, 0x05,
-            0xb2, 0x14, 0x22, 0xce, 0x2b, 0xb2, 0x12, 0x08, 0x50, 0x6a, 0xe2, 0x4d, 0xee, 0xde,
-            0xa4, 0x67, 0x97, 0x11,
+            0xd1, 0xa7, 0x25, 0xea, 0x03, 0x9d, 0xfb, 0x44, 0xc8, 0xe1, 0x29, 0x55, 0x09, 0x37,
+            0x8b, 0x20, 0x21, 0x49, 0x79, 0xc2, 0x72, 0x0d, 0x2f, 0x1c, 0xf3, 0x26, 0x6f, 0x5d,
+            0xa0, 0xc0, 0x94, 0x9c,
         ],
         name: "1N4448",
         category: "Diodes",
@@ -20209,7 +20212,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N4448_LOCAL_PINS,
         local_bounds: Rect {
@@ -20241,9 +20244,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4728a",
         source_id: "omnia:1n4728a",
         content_hash: [
-            0x86, 0x3c, 0xa9, 0xe4, 0x5d, 0x2f, 0x14, 0x77, 0xbb, 0x00, 0xda, 0x6c, 0x15, 0x3b,
-            0x2e, 0x3d, 0xa8, 0xb5, 0x26, 0xe2, 0x21, 0x16, 0x59, 0x6a, 0x0f, 0x99, 0x86, 0xd1,
-            0xff, 0x94, 0xfe, 0x9a,
+            0xc5, 0x16, 0x44, 0x2f, 0x9c, 0xf0, 0x48, 0x25, 0x4c, 0xee, 0x4d, 0xd4, 0xf0, 0xf7,
+            0x3e, 0x2d, 0x34, 0xf5, 0xc8, 0x1d, 0x4b, 0xbb, 0x31, 0x4a, 0x2c, 0x35, 0x35, 0x7f,
+            0x54, 0xd0, 0xfc, 0x78,
         ],
         name: "1N4728A",
         category: "Diodes",
@@ -20283,9 +20286,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4732a",
         source_id: "omnia:1n4732a",
         content_hash: [
-            0x97, 0xd9, 0xb7, 0x71, 0xe7, 0x42, 0x1e, 0x63, 0xb1, 0xba, 0x67, 0x49, 0x6b, 0x50,
-            0xf3, 0x54, 0xb9, 0xd0, 0x7a, 0xc1, 0x9f, 0x01, 0x32, 0x55, 0x0b, 0xed, 0xa8, 0x16,
-            0xb0, 0x0f, 0xf0, 0x9a,
+            0xd9, 0x76, 0x3d, 0x49, 0x17, 0xa4, 0x6a, 0xf0, 0xe7, 0xe4, 0x3f, 0xeb, 0x15, 0x5d,
+            0x98, 0x8f, 0xc0, 0x59, 0xa3, 0xdc, 0x4c, 0xef, 0xc0, 0x7c, 0xe0, 0x58, 0x4b, 0xf4,
+            0x4e, 0x6e, 0x03, 0x29,
         ],
         name: "1N4732A",
         category: "Diodes",
@@ -20325,9 +20328,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4733a",
         source_id: "omnia:1n4733a",
         content_hash: [
-            0xb3, 0xd1, 0x9f, 0x59, 0x4e, 0x1f, 0x71, 0xbf, 0x8a, 0xff, 0xa3, 0x8b, 0x7d, 0x1c,
-            0xfc, 0x80, 0xeb, 0x0e, 0x01, 0x53, 0x91, 0x51, 0x58, 0x15, 0x22, 0x3d, 0x64, 0xe0,
-            0x44, 0x10, 0x12, 0xbf,
+            0x73, 0xff, 0xfc, 0x92, 0x48, 0x3e, 0x2a, 0x13, 0xfd, 0x15, 0x6e, 0x01, 0x2f, 0x8d,
+            0x42, 0x64, 0xd8, 0x25, 0x49, 0xd7, 0xbb, 0xb3, 0x17, 0x3b, 0x5d, 0x61, 0xa0, 0x0f,
+            0x57, 0x9b, 0xff, 0x09,
         ],
         name: "1N4733A",
         category: "Diodes",
@@ -20367,9 +20370,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4735a",
         source_id: "omnia:1n4735a",
         content_hash: [
-            0x50, 0x11, 0x08, 0x24, 0x14, 0x5c, 0x25, 0xc9, 0x9d, 0xa4, 0xa4, 0x7d, 0xf0, 0x68,
-            0x2d, 0x2d, 0x44, 0x67, 0x46, 0xd9, 0x6d, 0x03, 0x1d, 0x28, 0x28, 0x49, 0x5a, 0x54,
-            0x34, 0x85, 0x22, 0x85,
+            0x57, 0xd8, 0x19, 0x21, 0x99, 0x98, 0xac, 0xd0, 0xa1, 0x82, 0x14, 0x98, 0x6c, 0xea,
+            0xe6, 0x9f, 0xbc, 0xcc, 0xde, 0xf2, 0x17, 0x4c, 0xd4, 0xf7, 0x05, 0xb1, 0xf2, 0x55,
+            0xc0, 0x08, 0x7c, 0x72,
         ],
         name: "1N4735A",
         category: "Diodes",
@@ -20409,9 +20412,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4739a",
         source_id: "omnia:1n4739a",
         content_hash: [
-            0x64, 0x8d, 0xe6, 0x70, 0x65, 0x3a, 0x14, 0xe4, 0x76, 0xe3, 0x1e, 0x96, 0xd2, 0x18,
-            0x00, 0x83, 0x3d, 0x2b, 0x88, 0x2a, 0x90, 0xdd, 0xf2, 0xc2, 0x72, 0x85, 0xa0, 0xc8,
-            0x36, 0xe4, 0x5a, 0x3b,
+            0xbe, 0x96, 0x8c, 0xd2, 0xaf, 0x3c, 0x73, 0x68, 0x45, 0x54, 0xa3, 0xde, 0x9d, 0x33,
+            0x9f, 0x30, 0x0b, 0xa8, 0x7e, 0xaa, 0xb2, 0x76, 0xf8, 0x8e, 0x45, 0x5b, 0xc1, 0x90,
+            0x7e, 0x63, 0x2c, 0x63,
         ],
         name: "1N4739A",
         category: "Diodes",
@@ -20451,9 +20454,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4742a",
         source_id: "omnia:1n4742a",
         content_hash: [
-            0x3f, 0x78, 0xff, 0xd6, 0xcf, 0xaa, 0x13, 0xa5, 0xde, 0xb0, 0x77, 0x85, 0x37, 0x1d,
-            0x5e, 0x2f, 0x1d, 0x7a, 0x6e, 0xc0, 0x3b, 0xb2, 0x0d, 0xce, 0x42, 0xfe, 0xc6, 0x8a,
-            0x49, 0xb2, 0xb1, 0x88,
+            0xe2, 0x33, 0xda, 0x7a, 0x53, 0xe0, 0x5d, 0x6f, 0xaf, 0x6f, 0x74, 0x41, 0x9f, 0xad,
+            0x21, 0x6e, 0x2e, 0x4b, 0xf7, 0xd7, 0x52, 0xc9, 0x70, 0x19, 0xe0, 0x46, 0x30, 0x98,
+            0x2b, 0x07, 0xb9, 0x14,
         ],
         name: "1N4742A",
         category: "Diodes",
@@ -20493,9 +20496,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4744a",
         source_id: "omnia:1n4744a",
         content_hash: [
-            0x11, 0xd9, 0xa3, 0x3e, 0x39, 0x58, 0x69, 0x45, 0x08, 0xa4, 0xa5, 0xaa, 0xe0, 0xf8,
-            0x94, 0x4f, 0xa1, 0x12, 0x70, 0xf0, 0xd1, 0x4a, 0xa8, 0x12, 0x89, 0x38, 0x9b, 0xc7,
-            0x36, 0xc9, 0x6a, 0x8f,
+            0xe1, 0xaa, 0x92, 0xaa, 0x45, 0xa7, 0x78, 0xc3, 0xb3, 0x06, 0x7e, 0x01, 0x04, 0xcb,
+            0xce, 0xaf, 0x7f, 0x8c, 0x06, 0xf3, 0x2e, 0x3f, 0xff, 0x5e, 0x6c, 0x32, 0x37, 0x8d,
+            0x10, 0x83, 0x3c, 0xd3,
         ],
         name: "1N4744A",
         category: "Diodes",
@@ -20535,9 +20538,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n4749a",
         source_id: "omnia:1n4749a",
         content_hash: [
-            0xd3, 0x0f, 0xf3, 0xc4, 0x5f, 0x6c, 0xba, 0xfc, 0xf2, 0x8c, 0x12, 0xbf, 0x5d, 0x76,
-            0x4c, 0xc2, 0x80, 0x4b, 0x2d, 0xe1, 0x9c, 0x37, 0x75, 0xa3, 0x76, 0x9c, 0xcd, 0xa4,
-            0xc2, 0x72, 0xc7, 0xbf,
+            0x6d, 0x17, 0xd2, 0x56, 0x8b, 0x71, 0xdd, 0x32, 0x01, 0xf4, 0x77, 0x00, 0x13, 0x69,
+            0x39, 0xc6, 0x8f, 0x65, 0x05, 0x54, 0xb8, 0xf9, 0x7f, 0xeb, 0x50, 0xc1, 0xc4, 0x93,
+            0xdf, 0x2f, 0xbc, 0xc3,
         ],
         name: "1N4749A",
         category: "Diodes",
@@ -20577,9 +20580,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5400",
         source_id: "omnia:1n5400",
         content_hash: [
-            0x14, 0x0b, 0xf4, 0x0a, 0x8f, 0x33, 0xc7, 0xf7, 0xba, 0x9c, 0x46, 0xc6, 0xef, 0xbb,
-            0xf4, 0xb7, 0xa0, 0x09, 0x59, 0xee, 0x13, 0x29, 0x5a, 0x8d, 0xd7, 0x4e, 0xb4, 0x1c,
-            0xa3, 0x0b, 0xec, 0xc6,
+            0x70, 0x8e, 0xc5, 0xb2, 0xe3, 0x9f, 0xd9, 0x56, 0xa8, 0x58, 0x4d, 0xd3, 0x82, 0x58,
+            0xec, 0x55, 0xf5, 0x1d, 0x62, 0xa3, 0x9f, 0xf0, 0x79, 0xad, 0xaa, 0x6a, 0x22, 0xc3,
+            0x2b, 0x9c, 0xd1, 0xf6,
         ],
         name: "1N5400",
         category: "Diodes",
@@ -20594,7 +20597,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N5400_LOCAL_PINS,
         local_bounds: Rect {
@@ -20626,9 +20629,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5401",
         source_id: "omnia:1n5401",
         content_hash: [
-            0xa3, 0x98, 0x9a, 0xf3, 0x9c, 0x70, 0x0f, 0xfc, 0x42, 0xc1, 0x31, 0x7d, 0x1f, 0xeb,
-            0x2d, 0x0f, 0xe5, 0x34, 0x25, 0x35, 0x47, 0x83, 0x8a, 0xfe, 0x55, 0x10, 0x83, 0xa1,
-            0xe6, 0x54, 0xe8, 0x25,
+            0x83, 0x4d, 0x47, 0x05, 0xaf, 0x19, 0x15, 0x6e, 0x09, 0x93, 0xd7, 0x7d, 0xf4, 0x2c,
+            0x6a, 0xbc, 0xea, 0x6e, 0x1e, 0x98, 0xda, 0xc9, 0xdd, 0x83, 0xfe, 0x0f, 0xb8, 0xfb,
+            0x15, 0x4c, 0x19, 0x77,
         ],
         name: "1N5401",
         category: "Diodes",
@@ -20643,7 +20646,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N5401_LOCAL_PINS,
         local_bounds: Rect {
@@ -20675,9 +20678,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5402",
         source_id: "omnia:1n5402",
         content_hash: [
-            0x10, 0xc0, 0xed, 0x82, 0x0b, 0x9c, 0x53, 0xbe, 0x12, 0xa7, 0xb2, 0xa1, 0x06, 0x38,
-            0x1f, 0xe3, 0x21, 0xee, 0x34, 0xe3, 0x5c, 0x3e, 0x56, 0x20, 0x8d, 0xdb, 0x32, 0x13,
-            0x41, 0x82, 0xfe, 0xd5,
+            0x61, 0x43, 0xee, 0x7a, 0x65, 0x47, 0xb8, 0xc0, 0xe9, 0x08, 0x66, 0xb0, 0x06, 0x95,
+            0xec, 0x7a, 0xf5, 0x42, 0x44, 0xd3, 0x41, 0x0f, 0x34, 0x2c, 0x1a, 0xd2, 0xe8, 0x4c,
+            0xc2, 0x18, 0xe7, 0xf6,
         ],
         name: "1N5402",
         category: "Diodes",
@@ -20692,7 +20695,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N5402_LOCAL_PINS,
         local_bounds: Rect {
@@ -20724,9 +20727,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5404",
         source_id: "omnia:1n5404",
         content_hash: [
-            0x7b, 0x8b, 0xf7, 0x70, 0xfd, 0xf8, 0xca, 0xdb, 0x8a, 0x42, 0x9a, 0x3c, 0x2b, 0x8d,
-            0x05, 0xd2, 0x87, 0xe5, 0x98, 0x03, 0x2c, 0x4f, 0x2e, 0x9d, 0xa2, 0x00, 0xe1, 0xbc,
-            0xc7, 0x78, 0xe1, 0xf8,
+            0x4e, 0x9f, 0x8a, 0x1b, 0xff, 0x9a, 0x5f, 0x55, 0xfd, 0x40, 0x6e, 0xc6, 0xa4, 0xda,
+            0x62, 0xb1, 0x9f, 0x51, 0x82, 0xef, 0x13, 0xf1, 0x05, 0x84, 0xc1, 0x71, 0x1f, 0xd9,
+            0x62, 0xf3, 0xb2, 0xc2,
         ],
         name: "1N5404",
         category: "Diodes",
@@ -20741,7 +20744,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N5404_LOCAL_PINS,
         local_bounds: Rect {
@@ -20773,9 +20776,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5406",
         source_id: "omnia:1n5406",
         content_hash: [
-            0x8a, 0x6a, 0x37, 0xe7, 0xd6, 0xdb, 0xdd, 0x82, 0x69, 0x7d, 0x1e, 0xa2, 0x7b, 0xe0,
-            0x87, 0x5c, 0x8a, 0x47, 0x56, 0xe9, 0xb3, 0x96, 0x8b, 0x83, 0xc4, 0x12, 0xf2, 0x4f,
-            0xfe, 0xc2, 0x01, 0xa9,
+            0xc2, 0xfd, 0x79, 0xca, 0xbb, 0xda, 0x19, 0xb2, 0x52, 0xdd, 0x6d, 0xe4, 0x80, 0x2b,
+            0x60, 0xca, 0x58, 0x7d, 0x29, 0x06, 0x3d, 0xf7, 0x00, 0x8e, 0xc2, 0x08, 0x0c, 0x0f,
+            0x1e, 0x51, 0x6e, 0x73,
         ],
         name: "1N5406",
         category: "Diodes",
@@ -20790,7 +20793,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N5406_LOCAL_PINS,
         local_bounds: Rect {
@@ -20822,9 +20825,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5408",
         source_id: "omnia:1n5408",
         content_hash: [
-            0x9b, 0x15, 0x43, 0x02, 0x8c, 0xce, 0x0b, 0xe9, 0x50, 0xcc, 0x6a, 0x54, 0x8b, 0x62,
-            0xef, 0xe0, 0x7d, 0xa2, 0x1f, 0x9e, 0x1c, 0xa7, 0x70, 0xd7, 0x03, 0xef, 0xce, 0xda,
-            0xae, 0x93, 0xd7, 0x1b,
+            0x85, 0xb5, 0x5f, 0x5e, 0x46, 0x62, 0x7d, 0x47, 0xa6, 0x53, 0xa3, 0x1a, 0x3d, 0xc1,
+            0x41, 0xc4, 0x98, 0xed, 0x10, 0x3f, 0x80, 0x0f, 0x5c, 0x27, 0xca, 0x9f, 0xb2, 0x91,
+            0xb1, 0xdc, 0xc3, 0x8c,
         ],
         name: "1N5408",
         category: "Diodes",
@@ -20839,7 +20842,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N5408_LOCAL_PINS,
         local_bounds: Rect {
@@ -20871,9 +20874,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5711",
         source_id: "omnia:1n5711",
         content_hash: [
-            0xc6, 0xe2, 0x59, 0x1d, 0x3c, 0x0d, 0x90, 0x07, 0x9b, 0xf0, 0xd2, 0xe5, 0x63, 0x86,
-            0x33, 0x79, 0x56, 0x1d, 0xed, 0x96, 0xb0, 0x6b, 0xc9, 0x71, 0x71, 0x45, 0x6d, 0xb9,
-            0x87, 0x5d, 0xcd, 0x85,
+            0x28, 0xab, 0xa8, 0x6b, 0x52, 0x36, 0x69, 0x14, 0xbc, 0x22, 0xd5, 0x5b, 0x4d, 0xf6,
+            0x7f, 0xd3, 0x1e, 0x18, 0xfc, 0xb3, 0x01, 0x7d, 0x24, 0x64, 0xe9, 0x2d, 0x7f, 0x6a,
+            0x38, 0x99, 0x51, 0xe4,
         ],
         name: "1N5711",
         category: "Diodes",
@@ -20913,9 +20916,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5817",
         source_id: "omnia:1n5817",
         content_hash: [
-            0xf6, 0xb0, 0xb0, 0xe1, 0x8d, 0x99, 0x5e, 0x01, 0xc8, 0x54, 0xc5, 0x70, 0x32, 0x67,
-            0x79, 0xea, 0x35, 0xa3, 0x6e, 0xbe, 0xea, 0x51, 0xb2, 0xaf, 0x7a, 0x30, 0x61, 0x77,
-            0x45, 0x32, 0xe2, 0x85,
+            0x6e, 0xd3, 0xae, 0x71, 0x1d, 0x56, 0x43, 0x17, 0x0e, 0x0c, 0x47, 0x12, 0xa8, 0xe4,
+            0x8f, 0xda, 0x00, 0x2b, 0xdd, 0x73, 0x52, 0x14, 0xe8, 0x95, 0x06, 0xc3, 0xbe, 0x42,
+            0xe0, 0xd6, 0x50, 0x0b,
         ],
         name: "1N5817",
         category: "Diodes",
@@ -20955,9 +20958,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5818",
         source_id: "omnia:1n5818",
         content_hash: [
-            0xdb, 0x09, 0xb0, 0x6a, 0x32, 0x95, 0x21, 0xb0, 0x5c, 0x35, 0x3f, 0x72, 0xb9, 0x01,
-            0x36, 0x8c, 0xfb, 0x57, 0x65, 0x13, 0x0a, 0xc2, 0x53, 0x8c, 0x64, 0x81, 0x2d, 0x5b,
-            0x80, 0xa3, 0x59, 0x85,
+            0xae, 0x28, 0x1d, 0x3e, 0x45, 0x54, 0x84, 0x71, 0xad, 0x81, 0x16, 0xad, 0x26, 0xc0,
+            0xdd, 0xd3, 0x01, 0xa1, 0x8d, 0x3b, 0xf4, 0x98, 0xcd, 0x20, 0x46, 0xbc, 0xe3, 0xbd,
+            0x65, 0xcf, 0x0e, 0x9e,
         ],
         name: "1N5818",
         category: "Diodes",
@@ -20997,9 +21000,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5819",
         source_id: "omnia:1n5819",
         content_hash: [
-            0x67, 0xe6, 0x8f, 0xb2, 0x57, 0x22, 0x7a, 0x0f, 0xe4, 0xc4, 0x5c, 0x7f, 0xb2, 0xff,
-            0x9a, 0x92, 0x39, 0x6b, 0xc0, 0xff, 0x0b, 0xa7, 0x72, 0xbd, 0x90, 0x26, 0xd0, 0x09,
-            0xdc, 0xd8, 0x7e, 0x6d,
+            0x28, 0xd0, 0xbe, 0xa9, 0x9f, 0x7a, 0xda, 0x9f, 0xfc, 0xba, 0x6b, 0x12, 0xe2, 0xb9,
+            0x2a, 0x24, 0x2d, 0x63, 0x71, 0xc1, 0xf7, 0xf6, 0x9f, 0x58, 0x7f, 0xa1, 0xac, 0x57,
+            0xc9, 0x96, 0x25, 0x16,
         ],
         name: "1N5819",
         category: "Diodes",
@@ -21039,9 +21042,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5820",
         source_id: "omnia:1n5820",
         content_hash: [
-            0xdb, 0xe1, 0x3d, 0x7d, 0xc5, 0xc6, 0x20, 0x28, 0xd2, 0xba, 0xf8, 0x3b, 0xe3, 0x83,
-            0xc2, 0xdb, 0x00, 0xb7, 0x0e, 0x1c, 0x08, 0x55, 0x30, 0x7c, 0x77, 0x5d, 0xd6, 0x63,
-            0xc7, 0xe2, 0xc7, 0xa6,
+            0xe3, 0x7c, 0xfe, 0x60, 0x1b, 0x22, 0x2f, 0x44, 0x0b, 0x51, 0x78, 0x14, 0x31, 0x8b,
+            0xb1, 0xdd, 0xf8, 0xfc, 0x6b, 0x39, 0xe0, 0x12, 0xd1, 0x5a, 0xf1, 0x72, 0x20, 0xa6,
+            0x4f, 0xe1, 0xc8, 0xe7,
         ],
         name: "1N5820",
         category: "Diodes",
@@ -21081,9 +21084,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5821",
         source_id: "omnia:1n5821",
         content_hash: [
-            0xe3, 0xf2, 0xe8, 0x68, 0xa0, 0x04, 0x02, 0x05, 0x8d, 0x0e, 0xa0, 0x0b, 0x15, 0x35,
-            0x1d, 0x97, 0xeb, 0x15, 0xb0, 0x26, 0xe5, 0xa3, 0x43, 0xbd, 0xb4, 0x89, 0x05, 0x17,
-            0x9e, 0xff, 0xbe, 0x8c,
+            0x50, 0x49, 0xd6, 0xa6, 0xce, 0x00, 0x98, 0x38, 0xe9, 0x27, 0xee, 0xe5, 0x21, 0xcd,
+            0x8f, 0x69, 0x16, 0x7b, 0x8d, 0xf3, 0x9c, 0xe4, 0xd8, 0x02, 0x2e, 0xac, 0x90, 0x74,
+            0x4f, 0x08, 0xce, 0xe0,
         ],
         name: "1N5821",
         category: "Diodes",
@@ -21123,9 +21126,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n5822",
         source_id: "omnia:1n5822",
         content_hash: [
-            0xae, 0x34, 0xd8, 0xb0, 0xbd, 0x12, 0x1d, 0x82, 0xd7, 0x7a, 0x83, 0x65, 0x39, 0x1c,
-            0xec, 0xa7, 0xe2, 0x62, 0x65, 0x0f, 0xe8, 0xd1, 0x12, 0x14, 0x35, 0xb4, 0x07, 0xec,
-            0x24, 0x05, 0x25, 0x43,
+            0xfa, 0xe2, 0xb3, 0x53, 0x50, 0x95, 0x1a, 0xcd, 0x6c, 0x68, 0xce, 0xac, 0x08, 0xbd,
+            0xe6, 0x16, 0xf3, 0xed, 0xee, 0x93, 0xf0, 0x1c, 0x83, 0xe7, 0xa0, 0xc7, 0x77, 0xae,
+            0xf5, 0x06, 0xf2, 0x5a,
         ],
         name: "1N5822",
         category: "Diodes",
@@ -21165,9 +21168,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "1n914",
         source_id: "omnia:1n914",
         content_hash: [
-            0xb6, 0x43, 0xc3, 0xf9, 0x94, 0x4b, 0x89, 0x3e, 0x65, 0x51, 0x09, 0xe8, 0xd2, 0xe5,
-            0x5c, 0x5c, 0x8f, 0xe7, 0x00, 0x03, 0x10, 0x0d, 0x4d, 0xc7, 0xd4, 0x22, 0x41, 0x0a,
-            0xd5, 0xce, 0xe4, 0x5e,
+            0x64, 0x1e, 0x09, 0xac, 0xba, 0xbd, 0xd0, 0x66, 0x4d, 0xac, 0x26, 0x9c, 0xa7, 0xb9,
+            0x61, 0x3c, 0xae, 0x27, 0xf6, 0x78, 0x30, 0x4f, 0x3c, 0xad, 0xfd, 0x5d, 0xd0, 0x84,
+            0x8a, 0x42, 0xe8, 0x9a,
         ],
         name: "1N914",
         category: "Diodes",
@@ -21175,7 +21178,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "signal", "switching", "1N914"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_1N914_LOCAL_PINS,
         local_bounds: Rect {
@@ -22380,9 +22383,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "4n25",
         source_id: "omnia:4n25",
         content_hash: [
-            0xd3, 0x87, 0xd3, 0x30, 0x44, 0x45, 0x64, 0xab, 0xe0, 0xd5, 0x70, 0x1c, 0x2f, 0x2e,
-            0xb5, 0x04, 0x4f, 0x6d, 0x00, 0x8c, 0x62, 0xc4, 0x7b, 0xa1, 0x30, 0x5b, 0x8b, 0x90,
-            0x0a, 0x62, 0xe3, 0x64,
+            0xb3, 0x60, 0x33, 0xee, 0x65, 0x28, 0x9c, 0xb0, 0x72, 0xe9, 0x80, 0x8d, 0xba, 0x64,
+            0xb0, 0x70, 0x0a, 0x74, 0x35, 0x98, 0xfe, 0xb3, 0x28, 0xf9, 0x6a, 0x1d, 0x93, 0x97,
+            0xd1, 0x1a, 0x78, 0x41,
         ],
         name: "4N25",
         category: "Optocouplers",
@@ -22427,9 +22430,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "4n26",
         source_id: "omnia:4n26",
         content_hash: [
-            0xbd, 0xbb, 0x9d, 0x42, 0x90, 0x54, 0xea, 0x93, 0xd8, 0xc3, 0x7f, 0xd5, 0x87, 0xdb,
-            0x46, 0x4d, 0xae, 0x6c, 0xd3, 0xb2, 0xa0, 0x89, 0x16, 0x4e, 0x97, 0x5b, 0x8f, 0xd6,
-            0x8e, 0x0d, 0x06, 0xf9,
+            0xbe, 0xec, 0x06, 0x4a, 0x2d, 0xa9, 0x80, 0x28, 0xfc, 0xb7, 0xbf, 0x9f, 0x54, 0xcc,
+            0x26, 0x3d, 0x70, 0xf8, 0x1e, 0x33, 0x44, 0xcf, 0xbe, 0x92, 0x9f, 0x76, 0x13, 0xcd,
+            0x1a, 0x05, 0xe6, 0x72,
         ],
         name: "4N26",
         category: "Optocouplers",
@@ -22474,9 +22477,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "4n35",
         source_id: "omnia:4n35",
         content_hash: [
-            0x18, 0x5d, 0x7e, 0xf4, 0x29, 0x17, 0x3a, 0x32, 0xaf, 0x07, 0xe3, 0x3d, 0x95, 0x56,
-            0xb3, 0x72, 0xfb, 0xc7, 0x34, 0xa2, 0x14, 0x7d, 0x5a, 0x1a, 0x95, 0x08, 0xac, 0x1a,
-            0x17, 0xc3, 0xa4, 0x3e,
+            0xb8, 0x62, 0x1e, 0x9b, 0x42, 0xa8, 0x2d, 0xac, 0x98, 0x51, 0x96, 0xca, 0xc0, 0xde,
+            0x32, 0xfb, 0xe5, 0x26, 0x6a, 0xf9, 0x77, 0x4a, 0x02, 0x86, 0xb9, 0x2e, 0x60, 0x90,
+            0x09, 0xdf, 0x5d, 0x1f,
         ],
         name: "4N35",
         category: "Optocouplers",
@@ -22521,9 +22524,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "4n36",
         source_id: "omnia:4n36",
         content_hash: [
-            0xbc, 0xdf, 0x0e, 0x56, 0x46, 0x1f, 0xe0, 0x5c, 0x1f, 0xac, 0xe3, 0x4a, 0x3f, 0x45,
-            0xd1, 0x0e, 0xc5, 0xd8, 0x01, 0x0c, 0xce, 0xbb, 0x59, 0xb8, 0x14, 0xa9, 0x92, 0x87,
-            0x1f, 0xe4, 0xa1, 0x26,
+            0x11, 0xcb, 0xbe, 0xee, 0x03, 0x04, 0xe0, 0xff, 0xca, 0x87, 0xcc, 0x3d, 0x37, 0x98,
+            0x3c, 0xf7, 0x9b, 0xe1, 0x50, 0xe4, 0xb3, 0xe1, 0x6b, 0x60, 0x84, 0xde, 0xc8, 0x7e,
+            0xe0, 0x27, 0x64, 0xbf,
         ],
         name: "4N36",
         category: "Optocouplers",
@@ -22568,9 +22571,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "6a10",
         source_id: "omnia:6a10",
         content_hash: [
-            0x82, 0xbc, 0x14, 0x33, 0x68, 0x97, 0x64, 0x1a, 0x66, 0xc1, 0xcc, 0xd0, 0xa9, 0xbb,
-            0xe7, 0xf3, 0xa8, 0xaf, 0x10, 0xc6, 0xa5, 0x0e, 0x6f, 0x46, 0xc0, 0x2c, 0x5f, 0xce,
-            0x52, 0x61, 0x38, 0xd6,
+            0xab, 0x9d, 0x78, 0x9b, 0x81, 0x81, 0xdd, 0xac, 0x69, 0x8d, 0xb5, 0x73, 0x81, 0xc8,
+            0x51, 0x14, 0x7d, 0xe9, 0x72, 0xc6, 0x68, 0x37, 0x9f, 0x92, 0x09, 0xab, 0x38, 0x1c,
+            0x07, 0x51, 0x25, 0x89,
         ],
         name: "6A10",
         category: "Diodes",
@@ -22585,7 +22588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_6A10_LOCAL_PINS,
         local_bounds: Rect {
@@ -23976,9 +23979,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "78l05",
         source_id: "omnia:78l05",
         content_hash: [
-            0xeb, 0xa1, 0x42, 0xeb, 0xb5, 0x45, 0x5b, 0xc3, 0x49, 0x23, 0xbd, 0x79, 0x3d, 0x7d,
-            0x41, 0xcb, 0x2a, 0x9b, 0x99, 0x64, 0xb8, 0x3b, 0x2d, 0xf9, 0x87, 0xff, 0x50, 0xc4,
-            0xcf, 0x62, 0x5d, 0x4d,
+            0x82, 0x06, 0x19, 0x85, 0xda, 0x2e, 0xcf, 0xfd, 0x34, 0x94, 0x54, 0x7e, 0xc7, 0x06,
+            0x21, 0x13, 0x82, 0x4d, 0xfe, 0xd3, 0x75, 0x8a, 0x36, 0x40, 0x5c, 0xea, 0xdd, 0xb2,
+            0xd7, 0xa0, 0x5d, 0xc7,
         ],
         name: "78L05",
         category: "Voltage Regulators",
@@ -24025,9 +24028,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "78l09",
         source_id: "omnia:78l09",
         content_hash: [
-            0x46, 0x96, 0x12, 0xd6, 0x04, 0x2f, 0xf1, 0xbf, 0x54, 0xeb, 0x59, 0xf3, 0x98, 0x49,
-            0x3a, 0x13, 0x1c, 0x64, 0xa1, 0x3d, 0xff, 0x2d, 0x0b, 0x2f, 0x84, 0xe6, 0x2f, 0x22,
-            0x3b, 0x72, 0xc5, 0x96,
+            0xbc, 0x42, 0x44, 0x48, 0xf1, 0x6d, 0x4d, 0x73, 0x79, 0x9f, 0x27, 0x3e, 0x65, 0x7a,
+            0x56, 0x19, 0x0c, 0xd5, 0x5e, 0x35, 0xce, 0x14, 0xa2, 0x70, 0x2f, 0x2e, 0xf7, 0x6f,
+            0xe1, 0xa9, 0x07, 0xaf,
         ],
         name: "78L09",
         category: "Voltage Regulators",
@@ -24074,9 +24077,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "78l12",
         source_id: "omnia:78l12",
         content_hash: [
-            0xe2, 0x3d, 0xd1, 0xe5, 0x42, 0x0f, 0x78, 0x13, 0x1e, 0x51, 0x11, 0x88, 0x02, 0x57,
-            0x16, 0xe6, 0x95, 0x2d, 0x66, 0xd8, 0x1d, 0x8c, 0xaf, 0xfc, 0x08, 0x7e, 0x9d, 0xc9,
-            0x44, 0x64, 0x5d, 0xf0,
+            0x44, 0xa0, 0x6a, 0xbf, 0x20, 0x6e, 0x37, 0xd7, 0xf3, 0xab, 0x77, 0x1c, 0x99, 0x52,
+            0xd3, 0x3d, 0xd7, 0x32, 0x7d, 0x22, 0xa9, 0x8f, 0x6a, 0x5d, 0xc2, 0xfc, 0xad, 0xfc,
+            0xe3, 0x1f, 0xee, 0xd6,
         ],
         name: "78L12",
         category: "Voltage Regulators",
@@ -24123,9 +24126,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "79l05",
         source_id: "omnia:79l05",
         content_hash: [
-            0xe7, 0x45, 0xe4, 0xa7, 0xa3, 0x06, 0x1d, 0x9f, 0x88, 0x4c, 0x80, 0x96, 0xb1, 0x2c,
-            0x88, 0x3e, 0x51, 0x3f, 0xb9, 0x8b, 0x3b, 0xc6, 0x50, 0xe2, 0xe1, 0x4e, 0xd0, 0xc4,
-            0xf8, 0xa0, 0xc0, 0x46,
+            0xd6, 0x4e, 0x4e, 0x44, 0xf8, 0x5f, 0xba, 0x6e, 0x6e, 0xce, 0x72, 0x78, 0x5f, 0xfe,
+            0x92, 0x04, 0x44, 0x5b, 0xd9, 0x06, 0xbc, 0xb5, 0xcd, 0x88, 0xe7, 0xfa, 0x4a, 0xef,
+            0xb1, 0x1f, 0x39, 0xf5,
         ],
         name: "79L05",
         category: "Voltage Regulators",
@@ -24482,9 +24485,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ams1117-1.8",
         source_id: "omnia:ams1117-1.8",
         content_hash: [
-            0xcd, 0x25, 0x91, 0xb5, 0xc5, 0xd1, 0x88, 0xd1, 0x40, 0x2d, 0x7e, 0x4a, 0xb6, 0x44,
-            0x15, 0xc9, 0x50, 0x13, 0x7f, 0xc4, 0x5e, 0xca, 0x9a, 0x6e, 0x36, 0x2d, 0xf8, 0xfc,
-            0x4d, 0xcf, 0x28, 0xf7,
+            0xd4, 0x5c, 0xca, 0xeb, 0x60, 0x0a, 0x56, 0x5c, 0xc8, 0xca, 0xd9, 0x24, 0xae, 0xa0,
+            0x65, 0x74, 0x1b, 0x05, 0xa0, 0x7c, 0x41, 0xf7, 0x52, 0xc0, 0x5f, 0xe5, 0xa1, 0xe0,
+            0x42, 0x20, 0xca, 0x93,
         ],
         name: "AMS1117-1.8",
         category: "Voltage Regulators",
@@ -24531,9 +24534,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ams1117-2.5",
         source_id: "omnia:ams1117-2.5",
         content_hash: [
-            0xb7, 0xd1, 0xcf, 0xf7, 0x59, 0x7a, 0x30, 0x00, 0x1c, 0x55, 0x3a, 0x2b, 0x22, 0x54,
-            0x24, 0xbe, 0x3e, 0x9f, 0xe2, 0x5d, 0x86, 0x76, 0x35, 0x86, 0xea, 0x1c, 0x1a, 0x88,
-            0x1f, 0x11, 0x17, 0x31,
+            0xb4, 0x32, 0xdf, 0x81, 0x38, 0x95, 0x80, 0x4e, 0x1e, 0x06, 0xe9, 0x5a, 0xaa, 0x38,
+            0xb7, 0x5d, 0xd9, 0xbb, 0x69, 0x53, 0xe7, 0xe7, 0x6e, 0x4f, 0x93, 0x15, 0xd6, 0x3c,
+            0x2e, 0x20, 0xcb, 0x19,
         ],
         name: "AMS1117-2.5",
         category: "Voltage Regulators",
@@ -24580,9 +24583,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ams1117-3.3",
         source_id: "omnia:ams1117-3.3",
         content_hash: [
-            0x1f, 0xa7, 0xe1, 0x5f, 0x6d, 0x64, 0x27, 0x8f, 0x13, 0xf5, 0xf4, 0x50, 0xb5, 0x50,
-            0x9d, 0xb5, 0xe2, 0x00, 0x3d, 0xba, 0xf0, 0xfe, 0xe5, 0xcc, 0x7b, 0xc1, 0xdf, 0x76,
-            0xb8, 0xa1, 0xfd, 0x37,
+            0x52, 0x3f, 0xb5, 0x97, 0x42, 0xda, 0x3c, 0x65, 0xaf, 0xfc, 0x27, 0xf1, 0xfd, 0x9e,
+            0x6a, 0x1d, 0x6c, 0xa8, 0x57, 0x0f, 0x73, 0xec, 0xc7, 0xdf, 0xb3, 0x5a, 0x08, 0x5e,
+            0x73, 0xb7, 0xcd, 0xc9,
         ],
         name: "AMS1117-3.3",
         category: "Voltage Regulators",
@@ -24629,9 +24632,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ams1117-5.0",
         source_id: "omnia:ams1117-5.0",
         content_hash: [
-            0xd9, 0x14, 0x29, 0x8f, 0xb1, 0x7a, 0x18, 0xd1, 0x4b, 0x4b, 0xd7, 0x4a, 0x94, 0xb7,
-            0xc8, 0x48, 0xe3, 0xa9, 0x29, 0x9c, 0xf8, 0xbd, 0x56, 0x25, 0x24, 0x8a, 0xe8, 0x75,
-            0x77, 0x6c, 0x14, 0xd3,
+            0x18, 0x02, 0x6f, 0xaa, 0x8c, 0x30, 0x36, 0x15, 0x6b, 0xf4, 0x65, 0xd4, 0x74, 0xe9,
+            0x22, 0x32, 0xc9, 0x95, 0xa2, 0x11, 0x3d, 0x6a, 0x54, 0x1a, 0xbd, 0x6d, 0x80, 0xcf,
+            0x08, 0x01, 0x5a, 0x10,
         ],
         name: "AMS1117-5.0",
         category: "Voltage Regulators",
@@ -24678,9 +24681,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ams1117-adj",
         source_id: "omnia:ams1117-adj",
         content_hash: [
-            0x43, 0xaa, 0x57, 0x60, 0x08, 0x5b, 0x67, 0x4f, 0xa0, 0xeb, 0xf7, 0xe9, 0xd5, 0x43,
-            0x6d, 0xf8, 0x79, 0x93, 0xfa, 0xe7, 0x6a, 0xac, 0x38, 0x5f, 0x6d, 0x0d, 0x0c, 0x38,
-            0x4c, 0x45, 0x00, 0xe2,
+            0x0d, 0x6a, 0x95, 0x90, 0xf6, 0xd2, 0x79, 0xc2, 0xec, 0x6a, 0xe1, 0xcc, 0x03, 0x87,
+            0x0c, 0x79, 0x50, 0x2d, 0xd7, 0x62, 0x79, 0xe1, 0xa4, 0xd4, 0x7f, 0xf6, 0x21, 0x3e,
+            0x24, 0xa1, 0xda, 0x2d,
         ],
         name: "AMS1117-ADJ",
         category: "Voltage Regulators",
@@ -24827,9 +24830,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ap2112k-3.3",
         source_id: "omnia:ap2112k-3.3",
         content_hash: [
-            0x53, 0x52, 0x68, 0x9e, 0xee, 0x97, 0xd4, 0xbe, 0xe8, 0xe1, 0x8b, 0xd5, 0xc2, 0x21,
-            0xb7, 0x85, 0xe9, 0x0a, 0x4c, 0x38, 0xc9, 0x7d, 0x2a, 0xeb, 0xbc, 0x29, 0xb0, 0x01,
-            0x0b, 0xb4, 0xcf, 0xf3,
+            0xeb, 0x05, 0x46, 0xe4, 0x6c, 0xe5, 0xe5, 0xad, 0x4b, 0x6f, 0x33, 0x45, 0xcd, 0xf9,
+            0x02, 0x6d, 0x4c, 0x58, 0x76, 0xdf, 0xd8, 0x51, 0x6c, 0x8f, 0x20, 0x84, 0xf8, 0x34,
+            0xb5, 0x33, 0xbb, 0xfa,
         ],
         name: "AP2112K-3.3",
         category: "Voltage Regulators",
@@ -24954,9 +24957,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bas16",
         source_id: "omnia:bas16",
         content_hash: [
-            0xd8, 0x78, 0x58, 0x27, 0xbd, 0xc5, 0x37, 0x24, 0xe2, 0x42, 0xb1, 0x16, 0x71, 0x61,
-            0xc9, 0xc5, 0x46, 0x6c, 0x75, 0xa8, 0x69, 0xf4, 0x9f, 0xa8, 0x27, 0x49, 0xd2, 0x09,
-            0x31, 0x8b, 0x17, 0xc5,
+            0x53, 0xed, 0xcc, 0xb0, 0xa0, 0xa6, 0x4d, 0x4f, 0xf1, 0x66, 0x48, 0x3f, 0x5d, 0x56,
+            0x55, 0x58, 0x5a, 0x1c, 0x85, 0x82, 0xf4, 0x49, 0x31, 0x54, 0xfa, 0xcc, 0x81, 0x80,
+            0xd0, 0x09, 0x94, 0xf1,
         ],
         name: "BAS16",
         category: "Diodes",
@@ -24996,9 +24999,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bat42",
         source_id: "omnia:bat42",
         content_hash: [
-            0x16, 0xbb, 0xc8, 0xb2, 0x61, 0x09, 0xfc, 0x50, 0x91, 0xb1, 0xd1, 0x36, 0x11, 0x57,
-            0xb9, 0xb4, 0xaa, 0x07, 0x9b, 0x5f, 0x89, 0x61, 0xd0, 0xaa, 0xf2, 0x2a, 0x1b, 0xf2,
-            0x03, 0x7e, 0x54, 0x38,
+            0x5b, 0xd6, 0x10, 0x4d, 0x3a, 0xc4, 0x5d, 0x20, 0xcb, 0xf8, 0x79, 0x73, 0x54, 0x25,
+            0x8c, 0xe0, 0x64, 0xa6, 0x27, 0x9f, 0x29, 0x39, 0x65, 0x0c, 0x00, 0x71, 0x2e, 0xdb,
+            0x3d, 0x6e, 0xf3, 0x4c,
         ],
         name: "BAT42",
         category: "Diodes",
@@ -25038,9 +25041,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bat43",
         source_id: "omnia:bat43",
         content_hash: [
-            0x07, 0x2e, 0x57, 0x69, 0xd3, 0x9b, 0xd2, 0x6a, 0x48, 0xc4, 0x7c, 0xf4, 0x8f, 0xbd,
-            0xf0, 0x11, 0x08, 0xbe, 0xed, 0xf3, 0x37, 0x04, 0x41, 0x49, 0x8e, 0x5a, 0xd4, 0x17,
-            0xd6, 0xfe, 0x1e, 0xae,
+            0x78, 0x10, 0xfd, 0xbf, 0x76, 0x86, 0x70, 0xdf, 0xe6, 0xf0, 0x2b, 0xb6, 0x67, 0x8c,
+            0x5d, 0x6f, 0x3d, 0x1b, 0xa7, 0xee, 0xa1, 0x33, 0xa2, 0xfd, 0xd1, 0x84, 0xe8, 0x22,
+            0x3b, 0x83, 0xf3, 0xc9,
         ],
         name: "BAT43",
         category: "Diodes",
@@ -25080,9 +25083,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bat54",
         source_id: "omnia:bat54",
         content_hash: [
-            0x10, 0x7f, 0x2a, 0xaf, 0x67, 0xb2, 0x90, 0xcb, 0xaf, 0xe7, 0x07, 0xf0, 0x31, 0xc9,
-            0xde, 0xb8, 0x0e, 0xf7, 0x12, 0x06, 0x7a, 0xde, 0x80, 0x05, 0xd4, 0xd1, 0xa0, 0x85,
-            0x42, 0xa2, 0xa7, 0xa6,
+            0xe7, 0x1a, 0xc1, 0x50, 0x59, 0xe9, 0x07, 0x66, 0x52, 0x9c, 0x39, 0x81, 0xf7, 0x2c,
+            0xb5, 0x65, 0x92, 0xfe, 0x4c, 0x11, 0xce, 0xa6, 0x81, 0x13, 0xf3, 0xff, 0xf0, 0x87,
+            0xfa, 0x27, 0xc3, 0xc9,
         ],
         name: "BAT54",
         category: "Diodes",
@@ -25128,9 +25131,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bat85",
         source_id: "omnia:bat85",
         content_hash: [
-            0x06, 0x0a, 0x0a, 0xf1, 0xd4, 0x4e, 0xe4, 0xe6, 0x7b, 0xb0, 0x55, 0x4e, 0xe4, 0x61,
-            0x09, 0x02, 0x23, 0x2a, 0xb3, 0xfd, 0xf0, 0xc6, 0xbe, 0xd3, 0x2c, 0xef, 0x49, 0x1c,
-            0x97, 0xe8, 0xa0, 0x12,
+            0x86, 0x9d, 0xec, 0x45, 0x7e, 0xcc, 0xeb, 0x81, 0x8b, 0xab, 0x7a, 0x31, 0xf0, 0x90,
+            0xbd, 0xf2, 0xf0, 0x58, 0x59, 0x49, 0x8e, 0x97, 0x33, 0x52, 0x42, 0xd9, 0x4c, 0xff,
+            0x85, 0x0d, 0x93, 0x4d,
         ],
         name: "BAT85",
         category: "Diodes",
@@ -25788,9 +25791,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bav21",
         source_id: "omnia:bav21",
         content_hash: [
-            0x5a, 0x1d, 0x65, 0xc4, 0xd9, 0xbf, 0x0e, 0x6c, 0xab, 0xdb, 0x8b, 0xdc, 0x4d, 0x44,
-            0x2e, 0xdf, 0x92, 0x67, 0x5f, 0xee, 0x96, 0xe7, 0xed, 0x42, 0x68, 0x48, 0x30, 0xcf,
-            0x9e, 0x4a, 0x4c, 0x8a,
+            0x62, 0x0e, 0x1b, 0xaa, 0xd1, 0xe4, 0x10, 0x3c, 0xb8, 0x81, 0xb9, 0xe7, 0x55, 0x1a,
+            0x4b, 0x4e, 0xb2, 0x75, 0x5a, 0x37, 0x00, 0x5d, 0x1e, 0x33, 0xbc, 0xd2, 0xd5, 0x36,
+            0xc5, 0x43, 0xae, 0x3e,
         ],
         name: "BAV21",
         category: "Diodes",
@@ -25804,7 +25807,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_BAV21_LOCAL_PINS,
         local_bounds: Rect {
@@ -25836,9 +25839,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bav99",
         source_id: "omnia:bav99",
         content_hash: [
-            0x86, 0xc0, 0x32, 0x8a, 0xd1, 0xee, 0xd7, 0xf2, 0xea, 0x2d, 0xdc, 0xda, 0xc0, 0x0a,
-            0x75, 0xa2, 0xd7, 0x88, 0x13, 0x29, 0xa0, 0x81, 0xf2, 0x7d, 0x11, 0x3f, 0x40, 0xa5,
-            0xb7, 0xac, 0x60, 0xef,
+            0x47, 0xa4, 0x89, 0x22, 0x87, 0x00, 0x2e, 0xd3, 0xd5, 0x06, 0xeb, 0x12, 0xea, 0x99,
+            0x65, 0xd9, 0xf3, 0x78, 0xbb, 0x93, 0x78, 0xbb, 0xb8, 0xc8, 0x4e, 0x48, 0x21, 0xfa,
+            0xff, 0xef, 0x7d, 0xd0,
         ],
         name: "BAV99",
         category: "Diodes",
@@ -25877,9 +25880,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bb139",
         source_id: "omnia:bb139",
         content_hash: [
-            0xf2, 0xaf, 0xa1, 0x2e, 0x70, 0x3c, 0x77, 0xe3, 0xc2, 0x6f, 0xb6, 0xa2, 0x06, 0xc8,
-            0x04, 0x6a, 0x9a, 0xa0, 0x34, 0x30, 0x43, 0xe0, 0x93, 0x82, 0x6c, 0x26, 0xb9, 0xf8,
-            0x00, 0x0b, 0x76, 0x03,
+            0xfa, 0x74, 0xe8, 0x83, 0x6a, 0x26, 0x30, 0xe5, 0x42, 0x05, 0xeb, 0x42, 0x0d, 0xec,
+            0xdf, 0xc6, 0x57, 0x8a, 0xbc, 0xd1, 0xf7, 0xc8, 0x8a, 0xf0, 0xa7, 0x7e, 0x07, 0xe2,
+            0x32, 0xde, 0xba, 0xc7,
         ],
         name: "BB139",
         category: "Diodes",
@@ -25925,9 +25928,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bb910",
         source_id: "omnia:bb910",
         content_hash: [
-            0x39, 0x4d, 0xca, 0x36, 0x74, 0xc4, 0xf9, 0xdb, 0x2e, 0xed, 0x40, 0x73, 0x95, 0xee,
-            0xd3, 0xf4, 0xcb, 0xde, 0xc9, 0x8e, 0x21, 0x13, 0xff, 0x57, 0xde, 0x3c, 0xfa, 0x10,
-            0xe5, 0x9d, 0x48, 0xad,
+            0x5f, 0x98, 0x31, 0xd5, 0xd3, 0x22, 0x4d, 0xb2, 0xf5, 0x75, 0xf7, 0xc4, 0xe3, 0xae,
+            0xd4, 0x1a, 0x61, 0xa4, 0x22, 0x1f, 0xa5, 0x7a, 0x44, 0x03, 0xdf, 0x83, 0x81, 0x99,
+            0x5d, 0xa0, 0x87, 0xff,
         ],
         name: "BB910",
         category: "Diodes",
@@ -26725,14 +26728,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bpw34",
         source_id: "omnia:bpw34",
         content_hash: [
-            0x43, 0x4d, 0xd7, 0xfa, 0x4d, 0xae, 0x10, 0x92, 0xb8, 0x50, 0xa2, 0x6a, 0x88, 0xb3,
-            0xbe, 0x22, 0xcd, 0x5e, 0xf9, 0x66, 0xcf, 0x30, 0xa7, 0xc2, 0xef, 0xd6, 0xc5, 0x53,
-            0xbb, 0x76, 0xe0, 0x23,
+            0x0a, 0xf3, 0xd9, 0x0a, 0x11, 0x4f, 0x47, 0x34, 0x01, 0x76, 0x92, 0x28, 0x57, 0xb3,
+            0x3e, 0x5b, 0xaf, 0x9e, 0x9a, 0x98, 0x97, 0x51, 0x07, 0x80, 0x03, 0xe5, 0x89, 0xf7,
+            0x89, 0x41, 0xb6, 0xb9,
         ],
         name: "BPW34",
         category: "Sensors",
-        description: "Silicon PIN photodiode (430-1100 nm), modelled in the dark. Behavioural SPICE model.",
-        tags: &["sensor", "behavioural-model", "photodiode", "light", "opto"],
+        description: "Silicon PIN photodiode (430-1100 nm), modelled in the dark. The model does not follow the light.",
+        tags: &["sensor", "approximate-model", "photodiode", "light", "opto"],
         datasheet: None,
         designator_prefix: "D",
         symbol: SymbolId(26),
@@ -26766,14 +26769,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bpw41n",
         source_id: "omnia:bpw41n",
         content_hash: [
-            0x7c, 0xaf, 0x9a, 0xe3, 0xc5, 0x3a, 0x76, 0x14, 0x3f, 0x1b, 0x29, 0xbd, 0x72, 0x76,
-            0x50, 0x30, 0x4b, 0x57, 0xfb, 0x8e, 0x80, 0xba, 0x8a, 0xe9, 0xb3, 0xba, 0x1b, 0x1b,
-            0xdd, 0x07, 0x95, 0x31,
+            0x61, 0x69, 0x9d, 0x45, 0x54, 0x87, 0x66, 0xe9, 0xf5, 0x61, 0xcc, 0x0c, 0xd6, 0x62,
+            0x5e, 0xbe, 0x3f, 0x8d, 0xd0, 0xf2, 0x96, 0x24, 0x16, 0x97, 0x77, 0xdd, 0x5d, 0xf8,
+            0x54, 0x55, 0x4c, 0x6f,
         ],
         name: "BPW41N",
         category: "Sensors",
-        description: "Daylight-filtered IR silicon PIN photodiode, modelled in the dark. Behavioural SPICE model.",
-        tags: &["sensor", "behavioural-model", "photodiode", "IR"],
+        description: "Daylight-filtered IR silicon PIN photodiode, modelled in the dark. The model does not follow the light.",
+        tags: &["sensor", "approximate-model", "photodiode", "IR"],
         datasheet: None,
         designator_prefix: "D",
         symbol: SymbolId(26),
@@ -26807,14 +26810,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bpw77nb",
         source_id: "omnia:bpw77nb",
         content_hash: [
-            0x22, 0x84, 0x4f, 0x72, 0x8b, 0x5f, 0x4c, 0x02, 0xfa, 0xa9, 0x45, 0xd7, 0x33, 0x6c,
-            0x31, 0xf9, 0x8c, 0x5d, 0xe8, 0xe3, 0x53, 0x25, 0x80, 0xf8, 0x6d, 0xc7, 0x90, 0x7a,
-            0x29, 0x9f, 0x0d, 0x58,
+            0xc5, 0x33, 0xc1, 0xe0, 0x4e, 0x4c, 0xce, 0x50, 0xfd, 0x0a, 0x08, 0x1e, 0x6c, 0x24,
+            0xcb, 0xa7, 0x62, 0xf6, 0x68, 0x0f, 0x8c, 0x5e, 0x2c, 0x8a, 0x3c, 0x86, 0x1e, 0xe7,
+            0x8a, 0x2a, 0xb3, 0xaa,
         ],
         name: "BPW77NB",
         category: "Sensors",
-        description: "High-sensitivity silicon NPN phototransistor (TO-18) in fixed ambient light. Behavioural SPICE model.",
-        tags: &["sensor", "behavioural-model", "phototransistor", "light"],
+        description: "High-sensitivity silicon NPN phototransistor (TO-18) in fixed ambient light. The model does not follow the light.",
+        tags: &["sensor", "approximate-model", "phototransistor", "light"],
         datasheet: None,
         designator_prefix: "Q",
         symbol: SymbolId(39),
@@ -27424,9 +27427,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c10v",
         source_id: "omnia:bzx55c10v",
         content_hash: [
-            0xda, 0x2c, 0xba, 0xd0, 0x3e, 0xca, 0xec, 0x11, 0x0c, 0x08, 0x14, 0x27, 0xe5, 0x25,
-            0x21, 0xef, 0x4d, 0xfb, 0x24, 0xba, 0xab, 0x8b, 0x69, 0x7f, 0x68, 0x00, 0xf5, 0xda,
-            0xf1, 0xe1, 0xc2, 0x1f,
+            0xd6, 0x8e, 0xce, 0xf1, 0x1d, 0xe2, 0xd4, 0x0c, 0x42, 0x96, 0xff, 0xaf, 0x58, 0x3c,
+            0xb2, 0xab, 0x3e, 0x93, 0x30, 0x60, 0x9c, 0xc4, 0xa0, 0x59, 0xd1, 0x43, 0xc6, 0x51,
+            0xe8, 0x47, 0x39, 0x99,
         ],
         name: "BZX55C10V",
         category: "Diodes",
@@ -27472,9 +27475,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c11v",
         source_id: "omnia:bzx55c11v",
         content_hash: [
-            0x37, 0x24, 0xa2, 0xed, 0x26, 0x26, 0xb7, 0x48, 0x5d, 0x86, 0x10, 0x43, 0xb4, 0x0d,
-            0x77, 0x51, 0x27, 0x88, 0x6e, 0x35, 0xa1, 0xa1, 0x15, 0x33, 0x1d, 0x27, 0xdc, 0xb2,
-            0x89, 0xa4, 0xab, 0xef,
+            0x8a, 0x23, 0x5d, 0x6e, 0xe4, 0x22, 0x98, 0x8e, 0xbf, 0x61, 0xbf, 0x36, 0x87, 0x29,
+            0x27, 0x66, 0xcf, 0x94, 0xf1, 0xdf, 0x7f, 0x60, 0xfa, 0xe0, 0xcb, 0x46, 0xda, 0x12,
+            0xb2, 0xc2, 0x12, 0xb6,
         ],
         name: "BZX55C11V",
         category: "Diodes",
@@ -27520,9 +27523,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c12v",
         source_id: "omnia:bzx55c12v",
         content_hash: [
-            0xda, 0x52, 0xce, 0xb2, 0x06, 0x77, 0xbd, 0x49, 0x04, 0x88, 0x6d, 0xd8, 0xd8, 0xf4,
-            0xb9, 0x52, 0xa4, 0x51, 0x85, 0xb1, 0x29, 0x26, 0xce, 0x77, 0x41, 0xb2, 0x82, 0x05,
-            0xc1, 0xdb, 0xa4, 0xfe,
+            0xc1, 0x68, 0x47, 0x0f, 0xf1, 0x3c, 0x97, 0x9f, 0x53, 0x70, 0xc7, 0xe5, 0xd5, 0x53,
+            0x8d, 0x8c, 0x3d, 0x9c, 0x97, 0xf1, 0xea, 0xef, 0x78, 0xa8, 0x74, 0xdc, 0xad, 0x57,
+            0x04, 0xe4, 0xa2, 0xff,
         ],
         name: "BZX55C12V",
         category: "Diodes",
@@ -27568,9 +27571,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c13v",
         source_id: "omnia:bzx55c13v",
         content_hash: [
-            0x86, 0x94, 0x69, 0xca, 0xe0, 0x9b, 0x6e, 0xe8, 0x02, 0xde, 0xdc, 0x50, 0xc8, 0x6a,
-            0x19, 0xea, 0xd0, 0x97, 0xee, 0x3e, 0x4a, 0xda, 0xd6, 0x74, 0x5e, 0xdd, 0xd4, 0x22,
-            0xd5, 0xdb, 0x9e, 0x83,
+            0xc8, 0xed, 0x06, 0x6b, 0xa9, 0x0a, 0x5d, 0x09, 0x0f, 0x5b, 0x0f, 0x2e, 0x34, 0xca,
+            0xf5, 0x18, 0x4d, 0x89, 0xdf, 0xcf, 0x2c, 0x74, 0xca, 0x8c, 0xb5, 0x84, 0xf9, 0x9f,
+            0x5f, 0x3b, 0xce, 0x6f,
         ],
         name: "BZX55C13V",
         category: "Diodes",
@@ -27616,9 +27619,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c15v",
         source_id: "omnia:bzx55c15v",
         content_hash: [
-            0x65, 0x62, 0x64, 0x76, 0x51, 0x8e, 0x14, 0xe1, 0x7e, 0xf0, 0x55, 0xbb, 0x73, 0x07,
-            0x6f, 0x8b, 0x76, 0x33, 0x64, 0x6e, 0x14, 0xf8, 0x85, 0x8d, 0xdb, 0x6a, 0x8c, 0xe8,
-            0x03, 0x30, 0x01, 0xf8,
+            0xab, 0xa6, 0x57, 0x61, 0xcf, 0x2b, 0x2c, 0xd3, 0xca, 0x53, 0xa3, 0xe5, 0x86, 0x3a,
+            0x5e, 0x2f, 0x43, 0x20, 0x38, 0x96, 0xb9, 0x30, 0xa8, 0x09, 0xc9, 0xef, 0x23, 0xfb,
+            0xb0, 0x8f, 0x3b, 0x73,
         ],
         name: "BZX55C15V",
         category: "Diodes",
@@ -27664,9 +27667,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c16v",
         source_id: "omnia:bzx55c16v",
         content_hash: [
-            0xfa, 0x2a, 0x5f, 0x28, 0x98, 0xf6, 0xf6, 0xe3, 0x67, 0xe0, 0x9d, 0x3f, 0xb1, 0xa9,
-            0xce, 0xbf, 0x0a, 0xf3, 0x22, 0x89, 0x29, 0x1e, 0x82, 0x72, 0x92, 0xcd, 0x23, 0x23,
-            0xe4, 0x8f, 0x4c, 0xb2,
+            0x67, 0x32, 0x55, 0x2a, 0x7c, 0xbc, 0xa8, 0x4a, 0xeb, 0xa1, 0xb3, 0x38, 0xd1, 0x0c,
+            0x0b, 0x82, 0x4d, 0x8d, 0x30, 0x01, 0xb4, 0xe1, 0xb8, 0x97, 0xaf, 0x40, 0x49, 0x29,
+            0x62, 0xbe, 0x5e, 0x8f,
         ],
         name: "BZX55C16V",
         category: "Diodes",
@@ -27712,9 +27715,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c18v",
         source_id: "omnia:bzx55c18v",
         content_hash: [
-            0x11, 0x0d, 0x62, 0xa2, 0x3a, 0xf8, 0xd5, 0x5b, 0x0b, 0x27, 0xac, 0x07, 0x70, 0x32,
-            0x8c, 0xf2, 0x75, 0x70, 0x7a, 0x7c, 0x6c, 0x5a, 0xaf, 0x80, 0x51, 0xba, 0x75, 0x05,
-            0xc2, 0x0b, 0x32, 0x3a,
+            0xca, 0x05, 0x22, 0xb6, 0x50, 0xb4, 0x16, 0x89, 0x94, 0x36, 0x7c, 0xaf, 0x92, 0x20,
+            0xa8, 0xee, 0xfd, 0xf6, 0x7c, 0x44, 0xcc, 0x59, 0x8e, 0x98, 0xaa, 0x27, 0x04, 0xbb,
+            0x7e, 0xfc, 0x21, 0x2c,
         ],
         name: "BZX55C18V",
         category: "Diodes",
@@ -27760,9 +27763,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c20v",
         source_id: "omnia:bzx55c20v",
         content_hash: [
-            0xda, 0x1a, 0x3e, 0x75, 0xda, 0x57, 0x6b, 0xc5, 0xd5, 0xf9, 0xbe, 0x09, 0x62, 0xfc,
-            0x96, 0x6f, 0xcf, 0xea, 0xe0, 0x84, 0x07, 0xfa, 0xa2, 0x9f, 0x07, 0xa6, 0x6c, 0x9f,
-            0x93, 0x51, 0x81, 0x92,
+            0x39, 0x28, 0x87, 0xb2, 0xcd, 0x9f, 0xb2, 0x84, 0xd2, 0xb4, 0x9c, 0xc2, 0x66, 0x0c,
+            0x1d, 0x5b, 0xa5, 0xe1, 0xe7, 0x86, 0x97, 0x3a, 0xc8, 0x71, 0x1c, 0xb0, 0x50, 0x9f,
+            0x8d, 0xd2, 0x56, 0x2e,
         ],
         name: "BZX55C20V",
         category: "Diodes",
@@ -27808,9 +27811,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c22v",
         source_id: "omnia:bzx55c22v",
         content_hash: [
-            0x54, 0x5c, 0xf5, 0x78, 0xae, 0xfa, 0x02, 0x35, 0x7d, 0x61, 0x19, 0xa1, 0xbf, 0x28,
-            0x3e, 0x02, 0x2e, 0xd4, 0x27, 0x49, 0xe6, 0x00, 0xd5, 0x95, 0x57, 0xc0, 0x70, 0x8d,
-            0xb6, 0x37, 0x12, 0x48,
+            0xe2, 0x18, 0xcd, 0xa4, 0x07, 0x3b, 0xe3, 0x23, 0x1f, 0xed, 0x32, 0xd3, 0x22, 0x02,
+            0x72, 0x67, 0x33, 0xd6, 0x4b, 0x28, 0xc4, 0x8a, 0x01, 0x2c, 0x67, 0xbd, 0xfe, 0xf5,
+            0x47, 0x07, 0xe9, 0x76,
         ],
         name: "BZX55C22V",
         category: "Diodes",
@@ -27856,9 +27859,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c24v",
         source_id: "omnia:bzx55c24v",
         content_hash: [
-            0x5f, 0xf2, 0xed, 0x09, 0x69, 0xfb, 0x64, 0x6b, 0x2b, 0x93, 0x6c, 0x3e, 0xec, 0x95,
-            0x79, 0x7a, 0x2f, 0x26, 0x2a, 0x9e, 0x52, 0xc1, 0xf2, 0x48, 0x01, 0x5a, 0x75, 0xf8,
-            0x9f, 0xd2, 0x4f, 0xd9,
+            0x53, 0x23, 0x64, 0x72, 0xd4, 0x56, 0x93, 0x0e, 0x6b, 0x19, 0xb7, 0xec, 0x54, 0xd9,
+            0xdf, 0x88, 0x16, 0x5b, 0xd7, 0x8d, 0x5d, 0x40, 0xf5, 0x1d, 0x54, 0x34, 0xc2, 0x7b,
+            0x41, 0x05, 0x8e, 0xa4,
         ],
         name: "BZX55C24V",
         category: "Diodes",
@@ -27904,9 +27907,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c27v",
         source_id: "omnia:bzx55c27v",
         content_hash: [
-            0x59, 0x5c, 0x4a, 0x61, 0x88, 0xec, 0x6e, 0x42, 0xd2, 0x9e, 0xaf, 0x46, 0xd7, 0x31,
-            0x13, 0xe1, 0x2f, 0xe1, 0x9a, 0xe8, 0xfa, 0xba, 0x6c, 0x9b, 0x0e, 0x1f, 0x4e, 0x76,
-            0xfc, 0xd6, 0x63, 0x78,
+            0x85, 0x3d, 0x08, 0xe6, 0x0a, 0xe1, 0xcd, 0x6a, 0xa7, 0x3d, 0x0a, 0xbb, 0x05, 0x94,
+            0xe2, 0xc6, 0x40, 0xa3, 0xd0, 0xc9, 0x9e, 0xc3, 0x79, 0x3c, 0x93, 0xaf, 0x13, 0xf7,
+            0x73, 0x3d, 0x57, 0x98,
         ],
         name: "BZX55C27V",
         category: "Diodes",
@@ -27952,9 +27955,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c2v4",
         source_id: "omnia:bzx55c2v4",
         content_hash: [
-            0x0e, 0x1c, 0x15, 0x30, 0xcc, 0x18, 0x55, 0x75, 0x36, 0x80, 0xf5, 0xf2, 0xe0, 0x4f,
-            0xbd, 0x78, 0x15, 0xef, 0xd4, 0xd1, 0x7e, 0xa0, 0x3a, 0x78, 0x82, 0x06, 0xc5, 0x84,
-            0xac, 0x7e, 0x1a, 0xb1,
+            0xe5, 0x0c, 0x1a, 0x95, 0xa0, 0xf8, 0xa2, 0xdb, 0x5b, 0x4a, 0xbf, 0xf5, 0x4d, 0x77,
+            0xda, 0x8f, 0x8e, 0x4c, 0xfb, 0xdd, 0x54, 0xed, 0x60, 0xf2, 0x81, 0x97, 0x5e, 0xa4,
+            0xcf, 0x01, 0x54, 0xac,
         ],
         name: "BZX55C2V4",
         category: "Diodes",
@@ -28000,9 +28003,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c2v7",
         source_id: "omnia:bzx55c2v7",
         content_hash: [
-            0x20, 0xee, 0x9a, 0xaa, 0x85, 0x7e, 0x0b, 0x12, 0x2d, 0x2f, 0x62, 0x29, 0xf0, 0x90,
-            0x55, 0x6c, 0xd2, 0x32, 0x4c, 0xfe, 0xbe, 0xbd, 0xaa, 0x42, 0xb9, 0xa0, 0x6f, 0x0e,
-            0x6d, 0xcd, 0xc2, 0xbe,
+            0x6a, 0x19, 0x77, 0xc2, 0xc4, 0xef, 0xb9, 0x29, 0x17, 0xdc, 0x36, 0xcd, 0x7d, 0xb0,
+            0x6c, 0x11, 0xaa, 0xfb, 0xcd, 0xe3, 0x2a, 0x3b, 0x40, 0xca, 0xad, 0x49, 0xb1, 0xf8,
+            0x26, 0x7d, 0x4f, 0x19,
         ],
         name: "BZX55C2V7",
         category: "Diodes",
@@ -28048,9 +28051,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c30v",
         source_id: "omnia:bzx55c30v",
         content_hash: [
-            0xed, 0x76, 0x5d, 0xaf, 0xfe, 0x95, 0x35, 0x5b, 0x65, 0x87, 0x17, 0x40, 0xbc, 0x3d,
-            0x2a, 0xd0, 0x78, 0xc5, 0x70, 0x69, 0x9e, 0x7c, 0xbf, 0x84, 0x4a, 0xaf, 0xd3, 0x13,
-            0x81, 0xe7, 0x9d, 0x4b,
+            0x1a, 0xb9, 0x7c, 0x00, 0x98, 0x62, 0x2f, 0xf6, 0xde, 0x33, 0x75, 0x13, 0xa6, 0xae,
+            0x97, 0xf8, 0xa4, 0x5f, 0x22, 0x2b, 0xc1, 0x2b, 0x83, 0x1e, 0xfe, 0xed, 0x13, 0x47,
+            0x82, 0x80, 0x3d, 0xa1,
         ],
         name: "BZX55C30V",
         category: "Diodes",
@@ -28096,9 +28099,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c33v",
         source_id: "omnia:bzx55c33v",
         content_hash: [
-            0x13, 0xc3, 0x80, 0xd4, 0x47, 0x44, 0x26, 0xd9, 0x9f, 0x40, 0x38, 0x10, 0x2f, 0xb4,
-            0x3e, 0x59, 0x84, 0x95, 0x35, 0xf8, 0x0d, 0x51, 0xa1, 0x8f, 0x64, 0xcc, 0x60, 0x54,
-            0xef, 0xa8, 0x71, 0x29,
+            0x33, 0xab, 0x24, 0xb1, 0x62, 0xc3, 0xb4, 0x23, 0xb9, 0x74, 0x2e, 0x92, 0xcb, 0xb0,
+            0xe3, 0x7f, 0xdb, 0xb3, 0x19, 0x72, 0x2e, 0x47, 0xd0, 0x36, 0x7f, 0xb8, 0x88, 0xf4,
+            0xfe, 0x5d, 0x24, 0x26,
         ],
         name: "BZX55C33V",
         category: "Diodes",
@@ -28144,9 +28147,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c3v0",
         source_id: "omnia:bzx55c3v0",
         content_hash: [
-            0x59, 0x70, 0x77, 0x4f, 0xde, 0x8c, 0xba, 0x5b, 0xdc, 0xf7, 0x49, 0x39, 0x16, 0x14,
-            0x64, 0x2c, 0x4d, 0x97, 0xb5, 0x02, 0xda, 0x43, 0x8f, 0x46, 0xd7, 0xb0, 0xca, 0x48,
-            0xdf, 0xf0, 0x43, 0x42,
+            0x02, 0x3b, 0x8b, 0x9b, 0xf9, 0x0c, 0x4c, 0x80, 0x96, 0xd3, 0xa8, 0xaa, 0x72, 0xbb,
+            0xda, 0x36, 0x57, 0x6f, 0xd0, 0x5f, 0xc5, 0xd5, 0x5e, 0xae, 0x25, 0x8f, 0xd4, 0x63,
+            0x18, 0x57, 0xfd, 0xdf,
         ],
         name: "BZX55C3V0",
         category: "Diodes",
@@ -28192,9 +28195,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c3v3",
         source_id: "omnia:bzx55c3v3",
         content_hash: [
-            0xf9, 0xc4, 0xf2, 0x46, 0xba, 0xb1, 0x56, 0xf1, 0x5a, 0x9a, 0xc8, 0x7a, 0x1b, 0xd9,
-            0xe6, 0x8f, 0xea, 0xfd, 0x6c, 0xfc, 0x10, 0x06, 0x7b, 0x0f, 0x7e, 0xda, 0x12, 0xd9,
-            0x9e, 0xa3, 0x78, 0xd7,
+            0xa2, 0xaa, 0x5a, 0x17, 0x45, 0x58, 0xa6, 0xa3, 0xec, 0xab, 0xa8, 0xdb, 0x33, 0xed,
+            0x90, 0x7f, 0x5a, 0xf4, 0xa8, 0x08, 0x3e, 0xb9, 0x15, 0x08, 0x33, 0xb1, 0x25, 0xe1,
+            0xb9, 0xa5, 0x79, 0xcb,
         ],
         name: "BZX55C3V3",
         category: "Diodes",
@@ -28240,9 +28243,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c3v6",
         source_id: "omnia:bzx55c3v6",
         content_hash: [
-            0x29, 0x7a, 0x67, 0x9e, 0xca, 0x77, 0xd1, 0xb3, 0x0f, 0xe0, 0x64, 0xf5, 0xc9, 0xdc,
-            0xa4, 0x6c, 0x30, 0x66, 0xa6, 0xe7, 0xa2, 0x70, 0x4f, 0xdc, 0x00, 0x0f, 0x25, 0xbf,
-            0x42, 0xaa, 0xec, 0xe7,
+            0x16, 0x48, 0x27, 0xcf, 0xae, 0xdd, 0x13, 0x22, 0xf7, 0x34, 0x59, 0xad, 0xd1, 0x34,
+            0xd6, 0x49, 0x52, 0x0b, 0xb4, 0x47, 0x72, 0xb8, 0x2e, 0xdf, 0x05, 0x24, 0xd8, 0x75,
+            0x41, 0xd3, 0x2f, 0x8d,
         ],
         name: "BZX55C3V6",
         category: "Diodes",
@@ -28288,9 +28291,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c3v9",
         source_id: "omnia:bzx55c3v9",
         content_hash: [
-            0xa0, 0x45, 0xe1, 0x28, 0xde, 0xd0, 0x99, 0x29, 0xfb, 0xd6, 0x1d, 0x6b, 0x40, 0xbf,
-            0xab, 0xfd, 0xe9, 0x6a, 0xad, 0x25, 0x29, 0xe8, 0xa9, 0x13, 0x32, 0x97, 0xfc, 0xf1,
-            0x85, 0xc5, 0xab, 0x08,
+            0x42, 0xee, 0xa1, 0xeb, 0xca, 0xe1, 0x19, 0x72, 0xd4, 0xa4, 0x76, 0x8e, 0xa3, 0xd2,
+            0xfa, 0x34, 0x55, 0x60, 0x9a, 0xcc, 0xd4, 0x4d, 0xbf, 0x0a, 0x37, 0xd3, 0x36, 0x45,
+            0x47, 0x00, 0xff, 0x9b,
         ],
         name: "BZX55C3V9",
         category: "Diodes",
@@ -28336,9 +28339,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c4v3",
         source_id: "omnia:bzx55c4v3",
         content_hash: [
-            0xbf, 0xa1, 0xa0, 0xce, 0x41, 0xe7, 0x4d, 0x59, 0xf7, 0xc2, 0x06, 0x91, 0xa6, 0xf9,
-            0xa8, 0xc7, 0xda, 0xe9, 0x1a, 0x61, 0xdc, 0x99, 0x3f, 0x77, 0xc7, 0x8b, 0x08, 0x5d,
-            0xbd, 0x50, 0xbb, 0x59,
+            0x21, 0x12, 0x2c, 0x5e, 0x0f, 0x1d, 0xe2, 0x9f, 0x74, 0x87, 0x26, 0xed, 0xff, 0x3b,
+            0x03, 0xc8, 0xe1, 0x27, 0x1c, 0xd8, 0x71, 0xde, 0x40, 0xd8, 0x03, 0x69, 0xdf, 0x24,
+            0x71, 0xf5, 0x85, 0x41,
         ],
         name: "BZX55C4V3",
         category: "Diodes",
@@ -28384,9 +28387,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c4v7",
         source_id: "omnia:bzx55c4v7",
         content_hash: [
-            0x2e, 0xd5, 0x2d, 0x61, 0xec, 0xb1, 0x5d, 0xa5, 0x77, 0x80, 0x25, 0x32, 0xa3, 0x09,
-            0x21, 0x27, 0xc9, 0xf8, 0xe4, 0x96, 0xc1, 0xf5, 0xca, 0x1e, 0xaa, 0xa8, 0x69, 0x78,
-            0xfc, 0xd0, 0x41, 0x2f,
+            0xee, 0x68, 0x26, 0x00, 0x61, 0xe7, 0xf6, 0xd8, 0x4a, 0xcf, 0x91, 0xd2, 0xc1, 0x17,
+            0x14, 0x35, 0xac, 0x29, 0x8f, 0x2e, 0xd9, 0x9a, 0x78, 0x70, 0x43, 0x6e, 0x6b, 0x80,
+            0xb6, 0xa0, 0xe6, 0x6a,
         ],
         name: "BZX55C4V7",
         category: "Diodes",
@@ -28432,9 +28435,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c5v1",
         source_id: "omnia:bzx55c5v1",
         content_hash: [
-            0xc6, 0x2e, 0x6c, 0xe9, 0x23, 0xda, 0x7b, 0xf5, 0xdc, 0xeb, 0x92, 0x89, 0x6e, 0xbe,
-            0x05, 0x6a, 0x58, 0xad, 0xfb, 0x64, 0xed, 0x5e, 0x39, 0xd0, 0xe2, 0xf3, 0x82, 0x87,
-            0xbb, 0x65, 0xab, 0xf5,
+            0x3c, 0x09, 0xc5, 0xe5, 0x67, 0x0b, 0xee, 0x0f, 0x1e, 0xe2, 0x95, 0xb0, 0xaa, 0x02,
+            0x18, 0x20, 0x2d, 0x41, 0xfe, 0x46, 0x2f, 0x2a, 0xd0, 0x54, 0x2a, 0xba, 0xef, 0x6f,
+            0x87, 0x31, 0xf4, 0x5f,
         ],
         name: "BZX55C5V1",
         category: "Diodes",
@@ -28480,9 +28483,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c5v6",
         source_id: "omnia:bzx55c5v6",
         content_hash: [
-            0x4f, 0x7f, 0x51, 0x61, 0x7d, 0xd7, 0xec, 0x27, 0xb9, 0xe6, 0x1a, 0x23, 0x35, 0xb9,
-            0x4f, 0x1a, 0x11, 0x7e, 0x9b, 0x96, 0x6d, 0x21, 0x42, 0x66, 0xa6, 0xf1, 0x8d, 0x0e,
-            0x8a, 0x58, 0xd6, 0x77,
+            0xc5, 0xdb, 0x84, 0x69, 0x75, 0x52, 0x0c, 0xd5, 0x4c, 0xc8, 0xc0, 0xdb, 0x53, 0xcf,
+            0x81, 0x0d, 0x0d, 0xaa, 0x14, 0x5f, 0x7b, 0xe0, 0xa4, 0x38, 0xcb, 0xcb, 0x02, 0x86,
+            0x93, 0xc0, 0x0a, 0x4c,
         ],
         name: "BZX55C5V6",
         category: "Diodes",
@@ -28528,9 +28531,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c6v2",
         source_id: "omnia:bzx55c6v2",
         content_hash: [
-            0xce, 0x06, 0x8e, 0x73, 0xe8, 0xa7, 0xdc, 0x85, 0x06, 0x22, 0xaa, 0x70, 0x2d, 0xc6,
-            0x26, 0x59, 0x9c, 0xfa, 0x7c, 0x53, 0xe0, 0x1b, 0x41, 0x05, 0x8f, 0x80, 0xd4, 0xc0,
-            0xbc, 0x9c, 0x39, 0x40,
+            0x94, 0xcf, 0x66, 0x93, 0x70, 0x37, 0x69, 0xa6, 0xf2, 0x77, 0xa3, 0x76, 0xed, 0xb4,
+            0x71, 0x3a, 0x6c, 0x87, 0xc8, 0x1d, 0x01, 0x4e, 0xd2, 0x23, 0xa9, 0x5c, 0xda, 0x16,
+            0x05, 0xc8, 0x30, 0x39,
         ],
         name: "BZX55C6V2",
         category: "Diodes",
@@ -28576,9 +28579,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c6v8",
         source_id: "omnia:bzx55c6v8",
         content_hash: [
-            0xd6, 0x7b, 0x25, 0xd1, 0x3d, 0xdb, 0xd4, 0xa8, 0xac, 0x1e, 0x40, 0xa1, 0x09, 0x3e,
-            0x41, 0xf5, 0xd8, 0x8c, 0x46, 0xfa, 0x43, 0x66, 0xb4, 0xc4, 0x35, 0x43, 0x3a, 0x7c,
-            0xc2, 0x8d, 0x87, 0xb2,
+            0xbe, 0x6f, 0x8d, 0x56, 0x75, 0xb4, 0x5c, 0x16, 0xb3, 0xac, 0x3f, 0x5b, 0x98, 0x65,
+            0x08, 0x40, 0xd3, 0x24, 0x50, 0xec, 0xf2, 0x7b, 0x43, 0x32, 0x68, 0xc8, 0x75, 0x27,
+            0x6f, 0x8e, 0xb5, 0x64,
         ],
         name: "BZX55C6V8",
         category: "Diodes",
@@ -28624,9 +28627,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c7v5",
         source_id: "omnia:bzx55c7v5",
         content_hash: [
-            0xb6, 0x0f, 0x5f, 0x5b, 0x5e, 0xa7, 0x58, 0x48, 0xa0, 0x08, 0xad, 0xfa, 0x34, 0x13,
-            0x8b, 0xf0, 0x26, 0x2c, 0xf7, 0x43, 0x21, 0x05, 0xd3, 0xe0, 0xc9, 0x0b, 0xe4, 0xb0,
-            0x9b, 0x4f, 0x72, 0x16,
+            0x09, 0xa4, 0xfb, 0xe4, 0x6b, 0xe7, 0xbf, 0x5d, 0x6a, 0xa7, 0x7e, 0xb0, 0x0f, 0xf3,
+            0x76, 0xd0, 0x40, 0x92, 0x51, 0x1c, 0x91, 0x92, 0x77, 0x8c, 0xdd, 0xcd, 0xfc, 0x97,
+            0xd7, 0xcc, 0xe6, 0xb9,
         ],
         name: "BZX55C7V5",
         category: "Diodes",
@@ -28672,9 +28675,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c8v2",
         source_id: "omnia:bzx55c8v2",
         content_hash: [
-            0x4a, 0x7d, 0x95, 0x29, 0xf7, 0x22, 0x3c, 0x83, 0x26, 0x4d, 0x6a, 0xdd, 0x16, 0xd7,
-            0x2f, 0x30, 0xd5, 0x54, 0x3c, 0xf5, 0x90, 0x77, 0xde, 0x24, 0xd5, 0x78, 0x2d, 0x9c,
-            0x59, 0xdc, 0xd6, 0x44,
+            0xfd, 0xe7, 0x8b, 0x0b, 0x83, 0x03, 0x48, 0x8e, 0x6b, 0x65, 0x8e, 0x48, 0x9e, 0xf8,
+            0x53, 0x59, 0xcf, 0xcc, 0xb1, 0xeb, 0x20, 0x9c, 0x93, 0x9a, 0x10, 0x0e, 0x9a, 0x42,
+            0x13, 0xdf, 0x99, 0x3e,
         ],
         name: "BZX55C8V2",
         category: "Diodes",
@@ -28720,9 +28723,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bzx55c9v1",
         source_id: "omnia:bzx55c9v1",
         content_hash: [
-            0x91, 0x4d, 0x59, 0xb0, 0x02, 0x02, 0xd6, 0x7e, 0x86, 0xed, 0x58, 0x4c, 0xcf, 0xca,
-            0xb6, 0xe1, 0x3f, 0x4b, 0x11, 0x55, 0x0d, 0x39, 0xc6, 0xbb, 0xa8, 0x4d, 0x67, 0xc3,
-            0x7c, 0xf9, 0xd6, 0x92,
+            0x78, 0xd8, 0x4d, 0x8c, 0xc3, 0xb0, 0xdc, 0x1d, 0xb4, 0x6f, 0x26, 0xd7, 0x50, 0x03,
+            0xb1, 0x5a, 0x99, 0x23, 0xfc, 0x36, 0x82, 0x06, 0xd1, 0xb8, 0xef, 0xa4, 0xc3, 0xe3,
+            0x9e, 0xab, 0x4b, 0x8d,
         ],
         name: "BZX55C9V1",
         category: "Diodes",
@@ -30079,13 +30082,13 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "el817",
         source_id: "omnia:el817",
         content_hash: [
-            0xe1, 0x01, 0x87, 0x1e, 0xc7, 0x8a, 0xd0, 0xe5, 0xd2, 0x26, 0x28, 0x86, 0x4e, 0xc9,
-            0x6a, 0x70, 0xde, 0xef, 0xb6, 0x57, 0xc7, 0x18, 0xcb, 0x13, 0x6b, 0xf0, 0x8a, 0x44,
-            0x4c, 0xb7, 0x96, 0xe0,
+            0x9b, 0xe5, 0x79, 0x53, 0x7f, 0x03, 0xd4, 0x63, 0x15, 0x0f, 0x5f, 0x8b, 0x9d, 0x43,
+            0x8f, 0x56, 0x1a, 0x26, 0x9b, 0x79, 0xfd, 0x9a, 0x4a, 0xf4, 0x70, 0x37, 0x95, 0xca,
+            0x3b, 0x44, 0xaf, 0x22,
         ],
         name: "EL817",
         category: "Optocouplers",
-        description: "High-isolation 4-pin phototransistor optocoupler. Behavioural SPICE macromodel.",
+        description: "High-isolation 4-pin phototransistor optocoupler (CTR ~130%). Behavioural SPICE macromodel.",
         tags: &[
             "optocoupler",
             "optoisolator",
@@ -30112,7 +30115,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_EL817_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_OPTO_CTR250",
+            entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
             spice: SPICE_DECKS[149],
             supply: None,
@@ -30348,9 +30351,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fr104",
         source_id: "omnia:fr104",
         content_hash: [
-            0x33, 0x61, 0x3c, 0x0e, 0x99, 0xf0, 0xa6, 0x44, 0x3e, 0x77, 0x81, 0x17, 0xcc, 0x38,
-            0x80, 0xb2, 0x03, 0x00, 0x26, 0x43, 0x63, 0x05, 0x94, 0x91, 0x8f, 0x32, 0x2f, 0x9a,
-            0x60, 0xaa, 0xbf, 0xcd,
+            0xf0, 0x57, 0x3f, 0x3c, 0x71, 0xd7, 0x27, 0x2a, 0x69, 0x48, 0xee, 0xbe, 0x0c, 0xee,
+            0x0d, 0xb5, 0xf1, 0xf2, 0xb6, 0x14, 0xf6, 0x67, 0x6e, 0xeb, 0x09, 0xbe, 0x91, 0x8d,
+            0x1e, 0xc0, 0x2d, 0x97,
         ],
         name: "FR104",
         category: "Diodes",
@@ -30364,7 +30367,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_FR104_LOCAL_PINS,
         local_bounds: Rect {
@@ -30396,9 +30399,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fr107",
         source_id: "omnia:fr107",
         content_hash: [
-            0xfc, 0x91, 0x64, 0x1b, 0xec, 0x38, 0xdc, 0x82, 0xfe, 0x9b, 0x0a, 0x4e, 0xad, 0x2d,
-            0x84, 0x81, 0xa9, 0xae, 0x76, 0x17, 0x48, 0xca, 0x80, 0x48, 0x41, 0xce, 0xca, 0x59,
-            0x2a, 0x8e, 0xda, 0xed,
+            0x20, 0x9e, 0x3e, 0x45, 0xb8, 0x07, 0xe7, 0x2a, 0xca, 0x60, 0xaa, 0xfe, 0xfb, 0x0f,
+            0xe1, 0xad, 0x02, 0x21, 0x24, 0x6b, 0xde, 0x0d, 0xa7, 0x26, 0xf2, 0x0b, 0x7d, 0x56,
+            0xb2, 0x34, 0x3c, 0x25,
         ],
         name: "FR107",
         category: "Diodes",
@@ -30412,7 +30415,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_FR107_LOCAL_PINS,
         local_bounds: Rect {
@@ -30444,14 +30447,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fuse-1a",
         source_id: "omnia:fuse-1a",
         content_hash: [
-            0x8e, 0x42, 0x78, 0xb9, 0x65, 0xb8, 0xef, 0x10, 0x02, 0xab, 0x79, 0x1c, 0x6f, 0x70,
-            0xbe, 0xe5, 0x4c, 0xcf, 0x5c, 0x6f, 0xce, 0xe2, 0xba, 0x9e, 0xb0, 0xba, 0x95, 0x34,
-            0xdd, 0x92, 0xe5, 0xc5,
+            0x43, 0x95, 0x97, 0x87, 0x62, 0x9e, 0x78, 0x39, 0x58, 0x6a, 0x05, 0x8d, 0x48, 0xad,
+            0xe7, 0xe1, 0xcc, 0x75, 0xfc, 0xda, 0x78, 0xb6, 0x0e, 0xe6, 0x6d, 0xe2, 0xa8, 0x61,
+            0xf4, 0x95, 0xf3, 0x77,
         ],
         name: "Fuse 1A",
         category: "Passives",
-        description: "1 A fast-blow circuit protection fuse (0.15 Ohm). Behavioural SPICE model.",
-        tags: &["passive", "behavioural-model", "fuse", "protection", "1A"],
+        description: "1 A fast-blow circuit protection fuse, 0.15 Ohm. The model is a fixed resistance: it does not open on an overload.",
+        tags: &["passive", "approximate-model", "fuse", "protection", "1A"],
         datasheet: None,
         designator_prefix: "F",
         symbol: SymbolId(29),
@@ -30485,16 +30488,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fuse-250ma",
         source_id: "omnia:fuse-250ma",
         content_hash: [
-            0x4d, 0x9a, 0x7b, 0xa5, 0xc6, 0x2d, 0x15, 0xeb, 0xd8, 0xb4, 0xd5, 0x03, 0x73, 0x53,
-            0x8a, 0xa4, 0xd4, 0x11, 0xb4, 0x80, 0xbb, 0xa9, 0x82, 0x18, 0x6a, 0x0a, 0xf7, 0xf8,
-            0x5c, 0x7f, 0xec, 0x9f,
+            0x0d, 0xab, 0x90, 0xca, 0x07, 0x5f, 0xe4, 0x9b, 0xa6, 0xf0, 0x3f, 0x5b, 0x0b, 0x39,
+            0xad, 0x8b, 0xa6, 0x4b, 0x10, 0x83, 0x2a, 0xe6, 0x84, 0xfa, 0x77, 0x93, 0xae, 0x43,
+            0x35, 0x25, 0x93, 0x18,
         ],
         name: "Fuse 250mA",
         category: "Passives",
-        description: "250 mA fast-blow glass/SMD fuse (intact resistance 0.8 Ohm). Behavioural SPICE model.",
+        description: "250 mA fast-blow glass/SMD fuse, 0.8 Ohm. The model is a fixed resistance: it does not open on an overload.",
         tags: &[
             "passive",
-            "behavioural-model",
+            "approximate-model",
             "fuse",
             "protection",
             "250mA",
@@ -30532,14 +30535,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fuse-2a",
         source_id: "omnia:fuse-2a",
         content_hash: [
-            0xb9, 0xb3, 0xeb, 0xe9, 0x64, 0x8d, 0x0f, 0x59, 0xed, 0x3e, 0xed, 0x54, 0xd4, 0x98,
-            0x78, 0x08, 0xa4, 0x99, 0x97, 0xa9, 0x7c, 0xd0, 0x0e, 0xe4, 0x71, 0xf9, 0x24, 0x72,
-            0x10, 0x48, 0xba, 0xac,
+            0x26, 0x52, 0x26, 0x8d, 0x79, 0x4d, 0x7b, 0x22, 0x0d, 0xe5, 0xb5, 0xd2, 0xb6, 0xb0,
+            0xdf, 0x27, 0xd2, 0x5f, 0xaa, 0xf4, 0x37, 0x2d, 0x0c, 0xcb, 0xb6, 0x42, 0xe0, 0xb7,
+            0x04, 0x24, 0xbd, 0xae,
         ],
         name: "Fuse 2A",
         category: "Passives",
-        description: "2 A fast-blow circuit protection fuse (60 mOhm). Behavioural SPICE model.",
-        tags: &["passive", "behavioural-model", "fuse", "protection", "2A"],
+        description: "2 A fast-blow circuit protection fuse, 60 mOhm. The model is a fixed resistance: it does not open on an overload.",
+        tags: &["passive", "approximate-model", "fuse", "protection", "2A"],
         datasheet: None,
         designator_prefix: "F",
         symbol: SymbolId(29),
@@ -30573,16 +30576,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fuse-500ma",
         source_id: "omnia:fuse-500ma",
         content_hash: [
-            0x82, 0x7b, 0x2d, 0x87, 0xd7, 0xbf, 0x87, 0x7c, 0xcd, 0x89, 0x28, 0xee, 0x26, 0xb6,
-            0xe3, 0xc0, 0xa8, 0xfe, 0x8d, 0x4c, 0x30, 0x6c, 0xb9, 0x1d, 0xba, 0x3b, 0xf7, 0xaa,
-            0x8a, 0xfd, 0xec, 0xea,
+            0x9a, 0x25, 0x3b, 0x5d, 0xe3, 0x74, 0xbc, 0x6d, 0x42, 0x8f, 0x6e, 0xeb, 0xcf, 0x42,
+            0xec, 0x81, 0xf5, 0x64, 0x72, 0x66, 0x39, 0xed, 0x23, 0x41, 0x6f, 0xff, 0xd1, 0xab,
+            0x84, 0xda, 0x36, 0xcd,
         ],
         name: "Fuse 500mA",
         category: "Passives",
-        description: "500 mA fast-blow fuse (intact resistance 0.35 Ohm). Behavioural SPICE model.",
+        description: "500 mA fast-blow fuse, 0.35 Ohm. The model is a fixed resistance: it does not open on an overload.",
         tags: &[
             "passive",
-            "behavioural-model",
+            "approximate-model",
             "fuse",
             "protection",
             "500mA",
@@ -30620,14 +30623,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fuse-5a",
         source_id: "omnia:fuse-5a",
         content_hash: [
-            0x39, 0x70, 0x8e, 0x0e, 0xd9, 0x03, 0xf9, 0xa5, 0x61, 0x77, 0x6f, 0xbb, 0xaf, 0x1c,
-            0x00, 0x17, 0xca, 0xdf, 0x7d, 0x7d, 0xd6, 0x3e, 0x5d, 0x70, 0x5e, 0x9f, 0x08, 0x54,
-            0x21, 0x66, 0xe5, 0xe7,
+            0x6e, 0x6e, 0x75, 0x43, 0xb3, 0xbb, 0x39, 0x80, 0x02, 0x3a, 0x20, 0x19, 0x4d, 0xdc,
+            0xea, 0x31, 0x6e, 0x56, 0x39, 0x01, 0x48, 0xd1, 0x04, 0x55, 0x50, 0x87, 0xe5, 0x8d,
+            0x24, 0xc7, 0xa4, 0x53,
         ],
         name: "Fuse 5A",
         category: "Passives",
-        description: "5 A power circuit protection fuse (20 mOhm). Behavioural SPICE model.",
-        tags: &["passive", "behavioural-model", "fuse", "protection", "5A"],
+        description: "5 A power circuit protection fuse, 20 mOhm. The model is a fixed resistance: it does not open on an overload.",
+        tags: &["passive", "approximate-model", "fuse", "protection", "5A"],
         datasheet: None,
         designator_prefix: "F",
         symbol: SymbolId(29),
@@ -30863,9 +30866,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "her108",
         source_id: "omnia:her108",
         content_hash: [
-            0x22, 0x75, 0x37, 0x10, 0x60, 0x56, 0x79, 0xb1, 0x59, 0xfe, 0xba, 0xdc, 0xe2, 0x73,
-            0x07, 0xdf, 0xe3, 0x87, 0x66, 0x3a, 0xeb, 0x5c, 0xa9, 0xf6, 0x80, 0xb8, 0x1d, 0x5f,
-            0x32, 0xa6, 0xd0, 0xaa,
+            0xd5, 0xfb, 0xff, 0x02, 0xab, 0x34, 0x95, 0x57, 0xe4, 0x06, 0x6b, 0x27, 0xbe, 0xe7,
+            0x98, 0xe8, 0x0d, 0xf3, 0xbf, 0x3b, 0x7e, 0xe2, 0xa1, 0x42, 0x00, 0x14, 0x57, 0x51,
+            0x8d, 0x42, 0xd5, 0xab,
         ],
         name: "HER108",
         category: "Diodes",
@@ -30879,7 +30882,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_HER108_LOCAL_PINS,
         local_bounds: Rect {
@@ -30911,9 +30914,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "icm7555",
         source_id: "omnia:icm7555",
         content_hash: [
-            0x92, 0xf0, 0x23, 0xd3, 0x4a, 0x47, 0x92, 0xbc, 0xeb, 0x95, 0x1f, 0x65, 0x8c, 0xa4,
-            0xe5, 0x25, 0x01, 0xe3, 0x1e, 0xc4, 0x0f, 0x1b, 0xd7, 0x5d, 0x4c, 0x9a, 0x96, 0x65,
-            0x8a, 0x50, 0xee, 0xc7,
+            0xcf, 0x8d, 0x46, 0x4f, 0x29, 0x23, 0x2a, 0x5d, 0x82, 0x9d, 0x2e, 0xd9, 0x33, 0xfc,
+            0x85, 0x4f, 0x7d, 0x81, 0x4f, 0x66, 0x90, 0xb8, 0x35, 0xf9, 0xb6, 0x26, 0x4a, 0x2c,
+            0x61, 0xe5, 0x68, 0x46,
         ],
         name: "ICM7555",
         category: "Timers & Oscillators",
@@ -30938,7 +30941,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_ICM7555_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
+            entry: "OM_TIMER_555_CMOS",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
             spice: SPICE_DECKS[164],
             supply: None,
@@ -31377,9 +31380,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf640n",
         source_id: "omnia:irf640n",
         content_hash: [
-            0xa7, 0x6f, 0xd5, 0x30, 0x36, 0x6f, 0x4f, 0x97, 0xa5, 0xa7, 0x44, 0xf4, 0xaa, 0xeb,
-            0xd9, 0xf2, 0xe3, 0x73, 0xba, 0xd0, 0x1b, 0xfb, 0xb4, 0xac, 0xae, 0xe3, 0x1b, 0x34,
-            0x6f, 0x05, 0xf1, 0xbf,
+            0x74, 0xda, 0x74, 0x04, 0xa2, 0xfa, 0xc1, 0x50, 0x17, 0x6f, 0x9e, 0x45, 0xb8, 0x4e,
+            0xe2, 0x8b, 0xac, 0x3b, 0xbf, 0xaa, 0xaf, 0xbc, 0x3c, 0x4c, 0x06, 0x32, 0xc0, 0x46,
+            0xcb, 0xf5, 0x1a, 0x2b,
         ],
         name: "IRF640N",
         category: "Transistors",
@@ -31427,9 +31430,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf740",
         source_id: "omnia:irf740",
         content_hash: [
-            0x03, 0xfa, 0xc5, 0xa4, 0x91, 0x80, 0x5f, 0x9a, 0x3f, 0x01, 0x35, 0x49, 0xa2, 0x34,
-            0xbe, 0xbd, 0xc8, 0x51, 0xee, 0xa7, 0x44, 0xb6, 0x7c, 0x2c, 0x2a, 0x6f, 0xcb, 0x5a,
-            0xa1, 0x46, 0x69, 0x0e,
+            0x0c, 0x77, 0x4f, 0xd6, 0x37, 0x7e, 0x67, 0x27, 0x1b, 0xb9, 0x73, 0x9a, 0x70, 0x16,
+            0x74, 0x98, 0x22, 0x0d, 0x2c, 0x02, 0x03, 0xc7, 0x17, 0x40, 0x97, 0x77, 0x71, 0x0d,
+            0xf0, 0x4c, 0xac, 0x66,
         ],
         name: "IRF740",
         category: "Transistors",
@@ -31477,9 +31480,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf840",
         source_id: "omnia:irf840",
         content_hash: [
-            0x88, 0xc4, 0xce, 0x49, 0x78, 0x5c, 0x89, 0x47, 0x6f, 0x83, 0xa3, 0xa5, 0xc5, 0xc6,
-            0x75, 0x9f, 0xe3, 0xfb, 0x49, 0x78, 0x5a, 0x12, 0x12, 0xe4, 0x81, 0x2c, 0xba, 0x8e,
-            0x98, 0x78, 0x75, 0x6d,
+            0xbd, 0x36, 0x58, 0x94, 0x0c, 0x08, 0x24, 0x1e, 0xc7, 0x3a, 0x66, 0xb2, 0xf9, 0x01,
+            0x7a, 0x99, 0x8a, 0x70, 0x0d, 0x13, 0xb0, 0xee, 0xd2, 0x50, 0x17, 0xe3, 0x96, 0xb9,
+            0xa0, 0x95, 0x00, 0xd2,
         ],
         name: "IRF840",
         category: "Transistors",
@@ -32555,9 +32558,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "l293d",
         source_id: "omnia:l293d",
         content_hash: [
-            0x0c, 0x38, 0x68, 0x90, 0xca, 0xb2, 0xf0, 0x3a, 0x7c, 0x36, 0xcb, 0x22, 0x49, 0x93,
-            0x77, 0x9d, 0xc1, 0xcc, 0x0e, 0x46, 0x6d, 0xf6, 0xdb, 0x95, 0xec, 0x36, 0x15, 0x48,
-            0xb0, 0x2f, 0xb0, 0xb9,
+            0x9a, 0x14, 0x61, 0xdd, 0xe7, 0x97, 0x94, 0x4f, 0x18, 0xa7, 0xab, 0x1a, 0xfd, 0x44,
+            0xb3, 0xb3, 0x6d, 0x40, 0xda, 0xc5, 0xb4, 0xd1, 0x1a, 0xd0, 0x8b, 0xbc, 0xe6, 0x99,
+            0x1f, 0xc9, 0x30, 0x2a,
         ],
         name: "L293D",
         category: "Motor & Power Drivers",
@@ -32743,9 +32746,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ld1117v33",
         source_id: "omnia:ld1117v33",
         content_hash: [
-            0xd7, 0x26, 0xf1, 0x8a, 0xb3, 0x46, 0xb4, 0x28, 0x6a, 0x59, 0xd9, 0x56, 0xf1, 0xe2,
-            0x8c, 0xd3, 0xc6, 0xc7, 0xf8, 0xef, 0x96, 0x38, 0x06, 0xba, 0x9f, 0xb8, 0x3f, 0x0d,
-            0xa8, 0x91, 0x5e, 0x94,
+            0x4f, 0x10, 0x47, 0x08, 0xc4, 0x01, 0x8b, 0xac, 0x36, 0xeb, 0x28, 0xc9, 0xee, 0x53,
+            0x73, 0xf6, 0xe0, 0x07, 0x9b, 0xcf, 0xbd, 0xd9, 0xaf, 0x3b, 0x7c, 0x8b, 0x35, 0xc2,
+            0x57, 0xb6, 0xd5, 0x33,
         ],
         name: "LD1117V33",
         category: "Voltage Regulators",
@@ -32792,16 +32795,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ldr-gl5516",
         source_id: "omnia:ldr-gl5516",
         content_hash: [
-            0x2a, 0x3a, 0xdf, 0x00, 0x0a, 0xc2, 0x6a, 0xc0, 0xa3, 0x90, 0x52, 0x12, 0x92, 0xfa,
-            0x7a, 0xc0, 0xa9, 0x79, 0x5f, 0xba, 0xe1, 0x60, 0x24, 0xf0, 0x89, 0xf0, 0x61, 0x9d,
-            0x6a, 0xbc, 0x17, 0xe7,
+            0xb6, 0x0c, 0x8c, 0x3b, 0x15, 0x77, 0x12, 0x6e, 0x91, 0x94, 0x33, 0x37, 0x03, 0xf2,
+            0x68, 0x6a, 0xd4, 0xca, 0xb8, 0x56, 0xce, 0x88, 0xe1, 0x11, 0x7a, 0xa1, 0x61, 0x11,
+            0x50, 0x4f, 0x6e, 0x06,
         ],
         name: "GL5516 LDR",
         category: "Sensors",
-        description: "CdS photoresistor (~10 kOhm ambient). Nominal 25 C / ambient SPICE model.",
+        description: "CdS photoresistor (~10 kOhm ambient). The model is a fixed resistance in room light: it does not follow the light.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "ldr",
             "photoresistor",
             "light",
@@ -32839,16 +32842,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ldr-gl5528",
         source_id: "omnia:ldr-gl5528",
         content_hash: [
-            0xf7, 0xcc, 0x72, 0x57, 0xea, 0x54, 0x0b, 0xdd, 0x86, 0x33, 0x2c, 0x83, 0xbe, 0x29,
-            0x56, 0xca, 0xb1, 0x3e, 0xef, 0xac, 0xc6, 0xe6, 0xae, 0x63, 0xa1, 0xef, 0x8a, 0x41,
-            0xb9, 0x6f, 0xe6, 0xe0,
+            0x54, 0xa7, 0xe4, 0xd4, 0x9c, 0x51, 0xb3, 0xca, 0xc4, 0x2c, 0xe3, 0x97, 0x8d, 0x5e,
+            0x90, 0xd7, 0x23, 0x20, 0xfd, 0x70, 0xfb, 0x23, 0x09, 0x28, 0x15, 0x86, 0x67, 0xdd,
+            0xeb, 0xd1, 0xa8, 0x91,
         ],
         name: "GL5528 LDR",
         category: "Sensors",
-        description: "CdS photoresistor / light-dependent resistor (~10 kOhm ambient). Nominal 25 C / ambient SPICE model.",
+        description: "CdS photoresistor / light-dependent resistor (~10 kOhm ambient). The model is a fixed resistance in room light: it does not follow the light.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "ldr",
             "photoresistor",
             "light",
@@ -32886,16 +32889,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ldr-gl5539",
         source_id: "omnia:ldr-gl5539",
         content_hash: [
-            0xe8, 0x9b, 0x5c, 0x42, 0x15, 0xb2, 0xa4, 0xee, 0xfc, 0x0c, 0x9b, 0x4e, 0x28, 0x74,
-            0x6b, 0xb8, 0xca, 0xa0, 0x18, 0xfb, 0xcf, 0x25, 0xac, 0x10, 0x13, 0xf3, 0xd3, 0x53,
-            0x2f, 0x58, 0xb2, 0x87,
+            0xaf, 0xf9, 0xd8, 0xb8, 0x7e, 0x73, 0xa4, 0x19, 0x53, 0x13, 0x74, 0x80, 0x64, 0x9a,
+            0x69, 0x4d, 0x1b, 0x11, 0xc3, 0x7f, 0xb1, 0xf8, 0xa9, 0x1f, 0x7f, 0x6d, 0x1b, 0x98,
+            0xa9, 0xa3, 0x49, 0xe7,
         ],
         name: "GL5539 LDR",
         category: "Sensors",
-        description: "High-dark-resistance CdS photoresistor (~50 kOhm ambient). Nominal 25 C / ambient SPICE model.",
+        description: "High-dark-resistance CdS photoresistor (~50 kOhm ambient). The model is a fixed resistance in room light: it does not follow the light.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "ldr",
             "photoresistor",
             "light",
@@ -32933,9 +32936,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0603-blue",
         source_id: "omnia:led-0603-blue",
         content_hash: [
-            0xd4, 0x0f, 0xbe, 0x9d, 0x21, 0xe9, 0x2b, 0xa0, 0xa6, 0xc3, 0x74, 0x96, 0x95, 0x8c,
-            0x71, 0xb4, 0xa0, 0x78, 0x0d, 0xfc, 0xe2, 0x04, 0xce, 0x8f, 0x24, 0xdb, 0x8c, 0x4a,
-            0x99, 0x56, 0x30, 0x24,
+            0xa3, 0x1b, 0xeb, 0xd1, 0xdd, 0xa5, 0x5f, 0xb2, 0x99, 0xa2, 0xad, 0x16, 0xe4, 0xd4,
+            0x01, 0xb3, 0x49, 0xed, 0x9d, 0xa9, 0x65, 0x6e, 0x98, 0xf0, 0x7e, 0x73, 0xa4, 0xb7,
+            0x05, 0xb4, 0x58, 0x25,
         ],
         name: "LED Blue 0603",
         category: "Indicators",
@@ -32983,9 +32986,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0603-green",
         source_id: "omnia:led-0603-green",
         content_hash: [
-            0x40, 0xc1, 0x54, 0xe7, 0xd2, 0xe1, 0x7f, 0x00, 0x0a, 0xac, 0x12, 0x9b, 0xc7, 0x0d,
-            0xd8, 0x43, 0xff, 0xf1, 0xf1, 0x7d, 0xbf, 0xb1, 0xec, 0x00, 0x13, 0x45, 0x79, 0x9e,
-            0x5c, 0x6e, 0x8e, 0xd3,
+            0x4f, 0x17, 0x37, 0xd5, 0xaf, 0x59, 0x67, 0xd4, 0x27, 0x3f, 0xd4, 0xaf, 0xef, 0xb5,
+            0x63, 0x96, 0xd3, 0xd0, 0x9f, 0xa4, 0x39, 0xb0, 0xf8, 0xe7, 0x5e, 0xc8, 0x7a, 0xfe,
+            0x56, 0xcf, 0x98, 0xe9,
         ],
         name: "LED Green 0603",
         category: "Indicators",
@@ -33033,9 +33036,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0603-red",
         source_id: "omnia:led-0603-red",
         content_hash: [
-            0x42, 0x06, 0x94, 0x97, 0x70, 0x13, 0xf7, 0x84, 0xfa, 0x27, 0x90, 0x25, 0xa9, 0xad,
-            0x5d, 0x8e, 0x68, 0xd4, 0x87, 0xba, 0x1e, 0x04, 0x32, 0xba, 0x6a, 0xfa, 0x1b, 0x91,
-            0x83, 0xcc, 0x65, 0x45,
+            0x49, 0x0c, 0x87, 0xed, 0xd1, 0xe3, 0xa3, 0xad, 0x2a, 0x44, 0x92, 0x9e, 0x07, 0xb5,
+            0x65, 0xa1, 0xa0, 0x15, 0x8b, 0x1d, 0xa9, 0xe7, 0x4c, 0xd7, 0x36, 0xf4, 0x2e, 0xb5,
+            0x16, 0x12, 0xec, 0xff,
         ],
         name: "LED Red 0603",
         category: "Indicators",
@@ -33083,9 +33086,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0603-white",
         source_id: "omnia:led-0603-white",
         content_hash: [
-            0x52, 0x92, 0xcb, 0x66, 0xd0, 0x0b, 0x40, 0x73, 0x8b, 0xb5, 0x93, 0xbf, 0x6c, 0xa7,
-            0x35, 0x5e, 0xb3, 0x39, 0x36, 0xf9, 0x16, 0x21, 0xad, 0x4a, 0x65, 0x28, 0x56, 0xd2,
-            0x92, 0xad, 0x4e, 0xc1,
+            0x7a, 0x33, 0xca, 0x38, 0xa9, 0x59, 0x2a, 0x19, 0xfa, 0xfc, 0x90, 0xa0, 0x68, 0x9f,
+            0x7f, 0x8a, 0x79, 0xa7, 0x3a, 0xf2, 0x61, 0x67, 0x9a, 0xc9, 0x4d, 0x2d, 0x75, 0xc5,
+            0x4b, 0xeb, 0x56, 0x12,
         ],
         name: "LED White 0603",
         category: "Indicators",
@@ -33133,9 +33136,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0603-yellow",
         source_id: "omnia:led-0603-yellow",
         content_hash: [
-            0xc1, 0xa6, 0x6d, 0x98, 0x8b, 0xe1, 0x02, 0xc9, 0x91, 0xd4, 0x08, 0x57, 0xa6, 0x63,
-            0x75, 0x0b, 0xaa, 0x67, 0x50, 0xfa, 0x20, 0xe7, 0x0e, 0xfb, 0x32, 0x36, 0x35, 0xad,
-            0x31, 0x62, 0xc7, 0x39,
+            0x8f, 0xb4, 0x93, 0x0e, 0x20, 0x22, 0x0a, 0x33, 0x69, 0xd7, 0x5b, 0x55, 0x12, 0xc5,
+            0x5a, 0x24, 0x37, 0xa5, 0x65, 0x91, 0xf8, 0xd0, 0xf5, 0x4e, 0x1c, 0xb2, 0xbe, 0x4a,
+            0x9f, 0x46, 0xc3, 0xf8,
         ],
         name: "LED Yellow 0603",
         category: "Indicators",
@@ -33183,9 +33186,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0805-blue",
         source_id: "omnia:led-0805-blue",
         content_hash: [
-            0x90, 0xd6, 0x5c, 0xc4, 0x05, 0x6c, 0x9e, 0xdf, 0x55, 0xcc, 0x98, 0x29, 0xab, 0x3e,
-            0x78, 0x96, 0x59, 0x46, 0xd8, 0xa3, 0x76, 0xaa, 0xb0, 0x3e, 0xf2, 0x06, 0x4e, 0x16,
-            0x13, 0x16, 0x1d, 0x6c,
+            0x77, 0xcd, 0xb9, 0x8a, 0xa5, 0xca, 0x15, 0xf0, 0x44, 0x32, 0x4a, 0xca, 0xf5, 0x09,
+            0x53, 0xa6, 0xe6, 0x24, 0xc1, 0xe1, 0xe0, 0xe3, 0x45, 0x5f, 0xa8, 0x64, 0xd4, 0x1f,
+            0x29, 0xb7, 0x36, 0x41,
         ],
         name: "LED Blue 0805",
         category: "Indicators",
@@ -33233,9 +33236,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0805-green",
         source_id: "omnia:led-0805-green",
         content_hash: [
-            0x13, 0x3c, 0xf4, 0xa1, 0xf3, 0xf3, 0xd0, 0x58, 0xea, 0x4d, 0xb5, 0x3f, 0xcf, 0xcb,
-            0xed, 0x73, 0x78, 0xc3, 0x10, 0x0e, 0xae, 0x9e, 0xae, 0x4a, 0x6d, 0xb6, 0xc0, 0x79,
-            0x0f, 0x05, 0xca, 0xbe,
+            0x3c, 0x4c, 0xa6, 0x12, 0x08, 0x7a, 0xa3, 0xf3, 0x72, 0xcb, 0x2f, 0xab, 0xba, 0x32,
+            0x4f, 0x6a, 0x5b, 0x82, 0x1a, 0x8c, 0x43, 0x04, 0x61, 0xcf, 0xd0, 0x77, 0x6a, 0x19,
+            0x5e, 0x28, 0xf5, 0xbe,
         ],
         name: "LED Green 0805",
         category: "Indicators",
@@ -33283,9 +33286,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-0805-red",
         source_id: "omnia:led-0805-red",
         content_hash: [
-            0x1e, 0x01, 0x29, 0xf1, 0xec, 0x19, 0x93, 0x51, 0xcd, 0x5e, 0x24, 0x32, 0xaa, 0xa7,
-            0x43, 0x8e, 0x21, 0xa0, 0x8f, 0x85, 0xcb, 0xfd, 0xa5, 0x82, 0x0a, 0xd6, 0x98, 0xc9,
-            0x09, 0xd1, 0x5d, 0x3c,
+            0xf9, 0xd3, 0xbe, 0x90, 0x20, 0xff, 0x7e, 0xaf, 0xc2, 0x6a, 0x29, 0xb8, 0x06, 0x6c,
+            0x3c, 0xc6, 0xfa, 0x34, 0x40, 0x8d, 0x05, 0xae, 0x18, 0x0a, 0x40, 0x9d, 0x1f, 0x9c,
+            0x8f, 0x8a, 0xb2, 0xc3,
         ],
         name: "LED Red 0805",
         category: "Indicators",
@@ -33333,9 +33336,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-amber-5mm",
         source_id: "omnia:led-amber-5mm",
         content_hash: [
-            0x6f, 0xa8, 0x09, 0xf9, 0x02, 0x71, 0xb2, 0x8d, 0x5e, 0x9e, 0x4c, 0x9b, 0x27, 0x25,
-            0xc6, 0x3c, 0xa8, 0xdd, 0x00, 0x29, 0x83, 0x88, 0x7e, 0xde, 0x8f, 0x56, 0x0e, 0xa2,
-            0x23, 0x36, 0x7b, 0xb7,
+            0xc2, 0x69, 0xb6, 0x43, 0x21, 0xf5, 0x09, 0xca, 0x22, 0xf5, 0x66, 0xa0, 0xfb, 0x05,
+            0xca, 0xa9, 0x1d, 0x13, 0x23, 0x6f, 0x56, 0x34, 0xf6, 0x59, 0x20, 0xe5, 0xa1, 0x3a,
+            0xe6, 0x0b, 0xd4, 0x6c,
         ],
         name: "LED Amber 5mm",
         category: "Indicators",
@@ -33383,9 +33386,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-blue-5mm",
         source_id: "omnia:led-blue-5mm",
         content_hash: [
-            0x4a, 0x46, 0xe6, 0x24, 0xdd, 0x79, 0x90, 0x7a, 0xae, 0x72, 0xf3, 0xaf, 0x9d, 0x3f,
-            0x72, 0xc7, 0xb8, 0x8a, 0x4c, 0x2c, 0x10, 0xcd, 0x9c, 0x16, 0x55, 0x56, 0xd1, 0x63,
-            0xd6, 0x8b, 0x91, 0xab,
+            0x56, 0x19, 0xcd, 0xad, 0x26, 0x61, 0x63, 0xce, 0x53, 0xd5, 0x41, 0xf9, 0x06, 0x50,
+            0xbe, 0x2f, 0xc2, 0x19, 0x1d, 0xd6, 0x8e, 0xfa, 0x8f, 0x55, 0x2f, 0x5a, 0x06, 0x29,
+            0x65, 0x6c, 0xa1, 0xda,
         ],
         name: "LED Blue 5mm",
         category: "Indicators",
@@ -33432,9 +33435,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-green-5mm",
         source_id: "omnia:led-green-5mm",
         content_hash: [
-            0x47, 0x7d, 0xdc, 0xf1, 0x49, 0xcb, 0x44, 0x33, 0x42, 0x88, 0x74, 0x49, 0xef, 0xb5,
-            0xd0, 0xf1, 0x04, 0x41, 0x58, 0x4f, 0x7e, 0xab, 0x83, 0x4b, 0x1a, 0xa9, 0xfb, 0x80,
-            0x63, 0xe0, 0xda, 0x98,
+            0xa1, 0x48, 0x6f, 0x88, 0x82, 0x66, 0xba, 0xc8, 0x7a, 0xf7, 0x11, 0x4f, 0x1c, 0x97,
+            0xa3, 0xeb, 0x8d, 0x3a, 0x88, 0x90, 0xf4, 0x82, 0x87, 0x9d, 0x76, 0xb6, 0x5d, 0x0b,
+            0x09, 0x97, 0x3d, 0x29,
         ],
         name: "LED Green 5mm",
         category: "Indicators",
@@ -33481,9 +33484,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-hp-white-1w",
         source_id: "omnia:led-hp-white-1w",
         content_hash: [
-            0x9e, 0xf7, 0xf6, 0xca, 0x81, 0x3b, 0x79, 0xf4, 0xb0, 0x35, 0x0f, 0x1d, 0x74, 0x55,
-            0x8f, 0xf9, 0xf5, 0xec, 0xbf, 0xaa, 0x49, 0x2b, 0x5f, 0xe4, 0x93, 0x19, 0xb2, 0x88,
-            0xe3, 0xaa, 0x36, 0xfd,
+            0x50, 0x04, 0x69, 0x3b, 0xd4, 0x3c, 0x8f, 0x57, 0x9f, 0xa9, 0x1f, 0xdf, 0x3f, 0x0e,
+            0x9a, 0xe4, 0x60, 0x3c, 0x65, 0xa5, 0x43, 0xb7, 0xcd, 0xbd, 0x78, 0x78, 0x35, 0x87,
+            0x1b, 0xe6, 0xf5, 0x0e,
         ],
         name: "LED High-Power White 1W",
         category: "Indicators",
@@ -33531,9 +33534,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-ir-850nm",
         source_id: "omnia:led-ir-850nm",
         content_hash: [
-            0xb4, 0x56, 0x84, 0x97, 0xc1, 0x0d, 0x17, 0x66, 0x7e, 0x93, 0xf7, 0xd3, 0xbf, 0x44,
-            0xc6, 0x29, 0x1e, 0x39, 0x4d, 0xe6, 0x4f, 0x47, 0x19, 0x3c, 0xcf, 0x60, 0x05, 0x86,
-            0x79, 0xcb, 0x70, 0x9b,
+            0x67, 0xd8, 0x56, 0x29, 0xda, 0x1f, 0x1c, 0xf9, 0xa8, 0x4c, 0xd2, 0x9d, 0x11, 0xd2,
+            0x33, 0x43, 0x92, 0x0a, 0x8f, 0x53, 0xb1, 0x07, 0x5c, 0x0b, 0xe5, 0x8d, 0x73, 0xa5,
+            0xa5, 0x57, 0x34, 0xbd,
         ],
         name: "LED IR 850nm",
         category: "Indicators",
@@ -33581,9 +33584,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-ir-940nm",
         source_id: "omnia:led-ir-940nm",
         content_hash: [
-            0x14, 0x1a, 0xc5, 0x8e, 0x3d, 0x4b, 0x03, 0xe7, 0xe0, 0xcc, 0x21, 0x83, 0x72, 0x24,
-            0xf7, 0x34, 0x93, 0xe0, 0x8e, 0x74, 0x0c, 0x94, 0x32, 0x13, 0xf8, 0x38, 0xee, 0x05,
-            0x94, 0x21, 0xf3, 0x68,
+            0x15, 0xf8, 0x04, 0xf8, 0x43, 0x27, 0xd0, 0xf4, 0x9d, 0xce, 0xaa, 0xa3, 0xd9, 0x16,
+            0x18, 0x61, 0xae, 0x10, 0xc9, 0x0d, 0x2e, 0x66, 0x7f, 0xf9, 0x96, 0x09, 0xb8, 0x08,
+            0xe2, 0x12, 0x7a, 0x94,
         ],
         name: "LED IR 940nm",
         category: "Indicators",
@@ -33631,9 +33634,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-puregreen-5mm",
         source_id: "omnia:led-puregreen-5mm",
         content_hash: [
-            0x99, 0x7e, 0xbd, 0xe6, 0x05, 0x0b, 0x92, 0x7c, 0xd3, 0xc8, 0xc0, 0x1c, 0x5b, 0xd1,
-            0x9d, 0xe8, 0x92, 0x52, 0x25, 0x01, 0x19, 0xda, 0xff, 0x24, 0x6f, 0x2f, 0x65, 0xc0,
-            0x9e, 0xde, 0x23, 0x4c,
+            0x52, 0x07, 0x9b, 0xda, 0xd6, 0xbc, 0x26, 0xed, 0xda, 0x6d, 0xc3, 0x0a, 0xc9, 0xda,
+            0xf0, 0xfc, 0x59, 0x55, 0xb3, 0xdf, 0xbb, 0x31, 0xd1, 0x6a, 0xdf, 0x62, 0xe1, 0xcf,
+            0xd1, 0x9a, 0xa7, 0x38,
         ],
         name: "LED Emerald Green 5mm",
         category: "Indicators",
@@ -33681,9 +33684,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-red-5mm",
         source_id: "omnia:led-red-5mm",
         content_hash: [
-            0x3b, 0xa5, 0xae, 0x31, 0x7c, 0xd4, 0x6b, 0x91, 0xb9, 0x75, 0x44, 0x09, 0x7b, 0x3b,
-            0xc5, 0xf0, 0x0a, 0xa1, 0x8b, 0x87, 0x87, 0xce, 0xf0, 0x11, 0x4f, 0xc4, 0xf8, 0x81,
-            0x9d, 0x14, 0xce, 0xca,
+            0xca, 0xa8, 0xc8, 0x0a, 0xf3, 0xc5, 0xe4, 0x6f, 0xa7, 0x11, 0x38, 0x22, 0x14, 0xdc,
+            0x55, 0xdf, 0x86, 0xfd, 0x2a, 0x36, 0x49, 0xfe, 0x56, 0x3a, 0xe9, 0xbb, 0x5c, 0xaa,
+            0x01, 0x36, 0x86, 0xc5,
         ],
         name: "LED Red 5mm",
         category: "Indicators",
@@ -33731,9 +33734,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-uv-5mm",
         source_id: "omnia:led-uv-5mm",
         content_hash: [
-            0x9c, 0xe2, 0x19, 0x2e, 0x04, 0xe4, 0x8c, 0x47, 0x65, 0x48, 0xce, 0x87, 0xa3, 0xc9,
-            0xb3, 0xff, 0x43, 0xe2, 0x93, 0x12, 0x0a, 0xb1, 0xd5, 0x7e, 0xf0, 0x46, 0x7d, 0x1a,
-            0x3d, 0x45, 0xe9, 0x91,
+            0x5c, 0x50, 0xa4, 0x09, 0x99, 0x7a, 0x08, 0x5b, 0xae, 0xe5, 0xd1, 0xa8, 0x57, 0xef,
+            0xc1, 0xec, 0xc2, 0x9f, 0x2f, 0x6d, 0xce, 0xea, 0xe0, 0xb4, 0x33, 0x40, 0x54, 0xb2,
+            0xbc, 0x90, 0x17, 0x8a,
         ],
         name: "LED UV 395nm",
         category: "Indicators",
@@ -33781,9 +33784,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-warmwhite-5mm",
         source_id: "omnia:led-warmwhite-5mm",
         content_hash: [
-            0xb7, 0x02, 0x81, 0xad, 0xf8, 0xce, 0x01, 0x64, 0x48, 0xf1, 0xaa, 0xd5, 0x83, 0x45,
-            0xbf, 0x6b, 0xab, 0xc5, 0xa8, 0xc9, 0x37, 0xe9, 0x6e, 0xcd, 0x52, 0xf8, 0x85, 0x6e,
-            0x24, 0xbd, 0x8d, 0x88,
+            0x70, 0x07, 0x08, 0xb1, 0x53, 0x2f, 0xad, 0x31, 0x4e, 0x6d, 0xc8, 0x39, 0xd0, 0xe6,
+            0x96, 0x5e, 0x47, 0x2c, 0x5d, 0x78, 0xda, 0xb6, 0x10, 0x3d, 0x91, 0x09, 0xea, 0x6d,
+            0x43, 0x5b, 0x3a, 0x34,
         ],
         name: "LED Warm White 5mm",
         category: "Indicators",
@@ -33830,9 +33833,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-white-5mm",
         source_id: "omnia:led-white-5mm",
         content_hash: [
-            0xf3, 0x4a, 0xa8, 0x1a, 0x40, 0x0e, 0x63, 0xb1, 0xab, 0x9d, 0x5e, 0xf8, 0x89, 0xd0,
-            0xdb, 0x10, 0x6b, 0x77, 0x1b, 0x58, 0x1e, 0x27, 0x2e, 0x13, 0x41, 0x09, 0x51, 0x01,
-            0xaa, 0xa2, 0x91, 0x65,
+            0xe9, 0x30, 0x69, 0xdf, 0xd2, 0x3a, 0xb5, 0x91, 0x61, 0x6c, 0x57, 0x14, 0x30, 0x8b,
+            0xd4, 0xb0, 0x81, 0xd4, 0xc1, 0xf2, 0xaa, 0x48, 0xed, 0xd1, 0xf5, 0xa1, 0x14, 0x58,
+            0xbf, 0x9f, 0x94, 0xcd,
         ],
         name: "LED Cool White 5mm",
         category: "Indicators",
@@ -33879,9 +33882,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "led-yellow-5mm",
         source_id: "omnia:led-yellow-5mm",
         content_hash: [
-            0x89, 0xe0, 0xa3, 0xae, 0x32, 0x7c, 0xb3, 0x96, 0xbf, 0x7e, 0x4c, 0xdd, 0x75, 0xfd,
-            0xd5, 0xb6, 0x35, 0xc7, 0x1e, 0xe0, 0x05, 0xfe, 0x2e, 0xfd, 0x02, 0x70, 0x19, 0x37,
-            0x73, 0x0f, 0xd6, 0x17,
+            0xf1, 0x76, 0xe0, 0x25, 0x11, 0x68, 0x81, 0x8a, 0x51, 0xa1, 0x7d, 0xaa, 0xd3, 0x39,
+            0x68, 0x89, 0xdc, 0x9f, 0xbc, 0x7e, 0x9e, 0xb4, 0x6d, 0x3b, 0x0c, 0x45, 0x76, 0x98,
+            0x78, 0x6c, 0x80, 0x70,
         ],
         name: "LED Yellow 5mm",
         category: "Indicators",
@@ -34450,9 +34453,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm2901",
         source_id: "omnia:lm2901",
         content_hash: [
-            0x68, 0x53, 0x23, 0xbe, 0x24, 0x53, 0x35, 0x56, 0x52, 0x03, 0x92, 0x2e, 0x1d, 0x1d,
-            0x06, 0x76, 0xbd, 0xec, 0x9b, 0x04, 0x6a, 0xf0, 0xae, 0x2a, 0x76, 0x5b, 0x34, 0x3a,
-            0x25, 0x85, 0xab, 0x21,
+            0xab, 0xb0, 0xcb, 0x11, 0x96, 0xd4, 0xc0, 0x7f, 0x0d, 0xb1, 0x63, 0xa8, 0x8e, 0x73,
+            0x8d, 0x62, 0x3c, 0x47, 0x75, 0x3e, 0x2c, 0xfe, 0xe9, 0x45, 0x67, 0x03, 0x5b, 0xc1,
+            0x1c, 0x71, 0x76, 0xeb,
         ],
         name: "LM2901",
         category: "Comparators",
@@ -34497,9 +34500,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm2903",
         source_id: "omnia:lm2903",
         content_hash: [
-            0x65, 0xc7, 0xfd, 0xa0, 0x54, 0x8e, 0xce, 0x5d, 0x4d, 0xc0, 0x73, 0x93, 0x00, 0x08,
-            0xd0, 0x13, 0x92, 0xc0, 0xdc, 0x60, 0x88, 0x38, 0xd2, 0x0f, 0x2a, 0xe2, 0x12, 0xfb,
-            0xe1, 0x47, 0xf2, 0x57,
+            0x1f, 0x05, 0x81, 0x2a, 0xb9, 0xf1, 0x06, 0x64, 0x82, 0x84, 0x3e, 0x5d, 0xe1, 0xeb,
+            0x5d, 0xb5, 0xfb, 0x98, 0xbf, 0x98, 0x26, 0x7a, 0xdb, 0x84, 0x48, 0xe5, 0x9e, 0xb2,
+            0x3f, 0x84, 0xa3, 0x60,
         ],
         name: "LM2903",
         category: "Comparators",
@@ -34596,9 +34599,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm2940-5.0",
         source_id: "omnia:lm2940-5.0",
         content_hash: [
-            0xb9, 0xb2, 0x7a, 0x7f, 0x99, 0xca, 0x8a, 0xc8, 0x57, 0xfe, 0xbc, 0x8b, 0xa0, 0x6f,
-            0xbb, 0xc6, 0x4f, 0xd8, 0x73, 0x83, 0x8c, 0xfa, 0x37, 0x1e, 0x3e, 0x65, 0x13, 0x33,
-            0x6a, 0x73, 0xa5, 0x51,
+            0xbc, 0x60, 0xe3, 0x20, 0xd9, 0x8f, 0x2a, 0x20, 0x0a, 0xd1, 0x0c, 0x8d, 0xa7, 0x8d,
+            0x3c, 0x2b, 0x87, 0x80, 0x05, 0xb4, 0x51, 0xee, 0xf7, 0x37, 0x71, 0xd3, 0xf5, 0x12,
+            0x9c, 0xdd, 0x90, 0x60,
         ],
         name: "LM2940CT-5.0",
         category: "Voltage Regulators",
@@ -34645,9 +34648,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm311",
         source_id: "omnia:lm311",
         content_hash: [
-            0xde, 0xca, 0xe3, 0x8c, 0x4e, 0x0a, 0xa1, 0x0b, 0xd7, 0x05, 0x10, 0x6f, 0xc6, 0x0e,
-            0x9b, 0x9f, 0x3e, 0xad, 0xec, 0x47, 0xac, 0x62, 0x87, 0x40, 0x33, 0x8e, 0xf1, 0x24,
-            0x8f, 0x71, 0xc1, 0xd7,
+            0x12, 0x2a, 0x19, 0x09, 0x17, 0x53, 0xc3, 0x0e, 0xf8, 0x52, 0x60, 0xe4, 0x6b, 0xb2,
+            0xbb, 0xdb, 0xc8, 0x86, 0x34, 0x4e, 0xa2, 0x07, 0x36, 0x70, 0x58, 0x22, 0x74, 0x40,
+            0x9a, 0x2e, 0x80, 0xb4,
         ],
         name: "LM311",
         category: "Comparators",
@@ -34692,9 +34695,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm317",
         source_id: "omnia:lm317",
         content_hash: [
-            0xb2, 0xc2, 0xd1, 0x16, 0x87, 0x75, 0x1b, 0xb1, 0xaa, 0x2a, 0x6f, 0x3c, 0xab, 0xf6,
-            0xd2, 0xbf, 0xa9, 0xd3, 0x0b, 0x16, 0xb9, 0x27, 0xbb, 0x1f, 0x7e, 0x89, 0x66, 0x7b,
-            0xa1, 0x09, 0xe9, 0x3a,
+            0x21, 0xbd, 0x41, 0x67, 0x6c, 0xcb, 0xb7, 0x91, 0x82, 0x82, 0x7f, 0x59, 0x54, 0x23,
+            0x10, 0xaa, 0xc5, 0xab, 0x56, 0x44, 0x33, 0xc6, 0xf0, 0xfd, 0x25, 0xa5, 0xa3, 0xac,
+            0x0e, 0xa3, 0xf5, 0x87,
         ],
         name: "LM317",
         category: "Voltage Regulators",
@@ -34793,9 +34796,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm337",
         source_id: "omnia:lm337",
         content_hash: [
-            0xd0, 0xc4, 0x04, 0x59, 0x4a, 0xf3, 0x1f, 0xab, 0x45, 0x48, 0xce, 0xd5, 0x14, 0xe5,
-            0x35, 0x59, 0xb6, 0x96, 0x37, 0x73, 0x25, 0x04, 0xac, 0x55, 0x8d, 0x66, 0xc5, 0xd4,
-            0x6d, 0x04, 0xdc, 0xdb,
+            0x7a, 0x8c, 0x32, 0x34, 0xc0, 0xfd, 0x70, 0xae, 0xd9, 0x50, 0xc5, 0x49, 0x37, 0x19,
+            0xe5, 0xb7, 0x9d, 0xe7, 0x3a, 0xbb, 0xb7, 0x1e, 0xfb, 0x35, 0x1c, 0x01, 0x60, 0xb3,
+            0x32, 0x97, 0xc8, 0x7b,
         ],
         name: "LM337",
         category: "Voltage Regulators",
@@ -34842,9 +34845,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm339",
         source_id: "omnia:lm339",
         content_hash: [
-            0xfe, 0xdf, 0xa9, 0x4d, 0x07, 0x18, 0x2e, 0x4e, 0xf1, 0x24, 0xee, 0xbe, 0x0c, 0x45,
-            0x05, 0x1f, 0x27, 0x85, 0xdd, 0x7c, 0x88, 0x82, 0x20, 0xf9, 0x34, 0xdc, 0xb4, 0x3f,
-            0x88, 0x9d, 0x54, 0xac,
+            0x76, 0xce, 0x44, 0xeb, 0xe3, 0xac, 0x5b, 0x82, 0x27, 0x20, 0x4f, 0x1e, 0x69, 0x50,
+            0x8e, 0xc7, 0xad, 0xec, 0x8f, 0xc5, 0x6e, 0x88, 0xca, 0x10, 0x90, 0x14, 0x62, 0x2e,
+            0xb0, 0xad, 0xef, 0x4c,
         ],
         name: "LM339",
         category: "Comparators",
@@ -34889,16 +34892,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm35",
         source_id: "omnia:lm35",
         content_hash: [
-            0xb3, 0xd2, 0x21, 0x79, 0xea, 0xb6, 0x6b, 0x0a, 0x0d, 0x76, 0xee, 0x93, 0xbb, 0x73,
-            0xca, 0xce, 0x34, 0xfd, 0x09, 0x19, 0x4f, 0x3e, 0x23, 0xf7, 0xdc, 0x6f, 0xa7, 0x1f,
-            0x8c, 0xe6, 0x11, 0x77,
+            0xfe, 0x9d, 0xff, 0x2e, 0x07, 0xf4, 0xdd, 0xf1, 0xe9, 0xc3, 0xe1, 0x13, 0x8d, 0x27,
+            0xa6, 0x73, 0x36, 0x5a, 0x59, 0xb0, 0xa3, 0xa4, 0x19, 0x47, 0x15, 0x4f, 0x92, 0xba,
+            0x91, 0x50, 0x6b, 0xc4,
         ],
         name: "LM35DZ",
         category: "Sensors",
-        description: "Precision centigrade temperature sensor (10 mV/C, 250 mV @ 25 C, TO-92). Behavioural SPICE model at a fixed 25 C.",
+        description: "Precision centigrade temperature sensor (10 mV/C, 250 mV @ 25 C, TO-92). The model is fixed at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "temperature",
             "analog",
             "LM35",
@@ -34988,9 +34991,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm393",
         source_id: "omnia:lm393",
         content_hash: [
-            0x29, 0x7e, 0xc9, 0x74, 0xa2, 0x0b, 0xa3, 0x98, 0x52, 0x48, 0x6c, 0x53, 0xac, 0x27,
-            0xfc, 0xec, 0x9d, 0x02, 0xb2, 0x20, 0x12, 0xed, 0x79, 0x2f, 0xb3, 0xb1, 0x41, 0xf6,
-            0xb7, 0x1a, 0x4f, 0xb6,
+            0x0c, 0xc7, 0x81, 0x08, 0xdc, 0x71, 0xc9, 0xdc, 0xa8, 0x38, 0x2f, 0x5d, 0x43, 0xe7,
+            0x48, 0x9d, 0x44, 0xbc, 0xe0, 0xb7, 0x7d, 0xfe, 0x7a, 0x27, 0xec, 0x32, 0xca, 0x34,
+            0x8c, 0xb8, 0x7c, 0xb4,
         ],
         name: "LM393",
         category: "Comparators",
@@ -35035,9 +35038,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm555",
         source_id: "omnia:lm555",
         content_hash: [
-            0x7d, 0x0f, 0x23, 0x93, 0x93, 0x44, 0x94, 0x86, 0xd4, 0x59, 0xc1, 0xb4, 0xd2, 0x87,
-            0x36, 0xc3, 0xc0, 0x14, 0x92, 0x78, 0x16, 0x2a, 0x2c, 0xeb, 0xa8, 0xaa, 0x8a, 0xd7,
-            0x42, 0xd3, 0x9f, 0x04,
+            0x00, 0xf6, 0xef, 0x8d, 0x15, 0xf5, 0xfe, 0x5a, 0x70, 0xcc, 0x1e, 0x65, 0x28, 0xd0,
+            0x15, 0x89, 0x62, 0x07, 0x01, 0x8c, 0xfe, 0xfd, 0xd0, 0xd0, 0xe1, 0x7f, 0xff, 0x91,
+            0x9d, 0xe7, 0x0f, 0xa5,
         ],
         name: "LM555",
         category: "Timers & Oscillators",
@@ -35064,7 +35067,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35112,7 +35115,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[193],
+            spice: SPICE_DECKS[194],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35128,9 +35131,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7805",
         source_id: "omnia:lm7805",
         content_hash: [
-            0x65, 0x5c, 0x58, 0xb0, 0x9d, 0xa0, 0x5a, 0x61, 0xd3, 0xaa, 0xf7, 0x6a, 0x43, 0x85,
-            0x38, 0xc0, 0x64, 0xd2, 0xf2, 0x4d, 0x1d, 0x0e, 0xc8, 0xba, 0xac, 0x37, 0xc7, 0x59,
-            0xca, 0x77, 0xc1, 0xff,
+            0x38, 0x29, 0x11, 0x8d, 0x03, 0x77, 0x05, 0x3d, 0x6c, 0x5f, 0xb9, 0x07, 0x65, 0xfe,
+            0xec, 0xbf, 0x29, 0x46, 0x7e, 0x67, 0xf5, 0x74, 0x85, 0xfa, 0x65, 0xfc, 0x55, 0xe1,
+            0x48, 0x6e, 0x30, 0x44,
         ],
         name: "LM7805",
         category: "Voltage Regulators",
@@ -35165,7 +35168,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[194],
+            spice: SPICE_DECKS[195],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35177,9 +35180,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7806",
         source_id: "omnia:lm7806",
         content_hash: [
-            0x8c, 0x47, 0x60, 0xff, 0x37, 0x3c, 0x89, 0x5e, 0xff, 0x2d, 0xca, 0x86, 0xe0, 0xca,
-            0xc5, 0x31, 0x2e, 0x37, 0x25, 0x0c, 0x49, 0xea, 0x5c, 0x49, 0x2a, 0x0c, 0xbd, 0x87,
-            0x40, 0x03, 0xca, 0x74,
+            0x0b, 0x5a, 0xa6, 0x0f, 0xe1, 0x93, 0xe3, 0xc2, 0x02, 0x45, 0x0d, 0x78, 0xc2, 0xb2,
+            0x1b, 0xb4, 0x3b, 0x5e, 0xbe, 0x6b, 0x95, 0x27, 0x6a, 0x01, 0x5c, 0x9b, 0x63, 0x7e,
+            0x51, 0x4c, 0xe7, 0xe8,
         ],
         name: "LM7806",
         category: "Voltage Regulators",
@@ -35213,7 +35216,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_6V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[195],
+            spice: SPICE_DECKS[196],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35225,9 +35228,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7808",
         source_id: "omnia:lm7808",
         content_hash: [
-            0xdd, 0xce, 0xe1, 0x60, 0x79, 0x1a, 0x4b, 0x3e, 0x1b, 0x6b, 0x8d, 0x2d, 0xbd, 0x00,
-            0xc4, 0xa1, 0x3a, 0x1a, 0x7e, 0xa8, 0x20, 0xcd, 0xa3, 0x1b, 0x44, 0x1b, 0xb6, 0x52,
-            0xd3, 0x97, 0x53, 0x8f,
+            0x9e, 0x28, 0x9b, 0x44, 0xec, 0x8f, 0x30, 0xbc, 0x57, 0x94, 0x4a, 0x45, 0x0c, 0x16,
+            0x27, 0xc9, 0x4e, 0xee, 0xfa, 0xb0, 0xb4, 0x6a, 0xc8, 0x82, 0xa5, 0x64, 0xa9, 0xca,
+            0xdf, 0xce, 0x69, 0xf0,
         ],
         name: "LM7808",
         category: "Voltage Regulators",
@@ -35261,7 +35264,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_8V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[196],
+            spice: SPICE_DECKS[197],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35273,9 +35276,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7809",
         source_id: "omnia:lm7809",
         content_hash: [
-            0xe3, 0x6b, 0xfd, 0xd8, 0x25, 0xf4, 0xa9, 0x7e, 0x07, 0xfa, 0x95, 0x83, 0x4b, 0x21,
-            0x2f, 0x36, 0x12, 0x48, 0xcb, 0x67, 0x07, 0xfd, 0xf3, 0x03, 0x38, 0x5b, 0x75, 0x55,
-            0x50, 0xde, 0xd0, 0x7c,
+            0x6c, 0xdc, 0xf2, 0x75, 0xbf, 0x4b, 0x62, 0x39, 0x22, 0xd2, 0xcb, 0xa6, 0xc8, 0x50,
+            0xac, 0x8b, 0x61, 0xc5, 0x83, 0x09, 0xaf, 0x20, 0xe9, 0x75, 0x24, 0x51, 0x0a, 0xae,
+            0xee, 0xd9, 0xb9, 0x0b,
         ],
         name: "LM7809",
         category: "Voltage Regulators",
@@ -35309,7 +35312,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_9V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[197],
+            spice: SPICE_DECKS[198],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35321,9 +35324,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7812",
         source_id: "omnia:lm7812",
         content_hash: [
-            0x1d, 0x49, 0x00, 0x9c, 0x79, 0x8a, 0xd2, 0xf9, 0xeb, 0xc8, 0x84, 0x3d, 0xf9, 0x93,
-            0x51, 0x6b, 0xda, 0x68, 0x71, 0x24, 0x60, 0xd8, 0x68, 0xbf, 0x46, 0xc7, 0xde, 0xde,
-            0x52, 0x1f, 0xa1, 0xeb,
+            0xaa, 0x95, 0x5f, 0x38, 0x72, 0xa7, 0x38, 0x79, 0xf7, 0x8b, 0xf1, 0x03, 0x72, 0xb4,
+            0x80, 0xa4, 0x6a, 0x0d, 0x41, 0x64, 0x34, 0xd1, 0xcc, 0x57, 0x95, 0x0f, 0xbb, 0x22,
+            0xd0, 0xbd, 0x7e, 0x6f,
         ],
         name: "LM7812",
         category: "Voltage Regulators",
@@ -35358,7 +35361,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[198],
+            spice: SPICE_DECKS[199],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35370,9 +35373,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7815",
         source_id: "omnia:lm7815",
         content_hash: [
-            0x3f, 0xeb, 0x5f, 0x8d, 0x2f, 0x20, 0xe2, 0xf8, 0x4b, 0xf2, 0xe8, 0x9f, 0x40, 0xb1,
-            0x4c, 0x6f, 0x4e, 0xe3, 0xfe, 0x9a, 0x6e, 0xcd, 0x33, 0x40, 0x38, 0x4a, 0x3e, 0xd3,
-            0x5d, 0x07, 0x41, 0x55,
+            0xd9, 0x9d, 0x55, 0x73, 0xec, 0x86, 0xad, 0x44, 0x2e, 0xb4, 0x67, 0xac, 0x4f, 0x42,
+            0x73, 0x5a, 0x4e, 0xdd, 0x9e, 0x41, 0xe1, 0x04, 0x3f, 0xa6, 0xd5, 0x1c, 0x45, 0xf0,
+            0xf1, 0xe7, 0xcc, 0xa3,
         ],
         name: "LM7815",
         category: "Voltage Regulators",
@@ -35406,7 +35409,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_15V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[199],
+            spice: SPICE_DECKS[200],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35418,9 +35421,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7818",
         source_id: "omnia:lm7818",
         content_hash: [
-            0x0b, 0x89, 0x43, 0x6f, 0xee, 0xda, 0xce, 0xa2, 0x95, 0xa1, 0x58, 0xec, 0x7e, 0x2d,
-            0x1d, 0x96, 0xe9, 0xb5, 0xda, 0x76, 0xf6, 0x8b, 0x38, 0x60, 0xc7, 0xca, 0x11, 0x67,
-            0x4b, 0x57, 0x1d, 0xc6,
+            0x3d, 0x43, 0xcc, 0x7c, 0x01, 0x3f, 0x38, 0x03, 0xd1, 0xb1, 0xca, 0xbd, 0x87, 0x54,
+            0x39, 0x26, 0x58, 0x15, 0x32, 0x6c, 0xaf, 0x5f, 0x78, 0x2c, 0x43, 0xd8, 0xb5, 0xba,
+            0xec, 0xbf, 0x2f, 0xea,
         ],
         name: "LM7818",
         category: "Voltage Regulators",
@@ -35454,7 +35457,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_18V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[200],
+            spice: SPICE_DECKS[201],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35466,9 +35469,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7824",
         source_id: "omnia:lm7824",
         content_hash: [
-            0x58, 0x64, 0x23, 0xe8, 0x55, 0xe8, 0xfe, 0xb6, 0x32, 0x92, 0xd4, 0x52, 0x0d, 0xf1,
-            0xf3, 0xfa, 0x30, 0x3c, 0xc5, 0x30, 0x5f, 0x2f, 0x33, 0x6c, 0xe6, 0xdb, 0xf2, 0xf0,
-            0xc9, 0x2e, 0x27, 0x70,
+            0xc3, 0x35, 0x54, 0x71, 0x59, 0x38, 0xa8, 0x37, 0xba, 0x49, 0x4c, 0x2d, 0x5e, 0x7a,
+            0xf3, 0xa2, 0xe0, 0x4d, 0x89, 0x7c, 0x78, 0x1c, 0xf7, 0x8b, 0x8e, 0x12, 0xbb, 0xd9,
+            0xf3, 0xb6, 0xa8, 0xc4,
         ],
         name: "LM7824",
         category: "Voltage Regulators",
@@ -35502,7 +35505,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_24V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[201],
+            spice: SPICE_DECKS[202],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35514,9 +35517,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7905",
         source_id: "omnia:lm7905",
         content_hash: [
-            0xe4, 0xed, 0x65, 0x1f, 0xe0, 0xc3, 0x4f, 0xd0, 0x09, 0x72, 0xa8, 0xac, 0x23, 0x1a,
-            0xca, 0xa1, 0xa0, 0xbe, 0x99, 0x89, 0x58, 0x7e, 0x1f, 0x93, 0x69, 0xf9, 0xc2, 0x62,
-            0x2e, 0x6d, 0x1f, 0x7a,
+            0xf0, 0x5d, 0xdc, 0x0a, 0x4b, 0x0c, 0xea, 0xbb, 0x4e, 0x00, 0xad, 0x8b, 0xc8, 0x97,
+            0x79, 0x26, 0x8f, 0x5f, 0x6e, 0x6d, 0xd9, 0xaa, 0xf1, 0x4f, 0xfb, 0x29, 0x9d, 0xd1,
+            0xf8, 0xb0, 0x9a, 0xd4,
         ],
         name: "LM7905",
         category: "Voltage Regulators",
@@ -35551,7 +35554,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[202],
+            spice: SPICE_DECKS[203],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35563,9 +35566,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7912",
         source_id: "omnia:lm7912",
         content_hash: [
-            0xfc, 0xe8, 0xb3, 0x8c, 0x33, 0xd2, 0xb8, 0x1f, 0x74, 0xc9, 0xbf, 0x18, 0x11, 0x0e,
-            0xa9, 0x76, 0xb0, 0x90, 0xd9, 0x4a, 0x76, 0xb7, 0x56, 0x62, 0x12, 0x7d, 0xb3, 0xc5,
-            0xeb, 0x04, 0xb6, 0x89,
+            0xfa, 0xb6, 0x83, 0x19, 0x52, 0x06, 0x29, 0x0d, 0xc7, 0xf9, 0xac, 0xb2, 0xe0, 0x65,
+            0x6c, 0x3b, 0x1a, 0xb9, 0xb9, 0x95, 0xa8, 0x9b, 0x18, 0x87, 0xb2, 0x22, 0x1f, 0x84,
+            0x3c, 0xd1, 0x49, 0xd2,
         ],
         name: "LM7912",
         category: "Voltage Regulators",
@@ -35600,7 +35603,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[203],
+            spice: SPICE_DECKS[204],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35612,9 +35615,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm7915",
         source_id: "omnia:lm7915",
         content_hash: [
-            0x96, 0x3b, 0x17, 0xfb, 0xf0, 0x0b, 0x7c, 0x41, 0x1c, 0x87, 0x88, 0x9c, 0x7f, 0x08,
-            0x0c, 0x60, 0xae, 0x81, 0xdc, 0x17, 0xe6, 0xbf, 0x59, 0x75, 0x61, 0xab, 0xb8, 0x65,
-            0x05, 0x4d, 0x79, 0xd9,
+            0x9f, 0xed, 0x66, 0xa4, 0xf6, 0xe1, 0x0b, 0x98, 0x8c, 0xf4, 0x5f, 0xf1, 0x34, 0x01,
+            0x22, 0x7a, 0xd4, 0x92, 0x3b, 0x2d, 0x42, 0xb9, 0xd0, 0x00, 0x79, 0xd5, 0x44, 0xb0,
+            0xd4, 0xac, 0x8b, 0x89,
         ],
         name: "LM7915",
         category: "Voltage Regulators",
@@ -35649,7 +35652,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_15V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[204],
+            spice: SPICE_DECKS[205],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35661,9 +35664,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lmc555",
         source_id: "omnia:lmc555",
         content_hash: [
-            0x9b, 0xd9, 0x5b, 0xee, 0xe1, 0xf1, 0xe3, 0xd7, 0xfa, 0x8a, 0x2b, 0x64, 0xc9, 0x16,
-            0x42, 0xec, 0x67, 0x06, 0xb1, 0xf1, 0x9a, 0x6a, 0xe9, 0x9b, 0x4d, 0xe9, 0xd0, 0x8c,
-            0x35, 0x2c, 0x18, 0x54,
+            0xbf, 0x65, 0xf1, 0x79, 0xa7, 0x58, 0x4b, 0xd4, 0x3b, 0x11, 0x38, 0xfb, 0xfd, 0x72,
+            0x91, 0x15, 0x91, 0x78, 0xd1, 0xe6, 0xff, 0x5e, 0x74, 0x58, 0xcb, 0x34, 0xb8, 0x49,
+            0xef, 0xa4, 0x8c, 0xa4,
         ],
         name: "LMC555",
         category: "Timers & Oscillators",
@@ -35695,7 +35698,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_LMC555_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
+            entry: "OM_TIMER_555_CMOS",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
             spice: SPICE_DECKS[164],
             supply: None,
@@ -35761,9 +35764,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-07af776f-e2f9-4e0c-9a66-f0f25159bace",
         source_id: "omnia:lp-07af776f-e2f9-4e0c-9a66-f0f25159bace",
         content_hash: [
-            0x6b, 0xa4, 0x98, 0xa9, 0x49, 0x99, 0xe0, 0x8f, 0x25, 0xfb, 0xb1, 0x8d, 0xfa, 0x91,
-            0xd8, 0xd7, 0x19, 0xd2, 0x8e, 0x58, 0xe7, 0xd6, 0x38, 0xfe, 0x7f, 0xad, 0x07, 0x38,
-            0x4c, 0xb7, 0x1c, 0x18,
+            0x2b, 0xd7, 0x03, 0xa4, 0x70, 0xfb, 0x0f, 0x4c, 0x57, 0xf4, 0x07, 0x16, 0x4d, 0xfe,
+            0x61, 0xd9, 0x0a, 0x3a, 0xe6, 0x28, 0xa4, 0x6b, 0xbf, 0xe6, 0x9c, 0xa7, 0xa4, 0xfd,
+            0xc8, 0x68, 0x11, 0xbc,
         ],
         name: "1N4006-E3/54 (approx.)",
         category: "Diodes",
@@ -35771,7 +35774,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4006-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_H07AF776F_HE2F9_H4E0C_H9A66_HF0F25159BACE_LOCAL_PINS,
         local_bounds: Rect {
@@ -35791,7 +35794,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35803,9 +35806,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-245e3863-f3e1-4276-a5eb-74b54f603f9e",
         source_id: "omnia:lp-245e3863-f3e1-4276-a5eb-74b54f603f9e",
         content_hash: [
-            0xdb, 0x2d, 0x3a, 0x48, 0x30, 0x4a, 0x67, 0xec, 0xb6, 0xb7, 0x39, 0x36, 0x5a, 0x80,
-            0x2e, 0xad, 0xc2, 0x1e, 0x53, 0x28, 0x7c, 0x1b, 0x6b, 0xae, 0x3d, 0xbd, 0xff, 0xa8,
-            0x84, 0x8c, 0x82, 0x92,
+            0x1a, 0xd9, 0xf8, 0xff, 0xe8, 0x24, 0xd8, 0xd7, 0x5b, 0xc8, 0x46, 0xa0, 0xd3, 0x11,
+            0x5a, 0x4f, 0x32, 0x42, 0xc1, 0x46, 0xd4, 0x12, 0x74, 0x7d, 0x5b, 0xae, 0xbf, 0xac,
+            0x96, 0x77, 0x44, 0xb8,
         ],
         name: "1N4001-E3/54 (approx.)",
         category: "Diodes",
@@ -35813,7 +35816,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4001-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_H245E3863_HF3E1_H4276_HA5EB_H74B54F603F9E_LOCAL_PINS,
         local_bounds: Rect {
@@ -35833,7 +35836,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35845,9 +35848,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-3a8bbc03-9061-407c-8341-7a5349f370fc",
         source_id: "omnia:lp-3a8bbc03-9061-407c-8341-7a5349f370fc",
         content_hash: [
-            0x1c, 0x83, 0xac, 0x45, 0x36, 0x6e, 0xc2, 0xf7, 0x43, 0x76, 0xb6, 0xb8, 0x22, 0x1e,
-            0x5d, 0xa6, 0xae, 0xdb, 0xbc, 0x2c, 0x74, 0x51, 0xb9, 0xdb, 0x01, 0xda, 0x98, 0x32,
-            0x44, 0xe9, 0x93, 0xe0,
+            0x7e, 0x8c, 0x54, 0x8a, 0x67, 0x29, 0xd6, 0xc4, 0x4c, 0x20, 0x37, 0x8b, 0xe3, 0xa0,
+            0x1e, 0x37, 0x24, 0x81, 0x58, 0xce, 0xa7, 0xeb, 0x7e, 0xb1, 0x17, 0xe6, 0xec, 0xaf,
+            0x7f, 0x0e, 0x5e, 0x0c,
         ],
         name: "1N4002-E3/54 (approx.)",
         category: "Diodes",
@@ -35855,7 +35858,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4002-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_H3A8BBC03_H9061_H407C_H8341_H7A5349F370FC_LOCAL_PINS,
         local_bounds: Rect {
@@ -35875,7 +35878,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35887,9 +35890,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-491c16df-8aac-468f-b6ba-d8778041116c",
         source_id: "omnia:lp-491c16df-8aac-468f-b6ba-d8778041116c",
         content_hash: [
-            0xa9, 0x4e, 0x9f, 0x15, 0xba, 0x2d, 0xbf, 0x7f, 0xad, 0xa9, 0x02, 0x19, 0xac, 0x35,
-            0xbd, 0x61, 0x6b, 0x7c, 0x97, 0xc0, 0x1b, 0x2e, 0xe8, 0x93, 0x87, 0x01, 0xe9, 0x1f,
-            0xdf, 0xad, 0xcf, 0x92,
+            0x55, 0xc4, 0xb3, 0xaa, 0xad, 0xa1, 0x0d, 0xa3, 0x61, 0x32, 0x2b, 0xf0, 0x70, 0xa6,
+            0x53, 0x15, 0x79, 0xaf, 0x86, 0x71, 0x27, 0x4c, 0x61, 0x50, 0xd5, 0xa8, 0x76, 0x10,
+            0xd5, 0x22, 0xe8, 0xc5,
         ],
         name: "1N4148 (approx.)",
         category: "Diodes",
@@ -35897,7 +35900,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Diotec Semiconductor", "1N4148", "generic approximation"],
         datasheet: Some("https://diotec.com/request/datasheet/1n4148.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_H491C16DF_H8AAC_H468F_HB6BA_HD8778041116C_LOCAL_PINS,
         local_bounds: Rect {
@@ -35929,9 +35932,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-56760afd-f7f9-4597-aac9-0ece726d4b88",
         source_id: "omnia:lp-56760afd-f7f9-4597-aac9-0ece726d4b88",
         content_hash: [
-            0x47, 0x0e, 0xbf, 0xef, 0x1a, 0xea, 0xbb, 0xd0, 0xe8, 0x69, 0x5b, 0x6c, 0x48, 0x88,
-            0x20, 0xcf, 0xbf, 0x24, 0xe8, 0x20, 0x3e, 0xeb, 0xee, 0x05, 0x03, 0x91, 0xc9, 0xc2,
-            0xa8, 0x19, 0x98, 0xe2,
+            0xaa, 0xd4, 0x98, 0x62, 0x24, 0xe6, 0x70, 0x5c, 0x5f, 0x2f, 0xb9, 0x34, 0x1f, 0x88,
+            0xfa, 0x01, 0x37, 0x53, 0x54, 0xcc, 0x6c, 0xbf, 0x68, 0x12, 0x39, 0x18, 0xb4, 0xb2,
+            0x5a, 0x8e, 0xbc, 0xba,
         ],
         name: "1N4004-E3/54 (approx.)",
         category: "Diodes",
@@ -35939,7 +35942,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4004-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_H56760AFD_HF7F9_H4597_HAAC9_H0ECE726D4B88_LOCAL_PINS,
         local_bounds: Rect {
@@ -35959,7 +35962,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36001,7 +36004,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[206],
+            spice: SPICE_DECKS[207],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36043,7 +36046,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[207],
+            spice: SPICE_DECKS[208],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36085,7 +36088,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[208],
+            spice: SPICE_DECKS[209],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36127,7 +36130,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[210],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36139,9 +36142,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-a6ccfdbb-0ddd-4861-8876-d280f4713821",
         source_id: "omnia:lp-a6ccfdbb-0ddd-4861-8876-d280f4713821",
         content_hash: [
-            0x7c, 0xd6, 0x85, 0xa6, 0x29, 0x19, 0x1d, 0xa8, 0xa7, 0xa8, 0x01, 0x8f, 0x53, 0xf1,
-            0x21, 0x4c, 0x60, 0xdb, 0xee, 0xeb, 0x7b, 0x84, 0x97, 0x70, 0x6f, 0xe8, 0x13, 0xaa,
-            0x2e, 0xf9, 0xf3, 0xc8,
+            0x63, 0x9a, 0x6e, 0xb3, 0x54, 0x9d, 0xd1, 0xb8, 0x70, 0x1b, 0xf0, 0x9d, 0xf6, 0x81,
+            0xa8, 0x65, 0xef, 0xab, 0x72, 0x37, 0xe7, 0x03, 0x63, 0x1f, 0x10, 0x35, 0xab, 0x09,
+            0x50, 0x8f, 0x5c, 0x07,
         ],
         name: "1N4007-E3/54 (approx.)",
         category: "Diodes",
@@ -36149,7 +36152,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4007-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_HA6CCFDBB_H0DDD_H4861_H8876_HD280F4713821_LOCAL_PINS,
         local_bounds: Rect {
@@ -36169,7 +36172,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36211,7 +36214,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[207],
+            spice: SPICE_DECKS[208],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36253,7 +36256,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[208],
+            spice: SPICE_DECKS[209],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36295,7 +36298,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[210],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36337,7 +36340,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[206],
+            spice: SPICE_DECKS[207],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36379,7 +36382,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[210],
+            spice: SPICE_DECKS[211],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36391,9 +36394,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-d926d8f6-8c70-4d07-a862-d6bd00cb3c49",
         source_id: "omnia:lp-d926d8f6-8c70-4d07-a862-d6bd00cb3c49",
         content_hash: [
-            0xf6, 0x39, 0x64, 0xb9, 0x5e, 0xb4, 0x41, 0xc0, 0x21, 0x06, 0xfd, 0x73, 0xdb, 0xb1,
-            0xa8, 0xe4, 0x25, 0xc0, 0x5b, 0x2a, 0x98, 0x02, 0xf4, 0x24, 0xce, 0x00, 0xeb, 0x1a,
-            0x6c, 0x12, 0xc3, 0x7e,
+            0xe0, 0x46, 0xe7, 0x3c, 0x57, 0x8b, 0xf1, 0x14, 0xb9, 0x6e, 0xdf, 0x53, 0x87, 0x56,
+            0x62, 0x05, 0xa0, 0x61, 0x39, 0xee, 0x33, 0xa9, 0xeb, 0x61, 0x4d, 0xa4, 0xb6, 0x20,
+            0x2c, 0xbe, 0xc1, 0xdd,
         ],
         name: "1N4003-E3/54 (approx.)",
         category: "Diodes",
@@ -36401,7 +36404,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4003-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_HD926D8F6_H8C70_H4D07_HA862_HD6BD00CB3C49_LOCAL_PINS,
         local_bounds: Rect {
@@ -36421,7 +36424,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36463,7 +36466,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[211],
+            spice: SPICE_DECKS[212],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36505,7 +36508,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[206],
+            spice: SPICE_DECKS[207],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36547,7 +36550,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[210],
+            spice: SPICE_DECKS[211],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36559,9 +36562,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp-e53d1b61-1339-46a8-9142-7aa21e328de5",
         source_id: "omnia:lp-e53d1b61-1339-46a8-9142-7aa21e328de5",
         content_hash: [
-            0xf0, 0x9f, 0x58, 0xd4, 0x36, 0x01, 0x9b, 0x28, 0x21, 0x0a, 0xf4, 0x9e, 0x16, 0xce,
-            0x0b, 0xa0, 0x4b, 0x76, 0x07, 0xc7, 0x37, 0x8d, 0x65, 0xba, 0x84, 0xe8, 0x5e, 0xce,
-            0xc6, 0x41, 0xd4, 0x04,
+            0x83, 0x16, 0xfa, 0x70, 0xe9, 0x1b, 0xbd, 0x53, 0x63, 0x2e, 0xcc, 0x2a, 0xd1, 0x3e,
+            0x6f, 0x6f, 0x9e, 0x5e, 0x78, 0xb8, 0xd2, 0x6d, 0x67, 0x1b, 0x9c, 0x98, 0x19, 0xe3,
+            0x9b, 0x04, 0x56, 0x79,
         ],
         name: "1N4005-E3/54 (approx.)",
         category: "Diodes",
@@ -36569,7 +36572,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["Vishay", "1N4005-E3/54", "generic approximation"],
         datasheet: Some("https://www.vishay.com/docs/88503/1n4001.pdf"),
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_LP_HE53D1B61_H1339_H46A8_H9142_H7AA21E328DE5_LOCAL_PINS,
         local_bounds: Rect {
@@ -36589,7 +36592,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36631,7 +36634,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[207],
+            spice: SPICE_DECKS[208],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36673,7 +36676,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[208],
+            spice: SPICE_DECKS[209],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36715,7 +36718,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[210],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36757,7 +36760,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[207],
+            spice: SPICE_DECKS[208],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36799,7 +36802,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[208],
+            spice: SPICE_DECKS[209],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36841,7 +36844,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[210],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36853,9 +36856,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lp2950-3.3",
         source_id: "omnia:lp2950-3.3",
         content_hash: [
-            0x71, 0xbf, 0x13, 0x0c, 0x31, 0x25, 0xa7, 0x56, 0xf9, 0xf0, 0x48, 0x28, 0x3b, 0x75,
-            0xda, 0x60, 0xba, 0xd2, 0xb0, 0x70, 0xab, 0xe6, 0x23, 0xb6, 0x1c, 0x5a, 0x90, 0x05,
-            0xe7, 0xa6, 0x26, 0xde,
+            0x47, 0x44, 0xbf, 0x55, 0x7a, 0x4b, 0xf3, 0x84, 0xa1, 0x5a, 0x34, 0x1d, 0x2e, 0x84,
+            0xef, 0xd8, 0xfc, 0x2b, 0x76, 0xeb, 0xd8, 0x6c, 0x27, 0x0d, 0xc5, 0x06, 0x0c, 0x71,
+            0x16, 0xe9, 0xff, 0xd0,
         ],
         name: "LP2950-3.3",
         category: "Voltage Regulators",
@@ -36890,7 +36893,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_2950_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[212],
+            spice: SPICE_DECKS[213],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36902,9 +36905,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lt1011",
         source_id: "omnia:lt1011",
         content_hash: [
-            0x87, 0x50, 0x9a, 0x76, 0x2d, 0xac, 0xcd, 0x30, 0x62, 0x8c, 0x59, 0x31, 0x7e, 0x5e,
-            0xab, 0x49, 0xba, 0xe8, 0x3b, 0x97, 0x50, 0x33, 0xb7, 0xa6, 0x66, 0x99, 0x7b, 0x5c,
-            0xce, 0x2b, 0x0f, 0xaf,
+            0x0d, 0x80, 0x2d, 0x4a, 0xa1, 0x81, 0x48, 0xe5, 0x00, 0xeb, 0x27, 0xf8, 0x6c, 0xcd,
+            0x13, 0x94, 0x1a, 0x38, 0x62, 0x9c, 0xce, 0xb8, 0x5c, 0x4e, 0xfb, 0xbe, 0xa1, 0x2c,
+            0xe8, 0x31, 0xd3, 0xb7,
         ],
         name: "LT1011",
         category: "Comparators",
@@ -36949,13 +36952,13 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ltv-817",
         source_id: "omnia:ltv-817",
         content_hash: [
-            0xc7, 0xbc, 0xda, 0x44, 0x88, 0x45, 0x1b, 0x4a, 0x0d, 0x4d, 0x97, 0x6b, 0x03, 0x96,
-            0x61, 0x41, 0xa5, 0x46, 0x8c, 0x3f, 0x8c, 0xf9, 0x2c, 0x3f, 0x06, 0x60, 0xc3, 0xbe,
-            0xd5, 0xb7, 0xc3, 0x63,
+            0x79, 0xe8, 0xcc, 0x42, 0xae, 0x7c, 0xfd, 0xe3, 0x02, 0x55, 0xe9, 0x22, 0xdb, 0xfc,
+            0x78, 0x30, 0xa7, 0x9a, 0x60, 0x15, 0x34, 0xe4, 0x74, 0xdc, 0x54, 0x43, 0xeb, 0x3e,
+            0xc9, 0xf2, 0x6b, 0x36,
         ],
         name: "LTV-817",
         category: "Optocouplers",
-        description: "4-pin DIP/SMD phototransistor optocoupler. Behavioural SPICE macromodel.",
+        description: "4-pin DIP/SMD phototransistor optocoupler (CTR ~130%). Behavioural SPICE macromodel.",
         tags: &[
             "optocoupler",
             "optoisolator",
@@ -36984,7 +36987,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[149],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37042,9 +37045,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mbr140",
         source_id: "omnia:mbr140",
         content_hash: [
-            0x3a, 0xf5, 0x6a, 0x08, 0x4f, 0x1a, 0xcf, 0x77, 0xc2, 0x8c, 0x0b, 0x63, 0x5c, 0xc1,
-            0xb5, 0x32, 0xfa, 0xf2, 0xa3, 0xd1, 0x29, 0x99, 0x7a, 0x9d, 0xb3, 0x9f, 0x85, 0x88,
-            0x16, 0x0d, 0x18, 0x7b,
+            0x3a, 0xbe, 0xf8, 0xcf, 0x1d, 0x25, 0xf0, 0x61, 0x11, 0x4f, 0x41, 0x33, 0xed, 0xcb,
+            0x88, 0x4c, 0x4e, 0x37, 0x1b, 0x23, 0xd3, 0xd7, 0x7e, 0x3e, 0x93, 0x15, 0x8d, 0xee,
+            0x90, 0x06, 0x01, 0x60,
         ],
         name: "MBR140",
         category: "Diodes",
@@ -37175,9 +37178,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mcp1700-33",
         source_id: "omnia:mcp1700-33",
         content_hash: [
-            0xe2, 0x40, 0x97, 0x44, 0xdc, 0xa6, 0x3c, 0x08, 0x2a, 0xdb, 0xdd, 0xeb, 0x03, 0x45,
-            0x73, 0x82, 0xb2, 0xce, 0x82, 0xcc, 0x5a, 0x9d, 0xea, 0x0d, 0xa9, 0x4d, 0xbf, 0x35,
-            0xc0, 0x9c, 0x93, 0xc1,
+            0xb8, 0xc2, 0x5b, 0xbb, 0x6f, 0xbb, 0x1a, 0x1e, 0xf7, 0x24, 0xdf, 0x18, 0xc3, 0x11,
+            0xb0, 0x61, 0xed, 0xb8, 0x9a, 0xcd, 0x9c, 0x02, 0xd0, 0xee, 0x63, 0x48, 0x33, 0x94,
+            0xb2, 0x17, 0x49, 0xc5,
         ],
         name: "MCP1700-3302E/TO",
         category: "Voltage Regulators",
@@ -37224,9 +37227,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mcp1700-50",
         source_id: "omnia:mcp1700-50",
         content_hash: [
-            0xe0, 0x5e, 0xfa, 0xa3, 0x25, 0x71, 0x91, 0x93, 0xa5, 0x39, 0x2c, 0x46, 0x10, 0xa4,
-            0xb1, 0x40, 0xaa, 0x7e, 0x42, 0xf5, 0xd0, 0xc7, 0xff, 0xd3, 0xf6, 0xb6, 0x7f, 0x36,
-            0x39, 0xec, 0xfe, 0x89,
+            0xd5, 0x09, 0xf1, 0x23, 0xa0, 0x3c, 0xc9, 0xba, 0x60, 0x3b, 0xfd, 0x3c, 0x25, 0x2e,
+            0x63, 0xf4, 0x7f, 0xf8, 0xd6, 0x03, 0xe6, 0x3d, 0x55, 0xe1, 0xf0, 0x77, 0x34, 0xec,
+            0x0d, 0x44, 0x3b, 0x8c,
         ],
         name: "MCP1700-5002E/TO",
         category: "Voltage Regulators",
@@ -37484,9 +37487,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mcp6541",
         source_id: "omnia:mcp6541",
         content_hash: [
-            0xc0, 0xe1, 0x54, 0x1f, 0x73, 0x47, 0xb0, 0x53, 0xd9, 0xbd, 0x5b, 0xe7, 0x6f, 0xaa,
-            0x5a, 0x80, 0xe9, 0x42, 0xed, 0xfc, 0x6a, 0x11, 0xbd, 0x9c, 0xe6, 0xc5, 0x44, 0xd3,
-            0x58, 0x86, 0xb9, 0xbe,
+            0x48, 0x1f, 0x8d, 0xc2, 0xfe, 0x9e, 0x87, 0x21, 0x72, 0x1f, 0x75, 0xaf, 0xe1, 0x5d,
+            0xb4, 0xe0, 0x5e, 0x33, 0x1c, 0xd8, 0xe3, 0x47, 0x00, 0x0b, 0xbd, 0xed, 0x4a, 0xce,
+            0x56, 0x27, 0x76, 0xba,
         ],
         name: "MCP6541",
         category: "Comparators",
@@ -37531,14 +37534,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mcp9700",
         source_id: "omnia:mcp9700",
         content_hash: [
-            0x79, 0x3f, 0xb8, 0xdb, 0x8a, 0xc8, 0x38, 0x86, 0x26, 0xfd, 0x4b, 0x29, 0x04, 0x8e,
-            0x2f, 0x5a, 0xf3, 0xa2, 0x9e, 0x3f, 0xa9, 0xd3, 0xd9, 0x50, 0x10, 0x04, 0x0e, 0x5d,
-            0xcd, 0x87, 0x04, 0x35,
+            0x1b, 0xb1, 0x89, 0x95, 0x35, 0xa2, 0xb9, 0x87, 0x0b, 0xf8, 0xdc, 0xb8, 0x0e, 0xac,
+            0x21, 0xa1, 0x9f, 0xed, 0xa0, 0x0b, 0x9e, 0xfd, 0xed, 0xc3, 0x2f, 0x50, 0x82, 0xa6,
+            0x54, 0xf4, 0x51, 0xe3,
         ],
         name: "MCP9700A",
         category: "Sensors",
-        description: "Low-power linear active thermistor IC (750 mV @ 25 C, TO-92). Behavioural SPICE model at a fixed 25 C.",
-        tags: &["sensor", "behavioural-model", "temperature", "analog"],
+        description: "Low-power linear active thermistor IC (750 mV @ 25 C, TO-92). The model is fixed at 25 C: it does not follow temperature.",
+        tags: &["sensor", "approximate-model", "temperature", "analog"],
         datasheet: None,
         designator_prefix: "U",
         symbol: SymbolId(72),
@@ -38404,9 +38407,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mur120",
         source_id: "omnia:mur120",
         content_hash: [
-            0x1c, 0x1a, 0xe5, 0x9a, 0x07, 0x9e, 0x00, 0xfe, 0x0f, 0xd2, 0x11, 0x00, 0xbb, 0xfd,
-            0xb2, 0x49, 0x47, 0xff, 0xf9, 0x25, 0x62, 0x90, 0x7c, 0x09, 0xae, 0x4b, 0x32, 0x04,
-            0x93, 0xc4, 0xee, 0xd7,
+            0x66, 0x2b, 0x78, 0x32, 0x06, 0x55, 0x41, 0x48, 0x10, 0x10, 0xb5, 0xed, 0xf9, 0x27,
+            0x3b, 0x62, 0xd7, 0xb7, 0xc4, 0x85, 0x04, 0x13, 0xa7, 0x2f, 0x06, 0x9d, 0x49, 0xe8,
+            0xac, 0x49, 0x09, 0xb0,
         ],
         name: "MUR120",
         category: "Diodes",
@@ -38420,7 +38423,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_MUR120_LOCAL_PINS,
         local_bounds: Rect {
@@ -38452,9 +38455,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mur460",
         source_id: "omnia:mur460",
         content_hash: [
-            0x34, 0x7c, 0x95, 0x37, 0xbc, 0x65, 0x41, 0x73, 0x01, 0xd0, 0x4c, 0xa6, 0x66, 0x9a,
-            0x2b, 0x9a, 0x19, 0x2f, 0xd1, 0x33, 0x29, 0xd1, 0x1f, 0xbd, 0x30, 0x99, 0x51, 0xd1,
-            0xdc, 0xe3, 0x7c, 0x73,
+            0x48, 0xdc, 0x82, 0xcb, 0xc3, 0xbe, 0x99, 0x43, 0xc2, 0xf8, 0xa5, 0xf7, 0x1f, 0xdf,
+            0xcb, 0x6a, 0x4a, 0x9a, 0x79, 0x9a, 0x74, 0xb5, 0x7f, 0x6a, 0xca, 0x45, 0x57, 0x5c,
+            0xe6, 0x07, 0x1c, 0x85,
         ],
         name: "MUR460",
         category: "Diodes",
@@ -38462,7 +38465,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "MUR460", "ultrafast", "4A"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_MUR460_LOCAL_PINS,
         local_bounds: Rect {
@@ -38494,9 +38497,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mv209",
         source_id: "omnia:mv209",
         content_hash: [
-            0x31, 0x40, 0xc0, 0x99, 0x17, 0x58, 0x81, 0x97, 0x00, 0x0b, 0x73, 0xd8, 0x82, 0xf5,
-            0x72, 0x6e, 0xb2, 0xe1, 0x5e, 0x36, 0x3e, 0x51, 0xec, 0x1a, 0xc8, 0x9f, 0x6d, 0x09,
-            0x4a, 0x5c, 0x2b, 0xb2,
+            0x81, 0xc4, 0x5c, 0x7a, 0x22, 0x92, 0xb7, 0xde, 0x7d, 0x90, 0x39, 0x1e, 0xf7, 0x7d,
+            0x71, 0x95, 0xa9, 0xd7, 0x57, 0xc3, 0x88, 0x85, 0x24, 0xe7, 0x8b, 0x90, 0x84, 0x18,
+            0xb6, 0xe5, 0xfd, 0x1f,
         ],
         name: "MV209",
         category: "Diodes",
@@ -38697,9 +38700,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ne555",
         source_id: "omnia:ne555",
         content_hash: [
-            0xf1, 0xb0, 0x7b, 0xb3, 0x4d, 0x0b, 0xdf, 0x4a, 0xd1, 0x2a, 0x65, 0x14, 0x4e, 0x46,
-            0x8f, 0xd5, 0x26, 0x7f, 0x59, 0x05, 0x19, 0x2f, 0x10, 0xe6, 0x70, 0x3b, 0x1f, 0xe7,
-            0x14, 0xac, 0xe4, 0x36,
+            0xb2, 0x4b, 0xab, 0x6d, 0x93, 0xbb, 0xa9, 0x62, 0x26, 0x9f, 0xa6, 0x8f, 0xc3, 0xf3,
+            0xf5, 0x83, 0x77, 0xf0, 0x95, 0x6d, 0xee, 0x83, 0xca, 0xc9, 0x82, 0xde, 0xeb, 0xf7,
+            0x25, 0xc6, 0x10, 0xaf,
         ],
         name: "NE555",
         category: "Timers & Oscillators",
@@ -38734,7 +38737,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38746,9 +38749,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ne556",
         source_id: "omnia:ne556",
         content_hash: [
-            0xc2, 0x22, 0x4d, 0xdb, 0x10, 0xe0, 0x1c, 0x37, 0xcb, 0x5a, 0xb5, 0xe7, 0x9a, 0xdd,
-            0x99, 0x7f, 0xce, 0xec, 0x9a, 0x38, 0x3d, 0x57, 0x5e, 0x5f, 0x20, 0xcf, 0xfc, 0x68,
-            0xf2, 0x2d, 0x66, 0xb2,
+            0x4c, 0x45, 0x81, 0x25, 0x76, 0x6d, 0x73, 0x1d, 0x0c, 0x30, 0xb5, 0x48, 0xa9, 0x03,
+            0x98, 0x59, 0xd2, 0x2b, 0x08, 0x2c, 0x8c, 0x86, 0x36, 0x8a, 0x7a, 0xab, 0x1a, 0xf1,
+            0x88, 0xee, 0x4a, 0x05,
         ],
         name: "NE556",
         category: "Timers & Oscillators",
@@ -38782,7 +38785,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38846,16 +38849,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ntc-100k-b3950",
         source_id: "omnia:ntc-100k-b3950",
         content_hash: [
-            0xa9, 0x44, 0x90, 0xab, 0x98, 0xf9, 0x01, 0xbc, 0x35, 0x02, 0x86, 0xfe, 0x44, 0x1a,
-            0xbf, 0x91, 0xf6, 0xc8, 0x07, 0xf4, 0xdb, 0x8c, 0x4c, 0x5d, 0x19, 0x41, 0xbd, 0x19,
-            0x85, 0xf8, 0xa9, 0x1f,
+            0x42, 0x31, 0x47, 0xc2, 0x05, 0x8b, 0xb8, 0x1c, 0xa0, 0x26, 0x91, 0xc3, 0x89, 0x01,
+            0x97, 0x6a, 0xe4, 0xc0, 0x94, 0xb5, 0xe3, 0x81, 0xeb, 0x10, 0x35, 0xd0, 0x3a, 0x24,
+            0x54, 0x6a, 0x05, 0xf2,
         ],
         name: "NTC 100k B3950",
         category: "Sensors",
-        description: "100 kOhm @ 25 C 3D-printer/hotend NTC thermistor. Nominal 25 C / ambient SPICE model.",
+        description: "100 kOhm @ 25 C 3D-printer/hotend NTC thermistor. The model is a fixed resistance at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "thermistor",
             "temperature",
             "100k",
@@ -38893,16 +38896,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ntc-10k-b3435",
         source_id: "omnia:ntc-10k-b3435",
         content_hash: [
-            0x0f, 0xb3, 0x57, 0xcf, 0xa8, 0x29, 0x84, 0x5e, 0xd8, 0x46, 0x03, 0x50, 0x8f, 0x35,
-            0xb2, 0xc3, 0x7a, 0xcf, 0x25, 0x25, 0x78, 0x2b, 0xa7, 0xa1, 0x9b, 0xda, 0xb9, 0xfe,
-            0x23, 0x83, 0x7f, 0xa9,
+            0x5d, 0x50, 0xdc, 0x98, 0x65, 0xb0, 0x30, 0xa3, 0x79, 0xb8, 0xeb, 0x49, 0x13, 0x26,
+            0x0c, 0xbf, 0x6d, 0xc9, 0x03, 0x99, 0x44, 0xcc, 0x12, 0xda, 0x8b, 0xc2, 0x99, 0x5c,
+            0x7f, 0x07, 0x11, 0x0a,
         ],
         name: "NTC 10k B3435",
         category: "Sensors",
-        description: "10 kOhm @ 25 C NTC thermistor (B=3435 K). Nominal 25 C / ambient SPICE model.",
+        description: "10 kOhm @ 25 C NTC thermistor (B=3435 K). The model is a fixed resistance at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "thermistor",
             "temperature",
             "NTC",
@@ -38940,16 +38943,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ntc-10k-b3950",
         source_id: "omnia:ntc-10k-b3950",
         content_hash: [
-            0xea, 0x77, 0xb6, 0x8e, 0x1c, 0xac, 0xf4, 0xa1, 0xfa, 0xcf, 0xbf, 0x4c, 0xa9, 0xde,
-            0x8a, 0x99, 0xe9, 0x04, 0x1b, 0xca, 0xc6, 0xdd, 0x8f, 0xc8, 0x90, 0x39, 0xc4, 0x22,
-            0xa6, 0xcc, 0x10, 0xb7,
+            0x70, 0x51, 0xd7, 0xe0, 0x57, 0xad, 0xdc, 0xc1, 0x21, 0x81, 0x4e, 0x08, 0x5f, 0x68,
+            0xd6, 0x84, 0x28, 0xda, 0xd0, 0x05, 0x5b, 0x7f, 0x4d, 0x62, 0x04, 0xae, 0x5e, 0xd4,
+            0x37, 0x22, 0xd0, 0x8f,
         ],
         name: "NTC 10k B3950",
         category: "Sensors",
-        description: "10 kOhm @ 25 C NTC thermistor (B=3950 K). Nominal 25 C / ambient SPICE model.",
+        description: "10 kOhm @ 25 C NTC thermistor (B=3950 K). The model is a fixed resistance at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "thermistor",
             "temperature",
             "NTC",
@@ -38987,16 +38990,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ntc-4k7",
         source_id: "omnia:ntc-4k7",
         content_hash: [
-            0xc2, 0xc0, 0x3a, 0xa3, 0x55, 0x0d, 0xd2, 0xd5, 0xe4, 0x29, 0x5c, 0x7c, 0xc9, 0x7b,
-            0x9a, 0xeb, 0x3d, 0x2d, 0x96, 0x84, 0x29, 0x76, 0x97, 0x19, 0x18, 0x11, 0xf6, 0xce,
-            0x8a, 0xf1, 0x24, 0x13,
+            0x9e, 0x7a, 0x77, 0x88, 0xbd, 0x70, 0x4b, 0x64, 0x21, 0xa2, 0x96, 0xbd, 0x51, 0xa6,
+            0x86, 0x6b, 0x5e, 0xaf, 0x3f, 0x64, 0xd5, 0x21, 0x05, 0x26, 0xb1, 0x52, 0x48, 0x3c,
+            0x32, 0x8e, 0x98, 0xef,
         ],
         name: "NTC 4.7k",
         category: "Sensors",
-        description: "4.7 kOhm @ 25 C NTC thermistor. Nominal 25 C / ambient SPICE model.",
+        description: "4.7 kOhm @ 25 C NTC thermistor. The model is a fixed resistance at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "thermistor",
             "temperature",
             "NTC",
@@ -39452,9 +39455,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "p600j",
         source_id: "omnia:p600j",
         content_hash: [
-            0x09, 0xb9, 0xc5, 0x89, 0x2c, 0x57, 0x79, 0xb3, 0xca, 0x9b, 0x6f, 0x2c, 0x0a, 0x21,
-            0xa1, 0x92, 0x07, 0x1c, 0xd7, 0xd6, 0x15, 0x5e, 0xe6, 0xfc, 0xeb, 0xc0, 0xf2, 0x4b,
-            0xc3, 0x74, 0x47, 0x74,
+            0xc7, 0xaa, 0xcb, 0x24, 0x95, 0x1a, 0xcd, 0x87, 0x32, 0x2c, 0x69, 0x6e, 0xa2, 0xb7,
+            0x80, 0xc3, 0xe4, 0xcc, 0x14, 0x06, 0xb0, 0x59, 0xa6, 0x98, 0x5b, 0x44, 0x40, 0xda,
+            0x96, 0x34, 0xa4, 0x09,
         ],
         name: "P600J",
         category: "Diodes",
@@ -39462,7 +39465,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "P600J", "rectifier", "6A"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_P600J_LOCAL_PINS,
         local_bounds: Rect {
@@ -39494,9 +39497,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "p6ke15a",
         source_id: "omnia:p6ke15a",
         content_hash: [
-            0xbf, 0x49, 0x09, 0xb9, 0x7c, 0x49, 0x9c, 0x00, 0x5c, 0x4f, 0xf3, 0x68, 0x97, 0xdb,
-            0x56, 0x50, 0xea, 0x7b, 0x3d, 0x2e, 0x3a, 0xb9, 0x9b, 0xfa, 0x80, 0x5a, 0xab, 0x52,
-            0xcf, 0xbb, 0xef, 0x16,
+            0x85, 0x62, 0x6a, 0xf4, 0x10, 0x05, 0x0d, 0x92, 0x55, 0x7d, 0x37, 0xfa, 0xc8, 0x4b,
+            0x9a, 0xd7, 0xbb, 0x13, 0xb1, 0x1a, 0xc8, 0x44, 0x57, 0x97, 0x84, 0x83, 0x89, 0x71,
+            0xc0, 0x76, 0x2c, 0x86,
         ],
         name: "P6KE15A",
         category: "Diodes",
@@ -39543,9 +39546,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pc817",
         source_id: "omnia:pc817",
         content_hash: [
-            0xf8, 0x67, 0xf7, 0xb8, 0x95, 0x54, 0xbc, 0x80, 0x5b, 0x7d, 0x31, 0xe0, 0x38, 0xe8,
-            0xc4, 0xea, 0xe3, 0x43, 0xbe, 0x1d, 0x20, 0xca, 0xad, 0x53, 0xb0, 0x20, 0x4a, 0xfb,
-            0xcd, 0x2d, 0x0c, 0x7d,
+            0x37, 0xcb, 0xa5, 0xbf, 0x05, 0x06, 0xec, 0x59, 0x53, 0x20, 0x8d, 0x39, 0x6b, 0x83,
+            0x65, 0xdc, 0x8b, 0x50, 0xbb, 0x85, 0x3a, 0xb1, 0xad, 0x23, 0x2a, 0x8d, 0xeb, 0xdf,
+            0x7e, 0xcf, 0xb3, 0x9c,
         ],
         name: "PC817",
         category: "Optocouplers",
@@ -39578,7 +39581,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[149],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39590,9 +39593,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pc817a",
         source_id: "omnia:pc817a",
         content_hash: [
-            0x2b, 0xb1, 0x23, 0x57, 0xfc, 0x1c, 0xf0, 0x26, 0xaf, 0x94, 0xb2, 0x63, 0x3d, 0xee,
-            0xca, 0xb9, 0x0a, 0x41, 0x98, 0x5c, 0xb3, 0xb1, 0xd9, 0x83, 0x2c, 0xbd, 0x4b, 0xe8,
-            0x54, 0x20, 0xa7, 0xa4,
+            0x68, 0xcc, 0x18, 0x0f, 0xe7, 0xa0, 0x52, 0x8d, 0xad, 0x89, 0x2c, 0x49, 0x74, 0x62,
+            0xb6, 0x82, 0x3e, 0x94, 0xf9, 0x2a, 0x1d, 0xc0, 0x67, 0xee, 0x38, 0xa8, 0x42, 0xc9,
+            0x76, 0x26, 0xa1, 0x4b,
         ],
         name: "PC817A",
         category: "Optocouplers",
@@ -39623,9 +39626,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_PC817A_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_OPTO_CTR130",
+            entry: "OM_OPTO_CTR120",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[235],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39637,9 +39640,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pc817b",
         source_id: "omnia:pc817b",
         content_hash: [
-            0xb1, 0xfd, 0xd1, 0x4f, 0x33, 0x6a, 0x86, 0x40, 0xf7, 0x55, 0xec, 0x0f, 0x17, 0xef,
-            0x4b, 0xaf, 0x21, 0xe1, 0x46, 0x81, 0x7c, 0xe9, 0xe0, 0x6a, 0x23, 0x0b, 0x4d, 0xd9,
-            0xb0, 0x38, 0xae, 0xdf,
+            0x10, 0x9f, 0x7f, 0x08, 0xb4, 0x53, 0xcd, 0xa6, 0x8c, 0xfb, 0xb1, 0x11, 0xe2, 0x8c,
+            0x95, 0xfc, 0x60, 0xd1, 0xf1, 0x1c, 0x4c, 0x13, 0xf7, 0x33, 0x6f, 0x5e, 0x9f, 0xa4,
+            0x60, 0xfe, 0xd4, 0x53,
         ],
         name: "PC817B",
         category: "Optocouplers",
@@ -39670,9 +39673,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_PC817B_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_OPTO_CTR130",
+            entry: "OM_OPTO_CTR195",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[236],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39684,9 +39687,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pc817c",
         source_id: "omnia:pc817c",
         content_hash: [
-            0x8b, 0x47, 0x5f, 0x32, 0x4c, 0xa9, 0x4a, 0x56, 0x2f, 0xf5, 0xac, 0x6e, 0x0f, 0x02,
-            0x3d, 0x71, 0x44, 0x4c, 0x82, 0xff, 0xf4, 0x3c, 0xd6, 0xae, 0x3e, 0x3e, 0xd8, 0xfa,
-            0x27, 0x2a, 0x8a, 0x24,
+            0x6d, 0x51, 0x11, 0x45, 0xc7, 0xad, 0x84, 0xc9, 0xdc, 0x60, 0xa6, 0x12, 0x1f, 0xaa,
+            0x6d, 0xd1, 0xe8, 0x37, 0xc9, 0x14, 0xef, 0x17, 0xb9, 0x71, 0x37, 0x2b, 0x12, 0xfc,
+            0x71, 0x38, 0x1f, 0xc3,
         ],
         name: "PC817C",
         category: "Optocouplers",
@@ -39717,9 +39720,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_PC817C_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_OPTO_CTR250",
+            entry: "OM_OPTO_CTR300",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[149],
+            spice: SPICE_DECKS[237],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39731,9 +39734,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pc817d",
         source_id: "omnia:pc817d",
         content_hash: [
-            0x90, 0x75, 0x90, 0xa6, 0xad, 0xf0, 0x19, 0x40, 0xa2, 0xe2, 0x66, 0x6e, 0x37, 0x6f,
-            0x75, 0x65, 0xb5, 0xe0, 0xd8, 0xc6, 0x54, 0x8c, 0x15, 0x04, 0x0a, 0xf3, 0xc2, 0x10,
-            0x2b, 0xc9, 0xe2, 0x2f,
+            0x52, 0x9b, 0xa5, 0x55, 0xdc, 0x9a, 0xd5, 0x04, 0x96, 0xcd, 0x7a, 0x3f, 0x09, 0xd2,
+            0x6a, 0xd0, 0x80, 0x65, 0xa2, 0xff, 0x0c, 0x90, 0xeb, 0x73, 0x5b, 0x26, 0x03, 0xde,
+            0x91, 0xb5, 0x1b, 0x68,
         ],
         name: "PC817D",
         category: "Optocouplers",
@@ -39764,9 +39767,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_PC817D_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_OPTO_CTR400",
+            entry: "OM_OPTO_CTR450",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[235],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39913,14 +39916,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pt100-rtd",
         source_id: "omnia:pt100-rtd",
         content_hash: [
-            0x8c, 0xa0, 0x32, 0xcb, 0xc2, 0x98, 0x86, 0xa7, 0x3e, 0x81, 0x4d, 0x63, 0xd3, 0xb7,
-            0x8e, 0x5f, 0xc5, 0xc1, 0xbb, 0x66, 0xf9, 0x3b, 0xeb, 0xb9, 0xe3, 0x09, 0x70, 0x19,
-            0xaf, 0xed, 0x2f, 0x2d,
+            0x02, 0x66, 0x91, 0xdc, 0x33, 0x8c, 0x80, 0x83, 0xf9, 0xe6, 0xf6, 0xf2, 0xf9, 0x64,
+            0x92, 0xbf, 0x84, 0xf5, 0xd3, 0xed, 0xdd, 0x9b, 0x66, 0xab, 0xbb, 0x34, 0x71, 0xbc,
+            0x46, 0x8b, 0xe9, 0x5c,
         ],
         name: "PT100 RTD",
         category: "Sensors",
-        description: "Platinum 100 Ohm @ 0 C RTD temperature sensor (109.7 Ohm @ 25 C). Nominal 25 C / ambient SPICE model.",
-        tags: &["sensor", "behavioural-model", "RTD", "PT100", "temperature"],
+        description: "Platinum 100 Ohm @ 0 C RTD temperature sensor (109.7 Ohm @ 25 C). The model is a fixed resistance at 25 C: it does not follow temperature.",
+        tags: &["sensor", "approximate-model", "RTD", "PT100", "temperature"],
         datasheet: None,
         designator_prefix: "RT",
         symbol: SymbolId(31),
@@ -39942,7 +39945,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RTD_PT100",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[236],
+            spice: SPICE_DECKS[239],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39954,16 +39957,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "pt1000-rtd",
         source_id: "omnia:pt1000-rtd",
         content_hash: [
-            0x1e, 0x83, 0xe5, 0x01, 0x61, 0x52, 0x1f, 0xa5, 0x9b, 0x62, 0xc5, 0x0e, 0xaa, 0x4d,
-            0x45, 0xc4, 0x17, 0x1a, 0x1c, 0x5d, 0x46, 0x23, 0xa1, 0x0c, 0xb7, 0xc7, 0x5c, 0x4b,
-            0xfc, 0x21, 0x94, 0x17,
+            0x47, 0x6e, 0xf8, 0x18, 0xdb, 0x83, 0x3c, 0xb0, 0x06, 0xf9, 0x79, 0xc5, 0xd8, 0xa0,
+            0x67, 0x2d, 0xb3, 0xb2, 0xe0, 0x94, 0x95, 0x50, 0xfe, 0x16, 0x0c, 0xde, 0xdf, 0x66,
+            0xa9, 0xe3, 0x8e, 0xb9,
         ],
         name: "PT1000 RTD",
         category: "Sensors",
-        description: "Platinum 1000 Ohm @ 0 C RTD temperature sensor. Nominal 25 C / ambient SPICE model.",
+        description: "Platinum 1000 Ohm @ 0 C RTD temperature sensor. The model is a fixed resistance at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "RTD",
             "PT1000",
             "temperature",
@@ -39989,7 +39992,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RTD_PT1000",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[237],
+            spice: SPICE_DECKS[240],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40001,16 +40004,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ptc-1k",
         source_id: "omnia:ptc-1k",
         content_hash: [
-            0x0d, 0xb2, 0x09, 0x7c, 0x33, 0xbd, 0x07, 0x70, 0x7d, 0x61, 0xb4, 0x89, 0xfd, 0x19,
-            0x04, 0xbe, 0x30, 0xdd, 0x5f, 0xd9, 0x01, 0x07, 0x9a, 0xd4, 0x83, 0x36, 0x98, 0x0e,
-            0xef, 0x18, 0x4d, 0x24,
+            0x14, 0xf8, 0x7a, 0x21, 0xd2, 0xa8, 0xc6, 0x2c, 0x1c, 0x33, 0xf9, 0xa5, 0x3d, 0xed,
+            0xcd, 0x2c, 0x63, 0x7c, 0x65, 0x3a, 0x28, 0xe5, 0x56, 0x18, 0xfe, 0x58, 0x7b, 0x00,
+            0x30, 0xda, 0x5c, 0x8a,
         ],
         name: "PTC 1k",
         category: "Sensors",
-        description: "1 kOhm @ 25 C PTC temperature-sensing thermistor. Nominal 25 C / ambient SPICE model.",
+        description: "1 kOhm @ 25 C PTC temperature-sensing thermistor. The model is a fixed resistance at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "thermistor",
             "temperature",
             "PTC",
@@ -40036,7 +40039,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PTC_1K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[238],
+            spice: SPICE_DECKS[241],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40048,16 +40051,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ptc-fuse-500ma",
         source_id: "omnia:ptc-fuse-500ma",
         content_hash: [
-            0x9a, 0x07, 0xf8, 0xd7, 0xc8, 0xef, 0x54, 0xc5, 0x29, 0xc5, 0xda, 0x3b, 0xa5, 0xe6,
-            0xd7, 0xc1, 0x47, 0x28, 0x3a, 0xd0, 0x0c, 0x1e, 0xf0, 0xdd, 0xa1, 0x10, 0xb0, 0x62,
-            0xf6, 0xf7, 0xc5, 0x14,
+            0xc3, 0xe2, 0x87, 0xa3, 0x07, 0xb2, 0xc9, 0x2a, 0x58, 0xdf, 0xb1, 0x66, 0x79, 0x00,
+            0x16, 0x5a, 0x81, 0xe8, 0x2a, 0x56, 0xc8, 0x29, 0xef, 0xb0, 0xe5, 0x95, 0xba, 0xaf,
+            0x0a, 0xe9, 0x5d, 0xc0,
         ],
         name: "Polyfuse 500mA PTC",
         category: "Passives",
-        description: "500 mA hold resettable PTC polyfuse (0.45 Ohm cold). Behavioural SPICE model.",
+        description: "500 mA hold resettable PTC polyfuse, 0.45 Ohm cold. The model is a fixed resistance: it does not open on an overload.",
         tags: &[
             "passive",
-            "behavioural-model",
+            "approximate-model",
             "polyfuse",
             "ptc",
             "resettable",
@@ -40083,7 +40086,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PTC_FUSE_500MA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[239],
+            spice: SPICE_DECKS[242],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40371,7 +40374,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[193],
+            spice: SPICE_DECKS[194],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -40422,7 +40425,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPST_12V",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[240],
+            spice: SPICE_DECKS[243],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40469,7 +40472,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPST_5V",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[241],
+            spice: SPICE_DECKS[244],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40517,9 +40520,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "s1m",
         source_id: "omnia:s1m",
         content_hash: [
-            0x93, 0x6a, 0x21, 0x2a, 0xdb, 0xac, 0xb9, 0x6f, 0x29, 0xf4, 0x46, 0xc6, 0xa5, 0x34,
-            0xb6, 0xd2, 0x1e, 0x4f, 0x21, 0xc8, 0x79, 0x5e, 0x77, 0xfc, 0xe4, 0x2d, 0xdb, 0x7f,
-            0xf2, 0xd1, 0x6a, 0xa4,
+            0x51, 0x88, 0x05, 0x6b, 0x0f, 0xe8, 0x77, 0x27, 0x3e, 0x04, 0x6a, 0xe2, 0x1c, 0x1e,
+            0xc1, 0xc3, 0xdc, 0x7a, 0x74, 0xb9, 0xd5, 0x39, 0xdc, 0x01, 0x58, 0xa8, 0x6d, 0x07,
+            0x97, 0xa6, 0xb2, 0x58,
         ],
         name: "S1M",
         category: "Diodes",
@@ -40534,7 +40537,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_S1M_LOCAL_PINS,
         local_bounds: Rect {
@@ -40566,9 +40569,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "s3m",
         source_id: "omnia:s3m",
         content_hash: [
-            0x9c, 0xef, 0x8a, 0xc1, 0x75, 0x85, 0xee, 0xcf, 0xec, 0x42, 0x68, 0x88, 0x5e, 0x4a,
-            0x11, 0x11, 0xf3, 0xfa, 0x39, 0x15, 0xbf, 0x0c, 0xc0, 0x84, 0xf1, 0x32, 0x04, 0xba,
-            0x15, 0xb4, 0xce, 0xf6,
+            0x33, 0xa4, 0xc5, 0x6f, 0xfd, 0x73, 0x16, 0x9e, 0xb0, 0xfe, 0xba, 0xcb, 0xdd, 0x1a,
+            0xc2, 0xe8, 0xe5, 0x70, 0x91, 0xad, 0x33, 0x45, 0x86, 0x87, 0x23, 0x5e, 0x67, 0x34,
+            0x13, 0x24, 0x2e, 0x21,
         ],
         name: "S3M",
         category: "Diodes",
@@ -40583,7 +40586,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_S3M_LOCAL_PINS,
         local_bounds: Rect {
@@ -40713,9 +40716,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "sa555",
         source_id: "omnia:sa555",
         content_hash: [
-            0xb3, 0x60, 0xeb, 0x6a, 0xf5, 0x6d, 0xdf, 0x07, 0x63, 0xe9, 0x46, 0xa6, 0x68, 0x4a,
-            0xd1, 0xaa, 0xdb, 0x04, 0xfd, 0xc0, 0x09, 0xac, 0xaa, 0xb2, 0x2b, 0xbb, 0x75, 0xe4,
-            0xcc, 0xde, 0x3e, 0xf3,
+            0xe5, 0x33, 0x20, 0x65, 0xd7, 0x44, 0x09, 0xa7, 0xbe, 0x23, 0x9f, 0x41, 0x6f, 0x56,
+            0x08, 0xad, 0x7e, 0xda, 0x71, 0x8f, 0x74, 0x30, 0x6b, 0xef, 0xc5, 0xf0, 0x3e, 0x20,
+            0xaf, 0x90, 0xfd, 0xe0,
         ],
         name: "SA555",
         category: "Timers & Oscillators",
@@ -40742,7 +40745,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40754,9 +40757,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "sb540",
         source_id: "omnia:sb540",
         content_hash: [
-            0x9d, 0xff, 0xac, 0x2e, 0x4f, 0xf4, 0xa2, 0x1f, 0x9f, 0x63, 0xc5, 0x0d, 0x8b, 0xf8,
-            0x84, 0xf1, 0x49, 0xee, 0xfe, 0x51, 0x40, 0x3a, 0x90, 0x36, 0x72, 0x6e, 0x3b, 0x81,
-            0x9b, 0x84, 0x2b, 0x85,
+            0x4c, 0xc0, 0x1b, 0xc4, 0x42, 0xac, 0x94, 0x5a, 0x29, 0xee, 0x6f, 0x8b, 0x34, 0x7f,
+            0x9a, 0x67, 0xba, 0x40, 0x85, 0x70, 0xab, 0x90, 0x81, 0x3d, 0x34, 0x30, 0x37, 0x40,
+            0xa1, 0x08, 0xc5, 0x9f,
         ],
         name: "SB540",
         category: "Diodes",
@@ -40784,7 +40787,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[242],
+            spice: SPICE_DECKS[245],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40796,9 +40799,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "sb560",
         source_id: "omnia:sb560",
         content_hash: [
-            0xf2, 0xb8, 0x00, 0x97, 0x30, 0x31, 0x3a, 0xd2, 0x69, 0x82, 0xb5, 0x71, 0x38, 0x57,
-            0x8b, 0xf7, 0xfe, 0x8d, 0xce, 0xaa, 0x2d, 0x1d, 0x6c, 0x28, 0xc3, 0x26, 0xe4, 0x34,
-            0x03, 0x95, 0x37, 0x82,
+            0x66, 0x2f, 0xd2, 0xaf, 0x8d, 0x21, 0xfe, 0x09, 0xe4, 0x78, 0x17, 0x38, 0xc1, 0x8f,
+            0x17, 0xaf, 0x8b, 0x22, 0x00, 0x4c, 0x68, 0x3a, 0xd8, 0xa6, 0x39, 0xef, 0xd2, 0xdd,
+            0x0e, 0xd5, 0x0f, 0x13,
         ],
         name: "SB560",
         category: "Diodes",
@@ -40826,7 +40829,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[242],
+            spice: SPICE_DECKS[245],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40838,9 +40841,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "se555",
         source_id: "omnia:se555",
         content_hash: [
-            0x56, 0x32, 0x30, 0x81, 0xda, 0x77, 0xa1, 0x70, 0x75, 0x52, 0xf0, 0xa5, 0x64, 0xd5,
-            0x7c, 0x2b, 0x4d, 0x5e, 0x7d, 0xe7, 0xf7, 0xd9, 0xaa, 0x6a, 0x15, 0xac, 0x20, 0xe9,
-            0xc8, 0xef, 0x2b, 0xa4,
+            0x38, 0x50, 0xe4, 0x05, 0x40, 0xa5, 0x2d, 0xb2, 0x61, 0x70, 0xca, 0x3c, 0x3f, 0xf4,
+            0x3e, 0x7e, 0x39, 0x2e, 0xaf, 0xb4, 0xe8, 0xc4, 0x0b, 0x53, 0x1c, 0x81, 0x38, 0xcc,
+            0xf0, 0xa1, 0xdb, 0x51,
         ],
         name: "SE555",
         category: "Timers & Oscillators",
@@ -40867,7 +40870,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40879,14 +40882,14 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "sfh203",
         source_id: "omnia:sfh203",
         content_hash: [
-            0x42, 0x7b, 0x7c, 0x14, 0xbf, 0x4a, 0x6c, 0xd5, 0x02, 0x5e, 0x3b, 0x8a, 0xcd, 0x02,
-            0x2f, 0x45, 0xbe, 0x40, 0x81, 0xa1, 0xda, 0x64, 0x3f, 0x7e, 0x39, 0x9c, 0x29, 0xfe,
-            0x00, 0xbe, 0x36, 0xa4,
+            0x69, 0x76, 0xac, 0xc0, 0x42, 0xe7, 0xff, 0x34, 0xc5, 0xe8, 0x4a, 0x07, 0x19, 0xde,
+            0xad, 0xc1, 0x55, 0xbd, 0x97, 0x1c, 0x34, 0x19, 0x2a, 0x23, 0xd9, 0x6a, 0x8f, 0x3d,
+            0x98, 0x30, 0x07, 0xf4,
         ],
         name: "SFH203",
         category: "Sensors",
-        description: "Fast 5 ns silicon PIN photodiode, modelled in the dark. Behavioural SPICE model.",
-        tags: &["sensor", "behavioural-model", "photodiode", "fast"],
+        description: "Fast 5 ns silicon PIN photodiode, modelled in the dark. The model does not follow the light.",
+        tags: &["sensor", "approximate-model", "photodiode", "fast"],
         datasheet: None,
         designator_prefix: "D",
         symbol: SymbolId(26),
@@ -41105,9 +41108,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj12a",
         source_id: "omnia:smbj12a",
         content_hash: [
-            0x5e, 0xaa, 0xdf, 0xa7, 0xfe, 0xe8, 0xf0, 0xe4, 0xbf, 0xca, 0xee, 0x6c, 0x0e, 0xec,
-            0xf9, 0x7c, 0x23, 0xf7, 0x0a, 0x49, 0x86, 0xc8, 0x4b, 0x16, 0x86, 0xc6, 0xef, 0x1a,
-            0xa3, 0x85, 0xbd, 0x8e,
+            0x30, 0x98, 0xcd, 0xd6, 0x31, 0x2b, 0xbf, 0x35, 0xf2, 0xf2, 0x52, 0x07, 0x05, 0xb6,
+            0x6f, 0x8b, 0xab, 0xfd, 0x7d, 0x25, 0x61, 0xea, 0xeb, 0x15, 0x62, 0x16, 0xe1, 0x69,
+            0x67, 0x48, 0xbb, 0xd0,
         ],
         name: "SMBJ12A",
         category: "Diodes",
@@ -41142,7 +41145,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[243],
+            spice: SPICE_DECKS[246],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41154,9 +41157,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj12ca",
         source_id: "omnia:smbj12ca",
         content_hash: [
-            0x71, 0x14, 0x97, 0x50, 0x7e, 0x0d, 0xa5, 0xc5, 0xc6, 0xfb, 0x39, 0xe1, 0x68, 0x77,
-            0x49, 0x73, 0x8e, 0x6f, 0x7d, 0xda, 0x4b, 0xa1, 0x7e, 0x45, 0xbb, 0x16, 0x85, 0xbf,
-            0x35, 0xa3, 0xe1, 0x0f,
+            0x83, 0x16, 0x13, 0x59, 0xd6, 0xcf, 0x17, 0x31, 0x1f, 0x83, 0x68, 0x2e, 0x77, 0x1e,
+            0x03, 0xa2, 0x84, 0x9f, 0x44, 0x1f, 0x7e, 0x99, 0xc9, 0x61, 0xff, 0x74, 0x04, 0xe4,
+            0x8a, 0xdc, 0xc5, 0xd5,
         ],
         name: "SMBJ12CA",
         category: "Diodes",
@@ -41190,7 +41193,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[244],
+            spice: SPICE_DECKS[247],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41202,9 +41205,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj15a",
         source_id: "omnia:smbj15a",
         content_hash: [
-            0x7e, 0x71, 0x0c, 0xa9, 0xd3, 0x09, 0x41, 0xa2, 0x7d, 0x9f, 0x3b, 0x0c, 0x53, 0x5c,
-            0x4c, 0x4e, 0x52, 0xbe, 0xe3, 0x2b, 0xc4, 0x92, 0x0c, 0xa0, 0x04, 0xda, 0x1e, 0x9a,
-            0x39, 0xa4, 0x79, 0x27,
+            0x3c, 0x95, 0x00, 0xdd, 0xe2, 0x12, 0x87, 0x76, 0x73, 0xb5, 0x3b, 0x53, 0xa3, 0x81,
+            0xf0, 0x74, 0xe5, 0xfb, 0xc8, 0xd4, 0x2e, 0xda, 0xe6, 0x6b, 0xf0, 0x93, 0x2b, 0x34,
+            0x96, 0x25, 0x6a, 0x41,
         ],
         name: "SMBJ15A",
         category: "Diodes",
@@ -41239,7 +41242,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_15V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[245],
+            spice: SPICE_DECKS[248],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41251,9 +41254,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj18a",
         source_id: "omnia:smbj18a",
         content_hash: [
-            0x99, 0xd3, 0xac, 0xc7, 0x97, 0x17, 0xaa, 0x41, 0x99, 0x3c, 0xf4, 0xf5, 0x4b, 0x49,
-            0xa4, 0x9c, 0xf6, 0xb3, 0x84, 0xed, 0xf0, 0xf1, 0x42, 0xd2, 0x98, 0x72, 0xa8, 0x42,
-            0x7e, 0xd2, 0xd9, 0xb0,
+            0x44, 0xa5, 0x74, 0xcc, 0x71, 0xa8, 0x00, 0x02, 0x62, 0x74, 0x5b, 0x52, 0x3a, 0x48,
+            0x7b, 0x5c, 0x1b, 0xa7, 0x11, 0xa6, 0x62, 0xcc, 0xc8, 0x9c, 0xd9, 0x23, 0x4c, 0x47,
+            0x83, 0x02, 0x49, 0x29,
         ],
         name: "SMBJ18A",
         category: "Diodes",
@@ -41288,7 +41291,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_18V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[246],
+            spice: SPICE_DECKS[249],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41300,9 +41303,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj24a",
         source_id: "omnia:smbj24a",
         content_hash: [
-            0x90, 0x7d, 0x66, 0xb9, 0x98, 0x35, 0xed, 0x45, 0x1f, 0x37, 0xbe, 0x53, 0x7a, 0xaf,
-            0xbd, 0x89, 0xdf, 0x73, 0xe5, 0x68, 0xbb, 0xa8, 0x34, 0x59, 0xb7, 0x24, 0xb3, 0xb9,
-            0x4a, 0x76, 0xa2, 0x52,
+            0x8a, 0xeb, 0x29, 0x9f, 0x76, 0x44, 0x24, 0x56, 0x12, 0x03, 0x81, 0x9f, 0x00, 0x78,
+            0x0a, 0x20, 0xf4, 0x9b, 0x3e, 0x67, 0x45, 0x3d, 0xb6, 0xd4, 0x02, 0x48, 0x80, 0x64,
+            0x2d, 0x15, 0xb7, 0x15,
         ],
         name: "SMBJ24A",
         category: "Diodes",
@@ -41337,7 +41340,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_24V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[247],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41349,9 +41352,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj24ca",
         source_id: "omnia:smbj24ca",
         content_hash: [
-            0x99, 0x8b, 0xdf, 0xdc, 0x18, 0xdf, 0x3f, 0xf7, 0xac, 0xf0, 0x81, 0xe0, 0xeb, 0xd2,
-            0xa2, 0xe3, 0xbc, 0xc8, 0xac, 0x1d, 0x0e, 0x42, 0x52, 0x99, 0x87, 0xae, 0x15, 0x75,
-            0x33, 0x45, 0xf2, 0xd2,
+            0x54, 0x68, 0x82, 0x51, 0x4c, 0xc4, 0xc8, 0xd7, 0xff, 0x9a, 0x99, 0xf7, 0x6c, 0xbd,
+            0x9c, 0xbc, 0xcb, 0xed, 0x63, 0x4f, 0x96, 0x99, 0xec, 0xab, 0xae, 0x59, 0x8e, 0x0d,
+            0xea, 0x6c, 0x23, 0x9c,
         ],
         name: "SMBJ24CA",
         category: "Diodes",
@@ -41385,7 +41388,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_24V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[248],
+            spice: SPICE_DECKS[251],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41397,9 +41400,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj33a",
         source_id: "omnia:smbj33a",
         content_hash: [
-            0x92, 0x81, 0x08, 0xb5, 0xdf, 0xad, 0x03, 0xb0, 0xa9, 0x57, 0x76, 0x90, 0xb9, 0x4a,
-            0x6f, 0xa9, 0x60, 0x02, 0x02, 0x38, 0xa1, 0x99, 0xe4, 0x8e, 0x63, 0xeb, 0x79, 0xd8,
-            0x51, 0x39, 0x64, 0x14,
+            0xc0, 0xec, 0x2f, 0x90, 0xdb, 0x59, 0x1c, 0xba, 0x31, 0x2d, 0x04, 0x11, 0xd0, 0x94,
+            0xb2, 0xb0, 0x33, 0xda, 0x60, 0xf7, 0x70, 0x6e, 0x09, 0x21, 0xe0, 0x96, 0x1f, 0x56,
+            0xa3, 0xc3, 0x8e, 0x92,
         ],
         name: "SMBJ33A",
         category: "Diodes",
@@ -41434,7 +41437,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_33V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[249],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41446,9 +41449,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj5.0a",
         source_id: "omnia:smbj5.0a",
         content_hash: [
-            0x0d, 0xc5, 0x44, 0x6f, 0x4f, 0xe7, 0x42, 0xd5, 0x95, 0xa9, 0x6d, 0x84, 0xd8, 0x18,
-            0x6b, 0xb6, 0xdc, 0x64, 0x1d, 0x15, 0x93, 0xce, 0x03, 0xc2, 0xb7, 0xa7, 0x82, 0x20,
-            0x7d, 0x53, 0x6b, 0xaf,
+            0x5b, 0xc3, 0xf6, 0xc5, 0x4b, 0x90, 0x95, 0x7d, 0xef, 0x6f, 0x33, 0x97, 0x38, 0xe7,
+            0xfb, 0xdb, 0xc2, 0xcc, 0xb2, 0x9b, 0xc6, 0x67, 0xb6, 0x4e, 0xb4, 0x49, 0xcd, 0xe8,
+            0x09, 0x24, 0x7b, 0x43,
         ],
         name: "SMBJ5.0A",
         category: "Diodes",
@@ -41483,7 +41486,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[250],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41495,9 +41498,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj5.0ca",
         source_id: "omnia:smbj5.0ca",
         content_hash: [
-            0xdb, 0x23, 0xce, 0x68, 0x8c, 0xde, 0xa9, 0x4c, 0x52, 0x57, 0x24, 0x99, 0x3c, 0xed,
-            0xc5, 0xba, 0x39, 0x78, 0xff, 0x96, 0x27, 0x66, 0x2f, 0x25, 0xdb, 0x7b, 0x09, 0x7a,
-            0xbe, 0x4a, 0xb1, 0x33,
+            0xa5, 0x88, 0x02, 0xaa, 0x87, 0x43, 0xa7, 0xf6, 0x0a, 0x19, 0xd9, 0x1d, 0xef, 0x09,
+            0xdc, 0xaa, 0xfc, 0xc5, 0x57, 0x5e, 0x25, 0x46, 0x77, 0x6d, 0x18, 0x42, 0x44, 0x81,
+            0x9f, 0xfe, 0xde, 0x75,
         ],
         name: "SMBJ5.0CA",
         category: "Diodes",
@@ -41531,7 +41534,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[251],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41543,9 +41546,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "smbj6.8a",
         source_id: "omnia:smbj6.8a",
         content_hash: [
-            0x3e, 0x03, 0xcd, 0x57, 0xaf, 0x70, 0xf3, 0x8a, 0x91, 0x6c, 0xb7, 0x02, 0x29, 0x3d,
-            0x15, 0xd4, 0xbb, 0xd2, 0xce, 0x0b, 0x5d, 0xdd, 0xff, 0xd6, 0x09, 0xa8, 0x79, 0x86,
-            0x57, 0x8c, 0x32, 0xe1,
+            0x03, 0xc3, 0x8a, 0x24, 0xf2, 0x12, 0xee, 0x2b, 0x00, 0x65, 0xdc, 0xed, 0xcc, 0xb4,
+            0x04, 0x88, 0x6b, 0x3b, 0x61, 0xc8, 0x43, 0x02, 0x14, 0x04, 0x21, 0x95, 0x32, 0xbf,
+            0x22, 0xe4, 0xcf, 0xd2,
         ],
         name: "SMBJ6.8A",
         category: "Diodes",
@@ -41580,7 +41583,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_6V8",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41629,7 +41632,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[253],
+            spice: SPICE_DECKS[256],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41678,7 +41681,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[254],
+            spice: SPICE_DECKS[257],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41727,7 +41730,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[255],
+            spice: SPICE_DECKS[258],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41776,7 +41779,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_TRI_ENLOW_3V3",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[256],
+            spice: SPICE_DECKS[259],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41825,7 +41828,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_BUF_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[257],
+            spice: SPICE_DECKS[260],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41874,7 +41877,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[258],
+            spice: SPICE_DECKS[261],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41923,7 +41926,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[259],
+            spice: SPICE_DECKS[262],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41971,7 +41974,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SOLAR_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[260],
+            spice: SPICE_DECKS[263],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42019,7 +42022,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SOLAR_6V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[261],
+            spice: SPICE_DECKS[264],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42066,7 +42069,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SPEAKER_4R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[262],
+            spice: SPICE_DECKS[265],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42113,7 +42116,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SPEAKER_8R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[263],
+            spice: SPICE_DECKS[266],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42258,7 +42261,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPDT_12V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[264],
+            spice: SPICE_DECKS[267],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42270,9 +42273,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ss14",
         source_id: "omnia:ss14",
         content_hash: [
-            0xcf, 0xbb, 0x07, 0x22, 0x5a, 0x7e, 0x9f, 0x95, 0xba, 0xe3, 0xa7, 0x01, 0xb8, 0x7d,
-            0x28, 0x93, 0x2a, 0xe1, 0x3b, 0xde, 0xf9, 0x9e, 0x5c, 0x6b, 0x41, 0xc7, 0x5b, 0x26,
-            0x60, 0x7d, 0x20, 0xe1,
+            0x99, 0xf1, 0x73, 0x48, 0x80, 0xcb, 0xb9, 0x29, 0x25, 0x65, 0xa6, 0x34, 0x94, 0x08,
+            0x3d, 0x8a, 0xbc, 0x3d, 0x06, 0xb2, 0xa5, 0xb0, 0x60, 0x96, 0x77, 0x7f, 0x9b, 0x40,
+            0x78, 0x65, 0xd1, 0x25,
         ],
         name: "SS14",
         category: "Diodes",
@@ -42312,9 +42315,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ss24",
         source_id: "omnia:ss24",
         content_hash: [
-            0xa1, 0x1f, 0x89, 0xee, 0xa9, 0xbd, 0x06, 0xdb, 0x36, 0xdc, 0x27, 0x5d, 0xb8, 0xe0,
-            0xcc, 0x43, 0x10, 0xc3, 0x60, 0xe5, 0xa0, 0x42, 0x94, 0xb0, 0x13, 0xb7, 0xf6, 0x20,
-            0x9f, 0xd3, 0x91, 0x1f,
+            0x96, 0xb9, 0x73, 0x65, 0x4f, 0x87, 0xd8, 0x55, 0x0f, 0x9d, 0xf4, 0xf4, 0x2c, 0xaa,
+            0x2e, 0x49, 0xad, 0x8d, 0x45, 0x0f, 0x7d, 0x29, 0x41, 0x7b, 0x87, 0x8c, 0xdf, 0x52,
+            0x0e, 0x79, 0x90, 0xbd,
         ],
         name: "SS24",
         category: "Diodes",
@@ -42342,7 +42345,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_2A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[265],
+            spice: SPICE_DECKS[268],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42354,9 +42357,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ss34",
         source_id: "omnia:ss34",
         content_hash: [
-            0xdb, 0x74, 0xd6, 0x2e, 0x12, 0xec, 0xef, 0xa4, 0x1f, 0xc4, 0x39, 0x83, 0x3a, 0xcb,
-            0x67, 0x49, 0x5f, 0xd9, 0x89, 0xa0, 0xba, 0x6a, 0x33, 0xad, 0x77, 0xc8, 0xea, 0x94,
-            0x72, 0xf6, 0x9e, 0xe8,
+            0x1f, 0x31, 0x4c, 0x4c, 0x0e, 0xae, 0x26, 0xe0, 0x83, 0x0a, 0x74, 0xab, 0x9c, 0x36,
+            0x1d, 0xd4, 0x1f, 0xeb, 0x4d, 0xd0, 0x7f, 0x27, 0xe6, 0x53, 0x71, 0xfc, 0x27, 0x70,
+            0x96, 0xed, 0xfa, 0xed,
         ],
         name: "SS34",
         category: "Diodes",
@@ -42579,9 +42582,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "stp10nk60z",
         source_id: "omnia:stp10nk60z",
         content_hash: [
-            0x99, 0x2f, 0x2c, 0xc7, 0xfe, 0xb9, 0x90, 0xcd, 0xea, 0x29, 0x36, 0x81, 0xe4, 0x66,
-            0x87, 0xa1, 0x6a, 0x3d, 0x9c, 0x43, 0x40, 0xda, 0x8f, 0xee, 0x9b, 0xf8, 0x57, 0x16,
-            0x53, 0xa6, 0xea, 0x0e,
+            0xd2, 0x66, 0x3c, 0x8e, 0x96, 0xf5, 0x80, 0xb7, 0x2a, 0x4f, 0x4c, 0x84, 0x57, 0xfb,
+            0x5e, 0xc6, 0xff, 0x4a, 0xec, 0xc7, 0xd0, 0x26, 0x84, 0x5b, 0x0b, 0x29, 0x42, 0x99,
+            0xe6, 0xbc, 0xe0, 0x9a,
         ],
         name: "STP10NK60Z",
         category: "Transistors",
@@ -42708,7 +42711,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[266],
+            spice: SPICE_DECKS[269],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42755,7 +42758,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[267],
+            spice: SPICE_DECKS[270],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42802,7 +42805,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[268],
+            spice: SPICE_DECKS[271],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42849,7 +42852,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[268],
+            spice: SPICE_DECKS[271],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42896,7 +42899,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[269],
+            spice: SPICE_DECKS[272],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42943,7 +42946,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[266],
+            spice: SPICE_DECKS[269],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42990,7 +42993,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[267],
+            spice: SPICE_DECKS[270],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43031,7 +43034,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[266],
+            spice: SPICE_DECKS[269],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43078,7 +43081,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[267],
+            spice: SPICE_DECKS[270],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43125,7 +43128,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[266],
+            spice: SPICE_DECKS[269],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43219,7 +43222,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4427",
             terminals: &[0, 3, 1, 5, 2, 4],
-            spice: SPICE_DECKS[270],
+            spice: SPICE_DECKS[273],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43422,7 +43425,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[271],
+            spice: SPICE_DECKS[274],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43470,7 +43473,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[271],
+            spice: SPICE_DECKS[274],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43518,7 +43521,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_PNP_PWR",
             terminals: &[2, 1, 0],
-            spice: SPICE_DECKS[272],
+            spice: SPICE_DECKS[275],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43566,7 +43569,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_PNP_PWR",
             terminals: &[2, 1, 0],
-            spice: SPICE_DECKS[272],
+            spice: SPICE_DECKS[275],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44130,7 +44133,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TL431",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[273],
+            spice: SPICE_DECKS[276],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44142,9 +44145,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "tlc3702",
         source_id: "omnia:tlc3702",
         content_hash: [
-            0xcf, 0x6b, 0xaf, 0x96, 0xb6, 0x17, 0xc9, 0x41, 0x9b, 0x68, 0xa3, 0x18, 0x1b, 0xcf,
-            0x56, 0xc0, 0x43, 0x2b, 0x10, 0xb1, 0xa8, 0x31, 0xcf, 0x7f, 0x1f, 0xdb, 0x5f, 0x4f,
-            0xfe, 0xb6, 0xdd, 0xd9,
+            0xcf, 0xf4, 0x4f, 0x2d, 0x7f, 0x97, 0x62, 0x7d, 0x4f, 0x96, 0x1d, 0xd6, 0x0e, 0xea,
+            0xd4, 0x2d, 0x4c, 0x12, 0x52, 0xdb, 0x3f, 0xdd, 0x97, 0x73, 0xb0, 0x9b, 0xae, 0x9e,
+            0xa1, 0x92, 0xc4, 0xd6,
         ],
         name: "TLC3702",
         category: "Comparators",
@@ -44189,9 +44192,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "tlc555",
         source_id: "omnia:tlc555",
         content_hash: [
-            0x56, 0x30, 0xeb, 0x5c, 0xff, 0xc9, 0x02, 0x77, 0xa7, 0x52, 0x3c, 0xb7, 0x40, 0x17,
-            0xdf, 0xea, 0xf0, 0x22, 0xe1, 0x6c, 0x87, 0xd8, 0x0a, 0x42, 0x2f, 0xb2, 0x78, 0x4e,
-            0x26, 0x9a, 0x89, 0x1f,
+            0x78, 0x6b, 0x8e, 0x1e, 0x8e, 0x57, 0x83, 0x3f, 0x79, 0xba, 0xec, 0x98, 0x1e, 0x6e,
+            0x11, 0xe1, 0x84, 0x7c, 0xd8, 0xa9, 0x77, 0xbc, 0xea, 0x96, 0xf0, 0x06, 0x57, 0x75,
+            0x32, 0x1e, 0x09, 0x10,
         ],
         name: "TLC555",
         category: "Timers & Oscillators",
@@ -44223,7 +44226,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_TLC555_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_TIMER_555",
+            entry: "OM_TIMER_555_CMOS",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
             spice: SPICE_DECKS[164],
             supply: None,
@@ -44237,13 +44240,13 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "tlp521",
         source_id: "omnia:tlp521",
         content_hash: [
-            0xf6, 0x59, 0x12, 0x7e, 0x5e, 0xd8, 0x91, 0x5d, 0xfb, 0xbe, 0xaa, 0x2e, 0xc5, 0xa5,
-            0xba, 0x13, 0x76, 0x2c, 0xd2, 0x08, 0x10, 0xbc, 0x68, 0x8d, 0x60, 0x6e, 0x50, 0x5b,
-            0x2b, 0xa9, 0xdc, 0xa9,
+            0x37, 0x39, 0x6a, 0x98, 0xd1, 0x8b, 0x79, 0x05, 0x0d, 0xfe, 0x01, 0x64, 0x07, 0x9a,
+            0x92, 0x8d, 0x13, 0x36, 0x26, 0xf4, 0xe0, 0x13, 0x63, 0xef, 0x73, 0xbe, 0x18, 0x1d,
+            0xd3, 0x66, 0x88, 0xa5,
         ],
         name: "TLP521",
         category: "Optocouplers",
-        description: "4-pin phototransistor optocoupler. Behavioural SPICE macromodel.",
+        description: "4-pin phototransistor optocoupler (CTR ~130%). Behavioural SPICE macromodel.",
         tags: &[
             "optocoupler",
             "optoisolator",
@@ -44272,7 +44275,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[149],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44336,9 +44339,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "tlv3701",
         source_id: "omnia:tlv3701",
         content_hash: [
-            0x20, 0xf6, 0x5e, 0xe6, 0x6a, 0x0b, 0x95, 0xf0, 0x81, 0xf6, 0x41, 0x28, 0xe4, 0xc7,
-            0x4a, 0x17, 0x5b, 0xcd, 0xf9, 0xcb, 0x98, 0xb7, 0xd8, 0xa8, 0x4b, 0xd7, 0xf6, 0x0c,
-            0xed, 0xef, 0x40, 0xec,
+            0xdb, 0x8b, 0x7f, 0xbd, 0xfd, 0x09, 0xa2, 0x35, 0x71, 0x56, 0xe7, 0x51, 0x3b, 0x75,
+            0x22, 0xb9, 0xcf, 0x3a, 0x0f, 0x3b, 0xaa, 0x18, 0xf7, 0x02, 0xc1, 0x31, 0x47, 0x25,
+            0x83, 0xdd, 0x66, 0xde,
         ],
         name: "TLV3701",
         category: "Comparators",
@@ -44383,16 +44386,16 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "tmp36",
         source_id: "omnia:tmp36",
         content_hash: [
-            0x5b, 0x24, 0x7f, 0x8b, 0x3a, 0x2f, 0x94, 0x6c, 0x87, 0x16, 0xf8, 0xc4, 0x5f, 0x28,
-            0xdd, 0x58, 0x63, 0x68, 0xa4, 0x36, 0x08, 0x46, 0xd2, 0xcd, 0xa7, 0xaf, 0x65, 0xb8,
-            0x74, 0xa6, 0x29, 0xd5,
+            0x0f, 0x25, 0xa7, 0x12, 0x0d, 0x61, 0xc6, 0x93, 0xd3, 0xb0, 0xc3, 0xe9, 0x8c, 0xcb,
+            0xf8, 0xd4, 0xb9, 0x3f, 0x03, 0x2f, 0xcc, 0x46, 0xce, 0xf5, 0xee, 0xec, 0xae, 0xec,
+            0xc2, 0xb8, 0xc9, 0xc6,
         ],
         name: "TMP36",
         category: "Sensors",
-        description: "Low-voltage analog temperature sensor (750 mV @ 25 C, TO-92). Behavioural SPICE model at a fixed 25 C.",
+        description: "Low-voltage analog temperature sensor (750 mV @ 25 C, TO-92). The model is fixed at 25 C: it does not follow temperature.",
         tags: &[
             "sensor",
-            "behavioural-model",
+            "approximate-model",
             "temperature",
             "analog",
             "TMP36",
@@ -44466,7 +44469,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[193],
+            spice: SPICE_DECKS[194],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44482,9 +44485,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "uf4001",
         source_id: "omnia:uf4001",
         content_hash: [
-            0x9e, 0x3e, 0x52, 0x60, 0xd7, 0x73, 0xdb, 0xe1, 0x8e, 0xab, 0x72, 0x14, 0x09, 0x8b,
-            0x99, 0x44, 0xfb, 0x29, 0x32, 0x7c, 0x00, 0x8f, 0x13, 0x1a, 0x73, 0x28, 0x82, 0x9f,
-            0x7d, 0x1b, 0x12, 0x16,
+            0x3b, 0x1e, 0xdc, 0x9e, 0x72, 0x4b, 0xb4, 0x66, 0xaf, 0x9a, 0x17, 0xa9, 0xe8, 0x1a,
+            0xb4, 0xdb, 0x8b, 0xe2, 0x1f, 0xa2, 0x99, 0x6d, 0x0b, 0x1a, 0xce, 0x56, 0x31, 0xdd,
+            0x2e, 0x8f, 0xe0, 0xed,
         ],
         name: "UF4001",
         category: "Diodes",
@@ -44498,7 +44501,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_UF4001_LOCAL_PINS,
         local_bounds: Rect {
@@ -44530,9 +44533,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "uf4004",
         source_id: "omnia:uf4004",
         content_hash: [
-            0x8d, 0x4a, 0xdf, 0x8a, 0x92, 0x76, 0xb8, 0x83, 0x3d, 0xec, 0x36, 0xb9, 0xc2, 0x46,
-            0x55, 0x81, 0xdc, 0xa9, 0x60, 0x39, 0x87, 0x60, 0xa6, 0x3c, 0x27, 0x82, 0x1d, 0x53,
-            0x3d, 0xe2, 0x9c, 0x38,
+            0xf6, 0x5a, 0x76, 0x3a, 0xea, 0x46, 0xa0, 0x95, 0x67, 0xd1, 0xc9, 0x79, 0xee, 0x58,
+            0xbc, 0x41, 0xd8, 0x94, 0x27, 0xdd, 0x39, 0x9f, 0x0b, 0x29, 0xac, 0xa0, 0x8e, 0x12,
+            0xd1, 0x8d, 0x7d, 0x74,
         ],
         name: "UF4004",
         category: "Diodes",
@@ -44546,7 +44549,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_UF4004_LOCAL_PINS,
         local_bounds: Rect {
@@ -44578,9 +44581,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "uf4007",
         source_id: "omnia:uf4007",
         content_hash: [
-            0x1c, 0xc6, 0x8f, 0xbf, 0xfe, 0xfd, 0x89, 0xbb, 0xb7, 0x77, 0xcf, 0x46, 0x71, 0x12,
-            0xed, 0x53, 0x50, 0x74, 0x5d, 0x15, 0x74, 0x7e, 0x0d, 0xc9, 0x0a, 0x9a, 0xdb, 0xf8,
-            0x61, 0xd9, 0x20, 0x02,
+            0xe0, 0x47, 0x22, 0x7e, 0x0d, 0x3c, 0x42, 0x73, 0xb5, 0x5f, 0x12, 0x51, 0x11, 0x6a,
+            0x65, 0x03, 0x8d, 0x13, 0xc5, 0x47, 0x4f, 0x3e, 0x79, 0xa9, 0xf9, 0x76, 0x39, 0x9b,
+            0xb9, 0x65, 0x4b, 0x7f,
         ],
         name: "UF4007",
         category: "Diodes",
@@ -44594,7 +44597,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         ],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_UF4007_LOCAL_PINS,
         local_bounds: Rect {
@@ -44626,9 +44629,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "uf5408",
         source_id: "omnia:uf5408",
         content_hash: [
-            0xe9, 0xa3, 0xfa, 0x63, 0x5a, 0x62, 0x0a, 0xa7, 0xda, 0xa5, 0x0a, 0xf7, 0xcc, 0xcf,
-            0x54, 0x7a, 0x9c, 0xd1, 0xb4, 0x6f, 0x88, 0x30, 0x5b, 0xed, 0xa9, 0x57, 0x54, 0xbd,
-            0xd8, 0x86, 0x74, 0x3e,
+            0xa7, 0x03, 0x66, 0x67, 0x58, 0x33, 0x54, 0xba, 0x7b, 0x7c, 0x5d, 0xb1, 0x7f, 0xf8,
+            0xe9, 0x8f, 0x88, 0x5f, 0x85, 0x2c, 0xf3, 0xb1, 0x59, 0x57, 0xf6, 0x03, 0x2f, 0x1d,
+            0x3b, 0x25, 0x6c, 0x1f,
         ],
         name: "UF5408",
         category: "Diodes",
@@ -44636,7 +44639,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         tags: &["diode", "approximate-model", "UF5408", "ultrafast", "3A"],
         datasheet: None,
         designator_prefix: "D",
-        symbol: SymbolId(1),
+        symbol: SymbolId(125),
         symbol_default: false,
         local_pins: PART_UF5408_LOCAL_PINS,
         local_bounds: Rect {
@@ -44704,7 +44707,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_ULN2003A",
             terminals: &[0, 1, 2, 3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9, 8],
-            spice: SPICE_DECKS[274],
+            spice: SPICE_DECKS[277],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44931,7 +44934,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[275],
+            spice: SPICE_DECKS[278],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44978,7 +44981,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_2",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[276],
+            spice: SPICE_DECKS[279],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45025,7 +45028,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_10_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[277],
+            spice: SPICE_DECKS[280],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45072,7 +45075,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_19_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[278],
+            spice: SPICE_DECKS[281],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45119,7 +45122,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_2_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[279],
+            spice: SPICE_DECKS[282],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45166,7 +45169,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_4_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[280],
+            spice: SPICE_DECKS[283],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45207,7 +45210,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[275],
+            spice: SPICE_DECKS[278],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45254,7 +45257,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_CT_10_1",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[281],
+            spice: SPICE_DECKS[284],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45301,7 +45304,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_CT_20_1",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[282],
+            spice: SPICE_DECKS[285],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45342,7 +45345,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_12M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[283],
+            spice: SPICE_DECKS[286],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45383,7 +45386,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_16M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[284],
+            spice: SPICE_DECKS[287],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45424,7 +45427,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_20M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[285],
+            spice: SPICE_DECKS[288],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45465,7 +45468,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_25M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[286],
+            spice: SPICE_DECKS[289],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45512,7 +45515,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_32K768",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[287],
+            spice: SPICE_DECKS[290],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45553,7 +45556,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_4M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[288],
+            spice: SPICE_DECKS[291],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45594,7 +45597,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_8M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[289],
+            spice: SPICE_DECKS[292],
             supply: None,
         },
         license: Some(BuiltinLicense {

@@ -8,15 +8,15 @@ tags = ["diode", "approximate-model", "UF4007", "ultrafast", "rectifier"]
 designator_prefix = "D"
 
 [symbol]
-builtin = "Diode-COM-Standard"
+builtin = "Diode-COM-Standard-Pkg-KA"
 
 [[pins]]
-number = "1"
+number = "2"
 name = "a"
 role = "passive"
 
 [[pins]]
-number = "2"
+number = "1"
 name = "k"
 role = "passive"
 
@@ -25,7 +25,7 @@ kind = "model"
 spice_prefix = "D"
 file = "models/diodes/power-rectifiers.lib"
 entry = "OM_RECT_UFAST_1A"
-pins = ["1", "2"]
+pins = ["2", "1"]
 
 [license]
 spdx = "CC0-1.0"

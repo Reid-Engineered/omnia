@@ -1,41 +1,63 @@
 * SPDX-License-Identifier: CC0-1.0
 * Original generic optocoupler models (authored for Omnia).
-* Four-pin isolated LED + NPN phototransistor macromodels across CTR grades.
+* Isolated LED + NPN phototransistor macromodels across CTR grades. The number in a name is the
+* current transfer ratio in percent at 5 mA and 5 V. TF gives a few microseconds of rise and fall
+* time into 100 Ohm; a saturated transistor takes longer to turn off, as the real parts do.
 
 .model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)
-.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)
+.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)
 
-* CTR ~130% (PC817B / TLP521 class)
+* PC817A class
+.subckt OM_OPTO_CTR120 a k e c
+Dled a n_sense OM_OPTO_LED
+Vsense n_sense k 0
+Qout c b e OM_OPTO_NPN
+Fctr e b Vsense 0.0071
+Rbe b e 100k
+Riso k e 1e11
+.ends OM_OPTO_CTR120
+
+* PC817 / LTV-817 / TLP521 / EL817 without a rank
 .subckt OM_OPTO_CTR130 a k e c
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0
 Qout c b e OM_OPTO_NPN
-Fctr e b Vsense 0.0065
+Fctr e b Vsense 0.0075
 Rbe b e 100k
 Riso k e 1e11
 .ends OM_OPTO_CTR130
 
-* CTR ~250% (PC817C / LTV-817C / EL817C class)
-.subckt OM_OPTO_CTR250 a k e c
+* PC817B class
+.subckt OM_OPTO_CTR195 a k e c
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0
 Qout c b e OM_OPTO_NPN
-Fctr e b Vsense 0.0125
+Fctr e b Vsense 0.0105
 Rbe b e 100k
 Riso k e 1e11
-.ends OM_OPTO_CTR250
+.ends OM_OPTO_CTR195
 
-* CTR ~400% (PC817D / TLP621-D class)
-.subckt OM_OPTO_CTR400 a k e c
+* PC817C class
+.subckt OM_OPTO_CTR300 a k e c
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0
 Qout c b e OM_OPTO_NPN
-Fctr e b Vsense 0.020
+Fctr e b Vsense 0.0155
 Rbe b e 100k
 Riso k e 1e11
-.ends OM_OPTO_CTR400
+.ends OM_OPTO_CTR300
 
-* CTR ~50% six-pin part with the phototransistor base brought out (4N25 / 4N35 class)
+* PC817D class
+.subckt OM_OPTO_CTR450 a k e c
+Dled a n_sense OM_OPTO_LED
+Vsense n_sense k 0
+Qout c b e OM_OPTO_NPN
+Fctr e b Vsense 0.0225
+Rbe b e 100k
+Riso k e 1e11
+.ends OM_OPTO_CTR450
+
+* 4N25 / 4N26 class, base brought out
 .subckt OM_OPTO6_CTR50 a k e c b
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0
@@ -45,7 +67,7 @@ Rbe b e 1e6
 Riso k e 1e11
 .ends OM_OPTO6_CTR50
 
-* CTR ~130% six-pin part with the phototransistor base brought out (4N25 / 4N35 class)
+* 4N35 / 4N36 class, base brought out
 .subckt OM_OPTO6_CTR130 a k e c b
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0

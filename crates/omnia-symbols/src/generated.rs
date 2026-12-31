@@ -1037,11 +1037,11 @@ static DIODE_COM_SHOTTKY_PINS: &[Pin] = &[
             x: -5_080_000,
             y: 0,
         },
-        number: "1",
+        number: "2",
     },
     Pin {
         at: Pt { x: 5_080_000, y: 0 },
-        number: "2",
+        number: "1",
     },
 ];
 
@@ -1080,11 +1080,11 @@ static DIODE_COM_ZENER_PINS: &[Pin] = &[
             x: -5_080_000,
             y: 0,
         },
-        number: "1",
+        number: "2",
     },
     Pin {
         at: Pt { x: 5_080_000, y: 0 },
-        number: "2",
+        number: "1",
     },
 ];
 
@@ -1123,11 +1123,11 @@ static DIODE_COM_LED_PINS: &[Pin] = &[
             x: -5_080_000,
             y: 0,
         },
-        number: "1",
+        number: "2",
     },
     Pin {
         at: Pt { x: 5_080_000, y: 0 },
-        number: "2",
+        number: "1",
     },
 ];
 
@@ -1182,11 +1182,11 @@ static DIODE_COM_PHOTODIODE_PINS: &[Pin] = &[
             x: -5_080_000,
             y: 0,
         },
-        number: "1",
+        number: "2",
     },
     Pin {
         at: Pt { x: 5_080_000, y: 0 },
-        number: "2",
+        number: "1",
     },
 ];
 
@@ -1241,11 +1241,11 @@ static DIODE_COM_VARICAP_PINS: &[Pin] = &[
             x: -5_080_000,
             y: 0,
         },
-        number: "1",
+        number: "2",
     },
     Pin {
         at: Pt { x: 5_080_000, y: 0 },
-        number: "2",
+        number: "1",
     },
 ];
 
@@ -6822,6 +6822,39 @@ static RELAY_IEEE_SPDT_PKG_G2R_ART: SymbolArt = SymbolArt {
 #[allow(dead_code)]
 pub const RELAY_IEEE_SPDT_PKG_G2R: SymbolId = SymbolId(124);
 
+static DIODE_COM_STANDARD_PKG_KA_PINS: &[Pin] = &[
+    Pin {
+        at: Pt {
+            x: -5_080_000,
+            y: 0,
+        },
+        number: "2",
+    },
+    Pin {
+        at: Pt { x: 5_080_000, y: 0 },
+        number: "1",
+    },
+];
+
+static DIODE_COM_STANDARD_PKG_KA_PATHS: &[ArtPath] = &[ArtPath {
+    d: "M 100 75 L 50 106.25 L 50 43.75 L 100 75 Z M 100 40.75 L 100 109.25 M 50 75 L 0 75 M 100 75 L 150 75",
+    fill: false,
+    stroke: true,
+    linecap: LineCap::Butt,
+    linejoin: LineJoin::Miter,
+    miterlimit: 10.0,
+}];
+
+static DIODE_COM_STANDARD_PKG_KA_ART: SymbolArt = SymbolArt {
+    view_box_size: 150.0,
+    original_stroke_units: 5.0,
+    paths: DIODE_COM_STANDARD_PKG_KA_PATHS,
+};
+
+/// `Diode-COM-Standard-Pkg-KA` (`SymbolId(125)`).
+#[allow(dead_code)]
+pub const DIODE_COM_STANDARD_PKG_KA: SymbolId = SymbolId(125);
+
 pub static SYMBOLS: &[SymbolDef] = &[
     SymbolDef {
         id: SymbolId(0),
@@ -8944,5 +8977,22 @@ pub static SYMBOLS: &[SymbolDef] = &[
         },
         pins: RELAY_IEEE_SPDT_PKG_G2R_PINS,
         art: &RELAY_IEEE_SPDT_PKG_G2R_ART,
+    },
+    SymbolDef {
+        id: SymbolId(125),
+        name: "Diode-COM-Standard-Pkg-KA",
+        class: SymbolClass::Component,
+        bounds: Rect {
+            min: Pt {
+                x: -5_080_000,
+                y: -5_080_000,
+            },
+            max: Pt {
+                x: 5_080_000,
+                y: 5_080_000,
+            },
+        },
+        pins: DIODE_COM_STANDARD_PKG_KA_PINS,
+        art: &DIODE_COM_STANDARD_PKG_KA_ART,
     },
 ];

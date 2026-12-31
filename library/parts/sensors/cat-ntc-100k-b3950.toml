@@ -3,8 +3,8 @@ schema = 1
 id = "ntc-100k-b3950"
 name = "NTC 100k B3950"
 category = "Sensors"
-description = "100 kOhm @ 25 C 3D-printer/hotend NTC thermistor. Nominal 25 C / ambient SPICE model."
-tags = ["sensor", "behavioural-model", "thermistor", "temperature", "100k"]
+description = "100 kOhm @ 25 C 3D-printer/hotend NTC thermistor. The model is a fixed resistance at 25 C: it does not follow temperature."
+tags = ["sensor", "approximate-model", "thermistor", "temperature", "100k"]
 designator_prefix = "RT"
 
 [symbol]

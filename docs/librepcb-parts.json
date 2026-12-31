@@ -14,7 +14,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4001-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -40,7 +40,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4002-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -66,7 +66,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4003-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -92,7 +92,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4004-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -118,7 +118,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4005-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -144,7 +144,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4006-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -170,7 +170,7 @@
         "k": "1"
       },
       "pin_evidence": "Vishay 88503, 29-Apr-2020, p. 1, Mechanical Data, band marks cathode. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Vishay",
       "order_code": "1N4007-E3/54",
       "datasheet": "https://www.vishay.com/docs/88503/1n4001.pdf",
@@ -196,7 +196,7 @@
         "k": "1"
       },
       "pin_evidence": "Diotec 1N4148, 2023-08-17, p. 1, axial drawing and diode symbol. LibrePCB pad 1 is the cathode, pad 2 the anode",
-      "symbol": "Diode-COM-Standard",
+      "symbol": "Diode-COM-Standard-Pkg-KA",
       "manufacturer": "Diotec Semiconductor",
       "order_code": "1N4148",
       "datasheet": "https://diotec.com/request/datasheet/1n4148.pdf",

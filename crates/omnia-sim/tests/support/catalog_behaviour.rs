@@ -321,7 +321,7 @@ fn audio_and_frequency(c: &mut Vec<Case>) {
             ids,
             Some(1.1 * tau),
             &format!(
-                "P in 0 {} {} {} {} 1u 1 2\nR in x 100k\nU 1=0 2=x",
+                "P in 0 {} {} {} {} 1u 1 2\nR in x 100k\nU a=0 k=x",
                 bias - 0.2,
                 bias + 0.2,
                 tau * 0.1,
@@ -630,6 +630,40 @@ fn amplifiers(c: &mut Vec<Case>) {
         &format!("{pull_up}\nU in+=in in-=ref v+=vcc v-=0 out=o emit=0 bal=- strobe=-"),
         &[V("o", low, 0.0, 0.4), V("o", high, 4.9, 5.001)],
     );
+    // A few millivolts of overdrive switch a comparator fully, with a load of a few milliamps.
+    for millivolts in [5.0, 10.0] {
+        for pull_up in ["1.5k", "5.1k"] {
+            let deck = |output: &str| {
+                format!(
+                    "V vcc 0 5\nV ref 0 2.5\nP in 0 {} {} 1m 1u 1u 5m 10m\n{output}",
+                    2.5 - millivolts * MS,
+                    2.5 + millivolts * MS
+                )
+            };
+            for (ids, extra) in [(open, ""), (strobed, " emit=0 bal=- strobe=-")] {
+                case(
+                    c,
+                    "small overdrive",
+                    ids,
+                    Some(high),
+                    &deck(&format!(
+                        "R vcc o {pull_up}\nU in+=in in-=ref v+=vcc v-=0 out=o{extra}"
+                    )),
+                    &[V("o", low, 0.0, 0.4), V("o", high, 4.9, 5.001)],
+                );
+            }
+            case(
+                c,
+                "small overdrive",
+                push_pull,
+                Some(high),
+                &deck(&format!(
+                    "R ref o {pull_up}\nU in+=in in-=ref v+=vcc v-=0 out=o"
+                )),
+                &[V("o", low, 0.0, 0.2), V("o", high, 4.8, 5.001)],
+            );
+        }
+    }
     case(
         c,
         "strobe turns the output off",
@@ -816,6 +850,17 @@ fn regulators(c: &mut Vec<Case>) {
     );
 }
 
+/// Supplies, in volts, at which parts that need more than 5 V do their job.
+const OPERATING_SUPPLY: &str = "lm7805=9 lm7806=10 lm7808=12 lm7809=13 lm7812=16 lm7815=19 \
+    lm7818=22 lm7824=28 78l05=9 78l09=13 78l12=16 ams1117-1.8=5 ams1117-2.5=5 ams1117-3.3=6 \
+    ld1117v33=6 ams1117-5.0=8 lm2940-5.0=9 lp2950-3.3=6 mcp1700-33=6 mcp1700-50=6 lm317=9 \
+    ams1117-adj=9 lm7905=9 lm7912=16 lm7915=19 79l05=9 lm337=9 lm358=24 lm258=24 lm2904=24 \
+    lm324=24 rc4558=24 njm4580=24 tl072=24 tl082=24 lf353=24 ne5532=24 opa2134=24 opa2132=24 \
+    lm741=24 ua741=24 tl071=24 tl081=24 lf356=24 lf411=24 ne5534=24 op07=24 ad820=24 tl074=24 \
+    tl084=24 lm393=24 lm2903=24 lm339=24 lm2901=24 lm311=24 lt1011=24 ne555=12 lm555=12 sa555=12 \
+    se555=12 ne556=12 tlc555=12 lmc555=12 icm7555=12 l293d=24 l9110s=9 tc4427=12 tc4420=12 \
+    mcp1407=12";
+
 /// While its supply comes up, a part's output stays between its supply pins, and it draws current
 /// from the supply rather than feeding it.
 fn low_supply(c: &mut Vec<Case>) {
@@ -910,6 +955,12 @@ fn low_supply(c: &mut Vec<Case>) {
                 ],
             );
         }
+        // Regulators and the parts for higher supplies also cycle up to a normal supply.
+        for (id, volts) in pairs(OPERATING_SUPPLY) {
+            if ids.split_whitespace().any(|part| part == id) {
+                supply_cycle(c, id, volts, supply, unit);
+            }
+        }
         supply_cycle(c, ids, 5.0, supply, unit);
     }
     for (ids, unit) in [
@@ -929,12 +980,16 @@ fn low_supply(c: &mut Vec<Case>) {
                 &[V("o", 0.0, -volts - 0.02, 0.02), I("in", 0.0, -20e-3, 1e-5)],
             );
         }
-        supply_cycle(c, ids, -9.0, "in", unit);
+        for (id, volts) in pairs(OPERATING_SUPPLY) {
+            if ids.split_whitespace().any(|part| part == id) {
+                supply_cycle(c, id, -volts, "in", unit);
+            }
+        }
     }
 }
 
 /// The supply behind 10 Ohm rises over 2 ms, holds for 1 ms and falls again. At every sample the
-/// output is inside whatever supply the part has just then.
+/// output is within 5 mV of being inside whatever supply the part has just then.
 fn supply_cycle(c: &mut Vec<Case>, ids: &str, volts: f64, supply: &'static str, unit: &str) {
     let ends = [0.9 * volts, 1.001 * volts];
     let (low, high) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
@@ -948,7 +1003,7 @@ fn supply_cycle(c: &mut Vec<Case>, ids: &str, volts: f64, supply: &'static str, 
             V("s", 0.05 * MS, -0.02, 0.02),
             V("s", 2.9 * MS, low, high),
             V("s", 5.5 * MS, -0.02, 0.02),
-            InsideSupply("o", 0.05),
+            InsideSupply("o", 0.005),
             NeverFeeds(supply, 1e-4),
         ],
     );
@@ -970,6 +1025,30 @@ fn timers(c: &mut Vec<Case>) {
             V("ct", 5.0 * MS, 3.2, 3.45),
         ],
     );
+    // CTRL driven to 2.5 V through 10 kOhm: the CMOS parts' divider is far weaker. The supply
+    // current is with the output low and nothing connected to it.
+    for (ids, control, amps) in [
+        ("ne555 lm555 sa555 se555 ne556", 3.125, (2e-3, 6e-3)),
+        ("tlc555 lmc555 icm7555", 2.609, (30e-6, 200e-6)),
+    ] {
+        case(
+            c,
+            "control voltage",
+            ids,
+            None,
+            "V vcc 0 5\nV in 0 2.5\nR in ct 10k\n\
+             U gnd=0 trig=vcc out=- rst=vcc ctrl=ct thr=0 dis=- vcc=vcc",
+            &[V("ct", 0.0, control * 0.98, control * 1.02)],
+        );
+        case(
+            c,
+            "timer supply current",
+            ids,
+            None,
+            "V vcc 0 5\nU gnd=0 trig=vcc out=- rst=vcc ctrl=- thr=0 dis=- vcc=vcc",
+            &[I("vcc", 0.0, amps.0, amps.1)],
+        );
+    }
     // 1.1 x 10k x 100n = 1.1 ms after a trigger at 1 ms.
     case(
         c,
@@ -1246,37 +1325,50 @@ fn logic(c: &mut Vec<Case>) {
 }
 
 fn optos_and_sensors(c: &mut Vec<Case>) {
-    // Current transfer ratio at 5 mA, with the LED off for the first millisecond.
+    // Current transfer ratio at 5 mA, with the LED off for the first millisecond: the range of the
+    // rank in the part number, or close to the figure in the description.
     let ctr = [
         ("optocoupler-npn", 0.6, 1.4, "a=a k=0 e=0 c=x"),
         (
-            "pc817 pc817a pc817b ltv-817 tlp521",
-            0.8,
-            1.8,
+            "pc817 ltv-817 tlp521 el817",
+            1.2,
+            1.4,
             "anode=a cathode=0 emitter=0 collector=x",
         ),
         (
-            "pc817c el817",
-            1.8,
-            3.6,
+            "pc817a",
+            0.8,
+            1.6,
+            "anode=a cathode=0 emitter=0 collector=x",
+        ),
+        (
+            "pc817b",
+            1.3,
+            2.6,
+            "anode=a cathode=0 emitter=0 collector=x",
+        ),
+        (
+            "pc817c",
+            2.0,
+            4.0,
             "anode=a cathode=0 emitter=0 collector=x",
         ),
         (
             "pc817d",
-            2.8,
+            3.0,
             6.0,
             "anode=a cathode=0 emitter=0 collector=x",
         ),
         (
             "4n25 4n26",
-            0.3,
-            0.8,
+            0.4,
+            0.6,
             "anode=a cathode=0 emitter=0 collector=x base=-",
         ),
         (
             "4n35 4n36",
-            0.8,
-            1.8,
+            1.2,
+            1.4,
             "anode=a cathode=0 emitter=0 collector=x base=-",
         ),
     ];
@@ -1296,6 +1388,43 @@ fn optos_and_sensors(c: &mut Vec<Case>) {
                 I(collector, 0.5 * MS, -1e-6, 1e-6),
                 I(led, 3.0 * MS, 4.9e-3, 5.1e-3),
                 I(collector, 3.0 * MS, lo * 5e-3, hi * 5e-3),
+            ],
+        );
+    }
+    // The transistor turns off within 18 us into 100 Ohm (tested on a six-pin part with its base
+    // open too), and comes out of saturation in time for a 5 kHz signal on a 4.7 kOhm pull-up.
+    for (ids, ratio, pins) in [
+        ("pc817 ltv-817 tlp521 el817 pc817a", 1.0, ""),
+        ("pc817b", 1.3, ""),
+        ("pc817c", 2.0, ""),
+        ("pc817d", 3.0, ""),
+        ("4n25 4n26", 0.4, " base=-"),
+        ("4n35 4n36", 1.2, " base=-"),
+    ] {
+        let unit = format!("U anode=a cathode=0 emitter=0 collector=x{pins}");
+        let led = "P a 0 0 5m 10u 100n 100n 100u 200u current\nV vcc 0 5";
+        case(
+            c,
+            "phototransistor turn-off time",
+            ids,
+            Some(130.0 * US),
+            &format!("{led}\nR vcc x 100\n{unit}"),
+            &[
+                V("x", 109.0 * US, 0.0, 5.0 - 0.9 * ratio * 0.5),
+                V("x", 128.0 * US, 5.0 - 0.1 * ratio * 0.5, 5.001),
+            ],
+        );
+        case(
+            c,
+            "5 kHz switching",
+            ids,
+            Some(400.0 * US),
+            &format!("{led}\nR vcc x 4.7k\n{unit}"),
+            &[
+                V("x", 109.0 * US, 0.0, 0.4),
+                V("x", 200.0 * US, 4.5, 5.001),
+                V("x", 309.0 * US, 0.0, 0.4),
+                V("x", 400.0 * US, 4.5, 5.001),
             ],
         );
     }
@@ -1645,6 +1774,77 @@ fn modelled_parts(catalog: &Catalog) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// Every diode and transistor whose description starts with a voltage rating blocks that voltage.
+/// Zener and TVS diodes are named for the voltage they conduct at, so they are left out.
+fn rated_voltage(catalog: &Catalog) -> Vec<Case> {
+    let mut c = Vec::new();
+    for (id, symbol) in modelled_parts(catalog) {
+        let def = embedded(catalog, &id);
+        let Some((rating, _)) = def.description.split_once(" V ") else {
+            continue;
+        };
+        let Ok(rated) = rating.parse::<f64>() else {
+            continue;
+        };
+        let named_for_breakdown = ["Zener", "TVS"].iter().any(|k| def.description.contains(k));
+        if named_for_breakdown || !matches!(&*def.category, "Diodes" | "Transistors" | "Thyristors")
+        {
+            continue;
+        }
+        let p_type = ["PNP", "MOSFET-P", "JFET-P"]
+            .iter()
+            .any(|kind| symbol.contains(kind));
+        let sign = if p_type { -1.0 } else { 1.0 };
+        // The polarities to block, and the part with its control terminal off.
+        let (polarities, units): (&[f64], &[&str]) = if symbol.contains("SeriesPair") {
+            (&[1.0], &["U a=0 k=x common=0", "U a=0 k=x common=x"])
+        } else if symbol.starts_with("Diode") {
+            (&[1.0], &["U a=0 k=x"])
+        } else if symbol.contains("SCR") {
+            (&[1.0, -1.0], &["R g 0 1k\nU a=x k=0 g=g"])
+        } else if symbol.contains("TRIAC") {
+            (&[1.0, -1.0], &["R g 0 1k\nU mt1=0 mt2=x g=g"])
+        } else if symbol.contains("MOSFET") {
+            (&[1.0], &["U d=x g=0 s=0"])
+        } else if symbol.contains("JFET-P") {
+            (&[1.0], &["V g 0 6\nU d=x g=g s=0"])
+        } else if symbol.contains("JFET-N") {
+            (&[1.0], &["V g 0 -6\nU d=x g=g s=0"])
+        } else {
+            (&[1.0], &["U c=x b=0 e=0"])
+        };
+        // A JFET's rating is between gate and drain, and its gate is held 6 V beyond the source.
+        let volts = if symbol.contains("JFET") {
+            rated - 6.0
+        } else {
+            rated
+        };
+        for polarity in polarities {
+            let v = sign * polarity * volts;
+            for unit in units {
+                case(
+                    &mut c,
+                    "blocks its rated voltage",
+                    &id,
+                    None,
+                    &format!("V in 0 {v}\nR in x 1k\n{unit}"),
+                    &[V(
+                        "x",
+                        0.0,
+                        (0.98 * v).min(1.001 * v),
+                        (0.98 * v).max(1.001 * v),
+                    )],
+                );
+            }
+        }
+    }
+    assert!(
+        c.len() > 100,
+        "ratings are no longer read from descriptions"
+    );
+    c
+}
+
 /// The cases, with `LP-NPN`, `LP-PNP` and imported diodes replaced by the LibrePCB part ids.
 fn expanded(catalog: &Catalog) -> Vec<Case> {
     let parts = modelled_parts(catalog);
@@ -1655,13 +1855,13 @@ fn expanded(catalog: &Catalog) -> Vec<Case> {
             .map(|(id, _)| id.clone())
             .collect()
     };
-    let mut out = Vec::new();
+    let mut out = rated_voltage(catalog);
     for case in cases() {
         let symbol = match case.id.as_str() {
             "LP-NPN" => "Transistor-COM-BJT-NPN",
             "LP-PNP" => "Transistor-COM-BJT-PNP",
             // The generic diode's cases also cover the imported two-lead diodes.
-            "diode-signal" => "Diode-COM-Standard",
+            "diode-signal" => "Diode-COM-Standard-Pkg-KA",
             _ => "",
         };
         for id in imported(symbol) {

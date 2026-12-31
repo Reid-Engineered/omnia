@@ -60,7 +60,7 @@ def record(base, code, raw, read):
         evidence = f"Diotec {sheet.upper()} series, 2026-03-30, p. 1, transistor diagram C1 B2 E3"
         description = f"{polarity} transistor, gain group {code[-1]}"
     else:
-        kind, symbol = "Diode", "Diode-COM-Standard"
+        kind, symbol = "Diode", "Diode-COM-Standard-Pkg-KA"
         if base == "1N4148":
             package, physical = "DO-204AH", "DO-35"
             model, entry = "diodes/diode-signal.lib", "DIODE_SIGNAL"
@@ -119,7 +119,7 @@ def render(data):
         require(re.fullmatch(r"[0-9a-f]{64}", part["sha256"]) and
                 part["id"].startswith("lp-" + part["device"]) and
                 part["name"] == part["order_code"] + " (approx.)", "Incomplete device record")
-        expected = {"a": "2", "k": "1"} if part["symbol"] == "Diode-COM-Standard" else {
+        expected = {"a": "2", "k": "1"} if part["symbol"] == "Diode-COM-Standard-Pkg-KA" else {
             "c": "1", "b": "2", "e": "3"}
         require(part["package_pins"] == expected, "Unexpected physical pin mapping")
         model = part["model_source"]

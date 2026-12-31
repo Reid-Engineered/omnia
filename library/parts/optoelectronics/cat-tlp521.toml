@@ -3,7 +3,7 @@ schema = 1
 id = "tlp521"
 name = "TLP521"
 category = "Optocouplers"
-description = "4-pin phototransistor optocoupler. Behavioural SPICE macromodel."
+description = "4-pin phototransistor optocoupler (CTR ~130%). Behavioural SPICE macromodel."
 tags = ["optocoupler", "optoisolator", "behavioural-model", "TLP521", "isolation"]
 designator_prefix = "U"
 

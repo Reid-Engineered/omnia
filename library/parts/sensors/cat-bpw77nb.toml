@@ -3,8 +3,8 @@ schema = 1
 id = "bpw77nb"
 name = "BPW77NB"
 category = "Sensors"
-description = "High-sensitivity silicon NPN phototransistor (TO-18) in fixed ambient light. Behavioural SPICE model."
-tags = ["sensor", "behavioural-model", "phototransistor", "light"]
+description = "High-sensitivity silicon NPN phototransistor (TO-18) in fixed ambient light. The model does not follow the light."
+tags = ["sensor", "approximate-model", "phototransistor", "light"]
 designator_prefix = "Q"
 
 [symbol]

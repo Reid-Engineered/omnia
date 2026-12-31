@@ -3,8 +3,8 @@ schema = 1
 id = "fuse-5a"
 name = "Fuse 5A"
 category = "Passives"
-description = "5 A power circuit protection fuse (20 mOhm). Behavioural SPICE model."
-tags = ["passive", "behavioural-model", "fuse", "protection", "5A"]
+description = "5 A power circuit protection fuse, 20 mOhm. The model is a fixed resistance: it does not open on an overload."
+tags = ["passive", "approximate-model", "fuse", "protection", "5A"]
 designator_prefix = "F"
 
 [symbol]

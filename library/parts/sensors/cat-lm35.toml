@@ -3,8 +3,8 @@ schema = 1
 id = "lm35"
 name = "LM35DZ"
 category = "Sensors"
-description = "Precision centigrade temperature sensor (10 mV/C, 250 mV @ 25 C, TO-92). Behavioural SPICE model at a fixed 25 C."
-tags = ["sensor", "behavioural-model", "temperature", "analog", "LM35"]
+description = "Precision centigrade temperature sensor (10 mV/C, 250 mV @ 25 C, TO-92). The model is fixed at 25 C: it does not follow temperature."
+tags = ["sensor", "approximate-model", "temperature", "analog", "LM35"]
 designator_prefix = "U"
 
 [symbol]

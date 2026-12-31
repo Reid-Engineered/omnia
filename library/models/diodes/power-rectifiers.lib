@@ -1,21 +1,22 @@
 * SPDX-License-Identifier: CC0-1.0
 * Original generic power and fast-recovery rectifier diode models (authored for Omnia).
 * Generic approximations for schematic simulation; not vendor-certified decks.
+* Every member of a family breaks down at one voltage, at least a tenth above its highest rating.
 
 * 1 A standard silicon rectifier (1N400x / S1x class)
-.model OM_RECT_1A D(IS=2.5e-9 N=1.85 RS=0.045 CJO=18p VJ=0.7 M=0.33 TT=4u BV=1000 IBV=10u)
+.model OM_RECT_1A D(IS=2.5e-9 N=1.85 RS=0.045 CJO=18p VJ=0.7 M=0.33 TT=4u BV=1100 IBV=10u)
 
 * 3 A standard silicon rectifier (1N540x / S3x class)
-.model OM_RECT_3A D(IS=8e-9 N=1.85 RS=0.020 CJO=45p VJ=0.7 M=0.33 TT=6u BV=1000 IBV=20u)
+.model OM_RECT_3A D(IS=8e-9 N=1.85 RS=0.020 CJO=45p VJ=0.7 M=0.33 TT=6u BV=1100 IBV=20u)
 
 * 6 A high-current silicon rectifier (P600x / 6A10 class)
-.model OM_RECT_6A D(IS=2e-8 N=1.88 RS=0.010 CJO=95p VJ=0.7 M=0.33 TT=8u BV=1000 IBV=50u)
+.model OM_RECT_6A D(IS=2e-8 N=1.88 RS=0.010 CJO=95p VJ=0.7 M=0.33 TT=8u BV=1100 IBV=50u)
 
 * 1 A fast-recovery rectifier (FR10x class, trr ~150-500 ns)
-.model OM_RECT_FAST_1A D(IS=4e-9 N=1.9 RS=0.055 CJO=15p VJ=0.7 M=0.33 TT=250n BV=1000 IBV=10u)
+.model OM_RECT_FAST_1A D(IS=4e-9 N=1.9 RS=0.055 CJO=15p VJ=0.7 M=0.33 TT=250n BV=1100 IBV=10u)
 
 * 1 A ultrafast rectifier (UF400x / HER10x / MUR120 class, trr ~50 ns)
-.model OM_RECT_UFAST_1A D(IS=6e-9 N=1.92 RS=0.060 CJO=12p VJ=0.7 M=0.33 TT=55n BV=600 IBV=10u)
+.model OM_RECT_UFAST_1A D(IS=6e-9 N=1.92 RS=0.060 CJO=12p VJ=0.7 M=0.33 TT=55n BV=1100 IBV=10u)
 
 * 3 A ultrafast rectifier (UF540x / HER30x / MUR460 class, trr ~75 ns)
-.model OM_RECT_UFAST_3A D(IS=1.5e-8 N=1.92 RS=0.028 CJO=32p VJ=0.7 M=0.33 TT=75n BV=600 IBV=20u)
+.model OM_RECT_UFAST_3A D(IS=1.5e-8 N=1.92 RS=0.028 CJO=32p VJ=0.7 M=0.33 TT=75n BV=1100 IBV=20u)

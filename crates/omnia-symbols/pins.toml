@@ -238,13 +238,14 @@ pins = [
   { number = "4", at = [150.0, 25.0] },
 ]
 
+# Two-lead diodes of named devices number the cathode 1 and the anode 2, as their makers do.
 [symbols.Diode-COM-Shottky]
 id = 23
 class = "component"
 size_px = 80
 pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
 ]
 
 [symbols.Diode-COM-Zener]
@@ -252,8 +253,8 @@ id = 24
 class = "component"
 size_px = 80
 pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
 ]
 
 [symbols.Diode-COM-LED]
@@ -261,8 +262,8 @@ id = 25
 class = "component"
 size_px = 80
 pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
 ]
 
 [symbols.Diode-COM-Photodiode]
@@ -270,8 +271,8 @@ id = 26
 class = "component"
 size_px = 80
 pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
 ]
 
 [symbols.Diode-COM-Varicap]
@@ -279,8 +280,8 @@ id = 27
 class = "component"
 size_px = 80
 pins = [
-  { number = "1", at = [0.0, 75.0] },
-  { number = "2", at = [150.0, 75.0] },
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
 ]
 
 [symbols.Capacitor-IEEE-Polarized]
@@ -1399,4 +1400,15 @@ pins = [
   { number = "4", at = [0.0, 100.0] },
   { number = "3", at = [150.0, 75.0] },
   { number = "2", at = [150.0, 125.0] },
+]
+
+# Two-lead diode packages (DO-41, DO-35, SMA, SMB, SMC, SOD): cathode 1, anode 2.
+[symbols.Diode-COM-Standard-Pkg-KA]
+id = 125
+class = "component"
+size_px = 80
+svg = "vendor/electronic-symbols/SVG/Diode-COM-Standard.svg"
+pins = [
+  { number = "2", at = [0.0, 75.0] },
+  { number = "1", at = [150.0, 75.0] },
 ]

@@ -1,18 +1,19 @@
 * SPDX-License-Identifier: CC0-1.0
 * Original generic signal and Schottky barrier diode models (authored for Omnia).
 * Generic approximations for schematic simulation; not vendor-certified decks.
+* Every member of a family breaks down at one voltage, at least a tenth above its highest rating.
 
 * Fast small-signal silicon switching diode (1N4148 / 1N914 / BAS16 / BAV99 class)
-.model OM_SIG_FAST D(IS=2.5e-9 N=1.75 RS=0.55 CJO=4p VJ=0.75 M=0.33 TT=6n BV=100 IBV=5u)
+.model OM_SIG_FAST D(IS=2.5e-9 N=1.75 RS=0.55 CJO=4p VJ=0.75 M=0.33 TT=6n BV=110 IBV=5u)
 
 * High-voltage small-signal silicon diode (BAV21 / 1N4448 class)
-.model OM_SIG_HV D(IS=3.5e-9 N=1.80 RS=0.65 CJO=3.5p VJ=0.75 M=0.33 TT=50n BV=250 IBV=5u)
+.model OM_SIG_HV D(IS=3.5e-9 N=1.80 RS=0.65 CJO=3.5p VJ=0.75 M=0.33 TT=50n BV=275 IBV=5u)
 
 * Low-leakage general-purpose signal diode (BAS116 / BAV199 class)
 .model OM_SIG_LOWLEAK D(IS=1.2e-11 N=1.65 RS=1.2 CJO=2p VJ=0.75 M=0.33 TT=800n BV=85 IBV=1u)
 
 * Small-signal Schottky barrier diode (BAT54 / BAT42 / BAT43 / BAT85 / 1N5711 class, Vf ~0.32 V)
-.model OM_SCHOTTKY_SIG D(IS=2.5e-7 N=1.08 RS=1.8 CJO=8p VJ=0.45 M=0.35 TT=500p BV=40 IBV=20u)
+.model OM_SCHOTTKY_SIG D(IS=2.5e-7 N=1.08 RS=1.8 CJO=8p VJ=0.45 M=0.35 TT=500p BV=80 IBV=20u)
 
 * 1 A 20-40 V Schottky power rectifier (1N5817 / 1N5818 / 1N5819 / SS14 / MBR140 class, Vf ~0.38 V)
 .model OM_SCHOTTKY_1A D(IS=1.2e-5 N=1.10 RS=0.08 CJO=90p VJ=0.45 M=0.40 TT=2n BV=45 IBV=500u)
@@ -24,7 +25,7 @@
 .model OM_SCHOTTKY_3A D(IS=3.0e-5 N=1.12 RS=0.038 CJO=220p VJ=0.45 M=0.40 TT=4n BV=60 IBV=1m)
 
 * 5 A Schottky power rectifier (SB540 / SB560 / SS54 / SR560 class, Vf ~0.48 V)
-.model OM_SCHOTTKY_5A D(IS=4.5e-5 N=1.15 RS=0.025 CJO=350p VJ=0.45 M=0.40 TT=5n BV=60 IBV=1m)
+.model OM_SCHOTTKY_5A D(IS=4.5e-5 N=1.15 RS=0.025 CJO=350p VJ=0.45 M=0.40 TT=5n BV=70 IBV=1m)
 
 * Series pairs in one SOT-23 (BAV99 / BAV199): pins (a, k, common)
 .subckt OM_SIG_FAST_PAIR a k com

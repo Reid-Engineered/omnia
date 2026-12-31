@@ -212,8 +212,9 @@ Rout out_int out 50
 
 * Comparators: pins (inp, inn, vcc, vee, out). A linear gain stage drives level-1 MOSFET
 * outputs, so the output changes over smoothly within about 1 mV of balance. The sink path runs
-* through a second transistor that only conducts while the part is powered. A 500 ns start-up
-* offset lets oscillators leave their balance point.
+* through a second transistor that only conducts while the part is powered; the gate drive rides on
+* the node between them, so 5 mV of overdrive sinks the rated current. A 500 ns start-up offset
+* lets oscillators leave their balance point.
 .model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)
 .model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)
 
@@ -223,10 +224,10 @@ Rin inp inn 1e7
 Ricm1 inp vee 1e9
 Ricm2 inn vee 1e9
 Rq vcc vee 12k
-Gd vee g inn inp 5m
-Rg g vee 1k
-Cg g vee 200p
-Ik vee g PULSE(0 20u 0 5n 5n 500n 1e6)
+Gd x g inn inp 5m
+Rg g x 4k
+Cg g x 50p
+Ik x g PULSE(0 20u 0 5n 5n 500n 1e6)
 M1 out g x vee OM_CMP_N0 W=1u L=1u
 M2 x vcc vee vee OM_CMP_PWR W=1u L=1u
 Rx x vee 1e6
@@ -239,14 +240,14 @@ Ricm1 inp vee 1e10
 Ricm2 inn vee 1e10
 Rq vcc vee 1e6
 Gu out gh inp inn 5m
-Ru gh out 1k
-Cu gh out 200p
+Ru gh out 4k
+Cu gh out 50p
 Rhi vcc y1 40
 M1 y1 gh out out OM_CMP_N0 W=1u L=1u
-Gd vee g inn inp 5m
-Rg g vee 1k
-Cg g vee 200p
-Ik vee g PULSE(0 20u 0 5n 5n 500n 1e6)
+Gd x g inn inp 5m
+Rg g x 4k
+Cg g x 50p
+Ik x g PULSE(0 20u 0 5n 5n 500n 1e6)
 M2 out g x vee OM_CMP_N0 W=1u L=1u
 M3 x vcc vee vee OM_CMP_PWR W=1u L=1u
 Rx x vee 1e6
@@ -263,11 +264,12 @@ Rq vcc vee 6k
 Rbal vcc bal 10k
 Rstrb vcc strb 10k
 Emid mid vee vcc vee 0.5
-* Three transistors in series: input balance, strobe and supply. Their gate drives ride on EMIT.
-Gd emit g1 inn inp 5m
-Rg1 g1 emit 1k
-Cg1 g1 emit 200p
-Ik emit g1 PULSE(0 20u 0 5n 5n 500n 1e6)
+* Three transistors in series: input balance, strobe and supply. Each gate drive rides on its
+* transistor's source or on EMIT.
+Gd n1 g1 inn inp 5m
+Rg1 g1 n1 4k
+Cg1 g1 n1 50p
+Ik n1 g1 PULSE(0 20u 0 5n 5n 500n 1e6)
 Gst emit g2 strb mid 1m
 Rg2 g2 emit 1k
 Gpw emit g3 vcc vee 1m

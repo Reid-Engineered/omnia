@@ -2,7 +2,10 @@
 * Original generic MOSFET models (authored for Omnia).
 * Level-1 MOSFETs with body diode inside 3-terminal discrete subcircuits.
 
+* A body diode breaks down above the highest rating in its family: 200 V for the parts rated to
+* 100 V, 700 V for the high-voltage ones.
 .model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)
+.model OM_BODY_DIODE_HV D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=700 IBV=100u)
 
 * Small-signal logic-level NMOS (2N7000 / 2N7002 / BS170 / BSS138 class, Vth ~1.8 V, Rds ~2 Ohm)
 .model OM_NMOS_SS_MOD NMOS(LEVEL=1 VTO=1.8 KP=0.22 LAMBDA=0.015 RD=0.8 RS=0.6 CGSO=25p CGDO=12p CBD=20p CBS=20p)
@@ -36,7 +39,7 @@ D1 s d OM_BODY_DIODE
 .model OM_NMOS_PWR_HV_MOD NMOS(LEVEL=1 VTO=3.2 KP=2.5 LAMBDA=0.005 RD=0.35 RS=0.15 CGSO=600p CGDO=180p CBD=250p CBS=250p)
 .subckt OM_NMOS_PWR_HV d g s
 M1 d g s s OM_NMOS_PWR_HV_MOD
-D1 s d OM_BODY_DIODE
+D1 s d OM_BODY_DIODE_HV
 .ends OM_NMOS_PWR_HV
 
 * Small-signal PMOS (BS250 / BSS84 / ZVP2106A class, Vth ~-2.0 V)

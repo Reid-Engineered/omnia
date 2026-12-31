@@ -716,7 +716,7 @@ amended decision:
   and the gain group where needed. Names identify approximate simulation bindings. Device
   metadata and independently authored models are reviewed separately under `PK11`.
 - **Expanded CC0 built-in catalog** (added 2026-12-31, PR #426). `scripts/generate-cc0-catalog.py`
-  writes 494 parts, which bring the built-in catalog to 550 definitions in 24 families over 125
+  writes 494 parts, which bring the built-in catalog to 550 definitions in 24 families over 126
   symbols. Symbols are vendored MIT artwork (`vendor/electronic-symbols/SVG/`) or original Omnia
   artwork (`crates/omnia-symbols/svg/`); models are original `CC0-1.0` SPICE under
   `library/models/`. 26 parts have no model (switching regulators, two bridge drivers, digital and
@@ -726,8 +726,10 @@ amended decision:
     variant named `<base>-Pkg-<package>` that reuses the base artwork. A device whose pins no symbol
     can show is left out of the catalog until it has one. That is why there are no
     microcontrollers, displays, counters, shift registers, decoders or multiplexers.
-    `crates/omnia-parts/tests/pinouts.rs` compares every device of three or more pins with a
-    pinout table recorded from data sheets, separately from the generator. Makers order the leads
+    A two-lead diode numbers its cathode 1 and its anode 2, as its makers do; only the generic
+    `diode-signal` keeps the anode on pin 1.
+    `crates/omnia-parts/tests/pinouts.rs` compares every diode and every device of three or more
+    pins with a pinout table recorded from data sheets, separately from the generator. Makers order the leads
     of TO-92 transistors differently (`2N3819`, `J201`, `BF245` and `J174` are known cases), so
     those descriptions name the order used and say that others exist. The JFET descriptions also
     name the maker whose data sheet gives that order.
@@ -741,15 +743,19 @@ amended decision:
     current limit, a 555's period, a relay's pull-in. `omnia-sim-risc` and `omnia-sim-ngspice` run
     the same table with the same limits, and a modelled part without a case fails the test.
     Amplifiers, comparators, regulators, timers, drivers and powered sensors also run at 0 to 3 V
-    of supply and, sample by sample, while the supply rises and falls: the output stays between
-    the supply pins, and the part never feeds its supply. Logic and driver inputs switch between
+    of supply and, sample by sample, while the supply rises to its normal value and
+    falls: the output stays within 5 mV of the range between the supply pins, and the part never
+    feeds its supply. Every diode and transistor blocks the voltage its description rates it for. Logic and driver inputs switch between
     the worst-case levels their data sheets guarantee.
     `ngspice` also runs it with the circuit's ground 3 V above node 0, because it reads any node
     named `gnd` as node 0, even inside a subcircuit; models name their ground pin `gndp`.
   - *Known limits.* The models are generic for a device class. Logic gates have no supply pins and
     run from a fixed internal rail above node 0 (5 V for 74HC, 74HCT and CD4000, 3.3 V for LVC,
     3.5 V high level for 74LS), so a gate needs its circuit's ground at node 0. Op-amp load current
-    is not drawn from the supply pins. Sensors read a fixed ambient. An operating point of a 555
+    is not drawn from the supply pins. Sensors read a fixed ambient, and fuses never open on an overload; those parts
+    are classified `Approximate` and their descriptions say so. A diode or MOSFET family breaks
+    down at one voltage, above the highest rating in the family, so a circuit that exceeds a lower
+    rating shows no fault; bipolar transistors, JFETs and thyristors have no breakdown. An operating point of a 555
     shows its power-up reset state, with the output low. `RIS-C` can fail to find the operating
     point of a network of many cascaded gates (about 1 in 60 random networks of 4 to 12 gates in
     development); `ngspice` solved the ones that were compared.

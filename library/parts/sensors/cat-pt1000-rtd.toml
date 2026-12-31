@@ -3,8 +3,8 @@ schema = 1
 id = "pt1000-rtd"
 name = "PT1000 RTD"
 category = "Sensors"
-description = "Platinum 1000 Ohm @ 0 C RTD temperature sensor. Nominal 25 C / ambient SPICE model."
-tags = ["sensor", "behavioural-model", "RTD", "PT1000", "temperature"]
+description = "Platinum 1000 Ohm @ 0 C RTD temperature sensor. The model is a fixed resistance at 25 C: it does not follow temperature."
+tags = ["sensor", "approximate-model", "RTD", "PT1000", "temperature"]
 designator_prefix = "RT"
 
 [symbol]

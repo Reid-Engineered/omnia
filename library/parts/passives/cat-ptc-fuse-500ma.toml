@@ -3,8 +3,8 @@ schema = 1
 id = "ptc-fuse-500ma"
 name = "Polyfuse 500mA PTC"
 category = "Passives"
-description = "500 mA hold resettable PTC polyfuse (0.45 Ohm cold). Behavioural SPICE model."
-tags = ["passive", "behavioural-model", "polyfuse", "ptc", "resettable"]
+description = "500 mA hold resettable PTC polyfuse, 0.45 Ohm cold. The model is a fixed resistance: it does not open on an overload."
+tags = ["passive", "approximate-model", "polyfuse", "ptc", "resettable"]
 designator_prefix = "F"
 
 [symbol]

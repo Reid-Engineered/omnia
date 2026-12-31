@@ -3,8 +3,8 @@ schema = 1
 id = "ptc-1k"
 name = "PTC 1k"
 category = "Sensors"
-description = "1 kOhm @ 25 C PTC temperature-sensing thermistor. Nominal 25 C / ambient SPICE model."
-tags = ["sensor", "behavioural-model", "thermistor", "temperature", "PTC"]
+description = "1 kOhm @ 25 C PTC temperature-sensing thermistor. The model is a fixed resistance at 25 C: it does not follow temperature."
+tags = ["sensor", "approximate-model", "thermistor", "temperature", "PTC"]
 designator_prefix = "RT"
 
 [symbol]

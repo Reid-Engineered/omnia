@@ -1664,6 +1664,7 @@ mod tests {
             ("Sensor-Omnia-3Pin-Pkg-VGO", "ss49e"),
             ("Relay-IEEE-SPDT-Pkg-G5LE", "g5le-1-5v"),
             ("Relay-IEEE-SPDT-Pkg-G2R", "g2r-1-24v"),
+            ("Diode-COM-Standard-Pkg-KA", "1n4001g"),
         ];
         assert_eq!(defaults_by_symbol.len(), expected_defaults.len());
         for (sym_name, expected_part_id) in expected_defaults {

@@ -3,8 +3,8 @@ schema = 1
 id = "ldr-gl5516"
 name = "GL5516 LDR"
 category = "Sensors"
-description = "CdS photoresistor (~10 kOhm ambient). Nominal 25 C / ambient SPICE model."
-tags = ["sensor", "behavioural-model", "ldr", "photoresistor", "light"]
+description = "CdS photoresistor (~10 kOhm ambient). The model is a fixed resistance in room light: it does not follow the light."
+tags = ["sensor", "approximate-model", "ldr", "photoresistor", "light"]
 designator_prefix = "R"
 
 [symbol]
