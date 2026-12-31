@@ -34,7 +34,8 @@ class Incomplete(Exception):
 
 
 # What reading a report of another shape than expected can raise.
-MALFORMED = (Incomplete, TypeError, ValueError, KeyError, AttributeError, OSError)
+MALFORMED = (Incomplete, TypeError, ValueError, KeyError, AttributeError, OSError,
+             ArithmeticError)
 
 
 def planned_order():

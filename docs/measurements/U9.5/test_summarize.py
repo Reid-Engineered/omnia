@@ -85,7 +85,8 @@ class Summarize(unittest.TestCase):
     def test_a_median_that_is_not_that_of_the_samples_is_invalid(self):
         self.assertEqual(self.one_run(lambda r: r.update(samples_ms=[900.0] * 5)), INVALID)
         self.assertEqual(self.one_run(lambda r: r.update(samples_ms=[300.0] * 4)), INVALID)
-        self.assertEqual(self.one_run(lambda r: r.update(samples_ms=[float("nan")] * 5)), INVALID)
+        for wrong in (float("nan"), 10**350):
+            self.assertEqual(self.one_run(lambda r: r.update(samples_ms=[wrong] * 5)), INVALID)
 
     def test_another_case_or_machine_is_invalid(self):
         for key, value in (("projects", 0), ("recent", 1), ("runs", 1), ("home", False),
