@@ -25,7 +25,11 @@ use crate::key_target::{KeyTarget, KeyTargetRouter, Nav};
 use crate::keymap::{self, NavCancel, NavConfirm, NavDown, NavLeft, NavRight, OpenMenu};
 use crate::parts::picker::{in_use_entries, part_menu};
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::{Icon, Popover, button::no_pointer_focus, popover::POPOVER_WINDOW_MARGIN};
+use crate::widgets::{
+    Icon, Popover,
+    button::no_pointer_focus,
+    popover::{POPOVER_WINDOW_MARGIN, scrolled_out},
+};
 use gpui::{
     Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
     OperatingSystem, Pixels, Render, Role, ScrollHandle, SharedString, Subscription, Toggled,
@@ -272,6 +276,8 @@ pub struct MenuBar {
     panel_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The open part list's scroll position; a list taller than the window scrolls.
     part_scroll: ScrollHandle,
+    /// The wheel moved the part list since its highlight last moved, so the highlight may be hidden.
+    part_wheeled: bool,
     activations: u64,
     renders: u64,
     _state_subscription: Subscription,
@@ -308,6 +314,7 @@ impl MenuBar {
             bar_bounds: Rc::new(RefCell::new(Bounds::default())),
             panel_bounds: Rc::new(RefCell::new(Vec::new())),
             part_scroll: ScrollHandle::new(),
+            part_wheeled: false,
             activations: 0,
             renders: 0,
             _state_subscription: subscription,
@@ -595,6 +602,7 @@ impl MenuBar {
                 open.levels[depth] = step(level_entries, open.levels[depth], forward, &state);
                 if let Some(row) = open.levels[depth] {
                     self.part_scroll.scroll_to_item(row);
+                    self.part_wheeled = false;
                 }
                 cx.notify();
             }
@@ -621,7 +629,19 @@ impl MenuBar {
                     self.open_menu(previous, Some(true), cx);
                 }
             }
-            Nav::Confirm => self.activate(window, cx),
+            Nav::Confirm => {
+                // Enter acts on a row the user can see; one the wheel hid is shown first.
+                let wheeled = std::mem::take(&mut self.part_wheeled);
+                if let Some(row) = open.levels[depth]
+                    && wheeled
+                    && scrolled_out(&self.part_scroll, row)
+                {
+                    self.part_scroll.scroll_to_item(row);
+                    cx.notify();
+                    return;
+                }
+                self.activate(window, cx);
+            }
             Nav::Cancel => {
                 // Esc closes one level; from the top level it closes the menu and returns the
                 // key target to where it was (UD2, UINV12).
@@ -848,6 +868,7 @@ impl MenuBar {
                 .max_h(list_max)
                 .overflow_y_scroll()
                 .track_scroll(&self.part_scroll)
+                .on_scroll(cx.listener(|this, _, _, _| this.part_wheeled = true))
                 .children(rows),
         )
     }

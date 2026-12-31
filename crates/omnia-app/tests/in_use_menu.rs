@@ -52,15 +52,26 @@ fn placed(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> Vec<Arc<str>> {
     })
 }
 
+/// Turns the wheel far enough over `list` to reach its end.
+fn wheel_to_end(cx: &mut VisualTestContext, list: &'static str) {
+    let position = row(cx, list).center();
+    cx.simulate_event(ScrollEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.0), px(-5000.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
 #[track_caller]
 fn row(cx: &mut VisualTestContext, id: &'static str) -> Bounds<Pixels> {
     cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}"))
 }
 
-/// The panel stays inside the window, and the row is drawn wholly inside the panel.
+/// The list stays inside the window, and the row is drawn wholly inside the list.
 #[track_caller]
-fn assert_row_visible(cx: &mut VisualTestContext, id: &'static str) {
-    let panel = row(cx, PANEL);
+fn assert_row_visible(cx: &mut VisualTestContext, list: &'static str, id: &'static str) {
+    let panel = row(cx, list);
     assert!(panel.top() >= px(0.0) && panel.bottom() <= px(WINDOW_HEIGHT));
     let row = row(cx, id);
     assert!(
@@ -106,25 +117,26 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     // Place > Part > In use, opened on its first row.
     cx.simulate_keystrokes("alt-p enter up enter");
     cx.run_until_parked();
-    assert_row_visible(cx, first_row);
+    assert_row_visible(cx, PANEL, first_row);
 
     // Up wraps to the last row and down wraps back; each scrolls into view.
     cx.simulate_keystrokes("up");
     cx.run_until_parked();
-    assert_row_visible(cx, last_row);
+    assert_row_visible(cx, PANEL, last_row);
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
-    assert_row_visible(cx, first_row);
+    assert_row_visible(cx, PANEL, first_row);
+
+    // Enter never places a row the wheel has hidden: it shows the row again.
+    wheel_to_end(cx, PANEL);
+    assert_row_visible(cx, PANEL, last_row);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_row_visible(cx, PANEL, first_row);
 
     // The wheel reaches the last row too, and a click on it arms that part.
-    let panel = row(cx, PANEL);
-    cx.simulate_event(ScrollEvent {
-        position: panel.center(),
-        delta: ScrollDelta::Pixels(point(px(0.0), px(-5000.0))),
-        ..Default::default()
-    });
-    cx.run_until_parked();
-    assert_row_visible(cx, last_row);
+    wheel_to_end(cx, PANEL);
+    assert_row_visible(cx, PANEL, last_row);
     let at = row(cx, last_row).center();
     cx.simulate_click(at, Modifiers::none());
     cx.run_until_parked();
@@ -134,4 +146,27 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     let after = placed(&shell, cx);
     assert_eq!(after.len(), count + 1);
     assert_eq!(after.last(), Some(&last));
+
+    // The toolbar's "In use" list treats Enter the same way, then places the row it shows.
+    let list = "picker-rows";
+    let picker_row = &*Box::leak(format!("picker-in-use-{first}").into_boxed_str());
+    cx.simulate_keystrokes("escape");
+    let at = row(cx, "toolbar-in-use").center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert_row_visible(cx, list, picker_row);
+    wheel_to_end(cx, list);
+    assert!(row(cx, picker_row).bottom() < row(cx, list).top());
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_row_visible(cx, list, picker_row);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(list).is_none(), "the popover closes");
+    cx.simulate_click(point(px(580.0), px(450.0)), Modifiers::none());
+    cx.run_until_parked();
+    let after = placed(&shell, cx);
+    assert_eq!(after.len(), count + 2);
+    assert_eq!(after.last(), Some(&first));
 }

@@ -3,7 +3,7 @@ schema = 1
 id = "j174"
 name = "J174"
 category = "Transistors"
-description = "30 V P-channel JFET switch (TO-92). Package pins s=1, g=2, d=3 as numbered by NXP and InterFET; other makers may order the leads differently. Behavioural SPICE JFET approximation."
+description = "30 V P-channel JFET switch (TO-92). Package pins s=1, g=2, d=3 as numbered by NXP; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "p-channel", "switch"]
 designator_prefix = "J"
 

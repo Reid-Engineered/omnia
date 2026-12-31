@@ -6,8 +6,8 @@
 use crate::theme;
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, Bounds, BoxShadow, Edges, ElementId,
-    FocusHandle, IntoElement, ParentElement, Pixels, Point, RenderOnce, Role, SharedString, Window,
-    anchored, deferred, div, point, prelude::*, px,
+    FocusHandle, IntoElement, ParentElement, Pixels, Point, RenderOnce, Role, ScrollHandle,
+    SharedString, Window, anchored, deferred, div, point, prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -30,6 +30,16 @@ pub const POPOVER_RADIUS: f32 = 8.0;
 pub const POPOVER_WINDOW_MARGIN: f32 = 8.0;
 /// Default `deferred` draw priority for popovers.
 pub const POPOVER_DEFAULT_PRIORITY: usize = 1;
+
+/// Whether the middle of child `item` of a list scrolled by `scroll` is outside the list's view.
+/// `false` before the list's first layout.
+pub(crate) fn scrolled_out(scroll: &ScrollHandle, item: usize) -> bool {
+    let view = scroll.bounds();
+    scroll.bounds_for_item(item).is_some_and(|item| {
+        let middle = item.center().y + scroll.offset().y;
+        middle < view.top() || middle > view.bottom()
+    })
+}
 
 type CloseHandler = Rc<dyn Fn(&PopoverCloseEvent, &mut Window, &mut App)>;
 

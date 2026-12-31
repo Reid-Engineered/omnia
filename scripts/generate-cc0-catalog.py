@@ -226,7 +226,7 @@ LEAD_ORDER_SOURCE = {
     "j201": "Vishay",
     "j202": "Vishay",
     **dict.fromkeys(["bf245a", "bf245b", "bf245c"], "NXP"),
-    **dict.fromkeys(["j174", "j175", "j176", "j177"], "NXP and InterFET"),
+    **dict.fromkeys(["j174", "j175", "j176", "j177"], "NXP"),
 }
 
 

@@ -309,7 +309,9 @@ while the canvas §10 reference/golden upgrade gate is pending.
   labels and the open panels closes the menu; one that lands below the bar is consumed, so the
   sheet (or any control) under it neither acts nor takes focus from it (UQ14, U1.5).
 - A list of parts taller than the window (Place > Part > In use grows with the document) scrolls
-  inside its panel, and the keyboard highlight is scrolled into view (PR #426).
+  inside its panel, and the keyboard highlight is scrolled into view. If the wheel has hidden
+  the highlighted row, Enter shows it again instead of placing it, here and in the toolbar's part
+  popovers (PR #426).
 - Opening a menu, moving between items and hovering notify `MenuBar` only. US2 (2026-11-17,
   Windows) confirmed that a `deferred` popover with `.occlude()` inside a `.cached()` `MenuBar`
   replays on ancestor redraws without re-rendering or re-prepainting, occludes sheet input in

@@ -38,6 +38,7 @@ use crate::chrome::toolbar::{
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{ICON_BUTTON_SIZE, no_pointer_focus};
+use crate::widgets::popover::scrolled_out;
 use crate::widgets::{Icon, Popover, PopoverCloseEvent, PopoverCloseReason};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
@@ -949,6 +950,8 @@ pub struct PartPicker {
     pressed_row: Option<usize>,
     /// The open popover's row list, scrolled to keep the keyboard highlight in view.
     scroll: ScrollHandle,
+    /// The wheel moved the list since the highlight last moved, so the highlight may be hidden.
+    wheeled: bool,
     renders: u64,
     _state_subscription: Subscription,
     theme_observer: ThemeObserver,
@@ -1004,6 +1007,7 @@ impl PartPicker {
             show_descriptions: crate::workspace::part_descriptions_pref(cx),
             pressed_row: None,
             scroll: ScrollHandle::new(),
+            wheeled: false,
             renders: 0,
             _state_subscription: subscription,
         }
@@ -1166,6 +1170,7 @@ impl PartPicker {
         self.highlight = None;
         self.pressed_row = None;
         self.scroll = ScrollHandle::new();
+        self.wheeled = false;
     }
 
     /// The list child to scroll into view for row `row`. Moving back onto the first row of a
@@ -1203,6 +1208,7 @@ impl PartPicker {
                 let next = step_highlight(self.highlight, rows, forward);
                 if next != self.highlight {
                     self.highlight = next;
+                    self.wheeled = false;
                     if let Some(row) = next {
                         self.scroll
                             .scroll_to_item(self.scroll_child_for(row, forward));
@@ -1211,6 +1217,16 @@ impl PartPicker {
                 }
             }
             Nav::Confirm => {
+                // Enter acts on a row the user can see; one the wheel hid is shown first.
+                let wheeled = std::mem::take(&mut self.wheeled);
+                if let Some(child) = self.highlight.map(|row| self.row_child_index(row))
+                    && wheeled
+                    && scrolled_out(&self.scroll, child)
+                {
+                    self.scroll.scroll_to_item(child);
+                    cx.notify();
+                    return;
+                }
                 let rows = self.open_rows();
                 if let Some(part) = self.highlight.and_then(|row| rows.get(row)) {
                     self.choose(part, window, cx);
@@ -1483,6 +1499,7 @@ impl PartPicker {
                     .max_h(px(list_max))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    .on_scroll(cx.listener(|this, _, _, _| this.wheeled = true))
                     .py(px(6.0))
                     .children(rows),
             )

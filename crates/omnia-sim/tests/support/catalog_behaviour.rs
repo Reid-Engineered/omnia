@@ -177,20 +177,20 @@ fn diodes(c: &mut Vec<Case>) {
             &[V("x", 0.0, 0.5, 1.0)],
         );
     }
-    // A TVS diode stands off its rated voltage and breaks down within the range its data sheet
-    // gives at the test current.
-    for (id, standoff, test_current, lo, hi) in [
-        ("smbj5.0a", 5.0, "10m", 6.4, 7.07),
-        ("smbj6.8a", 5.8, "10m", 6.45, 7.14),
-        ("smbj12a", 12.0, "1m", 13.3, 14.7),
-        ("smbj15a", 15.0, "1m", 16.7, 18.5),
-        ("smbj18a", 18.0, "1m", 20.0, 22.1),
-        ("smbj24a", 24.0, "1m", 26.7, 29.5),
-        ("smbj33a", 33.0, "1m", 36.7, 40.6),
-        ("p6ke15a", 12.8, "1m", 14.3, 15.8),
-        ("smbj5.0ca", 5.0, "10m", 6.4, 7.07),
-        ("smbj12ca", 12.0, "1m", 13.3, 14.7),
-        ("smbj24ca", 24.0, "1m", 26.7, 29.5),
+    // A TVS diode stands off its rated voltage, breaks down within the range its data sheet gives
+    // at the test current, and clamps below its rated maximum at the 10/1000 us peak current.
+    for (id, standoff, test_current, lo, hi, peak, clamp) in [
+        ("smbj5.0a", 5.0, "10m", 6.4, 7.07, 65.2, 9.2),
+        ("smbj6.8a", 5.8, "10m", 6.45, 7.14, 57.0, 10.5),
+        ("smbj12a", 12.0, "1m", 13.3, 14.7, 30.2, 19.9),
+        ("smbj15a", 15.0, "1m", 16.7, 18.5, 24.6, 24.4),
+        ("smbj18a", 18.0, "1m", 20.0, 22.1, 20.5, 29.2),
+        ("smbj24a", 24.0, "1m", 26.7, 29.5, 15.4, 38.9),
+        ("smbj33a", 33.0, "1m", 36.7, 40.6, 11.3, 53.3),
+        ("p6ke15a", 12.8, "1m", 14.3, 15.8, 28.0, 21.2),
+        ("smbj5.0ca", 5.0, "10m", 6.4, 7.07, 65.2, 9.2),
+        ("smbj12ca", 12.0, "1m", 13.3, 14.7, 30.2, 19.9),
+        ("smbj24ca", 24.0, "1m", 26.7, 29.5, 15.4, 38.9),
     ] {
         let mut decks = vec!["U a=0 k=x"];
         if id.ends_with("ca") {
@@ -212,6 +212,14 @@ fn diodes(c: &mut Vec<Case>) {
                 None,
                 &format!("I 0 x {test_current}\n{u}"),
                 &[V("x", 0.0, lo, hi)],
+            );
+            case(
+                c,
+                "TVS clamps its peak current",
+                id,
+                None,
+                &format!("I 0 x {peak}\n{u}"),
+                &[V("x", 0.0, clamp * 0.9, clamp)],
             );
         }
     }
