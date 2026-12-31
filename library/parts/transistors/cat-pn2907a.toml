@@ -3,7 +3,7 @@ schema = 1
 id = "pn2907a"
 name = "PN2907A"
 category = "Transistors"
-description = "60 V 600 mA switching PNP transistor (TO-92). Generic SPICE approximation."
+description = "60 V 600 mA switching PNP transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "PN2907A", "switching"]
 designator_prefix = "Q"
 

@@ -3,7 +3,7 @@ schema = 1
 id = "mpsa42"
 name = "MPSA42"
 category = "Transistors"
-description = "300 V 500 mA high-voltage NPN transistor (TO-92). Generic SPICE approximation."
+description = "300 V 500 mA high-voltage NPN transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "MPSA42", "300V", "high-voltage"]
 designator_prefix = "Q"
 

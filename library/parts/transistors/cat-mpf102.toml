@@ -3,7 +3,7 @@ schema = 1
 id = "mpf102"
 name = "MPF102"
 category = "Transistors"
-description = "25 V VHF amplifier N-channel JFET (TO-92). Behavioural SPICE JFET approximation."
+description = "25 V VHF amplifier N-channel JFET (TO-92). Package pins d=1, s=2, g=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "RF", "VHF", "amplifier"]
 designator_prefix = "J"
 

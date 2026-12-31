@@ -3,7 +3,7 @@ schema = 1
 id = "ss9015"
 name = "SS9015"
 category = "Transistors"
-description = "45 V 100 mA low-noise PNP transistor (TO-92). Generic SPICE approximation."
+description = "45 V 100 mA low-noise PNP transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "SS9015", "low-noise"]
 designator_prefix = "Q"
 

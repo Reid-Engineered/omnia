@@ -3,7 +3,7 @@ schema = 1
 id = "pn2222a"
 name = "PN2222A"
 category = "Transistors"
-description = "40 V 600 mA switching NPN transistor (TO-92). Generic SPICE approximation."
+description = "40 V 600 mA switching NPN transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "PN2222A", "switching", "TO-92"]
 designator_prefix = "Q"
 

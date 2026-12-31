@@ -3,7 +3,7 @@ schema = 1
 id = "mpsh10"
 name = "MPSH10"
 category = "Transistors"
-description = "25 V 650 MHz VHF/UHF RF NPN transistor. Generic SPICE approximation."
+description = "25 V 650 MHz VHF/UHF RF NPN transistor (TO-92). Package pins b=1, e=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "MPSH10", "RF", "VHF"]
 designator_prefix = "Q"
 

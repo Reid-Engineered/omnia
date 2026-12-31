@@ -3,7 +3,7 @@ schema = 1
 id = "bf245a"
 name = "BF245A"
 category = "Transistors"
-description = "30 V N-channel JFET, low-Idss group A (TO-92). Behavioural SPICE JFET approximation."
+description = "30 V N-channel JFET, low-Idss group A (TO-92). Package pins g=1, s=2, d=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "RF", "audio"]
 designator_prefix = "J"
 

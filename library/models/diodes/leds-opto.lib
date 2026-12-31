@@ -43,7 +43,8 @@ D1 a k OM_PHOTODIODE_MOD
 Rsh a k 1e8
 .ends OM_PHOTODIODE
 
-* Varactor / Varicap tuning diodes (BB910 / MV209 / BB139 / SMV1232 class)
-.model OM_VARICAP_LOW D(IS=5e-12 N=1.1 RS=0.8 CJO=22p VJ=0.75 M=0.55 BV=30 IBV=10u)
-.model OM_VARICAP_MED D(IS=5e-12 N=1.1 RS=0.6 CJO=55p VJ=0.75 M=0.60 BV=30 IBV=10u)
-.model OM_VARICAP_HIGH D(IS=5e-12 N=1.1 RS=0.5 CJO=120p VJ=0.75 M=0.65 BV=25 IBV=10u)
+* Varactor tuning diodes, with VJ and CJO fitted to two points of the capacitance curve.
+* 29 pF at 3 V and 5 pF at 25 V (MV209 and BB139 class)
+.model OM_VARICAP_29P D(IS=5e-12 N=1.1 RS=0.8 CJO=139p VJ=0.636 M=0.9 BV=32 IBV=10u)
+* 40 pF at 0.5 V and 2.5 pF at 28 V (BB910 class)
+.model OM_VARICAP_40P D(IS=5e-12 N=1.1 RS=0.6 CJO=61.3p VJ=0.823 M=0.9 BV=32 IBV=10u)

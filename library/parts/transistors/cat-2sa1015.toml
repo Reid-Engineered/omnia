@@ -3,7 +3,7 @@ schema = 1
 id = "2sa1015"
 name = "2SA1015"
 category = "Transistors"
-description = "50 V 150 mA audio frequency PNP transistor. Generic SPICE approximation."
+description = "50 V 150 mA audio frequency PNP transistor (TO-92). Package pins e=1, c=2, b=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "2SA1015", "audio"]
 designator_prefix = "Q"
 

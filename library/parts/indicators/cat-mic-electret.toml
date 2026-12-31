@@ -3,7 +3,7 @@ schema = 1
 id = "mic-electret"
 name = "Electret Microphone"
 category = "Indicators"
-description = "2-terminal electret condenser microphone capsule. Behavioural SPICE load model."
+description = "2-terminal electret condenser microphone capsule (0.3 mA). Behavioural SPICE load model."
 tags = ["audio-indicator", "behavioural-model", "microphone", "electret", "audio"]
 designator_prefix = "MK"
 

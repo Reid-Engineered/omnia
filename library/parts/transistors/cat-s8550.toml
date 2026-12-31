@@ -3,7 +3,7 @@ schema = 1
 id = "s8550"
 name = "S8550"
 category = "Transistors"
-description = "25 V 700 mA general-purpose PNP transistor (TO-92). Generic SPICE approximation."
+description = "25 V 700 mA general-purpose PNP transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "S8550", "700mA"]
 designator_prefix = "Q"
 

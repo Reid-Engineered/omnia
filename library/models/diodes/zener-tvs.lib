@@ -36,6 +36,8 @@
 .model OM_TVS_UNI_6V8 D(IS=5e-11 N=1.3 RS=0.18 CJO=700p BV=7.5 IBV=10m)
 .model OM_TVS_UNI_12V D(IS=5e-11 N=1.3 RS=0.22 CJO=450p BV=13.3 IBV=1m)
 .model OM_TVS_UNI_15V D(IS=5e-11 N=1.3 RS=0.25 CJO=380p BV=16.7 IBV=1m)
+* P6KE15A: 14.3 to 15.8 V breakdown at 1 mA (the P6KE number is the breakdown voltage)
+.model OM_TVS_UNI_BR15V D(IS=5e-11 N=1.3 RS=0.25 CJO=420p BV=15.0 IBV=1m)
 .model OM_TVS_UNI_18V D(IS=5e-11 N=1.3 RS=0.28 CJO=320p BV=20.0 IBV=1m)
 .model OM_TVS_UNI_24V D(IS=5e-11 N=1.3 RS=0.32 CJO=260p BV=26.7 IBV=1m)
 .model OM_TVS_UNI_33V D(IS=5e-11 N=1.3 RS=0.40 CJO=200p BV=36.7 IBV=1m)

@@ -49,6 +49,41 @@ fn pinv3_named_devices_carry_their_datasheet_pinout() {
     }
 }
 
+/// Makers order the leads of TO-92 transistors differently, so each of those parts says which pin
+/// is which in the description the browser shows.
+#[test]
+fn pinv3_to92_transistors_name_their_lead_order() {
+    let catalog = Catalog::builtin();
+    let mut checked = 0;
+    for (package, _, ids) in pinouts::PINOUTS {
+        for id in ids.split_whitespace() {
+            let def = catalog.to_embedded(&format!("omnia:{id}")).unwrap();
+            let discrete = matches!(&*def.category, "Transistors" | "Thyristors") || id == "tl431";
+            let other_package = ["(TO-18)", "(TO-126)"]
+                .iter()
+                .any(|package| def.description.contains(package));
+            if !package.contains("TO-92") || !discrete || other_package {
+                continue;
+            }
+            let leads: Vec<_> = catalog_pins(&catalog, &format!("omnia:{id}"))
+                .into_iter()
+                .map(|(number, name)| format!("{name}={number}"))
+                .collect();
+            let note = format!(
+                "Package pins {}; other makers may order the leads differently",
+                leads.join(", ")
+            );
+            assert!(
+                def.description.contains(&note),
+                "{id} ({package}): {}",
+                def.description
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
 /// A new part cannot skip the table: anything with three pins or a package-specific symbol is
 /// either in it, a CBE transistor from the LibrePCB import, or listed as having no numbering.
 #[test]

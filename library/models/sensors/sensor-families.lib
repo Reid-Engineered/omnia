@@ -41,57 +41,57 @@ R1 a b 50k
 .model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)
 
 * LM35: 10 mV/C -> 250 mV at 25 C
-.subckt OM_SENS_LM35 vcc out gnd
-Rq vcc gnd 80k
-Vout n1 gnd 0.25
-M1 n2 vcc n1 gnd OM_SENS_PWR W=1u L=1u
+.subckt OM_SENS_LM35 vcc out gndp
+Rq vcc gndp 80k
+Vout n1 gndp 0.25
+M1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u
 Rout n2 out 10
-Rpd out gnd 1e6
+Rpd out gndp 1e6
 .ends OM_SENS_LM35
 
 * TMP36 / MCP9700: 500 mV + 10 mV/C -> 750 mV at 25 C
-.subckt OM_SENS_TMP36 vcc out gnd
-Rq vcc gnd 100k
-Vout n1 gnd 0.75
-M1 n2 vcc n1 gnd OM_SENS_PWR W=1u L=1u
+.subckt OM_SENS_TMP36 vcc out gndp
+Rq vcc gndp 100k
+Vout n1 gndp 0.75
+M1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u
 Rout n2 out 50
-Rpd out gnd 1e6
+Rpd out gndp 1e6
 .ends OM_SENS_TMP36
 
 * ACS712 current sensor: pins (ip1, ip2, im3, im4, gnd, filter, viout, vcc)
 * Output is half the supply plus the sensitivity times the current from IP+ to IP-. The
 * conductor is 1.2 mOhm and isolated from the output side. FILTER is the 1.7 kOhm node.
-.subckt OM_SENS_ACS712_05B ip1 ip2 im3 im4 gnd filt out vcc
+.subckt OM_SENS_ACS712_05B ip1 ip2 im3 im4 gndp filt out vcc
 R1 ip1 np 0.2m
 R2 ip2 np 0.2m
 Vsense np nc 0
 Rc nc nm 1.0m
 R3 nm im3 0.2m
 R4 nm im4 0.2m
-Riso nm gnd 1e9
-Rq vcc gnd 500
-Emid n1 gnd vcc gnd 0.5
+Riso nm gndp 1e9
+Rq vcc gndp 500
+Emid n1 gndp vcc gndp 0.5
 Hsens n2 n1 Vsense 0.185
 Rfilt n2 filt 1.7k
-Cfilt filt gnd 10p
-Ebuf n3 gnd filt gnd 1.0
+Cfilt filt gndp 10p
+Ebuf n3 gndp filt gndp 1.0
 Rout n3 out 2
 .ends OM_SENS_ACS712_05B
 
-.subckt OM_SENS_ACS712_20A ip1 ip2 im3 im4 gnd filt out vcc
+.subckt OM_SENS_ACS712_20A ip1 ip2 im3 im4 gndp filt out vcc
 R1 ip1 np 0.2m
 R2 ip2 np 0.2m
 Vsense np nc 0
 Rc nc nm 1.0m
 R3 nm im3 0.2m
 R4 nm im4 0.2m
-Riso nm gnd 1e9
-Rq vcc gnd 500
-Emid n1 gnd vcc gnd 0.5
+Riso nm gndp 1e9
+Rq vcc gndp 500
+Emid n1 gndp vcc gndp 0.5
 Hsens n2 n1 Vsense 0.100
 Rfilt n2 filt 1.7k
-Cfilt filt gnd 10p
-Ebuf n3 gnd filt gnd 1.0
+Cfilt filt gndp 10p
+Ebuf n3 gndp filt gndp 1.0
 Rout n3 out 2
 .ends OM_SENS_ACS712_20A
 
@@ -112,14 +112,16 @@ Rp p n 100k
 .ends OM_BUZZER_PIEZO
 
 .subckt OM_BUZZER_ACTIVE p n
-Rcoil p n 160
-Lcoil p n 2m
+Rcoil p n1 160
+Lcoil n1 n 2m
 .ends OM_BUZZER_ACTIVE
 
 .subckt OM_MIC_ELECTRET p n
-Rbias p n 2.2k
+Mmic p n n n OM_MIC_JFET
 Cmic p n 100p
 .ends OM_MIC_ELECTRET
+* The capsule's internal JFET with its gate at the source: a 0.3 mA sink above about 0.6 V.
+.model OM_MIC_JFET NMOS(LEVEL=1 VTO=-0.6 KP=1.67m LAMBDA=0.01)
 
 .subckt OM_LAMP_5V a b
 Rfil a b 50

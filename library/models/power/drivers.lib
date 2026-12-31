@@ -153,83 +153,83 @@ Cob ob g5 1n
 
 * ULN2003A: seven Darlington sinks with 2.7 kOhm inputs and clamp diodes to COM
 .model OM_ULN_Q NPN(IS=1e-13 BF=80 VAF=80 RC=0.8 RE=0.1 CJE=20p CJC=10p)
-.subckt OM_DRV_ULN2003A b1 b2 b3 b4 b5 b6 b7 gnd com c7 c6 c5 c4 c3 c2 c1
-Rcom com gnd 1e8
+.subckt OM_DRV_ULN2003A b1 b2 b3 b4 b5 b6 b7 gndp com c7 c6 c5 c4 c3 c2 c1
+Rcom com gndp 1e8
 Rb1 b1 x1 2.7k
 Q1a c1 x1 z1 OM_ULN_Q
-Q1b c1 z1 gnd OM_ULN_Q
+Q1b c1 z1 gndp OM_ULN_Q
 Rx1 x1 z1 7.2k
-Rz1 z1 gnd 3k
+Rz1 z1 gndp 3k
 Dc1 c1 com OM_DRV_D
-Rl1 c1 gnd 1e8
+Rl1 c1 gndp 1e8
 Rb2 b2 x2 2.7k
 Q2a c2 x2 z2 OM_ULN_Q
-Q2b c2 z2 gnd OM_ULN_Q
+Q2b c2 z2 gndp OM_ULN_Q
 Rx2 x2 z2 7.2k
-Rz2 z2 gnd 3k
+Rz2 z2 gndp 3k
 Dc2 c2 com OM_DRV_D
-Rl2 c2 gnd 1e8
+Rl2 c2 gndp 1e8
 Rb3 b3 x3 2.7k
 Q3a c3 x3 z3 OM_ULN_Q
-Q3b c3 z3 gnd OM_ULN_Q
+Q3b c3 z3 gndp OM_ULN_Q
 Rx3 x3 z3 7.2k
-Rz3 z3 gnd 3k
+Rz3 z3 gndp 3k
 Dc3 c3 com OM_DRV_D
-Rl3 c3 gnd 1e8
+Rl3 c3 gndp 1e8
 Rb4 b4 x4 2.7k
 Q4a c4 x4 z4 OM_ULN_Q
-Q4b c4 z4 gnd OM_ULN_Q
+Q4b c4 z4 gndp OM_ULN_Q
 Rx4 x4 z4 7.2k
-Rz4 z4 gnd 3k
+Rz4 z4 gndp 3k
 Dc4 c4 com OM_DRV_D
-Rl4 c4 gnd 1e8
+Rl4 c4 gndp 1e8
 Rb5 b5 x5 2.7k
 Q5a c5 x5 z5 OM_ULN_Q
-Q5b c5 z5 gnd OM_ULN_Q
+Q5b c5 z5 gndp OM_ULN_Q
 Rx5 x5 z5 7.2k
-Rz5 z5 gnd 3k
+Rz5 z5 gndp 3k
 Dc5 c5 com OM_DRV_D
-Rl5 c5 gnd 1e8
+Rl5 c5 gndp 1e8
 Rb6 b6 x6 2.7k
 Q6a c6 x6 z6 OM_ULN_Q
-Q6b c6 z6 gnd OM_ULN_Q
+Q6b c6 z6 gndp OM_ULN_Q
 Rx6 x6 z6 7.2k
-Rz6 z6 gnd 3k
+Rz6 z6 gndp 3k
 Dc6 c6 com OM_DRV_D
-Rl6 c6 gnd 1e8
+Rl6 c6 gndp 1e8
 Rb7 b7 x7 2.7k
 Q7a c7 x7 z7 OM_ULN_Q
-Q7b c7 z7 gnd OM_ULN_Q
+Q7b c7 z7 gndp OM_ULN_Q
 Rx7 x7 z7 7.2k
-Rz7 z7 gnd 3k
+Rz7 z7 gndp 3k
 Dc7 c7 com OM_DRV_D
-Rl7 c7 gnd 1e8
+Rl7 c7 gndp 1e8
 .ends OM_DRV_ULN2003A
 
 * TC4427: two non-inverting gate drivers. Pins (ina, gnd, inb, outb, vdd, outa)
-.subckt OM_DRV_TC4427 ina gnd inb outb vdd outa
-Rina ina gnd 1e6
-Rinb inb gnd 1e6
-Rq vdd gnd 10k
-V1 v1 gnd 1.0
+.subckt OM_DRV_TC4427 ina gndp inb outb vdd outa
+Rina ina gndp 1e6
+Rinb inb gndp 1e6
+Rq vdd gndp 10k
+V1 v1 gndp 1.0
 Mpna na ina v1 v1 OM_DRV_IP W=1u L=1u
-Mnna na ina gnd gnd OM_DRV_IN W=1u L=1u
+Mnna na ina gndp gndp OM_DRV_IN W=1u L=1u
 Mpnb nb inb v1 v1 OM_DRV_IP W=1u L=1u
-Mnnb nb inb gnd gnd OM_DRV_IN W=1u L=1u
+Mnnb nb inb gndp gndp OM_DRV_IN W=1u L=1u
 Gha outa gha v1 na 3m
 Rha gha outa 1k
-Gla gnd gla na gnd 3m
-Rla gla gnd 1k
+Gla gndp gla na gndp 3m
+Rla gla gndp 1k
 Mha vdd gha outa outa OM_DRV_N W=71.43u L=1u
-Mla outa gla gnd gnd OM_DRV_N W=71.43u L=1u
-Coa outa gnd 1n
+Mla outa gla gndp gndp OM_DRV_N W=71.43u L=1u
+Coa outa gndp 1n
 Ghb outb ghb v1 nb 3m
 Rhb ghb outb 1k
-Glb gnd glb nb gnd 3m
-Rlb glb gnd 1k
+Glb gndp glb nb gndp 3m
+Rlb glb gndp 1k
 Mhb vdd ghb outb outb OM_DRV_N W=71.43u L=1u
-Mlb outb glb gnd gnd OM_DRV_N W=71.43u L=1u
-Cob outb gnd 1n
+Mlb outb glb gndp gndp OM_DRV_N W=71.43u L=1u
+Cob outb gndp 1n
 .ends OM_DRV_TC4427
 
 * TC4420 / MCP1407: one 6 A non-inverting gate driver. Pin 3 is not connected.

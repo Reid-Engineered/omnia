@@ -3,7 +3,7 @@ schema = 1
 id = "mcr100-6"
 name = "MCR100-6"
 category = "Thyristors"
-description = "400 V 0.8 A sensitive-gate SCR thyristor (TO-92). Behavioural regenerative SPICE model."
+description = "400 V 0.8 A sensitive-gate SCR thyristor (TO-92). Package pins k=1, g=2, a=3; other makers may order the leads differently. Behavioural regenerative SPICE model."
 tags = ["power-control", "behavioural-model", "scr", "thyristor"]
 designator_prefix = "Q"
 

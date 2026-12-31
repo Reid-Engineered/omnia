@@ -158,6 +158,12 @@ impl ComponentBrowserDialog {
                 }
             },
         );
+        // A stop can go while it holds focus: Place leaves when a pointer press on a filter
+        // empties the results. The browser is modal, so its keys must keep working (`UINV12`).
+        let lost_sub = cx.on_focus_lost(window, |this, window, cx| {
+            let search = this.default_focus(cx);
+            window.focus(&search, cx);
+        });
         let mut dialog = Self {
             all_parts,
             filtered: Vec::new(),
@@ -174,7 +180,7 @@ impl ComponentBrowserDialog {
             clear_focus: cx.focus_handle(),
             place_focus: cx.focus_handle(),
             theme_observer: ThemeObserver::default(),
-            _subscriptions: vec![search_sub],
+            _subscriptions: vec![search_sub, lost_sub],
         };
         dialog.refresh_filter(cx);
         dialog
@@ -1280,6 +1286,56 @@ mod tests {
             });
             reopen(&h, cx);
         }
+    }
+
+    /// `UINV12`: a pointer press on a filter can take away the button that holds focus. The
+    /// browser keeps its keys.
+    #[gpui::test]
+    fn uinv12_the_browser_keeps_its_keys_when_the_focused_button_goes(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        for selector in ["browser-fid-schematic", "browser-fid-verified"] {
+            let browser = dialog(&h, cx).unwrap();
+            cx.simulate_input("ne555");
+            keys(cx, "tab tab");
+            assert_eq!(focused_stop(&browser, cx), Some(Stop::Place));
+            let at = cx.debug_bounds(selector).expect(selector).center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert!(cx.update(|_, cx| browser.read(cx).selected_part().is_none()));
+            assert_eq!(focused_stop(&browser, cx), Some(Stop::Search), "{selector}");
+            keys(cx, "escape");
+            assert!(dialog(&h, cx).is_none(), "Esc closes the browser");
+            reopen(&h, cx);
+        }
+    }
+
+    /// `PINV3`: a part placed from the browser is placed again, not its symbol's default part,
+    /// from the "In use" list.
+    #[gpui::test]
+    fn in_use_places_the_browsed_part_again(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        cx.simulate_input("ir2104");
+        keys(cx, "enter");
+        let sheet = crate::shell::test_support::SHEET_POINT;
+        cx.simulate_click(sheet, gpui::Modifiers::none());
+        keys(cx, "escape");
+        for selector in ["toolbar-in-use", "picker-in-use-omnia:ir2104"] {
+            let at = cx.debug_bounds(selector).expect(selector).center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            cx.run_until_parked();
+        }
+        cx.simulate_click(
+            gpui::point(sheet.x + px(200.0), sheet.y),
+            gpui::Modifiers::none(),
+        );
+        keys(cx, "escape");
+        cx.update(|_, cx| {
+            let document = h.workspace.read(cx).active_document().unwrap().clone();
+            let doc = document.read(cx).doc().read(cx);
+            assert_eq!(doc.part_count(), 2);
+            let ids: Vec<_> = doc.part_defs().map(|(_, d)| d.source_id.clone()).collect();
+            assert_eq!(ids, ["omnia:ir2104".into()]);
+        });
     }
 
     /// `UINV12`: Enter places the selected component from every stop but the Clear button, which

@@ -3,7 +3,7 @@ schema = 1
 id = "2n5064"
 name = "2N5064"
 category = "Thyristors"
-description = "200 V 0.8 A sensitive-gate SCR thyristor (TO-92). Behavioural regenerative SPICE model."
+description = "200 V 0.8 A sensitive-gate SCR thyristor (TO-92). Package pins k=1, g=2, a=3; other makers may order the leads differently. Behavioural regenerative SPICE model."
 tags = ["power-control", "behavioural-model", "scr", "thyristor"]
 designator_prefix = "Q"
 

@@ -3,7 +3,7 @@ schema = 1
 id = "2n5401"
 name = "2N5401"
 category = "Transistors"
-description = "150 V 600 mA high-voltage PNP transistor (TO-92). Generic SPICE approximation."
+description = "150 V 600 mA high-voltage PNP transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "2N5401", "high-voltage"]
 designator_prefix = "Q"
 

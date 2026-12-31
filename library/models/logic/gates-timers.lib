@@ -1199,28 +1199,28 @@ Cy y 0 50p
 .model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)
 .model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)
 .model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)
-.subckt OM_TIMER_555 gnd trig out rst ctrl thr dis vcc
+.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc
 * 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo
 Rdiv1 vcc ctrl 5k
 Rdiv2 ctrl vlo 5k
-Rdiv3 vlo gnd 5k
-Rtrig trig gnd 1e7
-Rthr thr gnd 1e7
+Rdiv3 vlo gndp 5k
+Rtrig trig gndp 1e7
+Rthr thr gndp 1e7
 * An open reset pin is inactive.
 Rrst vcc rst 100k
-V1 v1 gnd 1.0
-Vhf hf gnd 0.5
+V1 v1 gndp 1.0
+Vhf hf gndp 0.5
 * Latch: q is 1 V while the output is high. Series resistances set the priority.
 * It regenerates in about 2 us, so a slow RC ramp cannot leave it half switched.
-Cq q gnd 200p
+Cq q gndp 200p
 Rz q out 1e9
-Gkq gnd q q hf 100u
-Maq q q v1 gnd OM_LCH W=1u L=1u
-Mbq gnd gnd q gnd OM_LCH W=1u L=1u
+Gkq gndp q q hf 100u
+Maq q q v1 gndp OM_LCH W=1u L=1u
+Mbq gndp gndp q gndp OM_LCH W=1u L=1u
 * THR above the upper threshold clears it
-Gt gnd ct thr ctrl 1m
-Rt ct gnd 1k
-Mt qt ct gnd gnd OM_555_CMP W=1u L=1u
+Gt gndp ct thr ctrl 1m
+Rt ct gndp 1k
+Mt qt ct gndp gndp OM_555_CMP W=1u L=1u
 Rqt q qt 2k
 * TRIG below the lower threshold sets it
 Gs v1 cs trig vlo 1m
@@ -1228,19 +1228,19 @@ Rs cs v1 1k
 Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
 Rqs q qs 400
 * RST below about 0.7 V overrides both
-Gr gnd cr gnd rst 1m
-Rr cr gnd 1k
-Mr q cr gnd gnd OM_555_RST W=1u L=1u
+Gr gndp cr gndp rst 1m
+Rr cr gndp 1k
+Mr q cr gndp gndp OM_555_RST W=1u L=1u
 * Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows
 * that state.
-Vpor por gnd PULSE(0 -5 500n 100n 100n 1e6 2e6)
-Mpor q por gnd gnd OM_POR W=300u L=1u
+Vpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)
+Mpor q por gndp gndp OM_POR W=300u L=1u
 * Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.
-Gh out gh q gnd 1m
+Gh out gh q gndp 1m
 Rh gh out 1k
-Gl gnd qb v1 q 1m
-Rl qb gnd 1k
+Gl gndp qb v1 q 1m
+Rl qb gndp 1k
 Mhi vcc gh out out OM_555_OUT W=1u L=1u
-Mlo out qb gnd gnd OM_555_OUT W=1u L=1u
-Mdis dis qb gnd gnd OM_555_DIS W=1u L=1u
+Mlo out qb gndp gndp OM_555_OUT W=1u L=1u
+Mdis dis qb gndp gndp OM_555_DIS W=1u L=1u
 .ends OM_TIMER_555

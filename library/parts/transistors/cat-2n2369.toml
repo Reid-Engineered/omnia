@@ -3,7 +3,7 @@ schema = 1
 id = "2n2369"
 name = "2N2369"
 category = "Transistors"
-description = "15 V 200 mA high-speed saturated NPN switch. Generic SPICE approximation."
+description = "15 V 200 mA high-speed saturated NPN switch (TO-18). Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "2N2369", "RF", "fast"]
 designator_prefix = "Q"
 

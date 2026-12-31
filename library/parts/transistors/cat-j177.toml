@@ -3,7 +3,7 @@ schema = 1
 id = "j177"
 name = "J177"
 category = "Transistors"
-description = "30 V low-Vp P-channel JFET (TO-92). Behavioural SPICE JFET approximation."
+description = "30 V low-Vp P-channel JFET (TO-92). Package pins d=1, g=2, s=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "p-channel", "audio"]
 designator_prefix = "J"
 

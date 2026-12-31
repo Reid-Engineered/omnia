@@ -3,7 +3,7 @@ schema = 1
 id = "2n5088"
 name = "2N5088"
 category = "Transistors"
-description = "30 V 50 mA high-gain low-noise NPN transistor. Generic SPICE approximation."
+description = "30 V 50 mA high-gain low-noise NPN transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "2N5088", "low-noise", "audio"]
 designator_prefix = "Q"
 

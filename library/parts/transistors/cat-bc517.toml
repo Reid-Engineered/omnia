@@ -3,7 +3,7 @@ schema = 1
 id = "bc517"
 name = "BC517"
 category = "Transistors"
-description = "30 V 1 A NPN Darlington transistor (TO-92). Behavioural SPICE macromodel."
+description = "30 V 1 A NPN Darlington transistor (TO-92). Package pins c=1, b=2, e=3; other makers may order the leads differently. Behavioural SPICE macromodel."
 tags = ["transistor", "bjt", "behavioural-model", "darlington", "npn", "TO-92"]
 designator_prefix = "Q"
 

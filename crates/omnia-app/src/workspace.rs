@@ -3685,7 +3685,7 @@ impl Workspace {
     }
 
     /// Starts interactive placement for a specific catalog part `source_id` chosen from the
-    /// Component Library Browser (`PD7`, `U5.2`, `UINV5`).
+    /// Component Library Browser or an "In use" row (`PD7`, `U5.2`, `UINV5`).
     pub fn place_catalog_part(
         &mut self,
         source_id: Arc<str>,
@@ -5656,9 +5656,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &CycleSimEngine, _, cx| {
                 this.sim_cycle_engine(cx);
             }))
-            .on_action(cx.listener(|this, action: &PlacePart, window, cx| {
-                this.place_part(action.symbol, window, cx);
-            }))
+            .on_action(cx.listener(
+                |this, action: &PlacePart, window, cx| match &action.source {
+                    Some(source) => this.place_catalog_part(Arc::clone(source), window, cx),
+                    None => this.place_part(action.symbol, window, cx),
+                },
+            ))
             .on_action(cx.listener(|this, _: &PlaceGround, window, cx| {
                 this.place_ground(window, cx);
             }))

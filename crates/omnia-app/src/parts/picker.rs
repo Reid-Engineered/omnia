@@ -45,6 +45,7 @@ use gpui::{
     Window, canvas, div, point, prelude::*, px, svg,
 };
 use omnia_doc::{Doc, SymbolId};
+use omnia_parts::Catalog;
 use omnia_symbols::{SymbolClass, SymbolDef, SymbolLibrary};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -766,13 +767,16 @@ pub struct PickerEntry {
     pub description: &'static str,
 }
 
-/// One row of the "In use" picker: a symbol and how many parts of it the document holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One row of the "In use" picker: a component and how many of it the document holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InUseEntry {
     pub symbol: SymbolId,
-    pub label: &'static str,
+    /// The catalog part the row counts and places, or `None` for the symbol's own row. Parts
+    /// that share a drawing can be different devices, so the symbol alone does not name one.
+    pub source: Option<Arc<str>>,
+    pub label: SharedString,
     pub name: &'static str,
-    pub description: &'static str,
+    pub description: SharedString,
     pub count: usize,
 }
 
@@ -837,18 +841,37 @@ pub fn part_menu(library: &SymbolLibrary) -> Vec<PartMenuGroup> {
         .collect()
 }
 
-/// The symbols already in `doc` with their part counts, by display name then id.
+/// The components already in `doc` with their part counts, by display name, then symbol id, then
+/// catalog id.
+///
+/// The parts the place strip offers, and definitions the built-in catalog does not hold, count
+/// under their symbol. Every other catalog part has its own row, so choosing a row places that
+/// part again.
 ///
 /// The counts sum to [`Doc::part_count`]. A part whose symbol is not in `library` is listed
 /// as "Unknown symbol" rather than dropped, so the sum still holds.
 pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
-    let mut counts: BTreeMap<SymbolId, usize> = BTreeMap::new();
-    for (_, part) in doc.parts() {
-        *counts.entry(part.symbol).or_default() += 1;
+    let catalog = Catalog::builtin();
+    // Looked up once per definition, however many parts share it.
+    let named: BTreeMap<_, _> = doc
+        .part_defs()
+        .filter(|(_, def)| {
+            catalog
+                .is_symbol_default(&def.source_id, def.symbol)
+                .is_some_and(|default| {
+                    !default || library.try_get(def.symbol).is_some_and(browser_only)
+                })
+        })
+        .collect();
+    let mut counts: BTreeMap<(SymbolId, Option<Arc<str>>), (usize, _)> = BTreeMap::new();
+    for (id, part) in doc.parts() {
+        let own = doc.part_def_id(id).and_then(|def| named.get(&def).copied());
+        let key = (part.symbol, own.map(|def| Arc::clone(&def.source_id)));
+        counts.entry(key).or_insert((0, own)).0 += 1;
     }
     let mut entries: Vec<InUseEntry> = counts
         .into_iter()
-        .map(|(symbol, count)| {
+        .map(|((symbol, source), (count, own))| {
             let (label, name, description) = if symbol.index() < library.len() {
                 let def = library.get(symbol);
                 let (_, part) = catalog_part(def);
@@ -856,8 +879,16 @@ pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
             } else {
                 ("Unknown symbol", "", "")
             };
+            let (label, description) = match own {
+                Some(def) => (
+                    Arc::clone(&def.name).into(),
+                    Arc::clone(&def.description).into(),
+                ),
+                None => (label.into(), description.into()),
+            };
             InUseEntry {
                 symbol,
+                source,
                 label,
                 name,
                 description,
@@ -865,7 +896,9 @@ pub fn in_use_entries(doc: &Doc, library: &SymbolLibrary) -> Vec<InUseEntry> {
             }
         })
         .collect();
-    entries.sort_by(|a, b| by_label_then_id((a.label, a.symbol), (b.label, b.symbol)));
+    entries.sort_by(|a, b| {
+        by_label_then_id((&a.label, a.symbol), (&b.label, b.symbol)).then(a.source.cmp(&b.source))
+    });
     entries
 }
 
@@ -1057,13 +1090,24 @@ impl PartPicker {
         self.highlight
     }
 
-    /// The symbols of the open popover's rows, in display order.
-    fn open_rows(&self) -> Vec<SymbolId> {
+    /// What each of the open popover's rows places, in display order.
+    fn open_rows(&self) -> Vec<PlacePart> {
         match self.open {
-            Some(PickerPopover::Category(index)) => {
-                self.categories[index].iter().map(|e| e.symbol).collect()
-            }
-            Some(PickerPopover::InUse) => self.in_use.iter().map(|e| e.symbol).collect(),
+            Some(PickerPopover::Category(index)) => self.categories[index]
+                .iter()
+                .map(|e| PlacePart {
+                    symbol: e.symbol,
+                    source: None,
+                })
+                .collect(),
+            Some(PickerPopover::InUse) => self
+                .in_use
+                .iter()
+                .map(|e| PlacePart {
+                    symbol: e.symbol,
+                    source: e.source.clone(),
+                })
+                .collect(),
             None => Vec::new(),
         }
     }
@@ -1168,8 +1212,8 @@ impl PartPicker {
             }
             Nav::Confirm => {
                 let rows = self.open_rows();
-                if let Some(symbol) = self.highlight.and_then(|row| rows.get(row).copied()) {
-                    self.choose(symbol, window, cx);
+                if let Some(part) = self.highlight.and_then(|row| rows.get(row)) {
+                    self.choose(part, window, cx);
                 }
             }
             Nav::Left | Nav::Right => {}
@@ -1213,9 +1257,9 @@ impl PartPicker {
         }
     }
 
-    /// Chooses `symbol`: closes any open popover and dispatches [`PlacePart`] when placing is
-    /// enabled, else does nothing.
-    fn choose(&mut self, symbol: SymbolId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Chooses `part`: closes any open popover and dispatches it when placing is enabled, else
+    /// does nothing.
+    fn choose(&mut self, part: &PlacePart, window: &mut Window, cx: &mut Context<Self>) {
         // Re-check `enabled` first (UINV5): a disabled row never reaches here, but the flag
         // may have flipped since the frame was drawn.
         if !place_part_enabled(self.state.read(cx)) {
@@ -1224,7 +1268,7 @@ impl PartPicker {
         if self.open.is_some() {
             self.dismiss(cx);
         }
-        window.dispatch_action(Box::new(PlacePart { symbol }), cx);
+        window.dispatch_action(Box::new(part.clone()), cx);
     }
 
     /// One part row (concept E, `docs/omnia-5-review.md` item 7): the part's own symbol, its
@@ -1238,7 +1282,7 @@ impl PartPicker {
             description,
             trailing,
             aria,
-            symbol,
+            part,
         } = spec;
         let t = theme::theme(cx);
         let enabled = self.place_enabled;
@@ -1272,7 +1316,7 @@ impl PartPicker {
                     .font_family("Inter")
                     .text_size(px(11.5))
                     .text_color(theme::color(t.text_secondary))
-                    .child(description),
+                    .child(description.clone()),
             );
         }
         let row_el = no_pointer_focus(div().id(SharedString::from(id)))
@@ -1280,7 +1324,7 @@ impl PartPicker {
             .role(Role::MenuItem)
             .aria_label(aria)
             .when(!description.is_empty(), |row| {
-                row.aria_description(description)
+                row.aria_description(description.clone())
             })
             .when(!enabled, |row| row.aria_description("unavailable"))
             .flex_none()
@@ -1318,7 +1362,7 @@ impl PartPicker {
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
                             if this.pressed_row.take() == Some(row) {
-                                this.choose(symbol, window, cx);
+                                this.choose(&part, window, cx);
                             }
                         }),
                     )
@@ -1484,11 +1528,14 @@ impl PartPicker {
                     row,
                     id: format!("picker-place-{}", entry.symbol.0),
                     name: entry.name,
-                    label: entry.label,
-                    description: entry.description,
+                    label: entry.label.into(),
+                    description: entry.description.into(),
                     trailing: None,
                     aria: entry.label.to_owned(),
-                    symbol: entry.symbol,
+                    part: PlacePart {
+                        symbol: entry.symbol,
+                        source: None,
+                    },
                 },
                 cx,
             ));
@@ -1660,13 +1707,19 @@ impl PartPicker {
                     self.part_row(
                         RowSpec {
                             row,
-                            id: format!("picker-in-use-{}", entry.symbol.0),
+                            id: match &entry.source {
+                                Some(source) => format!("picker-in-use-{source}"),
+                                None => format!("picker-in-use-{}", entry.symbol.0),
+                            },
                             name: entry.name,
+                            aria: format!("{}, {} in use", entry.label, entry.count),
                             label: entry.label,
                             description: entry.description,
                             trailing: Some(format!("× {}", entry.count)),
-                            aria: format!("{}, {} in use", entry.label, entry.count),
-                            symbol: entry.symbol,
+                            part: PlacePart {
+                                symbol: entry.symbol,
+                                source: entry.source,
+                            },
                         },
                         cx,
                     )
@@ -1686,12 +1739,12 @@ struct RowSpec {
     id: String,
     /// The library symbol's name, for its thumbnail; empty for an unknown symbol.
     name: &'static str,
-    label: &'static str,
-    description: &'static str,
+    label: SharedString,
+    description: SharedString,
     /// Right-aligned text: the "In use" count.
     trailing: Option<String>,
     aria: String,
-    symbol: SymbolId,
+    part: PlacePart,
 }
 
 /// Moves a row highlight one step through `rows` rows, wrapping; `None` with no rows.
@@ -1922,23 +1975,26 @@ mod tests {
             [
                 InUseEntry {
                     symbol: capacitor,
-                    label: "Capacitor",
+                    source: None,
+                    label: "Capacitor".into(),
                     name: library.get(capacitor).name,
-                    description: catalog_part(library.get(capacitor)).1.description,
+                    description: catalog_part(library.get(capacitor)).1.description.into(),
                     count: 2
                 },
                 InUseEntry {
                     symbol: ground,
-                    label: "Ground",
+                    source: None,
+                    label: "Ground".into(),
                     name: library.get(ground).name,
-                    description: catalog_part(library.get(ground)).1.description,
+                    description: catalog_part(library.get(ground)).1.description.into(),
                     count: 1
                 },
                 InUseEntry {
                     symbol: resistor,
-                    label: "Resistor",
+                    source: None,
+                    label: "Resistor".into(),
                     name: library.get(resistor).name,
-                    description: catalog_part(library.get(resistor)).1.description,
+                    description: catalog_part(library.get(resistor)).1.description.into(),
                     count: 3
                 },
             ]
@@ -1949,6 +2005,48 @@ mod tests {
         assert_eq!(in_use_label(0), "In use · 0 parts");
         assert_eq!(in_use_label(1), "In use · 1 part");
         assert_eq!(in_use_label(11), "In use · 11 parts");
+    }
+
+    /// Parts that share a package drawing are different devices: each has its own row, and a row
+    /// names the part it places (`PINV3`).
+    #[test]
+    fn in_use_rows_name_the_catalog_part_not_its_drawing() {
+        let library = SymbolLibrary::builtin();
+        let catalog = Catalog::builtin();
+        let mut doc = Doc::new();
+        for (slot, id) in ["ir2104", "lm311", "tc4420", "ir2104", "resistor"]
+            .into_iter()
+            .enumerate()
+        {
+            let at = Pt {
+                x: slot as i32 * 64 * omnia_doc::PIN_LATTICE_NM,
+                y: 0,
+            };
+            let name = format!("X{slot}").as_str().into();
+            let source = format!("omnia:{id}");
+            doc.apply(
+                catalog
+                    .place_command(&source, at, Orient::IDENTITY, name)
+                    .unwrap(),
+            )
+            .unwrap();
+        }
+        let rows: Vec<_> = in_use_entries(&doc, &library)
+            .into_iter()
+            .map(|e| (e.label.to_string(), e.source, e.count))
+            .collect();
+        let row = |label: &str, source: Option<&str>, count| {
+            (label.to_owned(), source.map(Arc::from), count)
+        };
+        assert_eq!(
+            rows,
+            [
+                row("IR2104", Some("omnia:ir2104"), 2),
+                row("LM311", Some("omnia:lm311"), 1),
+                row("Resistor", None, 1),
+                row("TC4420", Some("omnia:tc4420"), 1),
+            ]
+        );
     }
 
     struct SiblingView {
@@ -2368,8 +2466,13 @@ mod tests {
         );
         // Even a direct call re-checks `enabled` first.
         cx.update(|window, cx| {
-            h.picker
-                .update(cx, |picker, cx| picker.choose(resistor, window, cx))
+            h.picker.update(cx, |picker, cx| {
+                let part = PlacePart {
+                    symbol: resistor,
+                    source: None,
+                };
+                picker.choose(&part, window, cx)
+            })
         });
         cx.run_until_parked();
         assert!(h.placed.borrow().is_empty());

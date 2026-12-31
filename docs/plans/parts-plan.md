@@ -727,20 +727,27 @@ amended decision:
     can show is left out of the catalog until it has one. That is why there are no
     microcontrollers, displays, counters, shift registers, decoders or multiplexers.
     `crates/omnia-parts/tests/pinouts.rs` compares every device of three or more pins with a
-    pinout table recorded from data sheets, separately from the generator.
+    pinout table recorded from data sheets, separately from the generator. Makers order the leads
+    of TO-92 transistors differently (`2N3819`, `J201`, `BF245` and `J174` are known cases), so
+    those descriptions name the order used and say that others exist.
+  - *A placed part is placed again as itself.* "In use" rows count and place the catalog part, not
+    its symbol's default, because parts that share a package drawing are different devices.
   - *One unit per symbol.* A part with several gates, comparators or amplifiers draws and simulates
     the unit on its lowest pins.
   - *Every model has a behaviour test.* `crates/omnia-sim/tests/support/catalog_behaviour.rs` wires
     each modelled part by package pin number into a small circuit and checks what it does: an
     amplifier's gain and output swing, a gate's truth table, a regulator's output, line and
     current limit, a 555's period, a relay's pull-in. `omnia-sim-risc` and `omnia-sim-ngspice` run
-    the same table with the same limits, and a modelled part without a case fails the build.
+    the same table with the same limits, and a modelled part without a case fails the test.
+    `ngspice` also runs it with the circuit's ground 3 V above node 0, because it reads any node
+    named `gnd` as node 0, even inside a subcircuit; models name their ground pin `gndp`.
   - *Known limits.* The models are generic for a device class. Logic gates have no supply pins and
-    run from a fixed internal rail (5 V for 74HC, 74HCT and CD4000, 3.3 V for LVC, 3.5 V high level
-    for 74LS). Op-amp load current is not drawn from the supply pins. Sensors read a fixed ambient.
-    An operating point of a 555 shows its power-up reset state, with the output low. `RIS-C` can
-    fail to find the operating point of a network of many cascaded gates (about 1 in 60 random
-    networks of 4 to 12 gates in development); `ngspice` solved the ones that were compared.
+    run from a fixed internal rail above node 0 (5 V for 74HC, 74HCT and CD4000, 3.3 V for LVC,
+    3.5 V high level for 74LS), so a gate needs its circuit's ground at node 0. Op-amp load current
+    is not drawn from the supply pins. Sensors read a fixed ambient. An operating point of a 555
+    shows its power-up reset state, with the output low. `RIS-C` can fail to find the operating
+    point of a network of many cascaded gates (about 1 in 60 random networks of 4 to 12 gates in
+    development); `ngspice` solved the ones that were compared.
   - *Browser* (`Place > Browse Components…`). Three columns: family, component (under the search
     field), and the selected part's symbol, function and model. It shows only what every definition
     carries, so it has no footprint, manufacturer or link field. Tab cycles the fidelity filter, the

@@ -3,7 +3,7 @@ schema = 1
 id = "2n3819"
 name = "2N3819"
 category = "Transistors"
-description = "25 V VHF/RF N-channel JFET (TO-92). Behavioural SPICE JFET approximation."
+description = "25 V VHF/RF N-channel JFET (TO-92). Package pins d=1, g=2, s=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "RF", "oscillator"]
 designator_prefix = "J"
 

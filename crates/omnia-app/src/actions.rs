@@ -7,6 +7,7 @@
 use crate::theme::ThemeChoice;
 pub use omnia_canvas::keymap::{MirrorHorizontal, MirrorVertical, PlaceWire, Rotate};
 use omnia_doc::SymbolId;
+use std::sync::Arc;
 
 gpui::actions!(
     omnia,
@@ -120,6 +121,8 @@ pub struct ToggleInstrument {
 #[action(namespace = omnia, no_json)]
 pub struct PlacePart {
     pub symbol: SymbolId,
+    /// The catalog part to place, or `None` for the symbol's default part.
+    pub source: Option<Arc<str>>,
 }
 
 /// Top-level menu bar entries in UK2 order.
@@ -2344,15 +2347,13 @@ mod tests {
         assert!(r0.partial_eq(&OpenRecent { index: 0 }));
         assert!(!r0.partial_eq(&r1));
 
-        let p0 = PlacePart {
-            symbol: SymbolId(0),
+        let place = |symbol, source: Option<&str>| PlacePart {
+            symbol: SymbolId(symbol),
+            source: source.map(Arc::from),
         };
-        let p1 = PlacePart {
-            symbol: SymbolId(1),
-        };
-        assert!(p0.partial_eq(&PlacePart {
-            symbol: SymbolId(0)
-        }));
-        assert!(!p0.partial_eq(&p1));
+        let p0 = place(0, None);
+        assert!(p0.partial_eq(&place(0, None)));
+        assert!(!p0.partial_eq(&place(1, None)));
+        assert!(!p0.partial_eq(&place(0, Some("omnia:ir2104"))));
     }
 }

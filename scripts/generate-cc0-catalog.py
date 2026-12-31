@@ -262,6 +262,12 @@ def render_part(
     else:
         pins = pins_override
         assert {n for n, _, _ in pins} == {p["number"] for p in SYMBOLS[symbol]["pins"]}, pid
+    # Makers do not agree on the lead order of TO-92 transistors, so name the one used here.
+    if "(TO-92)" in description and (folder == "transistors" or pid == "tl431"):
+        order = ", ".join(f"{name}={number}" for number, name, _ in sorted(pins))
+        description = description.replace(
+            "(TO-92)", f"(TO-92). Package pins {order}; other makers may order the leads differently"
+        )
     # Validate tag caps (PK7: <= 64 tags, <= 32 bytes each)
     clean_tags: list[str] = []
     seen = set()
@@ -487,7 +493,7 @@ def build_all() -> dict[Path, str]:
         ("smbj18a", "SMBJ18A", "18 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_18V", ["TVS", "ESD", "18V"]),
         ("smbj24a", "SMBJ24A", "24 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_24V", ["TVS", "ESD", "24V"]),
         ("smbj33a", "SMBJ33A", "33 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_33V", ["TVS", "ESD", "33V"]),
-        ("p6ke15a", "P6KE15A", "15 V 600 W axial unidirectional TVS diode", "model", "OM_TVS_UNI_15V", ["TVS", "surge", "15V"]),
+        ("p6ke15a", "P6KE15A", "15 V breakdown 600 W axial unidirectional TVS diode", "model", "OM_TVS_UNI_BR15V", ["TVS", "surge", "15V"]),
         ("smbj5.0ca", "SMBJ5.0CA", "5.0 V 600 W bidirectional TVS protection diode", "subckt", "OM_TVS_BI_5V", ["TVS", "bidirectional", "5V"]),
         ("smbj12ca", "SMBJ12CA", "12 V 600 W bidirectional TVS protection diode", "subckt", "OM_TVS_BI_12V", ["TVS", "bidirectional", "12V"]),
         ("smbj24ca", "SMBJ24CA", "24 V 600 W bidirectional TVS protection diode", "subckt", "OM_TVS_BI_24V", ["TVS", "bidirectional", "24V"]),
@@ -535,9 +541,9 @@ def build_all() -> dict[Path, str]:
             model_file="models/diodes/leds-opto.lib", entry=entry,
         )
     for pid, name, desc, entry, is_def in [
-        ("bb910", "BB910", "VHF hyperabrupt varactor tuning diode (C0 ~55 pF)", "OM_VARICAP_MED", True),
-        ("mv209", "MV209", "General-purpose silicon varicap diode (C0 ~22 pF)", "OM_VARICAP_LOW", False),
-        ("bb139", "BB139", "Wide-ratio AM/FM varactor diode (C0 ~120 pF)", "OM_VARICAP_HIGH", False),
+        ("bb910", "BB910", "VHF hyperabrupt varactor tuning diode (40 pF at 0.5 V, 2.5 pF at 28 V)", "OM_VARICAP_40P", True),
+        ("mv209", "MV209", "VHF tuning varactor diode (29 pF at 3 V, 5 pF at 25 V)", "OM_VARICAP_29P", False),
+        ("bb139", "BB139", "VHF and FM tuning varactor diode (29 pF at 3 V, 5 pF at 25 V)", "OM_VARICAP_29P", False),
     ]:
         add(
             folder="diodes", part_id=pid, name=name, category="Diodes",
@@ -575,12 +581,12 @@ def build_all() -> dict[Path, str]:
         ("s8050", "S8050", "25 V 700 mA general-purpose NPN transistor (TO-92)", "NPN", "OM_NPN_SS_SW", ["S8050", "700mA"]),
         ("ss9013", "SS9013", "25 V 500 mA audio/driver NPN transistor (TO-92)", "NPN", "OM_NPN_SS_SW", ["SS9013", "audio"]),
         ("ss9014", "SS9014", "45 V 100 mA low-noise NPN transistor (TO-92)", "NPN", "OM_NPN_LN", ["SS9014", "low-noise"]),
-        ("2n5088", "2N5088", "30 V 50 mA high-gain low-noise NPN transistor", "NPN", "OM_NPN_LN", ["2N5088", "low-noise", "audio"]),
-        ("2sc1815", "2SC1815", "50 V 150 mA audio frequency NPN transistor", "NPN", "OM_NPN_LN", ["2SC1815", "audio"]),
+        ("2n5088", "2N5088", "30 V 50 mA high-gain low-noise NPN transistor (TO-92)", "NPN", "OM_NPN_LN", ["2N5088", "low-noise", "audio"]),
+        ("2sc1815", "2SC1815", "50 V 150 mA audio frequency NPN transistor (TO-92)", "NPN", "OM_NPN_LN", ["2SC1815", "audio"]),
         ("2n5551", "2N5551", "160 V 600 mA high-voltage NPN transistor (TO-92)", "NPN", "OM_NPN_HV", ["2N5551", "high-voltage"]),
         ("mpsa42", "MPSA42", "300 V 500 mA high-voltage NPN transistor (TO-92)", "NPN", "OM_NPN_HV", ["MPSA42", "300V", "high-voltage"]),
-        ("2n2369", "2N2369", "15 V 200 mA high-speed saturated NPN switch", "NPN", "OM_NPN_RF", ["2N2369", "RF", "fast"]),
-        ("mpsh10", "MPSH10", "25 V 650 MHz VHF/UHF RF NPN transistor", "NPN", "OM_NPN_RF", ["MPSH10", "RF", "VHF"]),
+        ("2n2369", "2N2369", "15 V 200 mA high-speed saturated NPN switch (TO-18)", "NPN", "OM_NPN_RF", ["2N2369", "RF", "fast"]),
+        ("mpsh10", "MPSH10", "25 V 650 MHz VHF/UHF RF NPN transistor (TO-92)", "NPN", "OM_NPN_RF", ["MPSH10", "RF", "VHF"]),
         ("bd139", "BD139", "80 V 1.5 A medium-power NPN transistor (TO-126)", "NPN", "OM_NPN_MED", ["BD139", "medium-power", "TO-126"]),
         ("tip31c", "TIP31C", "100 V 3 A power NPN transistor (TO-220)", "NPN", "OM_NPN_MED", ["TIP31C", "power", "TO-220"]),
         ("tip41c", "TIP41C", "100 V 6 A power NPN transistor (TO-220)", "NPN", "OM_NPN_MED", ["TIP41C", "power", "TO-220"]),
@@ -596,8 +602,8 @@ def build_all() -> dict[Path, str]:
         ("bc327-40", "BC327-40", "45 V 800 mA high-gain PNP transistor (TO-92)", "PNP", "OM_PNP_LN", ["BC327", "high-gain"]),
         ("s8550", "S8550", "25 V 700 mA general-purpose PNP transistor (TO-92)", "PNP", "OM_PNP_SS_SW", ["S8550", "700mA"]),
         ("ss9015", "SS9015", "45 V 100 mA low-noise PNP transistor (TO-92)", "PNP", "OM_PNP_LN", ["SS9015", "low-noise"]),
-        ("2n5087", "2N5087", "50 V 50 mA high-gain low-noise PNP transistor", "PNP", "OM_PNP_LN", ["2N5087", "low-noise", "audio"]),
-        ("2sa1015", "2SA1015", "50 V 150 mA audio frequency PNP transistor", "PNP", "OM_PNP_LN", ["2SA1015", "audio"]),
+        ("2n5087", "2N5087", "50 V 50 mA high-gain low-noise PNP transistor (TO-92)", "PNP", "OM_PNP_LN", ["2N5087", "low-noise", "audio"]),
+        ("2sa1015", "2SA1015", "50 V 150 mA audio frequency PNP transistor (TO-92)", "PNP", "OM_PNP_LN", ["2SA1015", "audio"]),
         ("2n5401", "2N5401", "150 V 600 mA high-voltage PNP transistor (TO-92)", "PNP", "OM_PNP_HV", ["2N5401", "high-voltage"]),
         ("mpsa92", "MPSA92", "300 V 500 mA high-voltage PNP transistor (TO-92)", "PNP", "OM_PNP_HV", ["MPSA92", "300V", "high-voltage"]),
         ("bd140", "BD140", "80 V 1.5 A medium-power PNP transistor (TO-126)", "PNP", "OM_PNP_MED", ["BD140", "medium-power", "TO-126"]),
@@ -1352,7 +1358,7 @@ def build_all() -> dict[Path, str]:
         ("buzzer-active-5v", "Active Buzzer 5V", "5 V self-oscillating magnetic buzzer (160 Ohm)", "Audio-COM-Buzzer", "OM_BUZZER_ACTIVE", False, "LS", ["buzzer", "5V", "audio"]),
         ("speaker-8r", "Speaker 8 Ohm", "8 Ohm dynamic loudspeaker (7.2 Ohm + 0.6 mH voice coil)", "Audio-COM-Loudspeaker", "OM_SPEAKER_8R", True, "LS", ["speaker", "8ohm", "audio"]),
         ("speaker-4r", "Speaker 4 Ohm", "4 Ohm dynamic loudspeaker (3.6 Ohm + 0.4 mH voice coil)", "Audio-COM-Loudspeaker", "OM_SPEAKER_4R", False, "LS", ["speaker", "4ohm", "audio"]),
-        ("mic-electret", "Electret Microphone", "2-terminal electret condenser microphone capsule", "Audio-IEEE-Microphone", "OM_MIC_ELECTRET", True, "MK", ["microphone", "electret", "audio"]),
+        ("mic-electret", "Electret Microphone", "2-terminal electret condenser microphone capsule (0.3 mA)", "Audio-IEEE-Microphone", "OM_MIC_ELECTRET", True, "MK", ["microphone", "electret", "audio"]),
         ("lamp-5v", "Indicator Lamp 5V", "5 V 100 mA miniature filament indicator lamp (50 Ohm)", "Miscellaneous-COM-Lamp-Indicator", "OM_LAMP_5V", True, "LA", ["lamp", "indicator", "5V"]),
         ("lamp-12v", "Indicator Lamp 12V", "12 V 100 mA panel indicator lamp (120 Ohm)", "Miscellaneous-COM-Lamp-Indicator", "OM_LAMP_12V", False, "LA", ["lamp", "indicator", "12V"]),
     ]:

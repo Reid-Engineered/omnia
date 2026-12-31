@@ -3,7 +3,7 @@ schema = 1
 id = "bc327-25"
 name = "BC327-25"
 category = "Transistors"
-description = "45 V 800 mA PNP transistor, gain group 25 (TO-92). Generic SPICE approximation."
+description = "45 V 800 mA PNP transistor, gain group 25 (TO-92). Package pins c=1, b=2, e=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "BC327", "800mA"]
 designator_prefix = "Q"
 

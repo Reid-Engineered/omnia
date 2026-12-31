@@ -14,8 +14,8 @@
 .model OM_REG_NPN NPN(IS=1e-14 BF=100 VAF=100 RE=0.5)
 
 * 78xx, +5 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_5V in gnd out
-Vref nr gnd 5.0
+.subckt OM_REG_78_5V in gndp out
+Vref nr gndp 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -27,13 +27,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1200
-Rb out gnd 100k
+Rq in gndp 1200
+Rb out gndp 100k
 .ends OM_REG_78_5V
 
 * 78xx, +6 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_6V in gnd out
-Vref nr gnd 6.0
+.subckt OM_REG_78_6V in gndp out
+Vref nr gndp 6.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -45,13 +45,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1300
-Rb out gnd 100k
+Rq in gndp 1300
+Rb out gndp 100k
 .ends OM_REG_78_6V
 
 * 78xx, +8 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_8V in gnd out
-Vref nr gnd 8.0
+.subckt OM_REG_78_8V in gndp out
+Vref nr gndp 8.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -63,13 +63,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1500
-Rb out gnd 100k
+Rq in gndp 1500
+Rb out gndp 100k
 .ends OM_REG_78_8V
 
 * 78xx, +9 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_9V in gnd out
-Vref nr gnd 9.0
+.subckt OM_REG_78_9V in gndp out
+Vref nr gndp 9.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -81,13 +81,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1600
-Rb out gnd 100k
+Rq in gndp 1600
+Rb out gndp 100k
 .ends OM_REG_78_9V
 
 * 78xx, +12 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_12V in gnd out
-Vref nr gnd 12.0
+.subckt OM_REG_78_12V in gndp out
+Vref nr gndp 12.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -99,13 +99,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1900
-Rb out gnd 100k
+Rq in gndp 1900
+Rb out gndp 100k
 .ends OM_REG_78_12V
 
 * 78xx, +15 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_15V in gnd out
-Vref nr gnd 15.0
+.subckt OM_REG_78_15V in gndp out
+Vref nr gndp 15.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -117,13 +117,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 2200
-Rb out gnd 100k
+Rq in gndp 2200
+Rb out gndp 100k
 .ends OM_REG_78_15V
 
 * 78xx, +18 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_18V in gnd out
-Vref nr gnd 18.0
+.subckt OM_REG_78_18V in gndp out
+Vref nr gndp 18.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -135,13 +135,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 2500
-Rb out gnd 100k
+Rq in gndp 2500
+Rb out gndp 100k
 .ends OM_REG_78_18V
 
 * 78xx, +24 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_78_24V in gnd out
-Vref nr gnd 24.0
+.subckt OM_REG_78_24V in gndp out
+Vref nr gndp 24.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.36
@@ -153,13 +153,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 3100
-Rb out gnd 100k
+Rq in gndp 3100
+Rb out gndp 100k
 .ends OM_REG_78_24V
 
 * 78Lxx, +5 V, 100 mA class (1.7 V dropout, 150 mA limit)
-.subckt OM_REG_78L_5V in gnd out
-Vref nr gnd 5.0
+.subckt OM_REG_78L_5V in gndp out
+Vref nr gndp 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.06
@@ -171,13 +171,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 8k
-Rb out gnd 100k
+Rq in gndp 8k
+Rb out gndp 100k
 .ends OM_REG_78L_5V
 
 * 78Lxx, +9 V, 100 mA class (1.7 V dropout, 150 mA limit)
-.subckt OM_REG_78L_9V in gnd out
-Vref nr gnd 9.0
+.subckt OM_REG_78L_9V in gndp out
+Vref nr gndp 9.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.06
@@ -189,13 +189,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 12k
-Rb out gnd 100k
+Rq in gndp 12k
+Rb out gndp 100k
 .ends OM_REG_78L_9V
 
 * 78Lxx, +12 V, 100 mA class (1.7 V dropout, 150 mA limit)
-.subckt OM_REG_78L_12V in gnd out
-Vref nr gnd 12.0
+.subckt OM_REG_78L_12V in gndp out
+Vref nr gndp 12.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 2.06
@@ -207,13 +207,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 15k
-Rb out gnd 100k
+Rq in gndp 15k
+Rb out gndp 100k
 .ends OM_REG_78L_12V
 
 * 79xx, -5 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_79_5V in gnd out
-Vref gnd nr 5.0
+.subckt OM_REG_79_5V in gndp out
+Vref gndp nr 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nc nd 2.36
@@ -225,13 +225,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass out in ni 0 0.01
-Rq in gnd 5k
-Rb out gnd 100k
+Rq in gndp 5k
+Rb out gndp 100k
 .ends OM_REG_79_5V
 
 * 79xx, -12 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_79_12V in gnd out
-Vref gnd nr 12.0
+.subckt OM_REG_79_12V in gndp out
+Vref gndp nr 12.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nc nd 2.36
@@ -243,13 +243,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass out in ni 0 0.01
-Rq in gnd 12k
-Rb out gnd 100k
+Rq in gndp 12k
+Rb out gndp 100k
 .ends OM_REG_79_12V
 
 * 79xx, -15 V, 1 A class (2 V dropout, 1.5 A limit)
-.subckt OM_REG_79_15V in gnd out
-Vref gnd nr 15.0
+.subckt OM_REG_79_15V in gndp out
+Vref gndp nr 15.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nc nd 2.36
@@ -261,13 +261,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass out in ni 0 0.01
-Rq in gnd 15k
-Rb out gnd 100k
+Rq in gndp 15k
+Rb out gndp 100k
 .ends OM_REG_79_15V
 
 * 79L05, -5 V, 100 mA class
-.subckt OM_REG_79L_5V in gnd out
-Vref gnd nr 5.0
+.subckt OM_REG_79L_5V in gndp out
+Vref gndp nr 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nc nd 2.06
@@ -279,13 +279,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass out in ni 0 0.01
-Rq in gnd 5k
-Rb out gnd 100k
+Rq in gndp 5k
+Rb out gndp 100k
 .ends OM_REG_79L_5V
 
 * 1117 family, +1.8 V, 800 mA to 1 A LDO (1.1 V dropout, 1.2 A limit)
-.subckt OM_REG_1117_1V8 in gnd out
-Vref nr gnd 1.8
+.subckt OM_REG_1117_1V8 in gndp out
+Vref nr gndp 1.8
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 1.46
@@ -297,13 +297,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1.5k
-Rb out gnd 100k
+Rq in gndp 1.5k
+Rb out gndp 100k
 .ends OM_REG_1117_1V8
 
 * 1117 family, +2.5 V, 800 mA to 1 A LDO (1.1 V dropout, 1.2 A limit)
-.subckt OM_REG_1117_2V5 in gnd out
-Vref nr gnd 2.5
+.subckt OM_REG_1117_2V5 in gndp out
+Vref nr gndp 2.5
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 1.46
@@ -315,13 +315,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1.5k
-Rb out gnd 100k
+Rq in gndp 1.5k
+Rb out gndp 100k
 .ends OM_REG_1117_2V5
 
 * 1117 family, +3.3 V, 800 mA to 1 A LDO (1.1 V dropout, 1.2 A limit)
-.subckt OM_REG_1117_3V3 in gnd out
-Vref nr gnd 3.3
+.subckt OM_REG_1117_3V3 in gndp out
+Vref nr gndp 3.3
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 1.46
@@ -333,13 +333,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1.5k
-Rb out gnd 100k
+Rq in gndp 1.5k
+Rb out gndp 100k
 .ends OM_REG_1117_3V3
 
 * 1117 family, +5.0 V, 800 mA to 1 A LDO (1.1 V dropout, 1.2 A limit)
-.subckt OM_REG_1117_5V in gnd out
-Vref nr gnd 5.0
+.subckt OM_REG_1117_5V in gndp out
+Vref nr gndp 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 1.46
@@ -351,13 +351,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1.5k
-Rb out gnd 100k
+Rq in gndp 1.5k
+Rb out gndp 100k
 .ends OM_REG_1117_5V
 
 * LM2940, +5 V, 1 A LDO (0.5 V dropout, 1.6 A limit)
-.subckt OM_REG_2940_5V in gnd out
-Vref nr gnd 5.0
+.subckt OM_REG_2940_5V in gndp out
+Vref nr gndp 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 0.86
@@ -369,13 +369,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 1k
-Rb out gnd 100k
+Rq in gndp 1k
+Rb out gndp 100k
 .ends OM_REG_2940_5V
 
 * MCP1700, +3.3 V, 250 mA micropower LDO (0.18 V dropout, 300 mA limit)
-.subckt OM_REG_1700_3V3 in gnd out
-Vref nr gnd 3.3
+.subckt OM_REG_1700_3V3 in gndp out
+Vref nr gndp 3.3
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 0.54
@@ -387,13 +387,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 3e6
-Rb out gnd 100k
+Rq in gndp 3e6
+Rb out gndp 100k
 .ends OM_REG_1700_3V3
 
 * MCP1700, +5.0 V, 250 mA micropower LDO (0.18 V dropout, 300 mA limit)
-.subckt OM_REG_1700_5V in gnd out
-Vref nr gnd 5.0
+.subckt OM_REG_1700_5V in gndp out
+Vref nr gndp 5.0
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 0.54
@@ -405,13 +405,13 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 3e6
-Rb out gnd 100k
+Rq in gndp 3e6
+Rb out gndp 100k
 .ends OM_REG_1700_5V
 
 * LP2950, +3.3 V, 100 mA LDO (0.38 V dropout, 160 mA limit)
-.subckt OM_REG_2950_3V3 in gnd out
-Vref nr gnd 3.3
+.subckt OM_REG_2950_3V3 in gndp out
+Vref nr gndp 3.3
 Rref nr vreg 1e6
 Edo nd 0 in 0 1.0
 Vdo nd nc 0.74
@@ -423,35 +423,35 @@ Dlim ni nl OM_REG_D
 Vmin nz 0 0.42
 Dmin nz ni OM_REG_D
 Gpass in out ni 0 0.01
-Rq in gnd 60k
-Rb out gnd 100k
+Rq in gndp 60k
+Rb out gndp 100k
 .ends OM_REG_2950_3V3
 
 * AP2112K, +3.3 V, 600 mA LDO with active-high enable (0.25 V dropout, 700 mA limit)
-.subckt OM_REG_2112_3V3 in gnd en out
-Vref nr gnd 3.3
+.subckt OM_REG_2112_3V3 in gndp en out
+Vref nr gndp 3.3
 Rref nr vreg 1e6
-Edo nd 0 in 0 1.0
+Edo nd gndp in gndp 1.0
 Vdo nd nc 0.61
 Ddo vreg nc OM_REG_D
-Ren en gnd 3e6
+Ren en gndp 3e6
 * Below about 1 V on EN, enb rises, pulls the target voltage to ground and turns the pass
-* element off.
-Ven ven gnd 3.0
+* element off. The control node is referred to the gndp pin, which the enable transistors use.
+Ven ven gndp 3.0
 Renb ven enb 100k
-Men enb en gnd gnd OM_REG_N W=4u L=1u
-Cenb enb gnd 1p
-Moff vreg enb gnd gnd OM_REG_N W=1u L=1u
-Mpass ni enb gnd gnd OM_REG_N W=20u L=1u
-Gerr 0 ni vreg out 5e-5
-Rni ni 0 1e8
-Vlim nl 0 70.0
+Men enb en gndp gndp OM_REG_N W=4u L=1u
+Cenb enb gndp 1p
+Moff vreg enb gndp gndp OM_REG_N W=1u L=1u
+Mpass ni enb gndp gndp OM_REG_N W=20u L=1u
+Gerr gndp ni vreg out 5e-5
+Rni ni gndp 1e8
+Vlim nl gndp 70.0
 Dlim ni nl OM_REG_D
-Vmin nz 0 0.42
+Vmin nz gndp 0.42
 Dmin nz ni OM_REG_D
-Gpass in out ni 0 0.01
-Rq in gnd 60k
-Rb out gnd 100k
+Gpass in out ni gndp 0.01
+Rq in gndp 60k
+Rb out gndp 100k
 .ends OM_REG_2112_3V3
 
 * LM317: holds OUT 1.25 V above ADJ (2 V dropout, 2.2 A limit, 50 uA adjust current)

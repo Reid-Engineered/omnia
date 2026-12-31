@@ -3,7 +3,7 @@ schema = 1
 id = "bs250"
 name = "BS250"
 category = "Transistors"
-description = "45 V 180 mA P-channel enhancement MOSFET (TO-92). Generic Level-1 SPICE approximation."
+description = "45 V 180 mA P-channel enhancement MOSFET (TO-92). Package pins d=1, g=2, s=3; other makers may order the leads differently. Generic Level-1 SPICE approximation."
 tags = ["mosfet", "p-channel", "fet", "transistor", "approximate-model", "BS250", "small-signal", "TO-92"]
 designator_prefix = "M"
 

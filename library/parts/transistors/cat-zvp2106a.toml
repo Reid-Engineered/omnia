@@ -3,7 +3,7 @@ schema = 1
 id = "zvp2106a"
 name = "ZVP2106A"
 category = "Transistors"
-description = "60 V 280 mA P-channel enhancement MOSFET (TO-92). Generic Level-1 SPICE approximation."
+description = "60 V 280 mA P-channel enhancement MOSFET (TO-92). Package pins d=1, g=2, s=3; other makers may order the leads differently. Generic Level-1 SPICE approximation."
 tags = ["mosfet", "p-channel", "fet", "transistor", "approximate-model", "ZVP2106A", "small-signal"]
 designator_prefix = "M"
 

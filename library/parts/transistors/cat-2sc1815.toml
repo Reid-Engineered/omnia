@@ -3,7 +3,7 @@ schema = 1
 id = "2sc1815"
 name = "2SC1815"
 category = "Transistors"
-description = "50 V 150 mA audio frequency NPN transistor. Generic SPICE approximation."
+description = "50 V 150 mA audio frequency NPN transistor (TO-92). Package pins e=1, c=2, b=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "2SC1815", "audio"]
 designator_prefix = "Q"
 

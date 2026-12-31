@@ -3,7 +3,7 @@ schema = 1
 id = "mpsa13"
 name = "MPSA13"
 category = "Transistors"
-description = "30 V 500 mA NPN small-signal Darlington transistor (TO-92). Behavioural SPICE macromodel."
+description = "30 V 500 mA NPN small-signal Darlington transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Behavioural SPICE macromodel."
 tags = ["transistor", "bjt", "behavioural-model", "darlington", "npn", "high-gain"]
 designator_prefix = "Q"
 

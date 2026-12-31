@@ -41,7 +41,7 @@ pub struct Case {
     checks: Vec<Check>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 enum Check {
     /// Net voltage at a time.
     V(&'static str, f64, f64, f64),
@@ -76,12 +76,6 @@ fn case(
 const MS: f64 = 1e-3;
 const US: f64 = 1e-6;
 
-/// Modelled parts that only have to converge with a finite answer: their job is frequency
-/// response or sound, and their models are plain R, L and C networks.
-const CONVERGE_ONLY: &str = "buzzer-active-5v buzzer-piezo speaker-4r speaker-8r mic-electret \
-    ferrite-120r ferrite-600r ferrite-1k xtal-32k768 xtal-4mhz xtal-8mhz xtal-12mhz xtal-16mhz \
-    xtal-20mhz xtal-25mhz bb139 bb910 mv209";
-
 pub fn cases() -> Vec<Case> {
     let mut c = Vec::new();
     diodes(&mut c);
@@ -95,14 +89,7 @@ pub fn cases() -> Vec<Case> {
     switches_and_relays(&mut c);
     drivers(&mut c);
     passives_and_sources(&mut c);
-    case(
-        &mut c,
-        "converges",
-        CONVERGE_ONLY,
-        None,
-        "V in 0 5\nR in x 1k\nU 1=x 2=0",
-        &[V("x", 0.0, -1e-3, 5.001)],
-    );
+    audio_and_frequency(&mut c);
     c
 }
 
@@ -190,9 +177,25 @@ fn diodes(c: &mut Vec<Case>) {
             &[V("x", 0.0, 0.5, 1.0)],
         );
     }
+    // The P6KE number is the breakdown voltage at 1 mA, 5 % either way. It stands off 12.8 V.
+    case(
+        c,
+        "TVS breakdown",
+        "p6ke15a",
+        None,
+        "I 0 x 1m\nU a=0 k=x",
+        &[V("x", 0.0, 14.3, 15.8)],
+    );
+    case(
+        c,
+        "TVS stands off",
+        "p6ke15a",
+        None,
+        "V in 0 12.8\nR in x 1k\nU a=0 k=x",
+        &[V("x", 0.0, 12.75, 12.801)],
+    );
     // A TVS diode stands off its rated voltage and breaks down about 10 to 30 % above it.
-    // The P6KE number is a breakdown voltage.
-    let tvs = "smbj5.0a=5 smbj6.8a=5.8 smbj12a=12 smbj15a=15 p6ke15a=12.8 smbj18a=18 smbj24a=24 \
+    let tvs = "smbj5.0a=5 smbj6.8a=5.8 smbj12a=12 smbj15a=15 smbj18a=18 smbj24a=24 \
         smbj33a=33 smbj5.0ca=5 smbj12ca=12 smbj24ca=24";
     for (id, standoff) in pairs(tvs) {
         let mut decks = vec!["U a=0 k=x"];
@@ -217,6 +220,109 @@ fn diodes(c: &mut Vec<Case>) {
                 &[V("x", 0.0, standoff * 1.02, standoff * 1.45)],
             );
         }
+    }
+}
+
+/// Sound, filter and tuning parts, by the resistance, capacitance or resonance they are named for.
+fn audio_and_frequency(c: &mut Vec<Case>) {
+    // An active buzzer draws about 30 mA from 5 V. A loudspeaker's coil has a little less DC
+    // resistance than its rated impedance.
+    for (id, r, lo, hi) in [
+        ("buzzer-active-5v", 160, 2.45, 2.55),
+        ("speaker-8r", 8, 2.2, 2.55),
+        ("speaker-4r", 4, 2.2, 2.55),
+    ] {
+        case(
+            c,
+            "winding resistance",
+            id,
+            None,
+            &format!("V in 0 5\nR in x {r}\nU 1=x 2=0"),
+            &[V("x", 0.0, lo, hi)],
+        );
+    }
+    // An electret capsule sinks a near constant current of a few hundred microamps.
+    for volts in [3, 9] {
+        case(
+            c,
+            "electret supply current",
+            "mic-electret",
+            None,
+            &format!("V in 0 {volts}\nR in x 2.2k\nU 1=x 2=0"),
+            &[I("1", 0.0, 0.2e-3, 0.5e-3)],
+        );
+    }
+    case(
+        c,
+        "piezo capacitance",
+        "buzzer-piezo",
+        Some(22.0 * US),
+        "P in 0 0 5 2u 10n 1u 1 2\nR in x 1k\nU 1=x 2=0",
+        &[V("x", 22.0 * US, 2.9, 3.4)],
+    );
+    // Fed 1 V at 100 MHz through its rated impedance, a bead leaves about half of it (0.7 V if
+    // the bead were purely reactive), and it passes DC.
+    for (id, r) in pairs("ferrite-120r=120 ferrite-600r=600 ferrite-1k=1000") {
+        case(
+            c,
+            "ferrite impedance at 100 MHz",
+            id,
+            Some(100e-9),
+            &format!("S in 0 1 100meg\nR in x {r}\nU 1=x 2=0"),
+            &[Peak("x", 60e-9, 0.4, 0.65)],
+        );
+        case(
+            c,
+            "ferrite passes direct current",
+            id,
+            None,
+            "I 0 x 100m\nU 1=x 2=0",
+            &[V("x", 0.0, 0.005, 0.08)],
+        );
+    }
+    // Discharged from 5 V to 0, a crystal rings at its series resonance: about 10 cycles in 10 periods.
+    let crystals = "xtal-32k768=32768 xtal-4mhz=4e6 xtal-8mhz=8e6 xtal-12mhz=12e6 xtal-16mhz=16e6 \
+        xtal-20mhz=20e6 xtal-25mhz=25e6";
+    for (id, hertz) in pairs(crystals) {
+        let period = 1.0 / hertz;
+        let load = if hertz < 1e5 { "100k" } else { "1k" };
+        case(
+            c,
+            "crystal resonance",
+            id,
+            Some(12.0 * period),
+            &format!(
+                "P in 0 5 0 {} {} 1u 1 2\nR in x {load}\nU 1=x 2=0",
+                period,
+                period * 1e-2
+            ),
+            &[Rises("x", 0.0, 2.0 * period, 9, 11)],
+        );
+    }
+    // Stepped by 0.4 V about its bias through a resistor, a varactor moves 63 % in one time
+    // constant.
+    for (ids, bias, farads) in [
+        ("mv209 bb139", 3.0, 29e-12),
+        ("mv209 bb139", 25.0, 5e-12),
+        ("bb910", 0.5, 40e-12),
+        ("bb910", 28.0, 2.5e-12),
+    ] {
+        let tau = 1e5 * farads;
+        case(
+            c,
+            "varactor capacitance",
+            ids,
+            Some(1.1 * tau),
+            &format!(
+                "P in 0 {} {} {} {} 1u 1 2\nR in x 100k\nU 1=0 2=x",
+                bias - 0.2,
+                bias + 0.2,
+                tau * 0.1,
+                tau * 1e-2
+            ),
+            // One time constant after the step, for a capacitance within 12 %.
+            &[V("x", 1.1 * tau, bias + 0.035, bias + 0.072)],
+        );
     }
 }
 
@@ -590,6 +696,19 @@ fn regulators(c: &mut Vec<Case>) {
         None,
         "V in 0 -9\nR o adj 240\nR adj 0 720\nR o 0 100\nU in=in adj=adj out=o",
         &[V("o", 0.0, -5.12, -4.95), I("in", 0.0, -0.058, -0.054)],
+    );
+    // The same shutdown with the part's ground 3 V above the simulator's reference node.
+    case(
+        c,
+        "enable pin on a raised ground",
+        "ap2112k-3.3",
+        Some(3.0 * MS),
+        "V g 0 3\nV in g 5\nR o g 66\nP en g 0 3 1m 1u 1u 5m 10m\nU in=in gnd=g en=en out=o",
+        &[
+            V("o", 0.5 * MS, 2.999, 3.05),
+            V("o", 3.0 * MS, 6.23, 6.37),
+            I("in", 3.0 * MS, 0.0499, 0.052),
+        ],
     );
     let enable = "V in 0 5\nR o 0 66\nP en 0 0 3 1m 1u 1u 5m 10m\nU in=in gnd=0 en=en out=o";
     case(
@@ -1338,8 +1457,15 @@ fn expanded(catalog: &Catalog) -> Vec<Case> {
 }
 
 /// Runs one of `shards` equal slices of the table and reports every failing case. Parts that share
-/// a symbol, a simulation binding and a test circuit are the same circuit, so it runs once.
+/// a symbol, a simulation binding, a test circuit and its limits are the same case, so it runs once.
 pub fn run(engine: &dyn SimEngine, shard: usize, shards: usize) {
+    run_raised(engine, shard, shards, 0.0);
+}
+
+/// [`run`] with the circuit's ground `raised` volts above the simulator's reference node, so that a
+/// model which measures from node 0 instead of its own ground pin fails. The logic gates are left
+/// out when it is not zero: they have no supply pins and run from a fixed rail above node 0.
+pub fn run_raised(engine: &dyn SimEngine, shard: usize, shards: usize, raised: f64) {
     let catalog = Catalog::builtin();
     let symbols = SymbolLibrary::builtin();
     let parts = modelled_parts(&catalog);
@@ -1347,14 +1473,23 @@ pub fn run(engine: &dyn SimEngine, shard: usize, shards: usize) {
     let mut failures = Vec::new();
     let mut ran = 0;
     for case in expanded(&catalog) {
+        if raised != 0.0 && ["74", "sn74", "cd4"].iter().any(|p| case.id.starts_with(p)) {
+            continue;
+        }
         let sim = format!("{:?}", embedded(&catalog, &case.id).sim);
-        if !seen.insert((parts[&case.id].clone(), sim, case.name, case.deck.clone()))
-            || seen.len() % shards != shard
+        let limits = format!("{:?} {:?}", case.stop, case.checks);
+        if !seen.insert((
+            parts[&case.id].clone(),
+            sim,
+            case.name,
+            case.deck.clone(),
+            limits,
+        )) || seen.len() % shards != shard
         {
             continue;
         }
         ran += 1;
-        if let Err(problem) = run_case(engine, &catalog, &symbols, &case) {
+        if let Err(problem) = run_case(engine, &catalog, &symbols, &case, raised) {
             failures.push(format!("{} / {}: {problem}", case.id, case.name));
         }
     }
@@ -1370,6 +1505,8 @@ struct Bench<'a> {
     catalog: &'a Catalog,
     doc: Doc,
     placed: i32,
+    /// The label of a deck's net `0`.
+    ground: &'static str,
 }
 
 impl Bench<'_> {
@@ -1392,7 +1529,7 @@ impl Bench<'_> {
 
     fn join(&mut self, part: PartId, pin: usize, net: &str) {
         let at = self.doc.pins(part).unwrap()[pin];
-        let text = if net == "0" { "gnd" } else { net };
+        let text = if net == "0" { self.ground } else { net };
         self.doc
             .apply(Command::AddLabel(Label {
                 at,
@@ -1456,14 +1593,23 @@ fn run_case(
     catalog: &Catalog,
     symbols: &SymbolLibrary,
     case: &Case,
+    raised: f64,
 ) -> Result<(), String> {
     let mut bench = Bench {
         catalog,
         doc: Doc::new(),
         placed: 0,
+        ground: if raised == 0.0 { "gnd" } else { "raised" },
     };
     let ground = bench.place("omnia:ground", "", None);
-    bench.join(ground, 0, "0");
+    if raised == 0.0 {
+        bench.join(ground, 0, "0");
+    } else {
+        bench.join(ground, 0, "reference");
+        let lift = bench.place("omnia:vsource-dc", "V99", Some(&raised.to_string()));
+        bench.join(lift, 0, "0");
+        bench.join(lift, 1, "reference");
+    }
     let mut dut = None;
     for (index, line) in case.deck.lines().enumerate() {
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -1579,7 +1725,7 @@ fn run_case(
     for check in &case.checks {
         match *check {
             V(net, t, lo, hi) => {
-                let v = at(samples(&format!("v_{net}")), t);
+                let v = at(samples(&format!("v_{net}")), t) - raised;
                 if !(lo..=hi).contains(&v) {
                     problems.push(format!(
                         "V({net}) at {t:.3e} s is {v:.5}, not {lo:.4}..{hi:.4}"
@@ -1601,7 +1747,9 @@ fn run_case(
                 let trace = samples(&format!("v_{net}"));
                 let n = trace
                     .windows(2)
-                    .filter(|w| w[0].t >= from && w[0].y < level && w[1].y >= level)
+                    .filter(|w| {
+                        w[0].t >= from && w[0].y - raised < level && w[1].y - raised >= level
+                    })
                     .count();
                 if !(lo..=hi).contains(&n) {
                     problems.push(format!("V({net}) rose {n} times, not {lo}..{hi}"));
@@ -1611,7 +1759,7 @@ fn run_case(
                 let peak = samples(&format!("v_{net}"))
                     .iter()
                     .filter(|s| s.t >= from)
-                    .map(|s| s.y)
+                    .map(|s| s.y - raised)
                     .fold(f64::NEG_INFINITY, f64::max);
                 if !(lo..=hi).contains(&peak) {
                     problems.push(format!("V({net}) peaks at {peak:.4}, not {lo}..{hi}"));

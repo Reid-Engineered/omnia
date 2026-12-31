@@ -3,7 +3,7 @@ schema = 1
 id = "p6ke15a"
 name = "P6KE15A"
 category = "Diodes"
-description = "15 V 600 W axial unidirectional TVS diode. Generic SPICE approximation."
+description = "15 V breakdown 600 W axial unidirectional TVS diode. Generic SPICE approximation."
 tags = ["diode", "protection", "approximate-model", "TVS", "surge", "15V"]
 designator_prefix = "D"
 
@@ -24,7 +24,7 @@ role = "passive"
 kind = "model"
 spice_prefix = "D"
 file = "models/diodes/zener-tvs.lib"
-entry = "OM_TVS_UNI_15V"
+entry = "OM_TVS_UNI_BR15V"
 pins = ["1", "2"]
 
 [license]

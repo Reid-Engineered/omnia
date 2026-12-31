@@ -3,7 +3,7 @@ schema = 1
 id = "ss9013"
 name = "SS9013"
 category = "Transistors"
-description = "25 V 500 mA audio/driver NPN transistor (TO-92). Generic SPICE approximation."
+description = "25 V 500 mA audio/driver NPN transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "SS9013", "audio"]
 designator_prefix = "Q"
 

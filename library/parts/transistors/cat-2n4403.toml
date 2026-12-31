@@ -3,7 +3,7 @@ schema = 1
 id = "2n4403"
 name = "2N4403"
 category = "Transistors"
-description = "40 V 600 mA general-purpose PNP transistor (TO-92). Generic SPICE approximation."
+description = "40 V 600 mA general-purpose PNP transistor (TO-92). Package pins e=1, b=2, c=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "pnp", "transistor", "approximate-model", "2N4403", "switching"]
 designator_prefix = "Q"
 

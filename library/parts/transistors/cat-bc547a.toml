@@ -3,7 +3,7 @@ schema = 1
 id = "bc547a"
 name = "BC547A"
 category = "Transistors"
-description = "45 V 100 mA NPN transistor, gain group A (TO-92). Generic SPICE approximation."
+description = "45 V 100 mA NPN transistor, gain group A (TO-92). Package pins c=1, b=2, e=3; other makers may order the leads differently. Generic SPICE approximation."
 tags = ["bjt", "npn", "transistor", "approximate-model", "BC547", "small-signal"]
 designator_prefix = "Q"
 

@@ -1421,3 +1421,12 @@ fn sd1_modelled_catalog_parts_behave_in_ngspice_3_of_4() {
 fn sd1_modelled_catalog_parts_behave_in_ngspice_4_of_4() {
     run_catalog(3);
 }
+
+/// ngspice reads a node named `gnd` as node 0 even inside a subcircuit, so a model that uses the
+/// name for its own ground pin passes every grounded circuit and fails here.
+#[test]
+fn sd1_catalog_models_measure_from_their_own_ground_pin() {
+    if let Some(engine) = live_engine(SolverOptions::default()) {
+        catalog_behaviour::run_raised(&engine, 0, 1, 3.0);
+    }
+}

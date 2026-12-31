@@ -3,7 +3,7 @@ schema = 1
 id = "bb910"
 name = "BB910"
 category = "Diodes"
-description = "VHF hyperabrupt varactor tuning diode (C0 ~55 pF). Generic SPICE approximation."
+description = "VHF hyperabrupt varactor tuning diode (40 pF at 0.5 V, 2.5 pF at 28 V). Generic SPICE approximation."
 tags = ["diode", "varicap", "varactor", "tuning", "approximate-model"]
 designator_prefix = "D"
 
@@ -25,7 +25,7 @@ role = "passive"
 kind = "model"
 spice_prefix = "D"
 file = "models/diodes/leds-opto.lib"
-entry = "OM_VARICAP_MED"
+entry = "OM_VARICAP_40P"
 pins = ["1", "2"]
 
 [license]

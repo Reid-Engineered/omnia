@@ -56,6 +56,8 @@ pub enum MenuEntry {
     /// Place > Part: a symbol row that dispatches [`PlacePart`] (U4.2's list).
     Part {
         symbol: SymbolId,
+        /// The catalog part to place, or `None` for the symbol's default.
+        source: Option<Arc<str>>,
         label: SharedString,
     },
     /// A submenu; disabled when it has no rows (UD2: empty categories are disabled).
@@ -118,6 +120,7 @@ pub fn menu_entries(
                     .iter()
                     .map(|entry| MenuEntry::Part {
                         symbol: entry.symbol,
+                        source: None,
                         label: entry.label.into(),
                     })
                     .collect(),
@@ -131,6 +134,7 @@ pub fn menu_entries(
                 .iter()
                 .map(|entry| MenuEntry::Part {
                     symbol: entry.symbol,
+                    source: entry.source.clone(),
                     label: format!("{} \u{b7} {}", entry.label, entry.count).into(),
                 })
                 .collect(),
@@ -535,7 +539,10 @@ impl MenuBar {
                 return;
             }
             MenuEntry::Action(spec) => (spec.build)(),
-            MenuEntry::Part { symbol, .. } => Box::new(PlacePart { symbol: *symbol }),
+            MenuEntry::Part { symbol, source, .. } => Box::new(PlacePart {
+                symbol: *symbol,
+                source: source.clone(),
+            }),
             MenuEntry::Separator => return,
         };
         self.activations += 1;

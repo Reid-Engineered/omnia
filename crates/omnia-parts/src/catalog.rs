@@ -851,6 +851,15 @@ impl Catalog {
             .map(|entry| Arc::new(entry.to_part_def()))
     }
 
+    /// Whether the built-in part `source_id` is the default of `symbol` (`PD11`); `None` when no
+    /// built-in part of that id uses the symbol. Reads metadata only.
+    pub fn is_symbol_default(&self, source_id: &str, symbol: SymbolId) -> Option<bool> {
+        self.builtins
+            .iter()
+            .find(|entry| entry.source_id == source_id && entry.symbol == symbol)
+            .map(|entry| entry.symbol_default)
+    }
+
     /// Resolves `source_id` and returns its validated [`EmbeddedPartDef`] anchored to the built-in
     /// symbol's geometry via [`SymbolLibrary::try_get`] (`PD8`, `PD9`, `PD10`).
     pub fn to_embedded(&self, source_id: &str) -> Result<Arc<EmbeddedPartDef>, LibraryError> {

@@ -3,7 +3,7 @@ schema = 1
 id = "2n7000"
 name = "2N7000"
 category = "Transistors"
-description = "60 V 200 mA N-channel logic-level MOSFET (TO-92). Generic Level-1 SPICE approximation."
+description = "60 V 200 mA N-channel logic-level MOSFET (TO-92). Package pins s=1, g=2, d=3; other makers may order the leads differently. Generic Level-1 SPICE approximation."
 tags = ["mosfet", "n-channel", "fet", "transistor", "approximate-model", "2N7000", "small-signal", "TO-92"]
 designator_prefix = "M"
 
