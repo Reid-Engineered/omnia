@@ -28,7 +28,7 @@ role = "passive"
 [sim]
 kind = "subckt"
 file = "models/transistors/mosfet-families.lib"
-entry = "OM_NMOS_PWR_STD"
+entry = "OM_MOS_IRF540N"
 pins = ["2", "1", "3"]
 
 [license]

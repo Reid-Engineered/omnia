@@ -28,7 +28,7 @@ role = "passive"
 [sim]
 kind = "subckt"
 file = "models/transistors/mosfet-families.lib"
-entry = "OM_PMOS_SMD_LL"
+entry = "OM_MOS_AO3401A"
 pins = ["3", "1", "2"]
 
 [license]

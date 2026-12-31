@@ -3,40 +3,137 @@
 * Built from SPICE primitives supported by both ngspice and RIS-C.
 
 * Each JFET is a depletion MOSFET whose bulk is the gate, so that its junctions are the gate's own
-* and an off device blocks both polarities between drain and source.
+* and an off device blocks both polarities between drain and source. Its pinch-off voltage and
+* zero-bias current lie inside the part's rated ranges.
 .model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)
 
-* Low-Idss N-channel JFET approximation (J201 class, Vp ~-0.8 V, Idss ~0.6 mA)
-.model OM_NJFET_LOW_MOD NMOS(LEVEL=1 VTO=-0.8 KP=1.8m LAMBDA=0.01 RD=15 RS=15 CGSO=4p CGDO=2p)
-.subckt OM_NJFET_LOW d g s
-M1 d g s g OM_NJFET_LOW_MOD
+* J201: pinch-off -0.8 V, zero-bias current 0.5 mA
+.model OM_JFET_J201_M NMOS(LEVEL=1 VTO=-0.8 KP=1.56m LAMBDA=0.012 RD=48 RS=48 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J201 d g s
+M1 d g s g OM_JFET_J201_M
 Dgs g s OM_JFET_GATE_D
 Dgd g d OM_JFET_GATE_D
-.ends OM_NJFET_LOW
+.ends OM_JFET_J201
 
-* General-purpose N-channel JFET approximation (2N5457 / J202 / BF245A class, Vp ~-1.8 V, Idss ~3 mA)
-.model OM_NJFET_GP_MOD NMOS(LEVEL=1 VTO=-1.8 KP=1.8m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)
-.subckt OM_NJFET_GP d g s
-M1 d g s g OM_NJFET_GP_MOD
+* J202: pinch-off -2 V, zero-bias current 2.2 mA
+.model OM_JFET_J202_M NMOS(LEVEL=1 VTO=-2 KP=1.1m LAMBDA=0.012 RD=27 RS=27 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J202 d g s
+M1 d g s g OM_JFET_J202_M
 Dgs g s OM_JFET_GATE_D
 Dgd g d OM_JFET_GATE_D
-.ends OM_NJFET_GP
+.ends OM_JFET_J202
 
-* High-Idss / RF N-channel JFET approximation (J310 / J309 / 2N5459 / MPF102 / 2N3819 / BF245C class, Vp ~-3.2 V, Idss ~15 mA)
-.model OM_NJFET_HF_MOD NMOS(LEVEL=1 VTO=-3.2 KP=3.0m LAMBDA=0.015 RD=6 RS=6 CGSO=4p CGDO=2p)
-.subckt OM_NJFET_HF d g s
-M1 d g s g OM_NJFET_HF_MOD
+* J309: pinch-off -2.2 V, zero-bias current 19 mA
+.model OM_JFET_J309_M NMOS(LEVEL=1 VTO=-2.2 KP=7.85m LAMBDA=0.012 RD=3.5 RS=3.5 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J309 d g s
+M1 d g s g OM_JFET_J309_M
 Dgs g s OM_JFET_GATE_D
 Dgd g d OM_JFET_GATE_D
-.ends OM_NJFET_HF
+.ends OM_JFET_J309
 
-* P-channel JFET approximation (J174 / J175 / J176 / J177 / 2N5460 class, Vp ~+2.5 V)
-.model OM_PJFET_GP_MOD PMOS(LEVEL=1 VTO=2.5 KP=2.0m LAMBDA=0.015 RD=12 RS=12 CGSO=6p CGDO=3p)
-.subckt OM_PJFET_GP d g s
-M1 d g s g OM_PJFET_GP_MOD
+* J310: pinch-off -3.6 V, zero-bias current 36 mA
+.model OM_JFET_J310_M NMOS(LEVEL=1 VTO=-3.6 KP=5.56m LAMBDA=0.012 RD=3 RS=3 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J310 d g s
+M1 d g s g OM_JFET_J310_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_J310
+
+* 2N5457: pinch-off -1.8 V, zero-bias current 2.9 mA
+.model OM_JFET_2N5457_M NMOS(LEVEL=1 VTO=-1.8 KP=1.79m LAMBDA=0.012 RD=19 RS=19 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_2N5457 d g s
+M1 d g s g OM_JFET_2N5457_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_2N5457
+
+* 2N5458: pinch-off -2.8 V, zero-bias current 5.2 mA
+.model OM_JFET_2N5458_M NMOS(LEVEL=1 VTO=-2.8 KP=1.33m LAMBDA=0.012 RD=16 RS=16 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_2N5458 d g s
+M1 d g s g OM_JFET_2N5458_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_2N5458
+
+* 2N5459: pinch-off -4 V, zero-bias current 9 mA
+.model OM_JFET_2N5459_M NMOS(LEVEL=1 VTO=-4 KP=1.13m LAMBDA=0.012 RD=13 RS=13 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_2N5459 d g s
+M1 d g s g OM_JFET_2N5459_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_2N5459
+
+* 2N3819: pinch-off -3.3 V, zero-bias current 11 mA
+.model OM_JFET_2N3819_M NMOS(LEVEL=1 VTO=-3.3 KP=2.02m LAMBDA=0.012 RD=9 RS=9 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_2N3819 d g s
+M1 d g s g OM_JFET_2N3819_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_2N3819
+
+* MPF102: pinch-off -3 V, zero-bias current 9 mA
+.model OM_JFET_MPF102_M NMOS(LEVEL=1 VTO=-3 KP=2m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_MPF102 d g s
+M1 d g s g OM_JFET_MPF102_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_MPF102
+
+* BF245A: pinch-off -1.7 V, zero-bias current 4 mA
+.model OM_JFET_BF245A_M NMOS(LEVEL=1 VTO=-1.7 KP=2.77m LAMBDA=0.012 RD=13 RS=13 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_BF245A d g s
+M1 d g s g OM_JFET_BF245A_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_BF245A
+
+* BF245B: pinch-off -2.6 V, zero-bias current 10 mA
+.model OM_JFET_BF245B_M NMOS(LEVEL=1 VTO=-2.6 KP=2.96m LAMBDA=0.012 RD=7.8 RS=7.8 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_BF245B d g s
+M1 d g s g OM_JFET_BF245B_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_BF245B
+
+* BF245C: pinch-off -4.5 V, zero-bias current 17 mA
+.model OM_JFET_BF245C_M NMOS(LEVEL=1 VTO=-4.5 KP=1.68m LAMBDA=0.012 RD=7.9 RS=7.9 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_BF245C d g s
+M1 d g s g OM_JFET_BF245C_M
+Dgs g s OM_JFET_GATE_D
+Dgd g d OM_JFET_GATE_D
+.ends OM_JFET_BF245C
+
+* J174: pinch-off 5.6 V, zero-bias current 45 mA
+.model OM_JFET_J174_M PMOS(LEVEL=1 VTO=5.6 KP=2.87m LAMBDA=0.012 RD=3.7 RS=3.7 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J174 d g s
+M1 d g s g OM_JFET_J174_M
 Dgs s g OM_JFET_GATE_D
 Dgd d g OM_JFET_GATE_D
-.ends OM_PJFET_GP
+.ends OM_JFET_J174
+
+* J175: pinch-off 4.5 V, zero-bias current 28 mA
+.model OM_JFET_J175_M PMOS(LEVEL=1 VTO=4.5 KP=2.77m LAMBDA=0.012 RD=4.8 RS=4.8 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J175 d g s
+M1 d g s g OM_JFET_J175_M
+Dgs s g OM_JFET_GATE_D
+Dgd d g OM_JFET_GATE_D
+.ends OM_JFET_J175
+
+* J176: pinch-off 2.5 V, zero-bias current 10 mA
+.model OM_JFET_J176_M PMOS(LEVEL=1 VTO=2.5 KP=3.2m LAMBDA=0.012 RD=7.5 RS=7.5 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J176 d g s
+M1 d g s g OM_JFET_J176_M
+Dgs s g OM_JFET_GATE_D
+Dgd d g OM_JFET_GATE_D
+.ends OM_JFET_J176
+
+* J177: pinch-off 1.5 V, zero-bias current 4.5 mA
+.model OM_JFET_J177_M PMOS(LEVEL=1 VTO=1.5 KP=4m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)
+.subckt OM_JFET_J177 d g s
+M1 d g s g OM_JFET_J177_M
+Dgs s g OM_JFET_GATE_D
+Dgd d g OM_JFET_GATE_D
+.ends OM_JFET_J177
 
 * SCRs. M1 conducts while its gate `ctl` is above 0.3 V. Current in the gate junction Dg raises
 * `ctl`, and so does anode current above the holding current, so a part that has been fired stays

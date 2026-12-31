@@ -29,7 +29,7 @@ role = "passive"
 [sim]
 kind = "subckt"
 file = "models/transistors/mosfet-families.lib"
-entry = "OM_PMOS_SS"
+entry = "OM_MOS_BSS84"
 pins = ["3", "1", "2"]
 
 [license]

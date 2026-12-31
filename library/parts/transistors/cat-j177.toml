@@ -28,7 +28,7 @@ role = "passive"
 [sim]
 kind = "subckt"
 file = "models/transistors/jfet-thyristor.lib"
-entry = "OM_PJFET_GP"
+entry = "OM_JFET_J177"
 pins = ["3", "2", "1"]
 
 [license]

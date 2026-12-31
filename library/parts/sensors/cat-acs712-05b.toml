@@ -3,7 +3,7 @@ schema = 1
 id = "acs712-05b"
 name = "ACS712-05B"
 category = "Sensors"
-description = "+/-5 A Hall-effect linear current sensor (185 mV/A around Vcc/2). Whole 8-pin package. Behavioural SPICE model."
+description = "+/-5 A Hall-effect linear current sensor (185 mV/A around Vcc/2 at 5 V). Whole 8-pin package. Behavioural SPICE model."
 tags = ["sensor", "behavioural-model", "current", "hall", "ACS712"]
 designator_prefix = "U"
 

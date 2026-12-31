@@ -755,10 +755,13 @@ amended decision:
     run from a fixed internal rail above node 0 (5 V for 74HC, 74HCT and CD4000, 3.3 V for LVC,
     3.5 V high level for 74LS), so a gate needs its circuit's ground at node 0. Op-amp load current
     is not drawn from the supply pins. Sensors read a fixed ambient, and fuses never open on an overload; those parts
-    are classified `Approximate` and their descriptions say so. A diode or MOSFET family breaks
-    down at one voltage, above the highest rating in the family, so a circuit that exceeds a lower
-    rating shows no fault; bipolar transistors, JFETs and thyristors have no breakdown. A MOSFET's
-    on-resistance is its family's, inside each part's maximum. Op-amps have their own bandwidth and
+    are classified `Approximate` and their descriptions say so. Each MOSFET and JFET has its own
+    model, fitted to data-sheet on-resistance, threshold or zero-bias current, but not to gate charge
+    or switching times. A MOSFET breaks down a fifth above its rating. A diode family breaks down at
+    one voltage, above the highest rating in the family, so a circuit that exceeds a lower rating
+    shows no fault; bipolar transistors, JFETs and thyristors have no breakdown. The ACS712's
+    sensitivity is the one at a 5 V supply and does not follow the supply as the real part's does.
+    The 74LS flip-flop loses output swing above about 15 MHz. Op-amps have their own bandwidth and
     supply current, but no slew rate, offset or noise. An operating point of a 555
     shows its power-up reset state, with the output low, and one of an SCR or TRIAC shows it blocking
     unless its gate is driven; they latch in a transient run, and a fast-rising voltage does not

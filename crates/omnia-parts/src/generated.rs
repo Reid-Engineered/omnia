@@ -27,16 +27,19 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_NPN_RF NPN(IS=1e-14 BF=100 BR=3 VAF=80 IKF=0.05 RB=10 RC=2.0 RE=0.5 CJE=3p CJC=1.5p TF=0.15n TR=10n)\n",
     ".model OM_PNP_SS_SW PNP(IS=1.5e-14 BF=200 BR=4 VAF=85 IKF=0.4 RB=8 RC=0.8 RE=0.25 CJE=22p CJC=9p TF=0.5n TR=70n)\n",
     ".model OM_NPN_PWR NPN(IS=2e-12 BF=55 BR=3 VAF=70 IKF=5.0 RB=1.0 RC=0.10 RE=0.03 CJE=300p CJC=120p TF=35n TR=800n)\n",
-    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_NJFET_HF_MOD NMOS(LEVEL=1 VTO=-3.2 KP=3.0m LAMBDA=0.015 RD=6 RS=6 CGSO=4p CGDO=2p)\n.subckt OM_NJFET_HF d g s\nM1 d g s g OM_NJFET_HF_MOD\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_NJFET_HF\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_2N3819_M NMOS(LEVEL=1 VTO=-3.3 KP=2.02m LAMBDA=0.012 RD=9 RS=9 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_2N3819 d g s\nM1 d g s g OM_JFET_2N3819_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_2N3819\n",
     ".model OM_NPN_SS_GP NPN(IS=1e-14 BF=180 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)\n",
     ".model OM_PNP_SS_GP PNP(IS=1e-14 BF=180 BR=4 VAF=90 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=10p CJC=5p TF=0.45n TR=60n)\n",
     ".model OM_SCR_G D(IS=1e-14 N=1)\n.model OM_SCR_CL D(IS=1e-12 N=1)\n.model OM_SCR_A D(IS=1e-12 N=1)\n.model OM_SCR_M NMOS(LEVEL=1 VTO=0.3 KP=3000 LAMBDA=0)\n.model OM_SCR_FB SW(RON=1 ROFF=1e6 VT=0.5)\n.model OM_SCR_OP SW(RON=1e6 ROFF=1 VT=0.5)\n.subckt OM_SCR_SENS a k g\nRon a ax 0.35\nDa ax nx OM_SCR_A\nRda ax nx 5e6\nVs nx d 0\nRdk d k 5e6\nM1 d ctl k k OM_SCR_M W=1u L=1u\nFh k fb Vs 0.013\nSfb fb ctl lt k OM_SCR_FB\nSop fb k lt k OM_SCR_OP\nRc ctl k 30k\nCc ctl k 1n\nDc ctl k OM_SCR_CL\nVlt lt k PULSE(0 1 100n 100n 100n 1e6 2e6)\nRg g n1 100\nRgk n1 k 10k\nVg n1 ng 0\nDg ng k OM_SCR_G\nFg k ctl Vg 1\nRleak a k 1e7\n.ends OM_SCR_SENS\n",
     ".model OM_PNP_LN PNP(IS=1e-14 BF=400 BR=5 VAF=100 IKF=0.1 RB=15 RC=2.0 RE=0.5 CJE=10p CJC=5p TF=0.45n TR=55n)\n",
     ".model OM_NPN_LN NPN(IS=1e-14 BF=420 BR=5 VAF=110 IKF=0.1 RB=15 RC=2.0 RE=0.5 CJE=9p CJC=4p TF=0.35n TR=45n)\n",
     ".model OM_PNP_HV PNP(IS=8e-15 BF=110 BR=3 VAF=140 IKF=0.2 RB=12 RC=2.5 RE=0.5 CJE=16p CJC=6p TF=0.7n TR=100n)\n",
-    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_NJFET_GP_MOD NMOS(LEVEL=1 VTO=-1.8 KP=1.8m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)\n.subckt OM_NJFET_GP d g s\nM1 d g s g OM_NJFET_GP_MOD\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_NJFET_GP\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_2N5457_M NMOS(LEVEL=1 VTO=-1.8 KP=1.79m LAMBDA=0.012 RD=19 RS=19 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_2N5457 d g s\nM1 d g s g OM_JFET_2N5457_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_2N5457\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_2N5458_M NMOS(LEVEL=1 VTO=-2.8 KP=1.33m LAMBDA=0.012 RD=16 RS=16 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_2N5458 d g s\nM1 d g s g OM_JFET_2N5458_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_2N5458\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_2N5459_M NMOS(LEVEL=1 VTO=-4 KP=1.13m LAMBDA=0.012 RD=13 RS=13 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_2N5459 d g s\nM1 d g s g OM_JFET_2N5459_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_2N5459\n",
     ".model OM_NPN_HV NPN(IS=8e-15 BF=120 BR=3 VAF=150 IKF=0.2 RB=12 RC=2.5 RE=0.5 CJE=15p CJC=5p TF=0.6n TR=90n)\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_SS_MOD NMOS(LEVEL=1 VTO=1.8 KP=0.22 LAMBDA=0.015 RD=0.8 RS=0.6 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.subckt OM_NMOS_SS d g s\nM1 d g s s OM_NMOS_SS_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_SS\n",
+    ".model OM_MOS_2N7000_M NMOS(LEVEL=1 VTO=1.9 KP=0.39 LAMBDA=0.01 RS=3.6 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_2N7000_D D(IS=1e-11 N=1.3 RS=1 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_2N7000 d g s\nM1 d g s s OM_MOS_2N7000_M\nD1 s d OM_MOS_2N7000_D\n.ends OM_MOS_2N7000\n",
+    ".model OM_MOS_2N7002_M NMOS(LEVEL=1 VTO=1.9 KP=0.28 LAMBDA=0.01 RS=5.4 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_2N7002_D D(IS=1e-11 N=1.3 RS=0.67 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_2N7002 d g s\nM1 d g s s OM_MOS_2N7002_M\nD1 s d OM_MOS_2N7002_D\n.ends OM_MOS_2N7002\n",
     ".model OM_PNP_PWR PNP(IS=2e-12 BF=50 BR=3 VAF=65 IKF=5.0 RB=1.0 RC=0.10 RE=0.03 CJE=320p CJC=130p TF=40n TR=900n)\n",
     ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO6_CTR50 a k e c b\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0025\nRbe b e 1e6\nRiso k e 1e11\n.ends OM_OPTO6_CTR50\n",
     ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO6_CTR130 a k e c b\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0065\nRbe b e 1e6\nRiso k e 1e11\n.ends OM_OPTO6_CTR130\n",
@@ -83,8 +86,8 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)\n.subckt OM_REG_1117_3V3 in gndp out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nMq in gndp gndp gndp OM_REG_IQ W=5u L=1u\nRb out gndp 100k\n.ends OM_REG_1117_3V3\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)\n.subckt OM_REG_1117_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nMq in gndp gndp gndp OM_REG_IQ W=5u L=1u\nRb out gndp 100k\n.ends OM_REG_1117_5V\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_1117_ADJ in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 1.46\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 120.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_1117_ADJ\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_SMD_LL_MOD NMOS(LEVEL=1 VTO=1.0 KP=12.0 LAMBDA=0.01 RD=0.02 RS=0.015 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.subckt OM_NMOS_SMD_LL d g s\nM1 d g s s OM_NMOS_SMD_LL_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_SMD_LL\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_PMOS_SMD_LL_MOD PMOS(LEVEL=1 VTO=-1.0 KP=8.0 LAMBDA=0.01 RD=0.035 RS=0.020 CGSO=280p CGDO=100p CBD=160p CBS=160p)\n.subckt OM_PMOS_SMD_LL d g s\nM1 d g s s OM_PMOS_SMD_LL_MOD\nD1 d s OM_BODY_DIODE\n.ends OM_PMOS_SMD_LL\n",
+    ".model OM_MOS_AO3400A_M NMOS(LEVEL=1 VTO=1 KP=30 LAMBDA=0.01 RS=0.017 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_AO3400A_D D(IS=1e-11 N=1.3 RS=0.035 CJO=120p BV=36 IBV=100u)\n.subckt OM_MOS_AO3400A d g s\nM1 d g s s OM_MOS_AO3400A_M\nD1 s d OM_MOS_AO3400A_D\n.ends OM_MOS_AO3400A\n",
+    ".model OM_MOS_AO3401A_M PMOS(LEVEL=1 VTO=-1 KP=17 LAMBDA=0.01 RS=0.032 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_AO3401A_D D(IS=1e-11 N=1.3 RS=0.05 CJO=120p BV=36 IBV=100u)\n.subckt OM_MOS_AO3401A d g s\nM1 d g s s OM_MOS_AO3401A_M\nD1 d s OM_MOS_AO3401A_D\n.ends OM_MOS_AO3401A\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_N NMOS(LEVEL=1 VTO=0.8 KP=1m LAMBDA=0.02)\n.subckt OM_REG_2112_3V3 in gndp en out\nVref nr gndp 3.3\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 0.61\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nRen en gndp 3e6\n* Below about 1 V on EN, enb rises, pulls the target voltage to ground and turns the pass\n* element off. The control node is referred to the gndp pin, which the enable transistors use.\nVen ven gndp 3.0\nRenb ven enb 100k\nMen enb en gndp gndp OM_REG_N W=4u L=1u\nCenb enb gndp 1p\nMoff vreg enb gndp gndp OM_REG_N W=1u L=1u\nMpass ni enb gndp gndp OM_REG_N W=20u L=1u\nGerr gndp ni vreg out 5e-5\nRni ni gndp 1e8\nVlim nl gndp 70.0\nDlim ni nl OM_REG_D\nVmin nz gndp 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni gndp 0.01\n* 55 uA while enabled, none in shutdown\nRq in nq 90k\nMq nq en gndp gndp OM_REG_N W=4u L=1u\nRb out gndp 1e7\n.ends OM_REG_2112_3V3\n",
     ".model OM_SIG_LOWLEAK D(IS=1.2e-11 N=1.65 RS=1.2 CJO=2p VJ=0.75 M=0.33 TT=800n BV=85 IBV=1u)\n",
     ".subckt OM_BATT_LIION_1S pos neg\nVemf n1 neg 3.7\nRint pos n1 0.05\n.ends OM_BATT_LIION_1S\n",
@@ -112,12 +115,17 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_NPN_SS_C NPN(IS=1e-14 BF=600 BR=4 VAF=100 IKF=0.15 RB=10 RC=1.5 RE=0.5 CJE=8p CJC=4p TF=0.35n TR=50n)\n",
     ".model OM_NPN_MED NPN(IS=5e-13 BF=85 BR=3 VAF=80 IKF=1.5 RB=2.5 RC=0.25 RE=0.08 CJE=80p CJC=30p TF=12n TR=300n)\n",
     ".model OM_PNP_MED PNP(IS=5e-13 BF=80 BR=3 VAF=75 IKF=1.5 RB=2.5 RC=0.25 RE=0.08 CJE=90p CJC=35p TF=15n TR=350n)\n",
-    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_NJFET_LOW_MOD NMOS(LEVEL=1 VTO=-0.8 KP=1.8m LAMBDA=0.01 RD=15 RS=15 CGSO=4p CGDO=2p)\n.subckt OM_NJFET_LOW d g s\nM1 d g s g OM_NJFET_LOW_MOD\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_NJFET_LOW\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_BF245A_M NMOS(LEVEL=1 VTO=-1.7 KP=2.77m LAMBDA=0.012 RD=13 RS=13 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_BF245A d g s\nM1 d g s g OM_JFET_BF245A_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_BF245A\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_BF245B_M NMOS(LEVEL=1 VTO=-2.6 KP=2.96m LAMBDA=0.012 RD=7.8 RS=7.8 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_BF245B d g s\nM1 d g s g OM_JFET_BF245B_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_BF245B\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_BF245C_M NMOS(LEVEL=1 VTO=-4.5 KP=1.68m LAMBDA=0.012 RD=7.9 RS=7.9 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_BF245C d g s\nM1 d g s g OM_JFET_BF245C_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_BF245C\n",
     ".model BJT_NPN_GP NPN(\n+ IS=1e-14 BF=200 NF=1.0 VAF=100 IKF=0.2\n+ BR=5 NR=1.0 RB=10 RC=1.0 RE=0.5\n+ CJE=20e-12 VJE=0.75 MJE=0.35 TF=400e-12\n+ CJC=8e-12 VJC=0.75 MJC=0.33 TR=50e-9)\n",
     ".model BJT_PNP_GP PNP(\n+ IS=1e-14 BF=180 NF=1.0 VAF=80 IKF=0.1\n+ BR=4 NR=1.0 RB=10 RC=1.0 RE=0.5\n+ CJE=20e-12 VJE=0.75 MJE=0.35 TF=450e-12\n+ CJC=8e-12 VJC=0.75 MJC=0.33 TR=50e-9)\n",
     ".model OM_PHOTODIODE_MOD D(IS=2e-11 N=1.2 RS=8.0 CJO=45p VJ=0.6 M=0.5 TT=15n BV=60 IBV=10u)\n.subckt OM_PHOTODIODE a k\nD1 a k OM_PHOTODIODE_MOD\nRsh a k 1e8\n.ends OM_PHOTODIODE\n",
     ".model OM_NPN_LN NPN(IS=1e-14 BF=420 BR=5 VAF=110 IKF=0.1 RB=15 RC=2.0 RE=0.5 CJE=9p CJC=4p TF=0.35n TR=45n)\n.subckt OM_PHOTOTRANS c b e\nQ1 c b e OM_NPN_LN\nIph c b 10u\nRbe b e 100k\n.ends OM_PHOTOTRANS\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_PMOS_SS_MOD PMOS(LEVEL=1 VTO=-2.0 KP=0.10 LAMBDA=0.015 RD=1.5 RS=1.0 CGSO=28p CGDO=14p CBD=22p CBS=22p)\n.subckt OM_PMOS_SS d g s\nM1 d g s s OM_PMOS_SS_MOD\nD1 d s OM_BODY_DIODE\n.ends OM_PMOS_SS\n",
+    ".model OM_MOS_BS170_M NMOS(LEVEL=1 VTO=1.9 KP=0.09 LAMBDA=0.01 RS=2.5 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_BS170_D D(IS=1e-11 N=1.3 RS=0.4 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_BS170 d g s\nM1 d g s s OM_MOS_BS170_M\nD1 s d OM_MOS_BS170_D\n.ends OM_MOS_BS170\n",
+    ".model OM_MOS_BS250_M PMOS(LEVEL=1 VTO=-2.2 KP=0.034 LAMBDA=0.01 RS=7.1 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_BS250_D D(IS=1e-11 N=1.3 RS=1.1 CJO=120p BV=54 IBV=100u)\n.subckt OM_MOS_BS250 d g s\nM1 d g s s OM_MOS_BS250_M\nD1 d s OM_MOS_BS250_D\n.ends OM_MOS_BS250\n",
+    ".model OM_MOS_BSS138_M NMOS(LEVEL=1 VTO=1.2 KP=0.12 LAMBDA=0.01 RS=1.8 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_BSS138_D D(IS=1e-11 N=1.3 RS=0.91 CJO=120p BV=60 IBV=100u)\n.subckt OM_MOS_BSS138 d g s\nM1 d g s s OM_MOS_BSS138_M\nD1 s d OM_MOS_BSS138_D\n.ends OM_MOS_BSS138\n",
+    ".model OM_MOS_BSS84_M PMOS(LEVEL=1 VTO=-1.6 KP=0.11 LAMBDA=0.01 RS=5.1 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_BSS84_D D(IS=1e-11 N=1.3 RS=1.5 CJO=120p BV=60 IBV=100u)\n.subckt OM_MOS_BSS84 d g s\nM1 d g s s OM_MOS_BSS84_M\nD1 d s OM_MOS_BSS84_D\n.ends OM_MOS_BSS84\n",
     ".model OM_SCR_G D(IS=1e-14 N=1)\n.model OM_SCR_CL D(IS=1e-12 N=1)\n.model OM_SCR_A_P D(IS=1e-11 N=1)\n.model OM_SCR_M NMOS(LEVEL=1 VTO=0.3 KP=3000 LAMBDA=0)\n.model OM_SCR_FB SW(RON=1 ROFF=1e6 VT=0.5)\n.model OM_SCR_OP SW(RON=1e6 ROFF=1 VT=0.5)\n.subckt OM_TRIAC mt1 mt2 g\nRon1 mt2 a1x 0.02\nDa1 a1x nx1 OM_SCR_A_P\nRda1 a1x nx1 5e6\nVs1 nx1 d1 0\nRdk1 d1 mt1 5e6\nM1 d1 ctl1 mt1 mt1 OM_SCR_M W=1u L=1u\nFh1 mt1 fb1 Vs1 0.002\nSfb1 fb1 ctl1 lt mt1 OM_SCR_FB\nSop1 fb1 mt1 lt mt1 OM_SCR_OP\nRc1 ctl1 mt1 30k\nCc1 ctl1 mt1 1n\nDc1 ctl1 mt1 OM_SCR_CL\nRon2 mt1 a2x 0.02\nDa2 a2x nx2 OM_SCR_A_P\nRda2 a2x nx2 5e6\nVs2 nx2 d2 0\nRdk2 d2 mt2 5e6\nM2 d2 ctl2 mt2 mt2 OM_SCR_M W=1u L=1u\nFh2 mt2 fb2 Vs2 0.002\nSfb2 fb2 ctl2 lt mt1 OM_SCR_FB\nSop2 fb2 mt2 lt mt1 OM_SCR_OP\nRc2 ctl2 mt2 30k\nCc2 ctl2 mt2 1n\nDc2 ctl2 mt2 OM_SCR_CL\nVlt lt mt1 PULSE(0 1 100n 100n 100n 1e6 2e6)\nRg g n1 47\nRgk n1 mt1 470\nDgp n1 gp OM_SCR_G\nVgp gp mt1 0\nDgn gn n1 OM_SCR_G\nVgn mt1 gn 0\nFp1 mt1 ctl1 Vgp 0.05\nFn1 mt1 ctl1 Vgn 0.05\nFp2 mt2 ctl2 Vgp 0.05\nFn2 mt2 ctl2 Vgn 0.05\nRleak mt1 mt2 1e7\n.ends OM_TRIAC\n",
     ".model OM_SCR_G D(IS=1e-14 N=1)\n.model OM_SCR_CL D(IS=1e-12 N=1)\n.model OM_SCR_A_P D(IS=1e-11 N=1)\n.model OM_SCR_M NMOS(LEVEL=1 VTO=0.3 KP=3000 LAMBDA=0)\n.model OM_SCR_FB SW(RON=1 ROFF=1e6 VT=0.5)\n.model OM_SCR_OP SW(RON=1e6 ROFF=1 VT=0.5)\n.subckt OM_SCR_STD a k g\nRon a ax 0.02\nDa ax nx OM_SCR_A_P\nRda ax nx 5e6\nVs nx d 0\nRdk d k 5e6\nM1 d ctl k k OM_SCR_M W=1u L=1u\nFh k fb Vs 0.002\nSfb fb ctl lt k OM_SCR_FB\nSop fb k lt k OM_SCR_OP\nRc ctl k 30k\nCc ctl k 1n\nDc ctl k OM_SCR_CL\nVlt lt k PULSE(0 1 100n 100n 100n 1e6 2e6)\nRg g n1 20\nRgk n1 k 200\nVg n1 ng 0\nDg ng k OM_SCR_G\nFg k ctl Vg 0.05\nRleak a k 1e7\n.ends OM_SCR_STD\n",
     ".subckt OM_BUZZER_ACTIVE p n\nRcoil p n1 160\nLcoil n1 n 2m\n.ends OM_BUZZER_ACTIVE\n",
@@ -167,12 +175,14 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_IN_CD4000 NMOS(LEVEL=1 VTO=2.05 KP=2m LAMBDA=0.3)\n.model OM_IP_CD4000 PMOS(LEVEL=1 VTO=1.95 KP=2m LAMBDA=0.3)\n.model OM_ON_CD4000 NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_CD4000 PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_AND_CD4000 a b y\nVdd vdd 0 5.0\nV1 v1 0 1.0\nRina a 0 1e7\nRinb b 0 1e7\nRzna na y 1e9\nM1 na a v1 v1 OM_IP_CD4000 W=1u L=1u\nM2 na a 0 0 OM_IN_CD4000 W=1u L=1u\nRznb nb y 1e9\nM3 nb b v1 v1 OM_IP_CD4000 W=1u L=1u\nM4 nb b 0 0 OM_IN_CD4000 W=1u L=1u\nRu u 0 1000\nG1 0 u na 0 0.003\nG2 0 u nb 0 0.003\nM5 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u\nM6 y u 0 0 OM_ON_CD4000 W=1.471u L=1u\nCy y 0 50p\n.ends OM_GATE_AND_CD4000\n",
     ".model OM_LCH NMOS(LEVEL=1 VTO=0.0 KP=10m LAMBDA=0)\n.model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_ON_CD4000 NMOS(LEVEL=1 VTO=1.3 KP=1m LAMBDA=0.05)\n.model OM_OP_CD4000 PMOS(LEVEL=1 VTO=-3.3 KP=1m LAMBDA=0.05)\n.subckt OM_GATE_SCHMITT_NAND_CD4000 a b y\nVdd vdd 0 5.0\nV1 v1 0 1.0\nRina a 0 1e7\nRinb b 0 1e7\nVhf hf 0 0.5\nVpor por 0 PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMrqa qa por hf 0 OM_POR W=0.05u L=1u\nCqa qa 0 20p\nGkqa 0 qa qa hf 0.0001\nRzqa qa y 1e9\nMaqa qa qa v1 0 OM_LCH W=1u L=1u\nMbqa 0 0 qa 0 OM_LCH W=1u L=1u\nGqai 0 qa a 0 0.0001\nIqat qa 0 DC 0.00024\nIqak 0 qa PULSE(0 5u 0 5n 5n 1u 1e6)\nMrqb qb por hf 0 OM_POR W=0.05u L=1u\nCqb qb 0 20p\nGkqb 0 qb qb hf 0.0001\nRzqb qb y 1e9\nMaqb qb qb v1 0 OM_LCH W=1u L=1u\nMbqb 0 0 qb 0 OM_LCH W=1u L=1u\nGqbi 0 qb b 0 0.0001\nIqbt qb 0 DC 0.00024\nIqbk 0 qb PULSE(0 5u 0 5n 5n 1u 1e6)\nRu u 0 1000\nG1 0 u v1 0 -0.003\nG2 0 u qa 0 0.003\nG3 0 u qb 0 0.003\nM1 y u vdd vdd OM_OP_CD4000 W=1.471u L=1u\nM2 y u 0 0 OM_ON_CD4000 W=1.471u L=1u\n.ends OM_GATE_SCHMITT_NAND_CD4000\n",
     ".model DIODE_SIGNAL D(\n+ IS=2.52e-9 N=1.752 RS=0.568 CJO=4e-12 VJ=0.7 M=0.333\n+ TT=20e-9 BV=100 IBV=1e-4)\n",
+    ".model OM_MOS_DMG2302U_M NMOS(LEVEL=1 VTO=0.8 KP=12 LAMBDA=0.01 RS=0.047 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_DMG2302U_D D(IS=1e-11 N=1.3 RS=0.071 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_DMG2302U d g s\nM1 d g s s OM_MOS_DMG2302U_M\nD1 s d OM_MOS_DMG2302U_D\n.ends OM_MOS_DMG2302U\n",
+    ".model OM_MOS_DMG2305UX_M PMOS(LEVEL=1 VTO=-0.75 KP=19 LAMBDA=0.01 RS=0.026 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_DMG2305UX_D D(IS=1e-11 N=1.3 RS=0.048 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_DMG2305UX d g s\nM1 d g s s OM_MOS_DMG2305UX_M\nD1 d s OM_MOS_DMG2305UX_D\n.ends OM_MOS_DMG2305UX\n",
     ".model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)\n.model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=20n)\n.subckt OM_OPTO_CTR130 a k e c\nDled a n_sense OM_OPTO_LED\nVsense n_sense k 0\nQout c b e OM_OPTO_NPN\nFctr e b Vsense 0.0075\nRbe b e 100k\nRiso k e 1e11\n.ends OM_OPTO_CTR130\n",
     ".subckt OM_FERRITE_120R a b\nRdc a n1 0.15\nL1 n1 b 0.25u\nRac n1 b 120\n.ends OM_FERRITE_120R\n",
     ".subckt OM_FERRITE_1K a b\nRdc a n1 0.50\nL1 n1 b 2.2u\nRac n1 b 1000\n.ends OM_FERRITE_1K\n",
     ".subckt OM_FERRITE_600R a b\nRdc a n1 0.35\nL1 n1 b 1.2u\nRac n1 b 600\n.ends OM_FERRITE_600R\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_PMOS_PWR_MOD PMOS(LEVEL=1 VTO=-3.0 KP=6.0 LAMBDA=0.01 RD=0.07 RS=0.04 CGSO=850p CGDO=320p CBD=420p CBS=420p)\n.subckt OM_PMOS_PWR d g s\nM1 d g s s OM_PMOS_PWR_MOD\nD1 d s OM_BODY_DIODE\n.ends OM_PMOS_PWR\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_LL_MOD NMOS(LEVEL=1 VTO=1.6 KP=18.0 LAMBDA=0.008 RD=0.015 RS=0.010 CGSO=900p CGDO=350p CBD=400p CBS=400p)\n.subckt OM_NMOS_PWR_LL d g s\nM1 d g s s OM_NMOS_PWR_LL_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_LL\n",
+    ".model OM_MOS_FQP27P06_M PMOS(LEVEL=1 VTO=-3 KP=2.6 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_FQP27P06_D D(IS=1e-11 N=1.3 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_FQP27P06 d g s\nM1 d g s s OM_MOS_FQP27P06_M\nD1 d s OM_MOS_FQP27P06_D\n.ends OM_MOS_FQP27P06\n",
+    ".model OM_MOS_FQP30N06L_M NMOS(LEVEL=1 VTO=1.7 KP=17 LAMBDA=0.01 RS=0.02 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_FQP30N06L_D D(IS=1e-11 N=1.3 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_FQP30N06L d g s\nM1 d g s s OM_MOS_FQP30N06L_M\nD1 s d OM_MOS_FQP30N06L_D\n.ends OM_MOS_FQP30N06L\n",
     ".model OM_RECT_FAST_1A D(IS=4e-9 N=1.9 RS=0.055 CJO=15p VJ=0.7 M=0.33 TT=250n BV=1100 IBV=10u)\n",
     ".subckt OM_FUSE_1A a b\nRf a b 0.15\n.ends OM_FUSE_1A\n",
     ".subckt OM_FUSE_250MA a b\nRf a b 0.80\n.ends OM_FUSE_250MA\n",
@@ -182,16 +192,35 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_RLY_24V_NO SW(RON=0.05 ROFF=1e8 VT=9.85 VH=5.05)\n.model OM_RLY_24V_NC SW(RON=1e8 ROFF=0.025 VT=9.85 VH=5.05)\n.subckt OM_RELAY_SPDT_24V c1 c2 com nc no\nRcoil c1 n1 1100\nLcoil n1 c2 2.0\nSno1 com no c1 n1 OM_RLY_24V_NO\nSno2 com no n1 c1 OM_RLY_24V_NO\nSnc1 com n2 c1 n1 OM_RLY_24V_NC\nSnc2 n2 nc n1 c1 OM_RLY_24V_NC\n.ends OM_RELAY_SPDT_24V\n",
     ".model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.05 VH=1.05)\n.model OM_RLY_5V_NC SW(RON=1e8 ROFF=0.025 VT=2.05 VH=1.05)\n.subckt OM_RELAY_G5LE_5V c1 c2 com nc no\nRcoil c1 n1 63\nLcoil n1 c2 0.12\nSno1 com no c1 n1 OM_RLY_5V_NO\nSno2 com no n1 c1 OM_RLY_5V_NO\nSnc1 com n2 c1 n1 OM_RLY_5V_NC\nSnc2 n2 nc n1 c1 OM_RLY_5V_NC\n.ends OM_RELAY_G5LE_5V\n",
     ".model OM_RECT_UFAST_1A D(IS=6e-9 N=1.92 RS=0.060 CJO=12p VJ=0.7 M=0.33 TT=55n BV=1100 IBV=10u)\n",
-    ".model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)\n.model OM_555_LCH NMOS(LEVEL=1 VTO=0.7 KP=2.2m LAMBDA=0)\n.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.7 KP=2.2m LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)\n.subckt OM_TIMER_555_CMOS gndp trig out rst ctrl thr dis vcc\nRq vcc gndp 100k\nRdiv1 vcc ctrl 100k\nRdiv2 ctrl vlo 100k\nRdiv3 vlo gndp 100k\nRtrig trig gndp 1e10\nRthr thr gndp 1e10\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* One holding switch is fully on at rest and both are off half way, so solver error on q\n* cannot flip it and it cannot rest half switched.\nCq q gndp 0.02p\nRz q out 1e9\nMup q qb v1 v1 OM_555_LCHP W=1u L=1u\nMdn q qb gndp gndp OM_555_LCH W=1u L=1u\n* THR above the upper threshold clears it. Once the latch moves, the threshold follows it by\n* 1 V, here and at TRIG, so a slow ramp cannot stop half way or turn back. The thresholds that\n* set the timing are those before it moves.\nGt gndp ct thr ctrl 1m\nGth gndp ct v1 q 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 4k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 800\nGsh v1 csh trig vlo 1m\nGsq csh v1 q gndp 1m\nRsh csh v1 1k\nMsh qsh csh v1 v1 OM_555_CMPP W=1u L=1u\nRqsh q qsh 20k\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\n* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.\nRdg qb dg 10k\nCdg dg gndp 25p\nMdis dis dg gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555_CMOS\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_STD_3M5_MOD NMOS(LEVEL=1 VTO=3.0 KP=120 LAMBDA=0.008 RD=0.0014 RS=0.0009 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.subckt OM_NMOS_PWR_STD_3M5 d g s\nM1 d g s s OM_NMOS_PWR_STD_3M5_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_STD_3M5\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_STD_LR_MOD NMOS(LEVEL=1 VTO=3.0 KP=60 LAMBDA=0.008 RD=0.003 RS=0.002 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.subckt OM_NMOS_PWR_STD_LR d g s\nM1 d g s s OM_NMOS_PWR_STD_LR_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_STD_LR\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_STD_MOD NMOS(LEVEL=1 VTO=3.0 KP=14.0 LAMBDA=0.008 RD=0.020 RS=0.010 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.subckt OM_NMOS_PWR_STD d g s\nM1 d g s s OM_NMOS_PWR_STD_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_STD\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_PMOS_PWR_LR_MOD PMOS(LEVEL=1 VTO=-3.0 KP=30 LAMBDA=0.01 RD=0.008 RS=0.004 CGSO=850p CGDO=320p CBD=420p CBS=420p)\n.subckt OM_PMOS_PWR_LR d g s\nM1 d g s s OM_PMOS_PWR_LR_MOD\nD1 d s OM_BODY_DIODE\n.ends OM_PMOS_PWR_LR\n",
-    ".model OM_BODY_DIODE_HV D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=700 IBV=100u)\n.model OM_NMOS_PWR_200V_MOD NMOS(LEVEL=1 VTO=3.2 KP=6 LAMBDA=0.005 RD=0.08 RS=0.04 CGSO=600p CGDO=180p CBD=250p CBS=250p)\n.subckt OM_NMOS_PWR_200V d g s\nM1 d g s s OM_NMOS_PWR_200V_MOD\nD1 s d OM_BODY_DIODE_HV\n.ends OM_NMOS_PWR_200V\n",
-    ".model OM_BODY_DIODE_HV D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=700 IBV=100u)\n.model OM_NMOS_PWR_HV_MOD NMOS(LEVEL=1 VTO=3.2 KP=2.5 LAMBDA=0.005 RD=0.35 RS=0.15 CGSO=600p CGDO=180p CBD=250p CBS=250p)\n.subckt OM_NMOS_PWR_HV d g s\nM1 d g s s OM_NMOS_PWR_HV_MOD\nD1 s d OM_BODY_DIODE_HV\n.ends OM_NMOS_PWR_HV\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_LL_6M5_MOD NMOS(LEVEL=1 VTO=1.8 KP=80 LAMBDA=0.008 RD=0.003 RS=0.002 CGSO=900p CGDO=350p CBD=400p CBS=400p)\n.subckt OM_NMOS_PWR_LL_6M5 d g s\nM1 d g s s OM_NMOS_PWR_LL_6M5_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_LL_6M5\n",
-    ".model OM_BODY_DIODE D(IS=1e-11 N=1.3 RS=0.15 CJO=120p BV=200 IBV=100u)\n.model OM_NMOS_PWR_LL_LR_MOD NMOS(LEVEL=1 VTO=1.6 KP=40 LAMBDA=0.008 RD=0.008 RS=0.005 CGSO=900p CGDO=350p CBD=400p CBS=400p)\n.subckt OM_NMOS_PWR_LL_LR d g s\nM1 d g s s OM_NMOS_PWR_LL_LR_MOD\nD1 s d OM_BODY_DIODE\n.ends OM_NMOS_PWR_LL_LR\n",
-    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_PJFET_GP_MOD PMOS(LEVEL=1 VTO=2.5 KP=2.0m LAMBDA=0.015 RD=12 RS=12 CGSO=6p CGDO=3p)\n.subckt OM_PJFET_GP d g s\nM1 d g s g OM_PJFET_GP_MOD\nDgs s g OM_JFET_GATE_D\nDgd d g OM_JFET_GATE_D\n.ends OM_PJFET_GP\n",
+    ".model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)\n.model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)\n.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)\n.subckt OM_TIMER_555_CMOS gndp trig out rst ctrl thr dis vcc\nRq vcc gndp 100k\nRdiv1 vcc ctrl 100k\nRdiv2 ctrl vlo 100k\nRdiv3 vlo gndp 100k\nRtrig trig gndp 1e10\nRthr thr gndp 1e10\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* One holding switch is fully on at rest and both are off half way, so solver error on q\n* cannot flip it and it cannot rest half switched.\nCq q gndp 0.2p\nRz q out 1e9\nMup q qb v1 v1 OM_555_LCHP W=1u L=1u\nMdn q qb gndp gndp OM_555_LCH W=1u L=1u\n* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by\n* 1 V, so a slow ramp cannot stop half way or turn back.\nGt gndp ct thr ctrl 1m\nGth gndp ct v1 q 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 4k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 800\n* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the\n* threshold must not set the latch again.\nGsh v1 csh trig vlo 1m\nGsq csh v1 q gndp 30u\nRsh csh v1 1k\nMsh qsh csh v1 v1 OM_555_CMPP W=1u L=1u\nRqsh q qsh 8k\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\n* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.\nRdg qb dg 10k\nCdg dg gndp 25p\nMdis dis dg gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555_CMOS\n",
+    ".model OM_MOS_IRF1404_M NMOS(LEVEL=1 VTO=3 KP=46 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF1404_D D(IS=1e-11 N=1.3 CJO=120p BV=48 IBV=100u)\n.subckt OM_MOS_IRF1404 d g s\nM1 d g s s OM_MOS_IRF1404_M\nD1 s d OM_MOS_IRF1404_D\n.ends OM_MOS_IRF1404\n",
+    ".model OM_MOS_IRF3205_M NMOS(LEVEL=1 VTO=3 KP=23 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF3205_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRF3205 d g s\nM1 d g s s OM_MOS_IRF3205_M\nD1 s d OM_MOS_IRF3205_D\n.ends OM_MOS_IRF3205\n",
+    ".model OM_MOS_IRF3710_M NMOS(LEVEL=1 VTO=3 KP=8 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF3710_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF3710 d g s\nM1 d g s s OM_MOS_IRF3710_M\nD1 s d OM_MOS_IRF3710_D\n.ends OM_MOS_IRF3710\n",
+    ".model OM_MOS_IRF4905_M PMOS(LEVEL=1 VTO=-3 KP=9.2 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF4905_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRF4905 d g s\nM1 d g s s OM_MOS_IRF4905_M\nD1 d s OM_MOS_IRF4905_D\n.ends OM_MOS_IRF4905\n",
+    ".model OM_MOS_IRF520N_M NMOS(LEVEL=1 VTO=3 KP=0.92 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF520N_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF520N d g s\nM1 d g s s OM_MOS_IRF520N_M\nD1 s d OM_MOS_IRF520N_D\n.ends OM_MOS_IRF520N\n",
+    ".model OM_MOS_IRF530N_M NMOS(LEVEL=1 VTO=3 KP=2 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF530N_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF530N d g s\nM1 d g s s OM_MOS_IRF530N_M\nD1 s d OM_MOS_IRF530N_D\n.ends OM_MOS_IRF530N\n",
+    ".model OM_MOS_IRF540N_M NMOS(LEVEL=1 VTO=3 KP=4.2 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF540N_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF540N d g s\nM1 d g s s OM_MOS_IRF540N_M\nD1 s d OM_MOS_IRF540N_D\n.ends OM_MOS_IRF540N\n",
+    ".model OM_MOS_IRF640N_M NMOS(LEVEL=1 VTO=3 KP=1.2 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF640N_D D(IS=1e-11 N=1.3 CJO=120p BV=240 IBV=100u)\n.subckt OM_MOS_IRF640N d g s\nM1 d g s s OM_MOS_IRF640N_M\nD1 s d OM_MOS_IRF640N_D\n.ends OM_MOS_IRF640N\n",
+    ".model OM_MOS_IRF740_M NMOS(LEVEL=1 VTO=3.2 KP=0.88 LAMBDA=0.01 RS=0.26 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF740_D D(IS=1e-11 N=1.3 CJO=120p BV=480 IBV=100u)\n.subckt OM_MOS_IRF740 d g s\nM1 d g s s OM_MOS_IRF740_M\nD1 s d OM_MOS_IRF740_D\n.ends OM_MOS_IRF740\n",
+    ".model OM_MOS_IRF840_M NMOS(LEVEL=1 VTO=3.2 KP=0.82 LAMBDA=0.01 RS=0.48 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF840_D D(IS=1e-11 N=1.3 CJO=120p BV=600 IBV=100u)\n.subckt OM_MOS_IRF840 d g s\nM1 d g s s OM_MOS_IRF840_M\nD1 s d OM_MOS_IRF840_D\n.ends OM_MOS_IRF840\n",
+    ".model OM_MOS_IRF9530N_M PMOS(LEVEL=1 VTO=-3 KP=0.92 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF9530N_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF9530N d g s\nM1 d g s s OM_MOS_IRF9530N_M\nD1 d s OM_MOS_IRF9530N_D\n.ends OM_MOS_IRF9530N\n",
+    ".model OM_MOS_IRF9540N_M PMOS(LEVEL=1 VTO=-3 KP=1.6 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF9540N_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRF9540N d g s\nM1 d g s s OM_MOS_IRF9540N_M\nD1 d s OM_MOS_IRF9540N_D\n.ends OM_MOS_IRF9540N\n",
+    ".model OM_MOS_IRF9Z34N_M PMOS(LEVEL=1 VTO=-3 KP=1.8 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRF9Z34N_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRF9Z34N d g s\nM1 d g s s OM_MOS_IRF9Z34N_M\nD1 d s OM_MOS_IRF9Z34N_D\n.ends OM_MOS_IRF9Z34N\n",
+    ".model OM_MOS_IRFZ44N_M NMOS(LEVEL=1 VTO=3 KP=10 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRFZ44N_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRFZ44N d g s\nM1 d g s s OM_MOS_IRFZ44N_M\nD1 s d OM_MOS_IRFZ44N_D\n.ends OM_MOS_IRFZ44N\n",
+    ".model OM_MOS_IRL540N_M NMOS(LEVEL=1 VTO=1.6 KP=16 LAMBDA=0.01 RS=0.027 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRL540N_D D(IS=1e-11 N=1.3 CJO=120p BV=120 IBV=100u)\n.subckt OM_MOS_IRL540N d g s\nM1 d g s s OM_MOS_IRL540N_M\nD1 s d OM_MOS_IRL540N_D\n.ends OM_MOS_IRL540N\n",
+    ".model OM_MOS_IRLB8721_M NMOS(LEVEL=1 VTO=1.8 KP=51 LAMBDA=0.01 RS=0.0044 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRLB8721_D D(IS=1e-11 N=1.3 CJO=120p BV=36 IBV=100u)\n.subckt OM_MOS_IRLB8721 d g s\nM1 d g s s OM_MOS_IRLB8721_M\nD1 s d OM_MOS_IRLB8721_D\n.ends OM_MOS_IRLB8721\n",
+    ".model OM_MOS_IRLML2502_M NMOS(LEVEL=1 VTO=0.8 KP=22 LAMBDA=0.01 RS=0.023 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_IRLML2502_D D(IS=1e-11 N=1.3 RS=0.048 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_IRLML2502 d g s\nM1 d g s s OM_MOS_IRLML2502_M\nD1 s d OM_MOS_IRLML2502_D\n.ends OM_MOS_IRLML2502\n",
+    ".model OM_MOS_IRLML6402_M PMOS(LEVEL=1 VTO=-0.8 KP=15 LAMBDA=0.01 RS=0.033 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_IRLML6402_D D(IS=1e-11 N=1.3 RS=0.054 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_IRLML6402 d g s\nM1 d g s s OM_MOS_IRLML6402_M\nD1 d s OM_MOS_IRLML6402_D\n.ends OM_MOS_IRLML6402\n",
+    ".model OM_MOS_IRLZ34N_M NMOS(LEVEL=1 VTO=1.6 KP=17 LAMBDA=0.01 RS=0.02 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRLZ34N_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRLZ34N d g s\nM1 d g s s OM_MOS_IRLZ34N_M\nD1 s d OM_MOS_IRLZ34N_D\n.ends OM_MOS_IRLZ34N\n",
+    ".model OM_MOS_IRLZ44N_M NMOS(LEVEL=1 VTO=1.6 KP=38 LAMBDA=0.01 RS=0.014 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_IRLZ44N_D D(IS=1e-11 N=1.3 CJO=120p BV=66 IBV=100u)\n.subckt OM_MOS_IRLZ44N d g s\nM1 d g s s OM_MOS_IRLZ44N_M\nD1 s d OM_MOS_IRLZ44N_D\n.ends OM_MOS_IRLZ44N\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J174_M PMOS(LEVEL=1 VTO=5.6 KP=2.87m LAMBDA=0.012 RD=3.7 RS=3.7 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J174 d g s\nM1 d g s g OM_JFET_J174_M\nDgs s g OM_JFET_GATE_D\nDgd d g OM_JFET_GATE_D\n.ends OM_JFET_J174\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J175_M PMOS(LEVEL=1 VTO=4.5 KP=2.77m LAMBDA=0.012 RD=4.8 RS=4.8 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J175 d g s\nM1 d g s g OM_JFET_J175_M\nDgs s g OM_JFET_GATE_D\nDgd d g OM_JFET_GATE_D\n.ends OM_JFET_J175\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J176_M PMOS(LEVEL=1 VTO=2.5 KP=3.2m LAMBDA=0.012 RD=7.5 RS=7.5 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J176 d g s\nM1 d g s g OM_JFET_J176_M\nDgs s g OM_JFET_GATE_D\nDgd d g OM_JFET_GATE_D\n.ends OM_JFET_J176\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J177_M PMOS(LEVEL=1 VTO=1.5 KP=4m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J177 d g s\nM1 d g s g OM_JFET_J177_M\nDgs s g OM_JFET_GATE_D\nDgd d g OM_JFET_GATE_D\n.ends OM_JFET_J177\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J201_M NMOS(LEVEL=1 VTO=-0.8 KP=1.56m LAMBDA=0.012 RD=48 RS=48 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J201 d g s\nM1 d g s g OM_JFET_J201_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_J201\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J202_M NMOS(LEVEL=1 VTO=-2 KP=1.1m LAMBDA=0.012 RD=27 RS=27 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J202 d g s\nM1 d g s g OM_JFET_J202_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_J202\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J309_M NMOS(LEVEL=1 VTO=-2.2 KP=7.85m LAMBDA=0.012 RD=3.5 RS=3.5 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J309 d g s\nM1 d g s g OM_JFET_J309_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_J309\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_J310_M NMOS(LEVEL=1 VTO=-3.6 KP=5.56m LAMBDA=0.012 RD=3 RS=3 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_J310 d g s\nM1 d g s g OM_JFET_J310_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_J310\n",
     ".model OM_DRV_D D(IS=1e-9 N=1.3 RS=0.15)\n.model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)\n.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)\n.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)\n.subckt OM_DRV_L293D en12 a1 y1 g4 g5 y2 a2 vs en34 a3 y3 g12 g13 y4 a4 vcc\nRg1 g5 g4 20m\nRg2 g12 g4 20m\nRg3 g13 g4 20m\nRq vcc g4 500\nRqs vs g4 5k\nV1 v1 g4 1.0\n* nv is low while the logic supply is present\nRnv v1 nv 20k\nMnv nv vcc g4 g4 OM_DRV_IN W=4u L=1u\n* The 1 GOhm links from the input stages to the outputs carry no useful current. They keep a\n* settled input stage in proportion to the rest of the circuit when the solver checks its result.\nRnl nv y1 1e9\n* ne1 is low while en12 is high\nRe1 en12 g4 100k\nRp1 v1 ne1 20k\nMne1 ne1 en12 g4 g4 OM_DRV_IN W=4u L=1u\nRnl1 ne1 y1 1e9\n* ne2 is low while en34 is high\nRe2 en34 g4 100k\nRp2 v1 ne2 20k\nMne2 ne2 en34 g4 g4 OM_DRV_IN W=4u L=1u\nRnl2 ne2 y3 1e9\n* Half-bridge 1\nRa1 a1 g4 100k\nMpna1 na1 a1 v1 v1 OM_DRV_IP W=1u L=1u\nMnna1 na1 a1 g4 g4 OM_DRV_IN W=1u L=1u\nRna1 na1 y1 1e9\nGh1 hs1 gh1 v1 na1 3m\nGe1 gh1 hs1 ne1 g4 3m\nGv1 gh1 hs1 nv g4 3m\nGw1 gl1 g4 nv g4 3m\nRh1 gh1 hs1 1k\nGl1 g4 gl1 na1 ne1 3m\nRl1 gl1 g4 1k\nMh1 vs gh1 hs1 hs1 OM_DRV_N W=500u L=1u\nRx1 hs1 g4 1e6\nDh1 hs1 y1 OM_DRV_D\nDl1 y1 ls1 OM_DRV_D\nMl1 ls1 gl1 g4 g4 OM_DRV_N W=500u L=1u\nRw1 ls1 g4 1e6\nDc1 y1 vs OM_DRV_D\nDg1 g4 y1 OM_DRV_D\nRy1 y1 g4 1e7\n* Half-bridge 2\nRa2 a2 g4 100k\nMpna2 na2 a2 v1 v1 OM_DRV_IP W=1u L=1u\nMnna2 na2 a2 g4 g4 OM_DRV_IN W=1u L=1u\nRna2 na2 y2 1e9\nGh2 hs2 gh2 v1 na2 3m\nGe2 gh2 hs2 ne1 g4 3m\nGv2 gh2 hs2 nv g4 3m\nGw2 gl2 g4 nv g4 3m\nRh2 gh2 hs2 1k\nGl2 g4 gl2 na2 ne1 3m\nRl2 gl2 g4 1k\nMh2 vs gh2 hs2 hs2 OM_DRV_N W=500u L=1u\nRx2 hs2 g4 1e6\nDh2 hs2 y2 OM_DRV_D\nDl2 y2 ls2 OM_DRV_D\nMl2 ls2 gl2 g4 g4 OM_DRV_N W=500u L=1u\nRw2 ls2 g4 1e6\nDc2 y2 vs OM_DRV_D\nDg2 g4 y2 OM_DRV_D\nRy2 y2 g4 1e7\n* Half-bridge 3\nRa3 a3 g4 100k\nMpna3 na3 a3 v1 v1 OM_DRV_IP W=1u L=1u\nMnna3 na3 a3 g4 g4 OM_DRV_IN W=1u L=1u\nRna3 na3 y3 1e9\nGh3 hs3 gh3 v1 na3 3m\nGe3 gh3 hs3 ne2 g4 3m\nGv3 gh3 hs3 nv g4 3m\nGw3 gl3 g4 nv g4 3m\nRh3 gh3 hs3 1k\nGl3 g4 gl3 na3 ne2 3m\nRl3 gl3 g4 1k\nMh3 vs gh3 hs3 hs3 OM_DRV_N W=500u L=1u\nRx3 hs3 g4 1e6\nDh3 hs3 y3 OM_DRV_D\nDl3 y3 ls3 OM_DRV_D\nMl3 ls3 gl3 g4 g4 OM_DRV_N W=500u L=1u\nRw3 ls3 g4 1e6\nDc3 y3 vs OM_DRV_D\nDg3 g4 y3 OM_DRV_D\nRy3 y3 g4 1e7\n* Half-bridge 4\nRa4 a4 g4 100k\nMpna4 na4 a4 v1 v1 OM_DRV_IP W=1u L=1u\nMnna4 na4 a4 g4 g4 OM_DRV_IN W=1u L=1u\nRna4 na4 y4 1e9\nGh4 hs4 gh4 v1 na4 3m\nGe4 gh4 hs4 ne2 g4 3m\nGv4 gh4 hs4 nv g4 3m\nGw4 gl4 g4 nv g4 3m\nRh4 gh4 hs4 1k\nGl4 g4 gl4 na4 ne2 3m\nRl4 gl4 g4 1k\nMh4 vs gh4 hs4 hs4 OM_DRV_N W=500u L=1u\nRx4 hs4 g4 1e6\nDh4 hs4 y4 OM_DRV_D\nDl4 y4 ls4 OM_DRV_D\nMl4 ls4 gl4 g4 g4 OM_DRV_N W=500u L=1u\nRw4 ls4 g4 1e6\nDc4 y4 vs OM_DRV_D\nDg4 g4 y4 OM_DRV_D\nRy4 y4 g4 1e7\n.ends OM_DRV_L293D\n",
     ".model OM_DRV_N NMOS(LEVEL=1 VTO=1.5 KP=1.3333m LAMBDA=0.05)\n.model OM_DRV_IN NMOS(LEVEL=1 VTO=1.6 KP=2m LAMBDA=0.3)\n.model OM_DRV_IP PMOS(LEVEL=1 VTO=1.2 KP=2m LAMBDA=0.3)\n.subckt OM_DRV_L9110S oa vcc2 vcc3 ob g5 ia ib g8\nRv vcc3 vcc2 5m\nRg g8 g5 5m\nRq vcc2 g5 10k\nRia ia g5 100k\nRib ib g5 100k\nV1 v1 g5 1.0\nMpna na ia v1 v1 OM_DRV_IP W=1u L=1u\nMnna na ia g5 g5 OM_DRV_IN W=1u L=1u\nMpnb nb ib v1 v1 OM_DRV_IP W=1u L=1u\nMnnb nb ib g5 g5 OM_DRV_IN W=1u L=1u\nGha oa gha v1 na 3m\nRha gha oa 1k\nGla g5 gla na g5 3m\nRla gla g5 1k\nMha vcc2 gha oa oa OM_DRV_N W=555.6u L=1u\nMla oa gla g5 g5 OM_DRV_N W=1250u L=1u\nCoa oa g5 1n\nGhb ob ghb v1 nb 3m\nRhb ghb ob 1k\nGlb g5 glb nb g5 3m\nRlb glb g5 1k\nMhb vcc2 ghb ob ob OM_DRV_N W=555.6u L=1u\nMlb ob glb g5 g5 OM_DRV_N W=1250u L=1u\nCob ob g5 1n\n.ends OM_DRV_L9110S\n",
     ".subckt OM_LAMP_12V a b\nRfil a b 120\n.ends OM_LAMP_12V\n",
@@ -218,7 +247,7 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_317 in adj out\nVref nr adj 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl adj 0.0525\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nRadj in adj 1e6\nMadj in adj adj adj OM_REG_ADJ W=1u L=1u\nRb out adj 1e6\n.ends OM_REG_317\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_ADJ NMOS(LEVEL=1 VTO=-1 KP=100u LAMBDA=0)\n.subckt OM_REG_337 in adj out\nVref adj nr 1.25\nRref nr vreg 1e6\nEdo nd adj in adj 1.0\nVdo nc nd 2.36\nRdo nc ndo 1k\nDdo ndo vreg OM_REG_D\nVfl adj nfl 0.0525\nDfl vreg nfl OM_REG_FLOOR\nGerr 0 ni out vreg 5e-5\nRni ni 0 1e8\nVlim nl 0 220.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass out in ni 0 0.01\nRadj in adj 1e6\nMadj adj in in in OM_REG_ADJ W=1.3u L=1u\nRb out adj 1e6\n.ends OM_REG_337\n",
     ".model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)\n.subckt OM_SENS_LM35 vcc out gndp\nRq vcc gndp 80k\nVout n1 gndp 0.25\nM1 n2 vcc n1 gndp OM_SENS_PWR W=1u L=1u\nRout n2 out 10\nRpd out gndp 1e6\n.ends OM_SENS_LM35\n",
-    ".model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)\n.model OM_555_LCH NMOS(LEVEL=1 VTO=0.7 KP=2.2m LAMBDA=0)\n.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.7 KP=2.2m LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)\n.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc\n* 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.\nRq vcc gndp 1.9k\nRdiv1 vcc ctrl 5k\nRdiv2 ctrl vlo 5k\nRdiv3 vlo gndp 5k\nRtrig trig gndp 5e7\nRthr thr gndp 5e7\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* One holding switch is fully on at rest and both are off half way, so solver error on q\n* cannot flip it and it cannot rest half switched.\nCq q gndp 0.02p\nRz q out 1e9\nMup q qb v1 v1 OM_555_LCHP W=1u L=1u\nMdn q qb gndp gndp OM_555_LCH W=1u L=1u\n* THR above the upper threshold clears it. Once the latch moves, the threshold follows it by\n* 1 V, here and at TRIG, so a slow ramp cannot stop half way or turn back. The thresholds that\n* set the timing are those before it moves.\nGt gndp ct thr ctrl 1m\nGth gndp ct v1 q 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 4k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 800\nGsh v1 csh trig vlo 1m\nGsq csh v1 q gndp 1m\nRsh csh v1 1k\nMsh qsh csh v1 v1 OM_555_CMPP W=1u L=1u\nRqsh q qsh 20k\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\n* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.\nRdg qb dg 10k\nCdg dg gndp 25p\nMdis dis dg gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555\n",
+    ".model OM_POR NMOS(LEVEL=1 VTO=-3.0 KP=2m LAMBDA=0)\n.model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)\n.model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)\n.model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)\n.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)\n.model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)\n.model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)\n.model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)\n.subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc\n* 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.\nRq vcc gndp 1.9k\nRdiv1 vcc ctrl 5k\nRdiv2 ctrl vlo 5k\nRdiv3 vlo gndp 5k\nRtrig trig gndp 5e7\nRthr thr gndp 5e7\n* An open reset pin is inactive.\nRrst vcc rst 100k\nV1 v1 gndp 1.0\n* Latch: q is 1 V while the output is high. Series resistances set the priority.\n* One holding switch is fully on at rest and both are off half way, so solver error on q\n* cannot flip it and it cannot rest half switched.\nCq q gndp 0.2p\nRz q out 1e9\nMup q qb v1 v1 OM_555_LCHP W=1u L=1u\nMdn q qb gndp gndp OM_555_LCH W=1u L=1u\n* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by\n* 1 V, so a slow ramp cannot stop half way or turn back.\nGt gndp ct thr ctrl 1m\nGth gndp ct v1 q 1m\nRt ct gndp 1k\nMt qt ct gndp gndp OM_555_CMP W=1u L=1u\nRqt q qt 4k\n* TRIG below the lower threshold sets it\nGs v1 cs trig vlo 1m\nRs cs v1 1k\nMs qs cs v1 v1 OM_555_CMPP W=1u L=1u\nRqs q qs 800\n* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the\n* threshold must not set the latch again.\nGsh v1 csh trig vlo 1m\nGsq csh v1 q gndp 30u\nRsh csh v1 1k\nMsh qsh csh v1 v1 OM_555_CMPP W=1u L=1u\nRqsh q qsh 8k\n* RST below about 0.7 V overrides both\nGr gndp cr gndp rst 1m\nRr cr gndp 1k\nMr q cr gndp gndp OM_555_RST W=1u L=1u\n* Power-up holds the output low, as reset does, for the first 500 ns. An operating point shows\n* that state.\nVpor por gndp PULSE(0 -5 500n 100n 100n 1e6 2e6)\nMpor q por gndp gndp OM_POR W=300u L=1u\n* Output stage: the high-side gate drive rides on OUT, so OUT reaches VCC.\nGh out gh q gndp 1m\nRh gh out 1k\nGl gndp qb v1 q 1m\nRl qb gndp 1k\nMhi vcc gh out out OM_555_OUT W=1u L=1u\nMlo out qb gndp gndp OM_555_OUT W=1u L=1u\n* The discharge switch follows 0.1 us later, so the latch has settled before the timing node turns.\nRdg qb dg 10k\nCdg dg gndp 25p\nMdis dis dg gndp gndp OM_555_DIS W=1u L=1u\n.ends OM_TIMER_555\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.model OM_OA_IQ NMOS(LEVEL=1 VTO=-1 KP=200u LAMBDA=0)\n.subckt OM_OPAMP_741 inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nMq vcc vee vee vee OM_OA_IQ W=17u L=1u\nRin inp inn 2e6\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 1e-3\nRgain gain mid 2e8\nCgain gain mid 159.2e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 75\n.ends OM_OPAMP_741\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)\n.subckt OM_REG_78_5V in gndp out\nVref nr gndp 5.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nMq in gndp gndp gndp OM_REG_IQ W=5u L=1u\nRb out gndp 100k\n.ends OM_REG_78_5V\n",
     ".model OM_REG_D D(IS=1e-12 N=1)\n.model OM_REG_FLOOR D(IS=1e-12 N=0.1)\n.model OM_REG_IQ NMOS(LEVEL=1 VTO=-1 KP=2m LAMBDA=0)\n.subckt OM_REG_78_6V in gndp out\nVref nr gndp 6.0\nRref nr vreg 1e6\nEdo nd gndp in gndp 1.0\nVdo nd nc 2.36\nRdo nc ndo 1k\nDdo vreg ndo OM_REG_D\nVfl nfl gndp 0.049\nDfl nfl vreg OM_REG_FLOOR\nGerr 0 ni vreg out 5e-5\nRni ni 0 1e8\nVlim nl 0 150.0\nDlim ni nl OM_REG_D\nVmin nz 0 0.03\nDmin nz ni OM_REG_FLOOR\nGpass in out ni 0 0.01\nMq in gndp gndp gndp OM_REG_IQ W=5u L=1u\nRb out gndp 100k\n.ends OM_REG_78_6V\n",
@@ -252,7 +281,9 @@ static SPICE_DECKS: &[&str] = &[
     ".model MOSFET_PMOS_ENH_MOD PMOS(\n+ LEVEL=1 VTO=-2.0 KP=0.06 LAMBDA=0.01 RD=1.5 RS=0.8\n+ CGSO=20e-12 CGDO=10e-12 CBD=15e-12 CBS=15e-12)\n.subckt MOSFET_PMOS_ENH d g s\nM1 d g s s MOSFET_PMOS_ENH_MOD\n.ends MOSFET_PMOS_ENH\n",
     ".model OM_MOV_22V D(IS=1e-10 N=1.5 RS=0.5 CJO=400p BV=22 IBV=1m)\n.subckt OM_VARISTOR_22V a b\nD1 a mid OM_MOV_22V\nD2 b mid OM_MOV_22V\nR1 mid a 1e9\nR2 mid b 1e9\n.ends OM_VARISTOR_22V\n",
     ".model OM_MOV_470V D(IS=1e-10 N=1.5 RS=0.8 CJO=250p BV=470 IBV=1m)\n.subckt OM_VARISTOR_470V a b\nD1 a mid OM_MOV_470V\nD2 b mid OM_MOV_470V\nR1 mid a 1e9\nR2 mid b 1e9\n.ends OM_VARISTOR_470V\n",
+    ".model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)\n.model OM_JFET_MPF102_M NMOS(LEVEL=1 VTO=-3 KP=2m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)\n.subckt OM_JFET_MPF102 d g s\nM1 d g s g OM_JFET_MPF102_M\nDgs g s OM_JFET_GATE_D\nDgd g d OM_JFET_GATE_D\n.ends OM_JFET_MPF102\n",
     ".model OM_RECT_UFAST_3A D(IS=1.5e-8 N=1.92 RS=0.028 CJO=32p VJ=0.7 M=0.33 TT=75n BV=1100 IBV=20u)\n",
+    ".model OM_MOS_NDP6020P_M PMOS(LEVEL=1 VTO=-0.8 KP=20 LAMBDA=0.01 RS=0.025 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_NDP6020P_D D(IS=1e-11 N=1.3 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_NDP6020P d g s\nM1 d g s s OM_MOS_NDP6020P_M\nD1 d s OM_MOS_NDP6020P_D\n.ends OM_MOS_NDP6020P\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.model OM_OA_IQ NMOS(LEVEL=1 VTO=-1 KP=200u LAMBDA=0)\n.subckt OM_OPAMP_AUDIO inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nMq vcc vee vee vee OM_OA_IQ W=40u L=1u\nRin inp inn 3e5\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 2e-3\nRgain gain mid 5e7\nCgain gain mid 31.83e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 30\n.ends OM_OPAMP_AUDIO\n",
     ".model OM_OA_SEL D(IS=1e-8 N=0.1)\n.model OM_OA_CLAMP D(IS=1e-12 N=0.1 RS=0.1)\n.model OM_OA_IQ NMOS(LEVEL=1 VTO=-1 KP=200u LAMBDA=0)\n.subckt OM_OPAMP_NJM4580 inp inn vcc vee out\nEmid mid vee vcc vee 0.5\nMq vcc vee vee vee OM_OA_IQ W=30u L=1u\nRin inp inn 3e5\nRicm1 inp mid 1e9\nRicm2 inn mid 1e9\nG1 mid gain inp inn 2e-3\nRgain gain mid 5e7\nCgain gain mid 21.22e-12\nEhr hr vee vcc vee 1.0\nVhi hr hr1 1.5\nVlo lr1 vee 1.5\nDh1 hr1 hx OM_OA_SEL\nDh2 mid hx OM_OA_SEL\nDl1 lx lr1 OM_OA_SEL\nDl2 lx mid OM_OA_SEL\nRhl hx lx 1e8\nEhi hb vee hx vee 1.0\nVch hb vhi 0.06\nElo lb vee lx vee 1.0\nVcl vlo lb 0.06\nDcp gain vhi OM_OA_CLAMP\nDcn vlo gain OM_OA_CLAMP\nEout out_int mid gain mid 1.0\nRout out_int out 30\n.ends OM_OPAMP_NJM4580\n",
     ".subckt OM_NTC_100K a b\nR1 a b 100k\n.ends OM_NTC_100K\n",
@@ -278,6 +309,9 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_RLY_12V_NO SW(RON=0.05 ROFF=1e8 VT=4.92 VH=2.52)\n.subckt OM_RELAY_SPST_12V c1 c2 com no\nRcoil c1 n1 400\nLcoil n1 c2 0.55\nSno1 com no c1 n1 OM_RLY_12V_NO\nSno2 com no n1 c1 OM_RLY_12V_NO\n.ends OM_RELAY_SPST_12V\n",
     ".model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.05 VH=1.05)\n.subckt OM_RELAY_SPST_5V c1 c2 com no\nRcoil c1 n1 70\nLcoil n1 c2 0.12\nSno1 com no c1 n1 OM_RLY_5V_NO\nSno2 com no n1 c1 OM_RLY_5V_NO\n.ends OM_RELAY_SPST_5V\n",
     ".model OM_SCHOTTKY_5A D(IS=4.5e-5 N=1.15 RS=0.025 CJO=350p VJ=0.45 M=0.40 TT=5n BV=70 IBV=1m)\n",
+    ".model OM_MOS_SI2301_M PMOS(LEVEL=1 VTO=-0.8 KP=10 LAMBDA=0.01 RS=0.061 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_SI2301_D D(IS=1e-11 N=1.3 RS=0.087 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_SI2301 d g s\nM1 d g s s OM_MOS_SI2301_M\nD1 d s OM_MOS_SI2301_D\n.ends OM_MOS_SI2301\n",
+    ".model OM_MOS_SI2302_M NMOS(LEVEL=1 VTO=0.8 KP=17 LAMBDA=0.01 RS=0.029 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_SI2302_D D(IS=1e-11 N=1.3 RS=0.071 CJO=120p BV=24 IBV=100u)\n.subckt OM_MOS_SI2302 d g s\nM1 d g s s OM_MOS_SI2302_M\nD1 s d OM_MOS_SI2302_D\n.ends OM_MOS_SI2302\n",
+    ".model OM_MOS_SI2307_M PMOS(LEVEL=1 VTO=-1.8 KP=5.1 LAMBDA=0.01 RS=0.045 CGSO=250p CGDO=90p CBD=140p CBS=140p)\n.model OM_MOS_SI2307_D D(IS=1e-11 N=1.3 RS=0.062 CJO=120p BV=36 IBV=100u)\n.subckt OM_MOS_SI2307 d g s\nM1 d g s s OM_MOS_SI2307_M\nD1 d s OM_MOS_SI2307_D\n.ends OM_MOS_SI2307\n",
     ".model OM_TVS_UNI_12V D(IS=5e-11 N=1.3 RS=0.164 CJO=450p BV=14.0 IBV=1m)\n",
     ".model OM_TVS_HALF_12V D(IS=5e-11 N=1.3 RS=0.0769 CJO=450p BV=13.4 IBV=1m)\n.subckt OM_TVS_BI_12V a b\nD1 a mid OM_TVS_HALF_12V\nD2 b mid OM_TVS_HALF_12V\nR1 mid a 1e9\nR2 mid b 1e9\n.ends OM_TVS_BI_12V\n",
     ".model OM_TVS_UNI_15V D(IS=5e-11 N=1.3 RS=0.233 CJO=380p BV=17.6 IBV=1m)\n",
@@ -299,9 +333,12 @@ static SPICE_DECKS: &[&str] = &[
     ".model OM_PV_6V D(IS=1e-9 N=15 RS=0.5)\n.subckt OM_SOLAR_6V pos neg\nIph neg n1 0.185\nD1 n1 neg OM_PV_6V\nRsh n1 neg 1k\nRs n1 pos 1.2\n.ends OM_SOLAR_6V\n",
     ".subckt OM_SPEAKER_4R p n\nRvc p n1 3.6\nLvc n1 n 0.4m\n.ends OM_SPEAKER_4R\n",
     ".subckt OM_SPEAKER_8R p n\nRvc p n1 7.2\nLvc n1 n 0.6m\n.ends OM_SPEAKER_8R\n",
+    ".model OM_MOS_SPP80P06P_M PMOS(LEVEL=1 VTO=-3 KP=8 LAMBDA=0.01 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_SPP80P06P_D D(IS=1e-11 N=1.3 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_SPP80P06P d g s\nM1 d g s s OM_MOS_SPP80P06P_M\nD1 d s OM_MOS_SPP80P06P_D\n.ends OM_MOS_SPP80P06P\n",
     ".model OM_RLY_5V_NO SW(RON=0.05 ROFF=1e8 VT=2.05 VH=1.05)\n.model OM_RLY_5V_NC SW(RON=1e8 ROFF=0.025 VT=2.05 VH=1.05)\n.subckt OM_RELAY_SPDT_5V c1 c2 com nc no\nRcoil c1 n1 70\nLcoil n1 c2 0.12\nSno1 com no c1 n1 OM_RLY_5V_NO\nSno2 com no n1 c1 OM_RLY_5V_NO\nSnc1 com n2 c1 n1 OM_RLY_5V_NC\nSnc2 n2 nc n1 c1 OM_RLY_5V_NC\n.ends OM_RELAY_SPDT_5V\n",
     ".model OM_RLY_12V_NO SW(RON=0.05 ROFF=1e8 VT=4.92 VH=2.52)\n.model OM_RLY_12V_NC SW(RON=1e8 ROFF=0.025 VT=4.92 VH=2.52)\n.subckt OM_RELAY_SPDT_12V c1 c2 com nc no\nRcoil c1 n1 400\nLcoil n1 c2 0.55\nSno1 com no c1 n1 OM_RLY_12V_NO\nSno2 com no n1 c1 OM_RLY_12V_NO\nSnc1 com n2 c1 n1 OM_RLY_12V_NC\nSnc2 n2 nc n1 c1 OM_RLY_12V_NC\n.ends OM_RELAY_SPDT_12V\n",
     ".model OM_SCHOTTKY_2A D(IS=2.0e-5 N=1.12 RS=0.055 CJO=150p VJ=0.45 M=0.40 TT=3n BV=60 IBV=500u)\n",
+    ".model OM_MOS_STP10NK60Z_M NMOS(LEVEL=1 VTO=3.75 KP=1.2 LAMBDA=0.01 RS=0.45 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_STP10NK60Z_D D(IS=1e-11 N=1.3 CJO=120p BV=720 IBV=100u)\n.subckt OM_MOS_STP10NK60Z d g s\nM1 d g s s OM_MOS_STP10NK60Z_M\nD1 s d OM_MOS_STP10NK60Z_D\n.ends OM_MOS_STP10NK60Z\n",
+    ".model OM_MOS_STP55NF06L_M NMOS(LEVEL=1 VTO=1.6 KP=47 LAMBDA=0.01 RS=0.011 CGSO=800p CGDO=300p CBD=380p CBS=380p)\n.model OM_MOS_STP55NF06L_D D(IS=1e-11 N=1.3 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_STP55NF06L d g s\nM1 d g s s OM_MOS_STP55NF06L_M\nD1 s d OM_MOS_STP55NF06L_D\n.ends OM_MOS_STP55NF06L\n",
     ".subckt OM_SW_SPST_CLOSED a b\nRon a b 0.02\n.ends OM_SW_SPST_CLOSED\n",
     ".subckt OM_SW_SPST_OPEN a b\nRoff a b 1e8\n.ends OM_SW_SPST_OPEN\n",
     ".subckt OM_SW_SPDT_A com no nc\nR1 com no 0.02\nR2 com nc 1e8\n.ends OM_SW_SPDT_A\n",
@@ -330,6 +367,7 @@ static SPICE_DECKS: &[&str] = &[
     ".subckt OM_XTAL_32K768 a b\nRm a n1 35k\nLm n1 n2 4720\nCm n2 b 5f\nC0 a b 1.5p\nRdc a b 1e10\n.ends OM_XTAL_32K768\n",
     ".subckt OM_XTAL_4M a b\nRm a n1 60\nLm n1 n2 105m\nCm n2 b 15f\nC0 a b 4p\nRdc a b 1e10\n.ends OM_XTAL_4M\n",
     ".subckt OM_XTAL_8M a b\nRm a n1 40\nLm n1 n2 26.4m\nCm n2 b 15f\nC0 a b 4.5p\nRdc a b 1e10\n.ends OM_XTAL_8M\n",
+    ".model OM_MOS_ZVP2106A_M PMOS(LEVEL=1 VTO=-2.4 KP=0.096 LAMBDA=0.01 RS=2.5 CGSO=25p CGDO=12p CBD=20p CBS=20p)\n.model OM_MOS_ZVP2106A_D D(IS=1e-11 N=1.3 RS=0.71 CJO=120p BV=72 IBV=100u)\n.subckt OM_MOS_ZVP2106A d g s\nM1 d g s s OM_MOS_ZVP2106A_M\nD1 d s OM_MOS_ZVP2106A_D\n.ends OM_MOS_ZVP2106A\n",
 ];
 
 static PART_1N4001G_LOCAL_PINS: &[Pt] = &[
@@ -21437,9 +21475,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "2n3819",
         source_id: "omnia:2n3819",
         content_hash: [
-            0x6c, 0xb5, 0xb2, 0xaf, 0xfc, 0x93, 0xb5, 0x95, 0x9e, 0xd5, 0x10, 0x06, 0x13, 0x15,
-            0x4a, 0xe8, 0xa2, 0xff, 0x85, 0xab, 0x36, 0x46, 0x66, 0x79, 0xb9, 0xa3, 0xdf, 0x95,
-            0x14, 0x56, 0xc8, 0x33,
+            0xf5, 0xcb, 0xde, 0x12, 0x0a, 0x2c, 0xe2, 0xac, 0xa2, 0x53, 0x41, 0x31, 0xcd, 0x7a,
+            0x6e, 0xae, 0x26, 0xad, 0x70, 0x0b, 0xe8, 0x7d, 0x7a, 0x92, 0x38, 0xf1, 0xb3, 0xab,
+            0x28, 0x6d, 0x3e, 0x4c,
         ],
         name: "2N3819",
         category: "Transistors",
@@ -21471,7 +21509,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_2N3819_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_HF",
+            entry: "OM_JFET_2N3819",
             terminals: &[0, 1, 2],
             spice: SPICE_DECKS[18],
             supply: None,
@@ -21920,9 +21958,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "2n5457",
         source_id: "omnia:2n5457",
         content_hash: [
-            0xa6, 0x6e, 0x74, 0x1d, 0xea, 0xdd, 0x40, 0x53, 0xe1, 0xee, 0xf4, 0x8e, 0xb9, 0x23,
-            0x58, 0x76, 0xdf, 0xdf, 0x1e, 0x0a, 0xed, 0x49, 0xdf, 0xf9, 0x1c, 0xed, 0xf2, 0x94,
-            0x8b, 0xa3, 0x1f, 0xbf,
+            0x61, 0xee, 0xf7, 0x39, 0x6b, 0xaf, 0x8f, 0x46, 0x89, 0xab, 0x71, 0xb6, 0x42, 0xfc,
+            0xba, 0x99, 0xca, 0x82, 0xe8, 0x3b, 0x4d, 0x65, 0x18, 0x6d, 0x07, 0xf4, 0x68, 0x7f,
+            0xd3, 0x7b, 0xc6, 0x50,
         ],
         name: "2N5457",
         category: "Transistors",
@@ -21954,7 +21992,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_2N5457_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_GP",
+            entry: "OM_JFET_2N5457",
             terminals: &[0, 1, 2],
             spice: SPICE_DECKS[25],
             supply: None,
@@ -21968,9 +22006,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "2n5458",
         source_id: "omnia:2n5458",
         content_hash: [
-            0xff, 0xc0, 0x67, 0x97, 0xab, 0x37, 0xa7, 0x23, 0xcc, 0xfb, 0x67, 0xe0, 0xb8, 0xd6,
-            0xb7, 0x41, 0x6b, 0x28, 0xb0, 0x9f, 0x34, 0xea, 0x1a, 0xa0, 0x68, 0x33, 0x48, 0x8a,
-            0xc2, 0x57, 0x2f, 0xb9,
+            0x43, 0xa8, 0x8b, 0xf5, 0xf3, 0x7d, 0x7a, 0x69, 0x17, 0xa7, 0x21, 0x5a, 0xd4, 0xb7,
+            0xaf, 0x46, 0x03, 0x0d, 0x36, 0xa0, 0x1b, 0xda, 0x67, 0xb4, 0xd7, 0x15, 0xb3, 0xa6,
+            0x61, 0x8b, 0x2c, 0xd5,
         ],
         name: "2N5458",
         category: "Transistors",
@@ -22002,9 +22040,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_2N5458_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_GP",
+            entry: "OM_JFET_2N5458",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[25],
+            spice: SPICE_DECKS[26],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22016,9 +22054,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "2n5459",
         source_id: "omnia:2n5459",
         content_hash: [
-            0xa9, 0xef, 0x12, 0x9d, 0x09, 0x42, 0xa8, 0x0c, 0xa9, 0x51, 0x1f, 0x1f, 0xdf, 0x84,
-            0xb1, 0x48, 0xef, 0x19, 0x32, 0xbe, 0x7a, 0xbb, 0xc8, 0xe5, 0x57, 0xe2, 0xe8, 0x4c,
-            0xa3, 0x5d, 0x6e, 0xf0,
+            0x15, 0x52, 0xfc, 0x22, 0x22, 0x05, 0xe9, 0x13, 0x48, 0x8f, 0x31, 0xb0, 0xf8, 0x60,
+            0xfa, 0x5a, 0xee, 0x97, 0x78, 0x42, 0x6b, 0xce, 0xb1, 0x38, 0x2a, 0xb4, 0xdd, 0xd9,
+            0xae, 0xd7, 0x82, 0x7d,
         ],
         name: "2N5459",
         category: "Transistors",
@@ -22050,9 +22088,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_2N5459_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_HF",
+            entry: "OM_JFET_2N5459",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[18],
+            spice: SPICE_DECKS[27],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22101,7 +22139,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_HV",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[26],
+            spice: SPICE_DECKS[28],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22113,9 +22151,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "2n7000",
         source_id: "omnia:2n7000",
         content_hash: [
-            0x73, 0x62, 0x64, 0x5b, 0x2c, 0xa3, 0x57, 0xf7, 0x00, 0x60, 0xfc, 0x22, 0xbd, 0x9f,
-            0x00, 0xe5, 0x72, 0x54, 0x01, 0x92, 0x29, 0x66, 0xfb, 0x37, 0x10, 0xa2, 0x5b, 0x9d,
-            0x0d, 0xcc, 0xd9, 0x34,
+            0x58, 0xdc, 0xe7, 0xfe, 0x0b, 0x2a, 0x27, 0x82, 0x37, 0xab, 0x54, 0x1e, 0x66, 0xd1,
+            0x8e, 0x4c, 0xc6, 0x92, 0xf1, 0x08, 0x1a, 0xb4, 0x49, 0x8b, 0xa8, 0xa6, 0x3c, 0xdc,
+            0xaa, 0x05, 0xf3, 0x1b,
         ],
         name: "2N7000",
         category: "Transistors",
@@ -22149,9 +22187,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_2N7000_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SS",
+            entry: "OM_MOS_2N7000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[27],
+            spice: SPICE_DECKS[29],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22163,9 +22201,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "2n7002",
         source_id: "omnia:2n7002",
         content_hash: [
-            0xc5, 0x93, 0xfd, 0x2e, 0xa8, 0x41, 0x6f, 0x73, 0x00, 0x6d, 0x29, 0x02, 0xb8, 0x73,
-            0x68, 0x71, 0x89, 0x33, 0x7b, 0x1c, 0x7e, 0xdb, 0xe0, 0x52, 0x19, 0x02, 0xba, 0x1a,
-            0xa3, 0x5a, 0xd2, 0x4c,
+            0x4c, 0xc5, 0xf3, 0x5a, 0x05, 0xcd, 0x54, 0x2b, 0x52, 0xf0, 0xe8, 0xd6, 0x5a, 0xb3,
+            0xdc, 0x6e, 0xac, 0xc8, 0x2c, 0x92, 0x36, 0x0a, 0x9c, 0xa4, 0xfc, 0x25, 0xd8, 0xf0,
+            0x9d, 0xb6, 0x66, 0x22,
         ],
         name: "2N7002",
         category: "Transistors",
@@ -22199,9 +22237,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_2N7002_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SS",
+            entry: "OM_MOS_2N7002",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[27],
+            spice: SPICE_DECKS[30],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22300,7 +22338,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[28],
+            spice: SPICE_DECKS[31],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22446,7 +22484,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO6_CTR50",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[29],
+            spice: SPICE_DECKS[32],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22493,7 +22531,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO6_CTR50",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[29],
+            spice: SPICE_DECKS[32],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22540,7 +22578,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO6_CTR130",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[30],
+            spice: SPICE_DECKS[33],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22587,7 +22625,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO6_CTR130",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[30],
+            spice: SPICE_DECKS[33],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22636,7 +22674,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_6A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[31],
+            spice: SPICE_DECKS[34],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22685,7 +22723,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[32],
+            spice: SPICE_DECKS[35],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22734,7 +22772,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NOR_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[33],
+            spice: SPICE_DECKS[36],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22783,7 +22821,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[34],
+            spice: SPICE_DECKS[37],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22832,7 +22870,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[35],
+            spice: SPICE_DECKS[38],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22880,7 +22918,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_TRI_ENLOW_5V",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[36],
+            spice: SPICE_DECKS[39],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22928,7 +22966,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_TRI_ENHIGH_5V",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[37],
+            spice: SPICE_DECKS[40],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -22977,7 +23015,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_INV_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[38],
+            spice: SPICE_DECKS[41],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23026,7 +23064,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XNOR_OD_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[39],
+            spice: SPICE_DECKS[42],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23075,7 +23113,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[40],
+            spice: SPICE_DECKS[43],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23123,7 +23161,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_BUF_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[41],
+            spice: SPICE_DECKS[44],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23171,7 +23209,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DFF_5V",
             terminals: &[0, 1, 4, 5, 2, 3],
-            spice: SPICE_DECKS[42],
+            spice: SPICE_DECKS[45],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23220,7 +23258,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[43],
+            spice: SPICE_DECKS[46],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23268,7 +23306,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_HCT",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[44],
+            spice: SPICE_DECKS[47],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23316,7 +23354,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NOR_HCT",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[45],
+            spice: SPICE_DECKS[48],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23364,7 +23402,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_HCT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[46],
+            spice: SPICE_DECKS[49],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23412,7 +23450,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_HCT",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[47],
+            spice: SPICE_DECKS[50],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23460,7 +23498,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_INV_HCT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[48],
+            spice: SPICE_DECKS[51],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23508,7 +23546,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_HCT",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[49],
+            spice: SPICE_DECKS[52],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23556,7 +23594,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DFF_HCT",
             terminals: &[0, 1, 4, 5, 2, 3],
-            spice: SPICE_DECKS[50],
+            spice: SPICE_DECKS[53],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23604,7 +23642,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_HCT",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[51],
+            spice: SPICE_DECKS[54],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23653,7 +23691,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_LS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[52],
+            spice: SPICE_DECKS[55],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23702,7 +23740,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NOR_LS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[53],
+            spice: SPICE_DECKS[56],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23751,7 +23789,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_LS",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[54],
+            spice: SPICE_DECKS[57],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23800,7 +23838,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_LS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[55],
+            spice: SPICE_DECKS[58],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23849,7 +23887,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_INV_LS",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[56],
+            spice: SPICE_DECKS[59],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23898,7 +23936,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_LS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[57],
+            spice: SPICE_DECKS[60],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23946,7 +23984,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DFF_LS",
             terminals: &[0, 1, 4, 5, 2, 3],
-            spice: SPICE_DECKS[58],
+            spice: SPICE_DECKS[61],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -23995,7 +24033,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_LS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[59],
+            spice: SPICE_DECKS[62],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24044,7 +24082,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78L_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[60],
+            spice: SPICE_DECKS[63],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24093,7 +24131,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78L_9V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[61],
+            spice: SPICE_DECKS[64],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24142,7 +24180,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78L_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[62],
+            spice: SPICE_DECKS[65],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24191,7 +24229,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79L_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[63],
+            spice: SPICE_DECKS[66],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24275,13 +24313,13 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "acs712-05b",
         source_id: "omnia:acs712-05b",
         content_hash: [
-            0x99, 0x2f, 0x79, 0x88, 0x0a, 0x5e, 0x0e, 0xb9, 0x8d, 0x14, 0x31, 0x99, 0xf8, 0x62,
-            0x25, 0xba, 0xbf, 0x08, 0x53, 0x6e, 0x6a, 0x63, 0x55, 0x4c, 0x2e, 0xf9, 0x9f, 0xc4,
-            0x3f, 0x8b, 0x40, 0x25,
+            0x27, 0x51, 0x7c, 0x02, 0x77, 0xfc, 0xd2, 0x01, 0x8f, 0x72, 0xb2, 0x62, 0xc3, 0x68,
+            0x4e, 0x42, 0xa5, 0x3e, 0x9e, 0x60, 0x4a, 0xd3, 0xbd, 0x94, 0x84, 0xa0, 0xe0, 0x49,
+            0xf6, 0x97, 0x41, 0xcb,
         ],
         name: "ACS712-05B",
         category: "Sensors",
-        description: "+/-5 A Hall-effect linear current sensor (185 mV/A around Vcc/2). Whole 8-pin package. Behavioural SPICE model.",
+        description: "+/-5 A Hall-effect linear current sensor (185 mV/A around Vcc/2 at 5 V). Whole 8-pin package. Behavioural SPICE model.",
         tags: &["sensor", "behavioural-model", "current", "hall", "ACS712"],
         datasheet: None,
         designator_prefix: "U",
@@ -24304,7 +24342,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_ACS712_05B",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[64],
+            spice: SPICE_DECKS[67],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24316,13 +24354,13 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "acs712-20a",
         source_id: "omnia:acs712-20a",
         content_hash: [
-            0xf6, 0x78, 0x4f, 0x3e, 0xcc, 0x98, 0xfd, 0x77, 0xab, 0x7c, 0xa5, 0xe4, 0x20, 0xe9,
-            0xb0, 0x2f, 0xc3, 0xd1, 0xd2, 0xd9, 0x32, 0x15, 0x2a, 0x99, 0xd1, 0x9d, 0x5e, 0xc5,
-            0xdd, 0x6c, 0x53, 0x88,
+            0xfe, 0x39, 0xaa, 0x7e, 0xe4, 0x8e, 0x7b, 0x04, 0x3e, 0x16, 0x14, 0xfa, 0x7a, 0xf5,
+            0x9f, 0xb2, 0xd3, 0xa1, 0x12, 0x68, 0xe9, 0x30, 0x90, 0xe5, 0xe0, 0x4a, 0xc2, 0x04,
+            0x2b, 0x17, 0x7f, 0x3b,
         ],
         name: "ACS712-20A",
         category: "Sensors",
-        description: "+/-20 A Hall-effect linear current sensor (100 mV/A around Vcc/2). Whole 8-pin package. Behavioural SPICE model.",
+        description: "+/-20 A Hall-effect linear current sensor (100 mV/A around Vcc/2 at 5 V). Whole 8-pin package. Behavioural SPICE model.",
         tags: &["sensor", "behavioural-model", "current", "hall", "ACS712"],
         datasheet: None,
         designator_prefix: "U",
@@ -24345,7 +24383,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_ACS712_20A",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[65],
+            spice: SPICE_DECKS[68],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24393,7 +24431,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_HSPEED",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[66],
+            spice: SPICE_DECKS[69],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -24445,7 +24483,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_AD820",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[67],
+            spice: SPICE_DECKS[70],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -24497,7 +24535,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_AD8605",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[68],
+            spice: SPICE_DECKS[71],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -24550,7 +24588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1117_1V8",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[69],
+            spice: SPICE_DECKS[72],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24599,7 +24637,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1117_2V5",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[70],
+            spice: SPICE_DECKS[73],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24648,7 +24686,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1117_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[71],
+            spice: SPICE_DECKS[74],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24697,7 +24735,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1117_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[72],
+            spice: SPICE_DECKS[75],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24746,7 +24784,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1117_ADJ",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[73],
+            spice: SPICE_DECKS[76],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24758,9 +24796,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ao3400a",
         source_id: "omnia:ao3400a",
         content_hash: [
-            0x13, 0x60, 0xe6, 0x26, 0x9e, 0x4c, 0x32, 0x59, 0x9a, 0xca, 0x0b, 0x6a, 0x2c, 0x77,
-            0x77, 0x8c, 0x76, 0xe0, 0x73, 0x4c, 0x68, 0xed, 0x21, 0xd5, 0xdf, 0xe7, 0x99, 0xab,
-            0x84, 0x8e, 0x2d, 0x75,
+            0x80, 0xca, 0x8e, 0xaf, 0x4d, 0x8d, 0xdb, 0xcf, 0x86, 0xd8, 0xa2, 0x66, 0xa2, 0xda,
+            0x10, 0x8d, 0x9b, 0x7d, 0x56, 0x40, 0xde, 0x03, 0xad, 0x46, 0x1f, 0x28, 0x96, 0x2d,
+            0xef, 0x9e, 0x92, 0xc4,
         ],
         name: "AO3400A",
         category: "Transistors",
@@ -24794,9 +24832,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_AO3400A_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SMD_LL",
+            entry: "OM_MOS_AO3400A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[74],
+            spice: SPICE_DECKS[77],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24808,9 +24846,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ao3401a",
         source_id: "omnia:ao3401a",
         content_hash: [
-            0xc9, 0x6b, 0x77, 0x0f, 0x08, 0x84, 0x98, 0xae, 0x23, 0xb7, 0x50, 0x7f, 0xb0, 0x6d,
-            0xf5, 0x27, 0xc5, 0x4e, 0xec, 0x8e, 0x40, 0xfa, 0x28, 0x48, 0xc1, 0xf8, 0x9d, 0xa2,
-            0xf6, 0xc0, 0xc4, 0x3a,
+            0x26, 0x16, 0x7f, 0x38, 0x28, 0xf7, 0x13, 0x61, 0x82, 0x93, 0xdf, 0xe0, 0xb5, 0xb1,
+            0x4e, 0xe3, 0x52, 0x1d, 0xc1, 0x69, 0x61, 0x16, 0xe0, 0x21, 0x2d, 0x7b, 0x03, 0xc1,
+            0x1d, 0xb4, 0xaf, 0xec,
         ],
         name: "AO3401A",
         category: "Transistors",
@@ -24844,9 +24882,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_AO3401A_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SMD_LL",
+            entry: "OM_MOS_AO3401A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[75],
+            spice: SPICE_DECKS[78],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24895,7 +24933,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_2112_3V3",
             terminals: &[0, 3, 1, 2],
-            spice: SPICE_DECKS[76],
+            spice: SPICE_DECKS[79],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -24973,7 +25011,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SIG_LOWLEAK",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[77],
+            spice: SPICE_DECKS[80],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25238,7 +25276,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_LIION_1S",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[78],
+            spice: SPICE_DECKS[81],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25286,7 +25324,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_9V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[79],
+            spice: SPICE_DECKS[82],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25334,7 +25372,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_AA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[80],
+            spice: SPICE_DECKS[83],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25382,7 +25420,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_AAA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[81],
+            spice: SPICE_DECKS[84],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25430,7 +25468,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_CR2025",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[82],
+            spice: SPICE_DECKS[85],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25478,7 +25516,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_CR2032",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[83],
+            spice: SPICE_DECKS[86],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25526,7 +25564,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_LIFEPO4",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[84],
+            spice: SPICE_DECKS[87],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25574,7 +25612,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_LIION_1S",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[78],
+            spice: SPICE_DECKS[81],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25622,7 +25660,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_LIPO_2S",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[85],
+            spice: SPICE_DECKS[88],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25670,7 +25708,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_LIPO_3S",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[86],
+            spice: SPICE_DECKS[89],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25718,7 +25756,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_NIMH",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[87],
+            spice: SPICE_DECKS[90],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25766,7 +25804,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BATT_SLA_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[88],
+            spice: SPICE_DECKS[91],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25807,7 +25845,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SIG_LOWLEAK_PAIR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[89],
+            spice: SPICE_DECKS[92],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25855,7 +25893,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SIG_HV",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[90],
+            spice: SPICE_DECKS[93],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25896,7 +25934,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SIG_FAST_PAIR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[91],
+            spice: SPICE_DECKS[94],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25944,7 +25982,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_VARICAP_29P",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[92],
+            spice: SPICE_DECKS[95],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -25992,7 +26030,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_VARICAP_40P",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[93],
+            spice: SPICE_DECKS[96],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26041,7 +26079,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_SW_25",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[94],
+            spice: SPICE_DECKS[97],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26090,7 +26128,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_SW_40",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[95],
+            spice: SPICE_DECKS[98],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26139,7 +26177,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_SW_25",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[96],
+            spice: SPICE_DECKS[99],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26188,7 +26226,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_SW_40",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[97],
+            spice: SPICE_DECKS[100],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26236,7 +26274,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_SS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[98],
+            spice: SPICE_DECKS[101],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26334,7 +26372,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_SS_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[99],
+            spice: SPICE_DECKS[102],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26383,7 +26421,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_SS_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[100],
+            spice: SPICE_DECKS[103],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26433,7 +26471,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_MED",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[101],
+            spice: SPICE_DECKS[104],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26483,7 +26521,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_MED",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[102],
+            spice: SPICE_DECKS[105],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26495,9 +26533,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bf245a",
         source_id: "omnia:bf245a",
         content_hash: [
-            0x6d, 0x13, 0xce, 0x1e, 0x00, 0xd1, 0xba, 0xcd, 0x54, 0xd6, 0xfe, 0xd8, 0x13, 0x00,
-            0x37, 0xa2, 0xe1, 0x33, 0x49, 0x33, 0xc0, 0xd5, 0x1d, 0x4a, 0x72, 0x8e, 0x64, 0xcf,
-            0x3b, 0x66, 0xb4, 0xbf,
+            0xb9, 0x23, 0x9e, 0x9b, 0xa6, 0x3a, 0x66, 0xa7, 0xb4, 0x86, 0x3c, 0x5e, 0x60, 0x92,
+            0xa2, 0x9c, 0x8e, 0x01, 0xc3, 0xdd, 0xe9, 0x7f, 0xd8, 0x3f, 0x57, 0x1a, 0xc5, 0x29,
+            0x94, 0xdd, 0x81, 0x6d,
         ],
         name: "BF245A",
         category: "Transistors",
@@ -26529,9 +26567,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BF245A_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_LOW",
+            entry: "OM_JFET_BF245A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[103],
+            spice: SPICE_DECKS[106],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26543,9 +26581,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bf245b",
         source_id: "omnia:bf245b",
         content_hash: [
-            0x7a, 0x7c, 0x04, 0x22, 0x26, 0xf6, 0x35, 0x88, 0x57, 0x20, 0x3a, 0xa4, 0x10, 0xc5,
-            0x76, 0xdb, 0xd5, 0x2e, 0xbe, 0xfb, 0xb6, 0x1c, 0xfc, 0x5f, 0xb9, 0x35, 0x92, 0x5b,
-            0x22, 0x41, 0x07, 0xc2,
+            0xd3, 0x03, 0xce, 0xfe, 0xd3, 0xad, 0xc4, 0x46, 0xa9, 0x66, 0x8b, 0x1a, 0xf6, 0x99,
+            0xda, 0x67, 0xb3, 0xa4, 0xce, 0x17, 0xb6, 0x57, 0x32, 0xd4, 0x62, 0x77, 0x5b, 0x55,
+            0x44, 0xa4, 0xc8, 0x95,
         ],
         name: "BF245B",
         category: "Transistors",
@@ -26577,9 +26615,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BF245B_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_GP",
+            entry: "OM_JFET_BF245B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[25],
+            spice: SPICE_DECKS[107],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26591,9 +26629,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bf245c",
         source_id: "omnia:bf245c",
         content_hash: [
-            0x8d, 0x07, 0x01, 0xc8, 0x03, 0x7e, 0xd3, 0x8a, 0x8d, 0x6e, 0xe3, 0xb6, 0x89, 0xce,
-            0x25, 0x25, 0x8b, 0x0b, 0x0b, 0xe7, 0x72, 0xed, 0xd6, 0x8b, 0x09, 0x5c, 0x69, 0x84,
-            0xe2, 0x5d, 0xec, 0x5e,
+            0x77, 0xa1, 0x3f, 0x51, 0x34, 0x28, 0xfc, 0xf2, 0x14, 0x56, 0xa2, 0x71, 0xd1, 0x5d,
+            0xd8, 0x6f, 0xfb, 0xbd, 0x2e, 0x92, 0x93, 0xa5, 0xd7, 0x75, 0x43, 0x06, 0x08, 0x82,
+            0xbc, 0x7c, 0x7b, 0xb6,
         ],
         name: "BF245C",
         category: "Transistors",
@@ -26625,9 +26663,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BF245C_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_HF",
+            entry: "OM_JFET_BF245C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[18],
+            spice: SPICE_DECKS[108],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26669,7 +26707,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "BJT_NPN_GP",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[104],
+            spice: SPICE_DECKS[109],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26711,7 +26749,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "BJT_PNP_GP",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[105],
+            spice: SPICE_DECKS[110],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26785,7 +26823,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PHOTODIODE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[106],
+            spice: SPICE_DECKS[111],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26826,7 +26864,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PHOTODIODE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[106],
+            spice: SPICE_DECKS[111],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26867,7 +26905,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PHOTOTRANS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[107],
+            spice: SPICE_DECKS[112],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26879,9 +26917,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bs170",
         source_id: "omnia:bs170",
         content_hash: [
-            0x1c, 0x8f, 0xf5, 0xd4, 0x0e, 0x0e, 0xa1, 0xfe, 0xa2, 0x03, 0xc0, 0x78, 0xae, 0xf9,
-            0x9e, 0xc8, 0x87, 0x6c, 0xb3, 0xbd, 0x76, 0x07, 0x59, 0x55, 0x5b, 0x1f, 0x4c, 0xc7,
-            0x77, 0xec, 0x68, 0x7d,
+            0xaa, 0xa6, 0x2f, 0x76, 0x0c, 0x30, 0x7c, 0xfb, 0x55, 0xf7, 0xb2, 0x18, 0x0b, 0xd6,
+            0x49, 0xdb, 0x7e, 0x8c, 0x38, 0x42, 0xb2, 0xb7, 0x93, 0xcb, 0x80, 0x04, 0x23, 0xe5,
+            0xde, 0x8d, 0x29, 0xf6,
         ],
         name: "BS170",
         category: "Transistors",
@@ -26915,9 +26953,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BS170_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SS",
+            entry: "OM_MOS_BS170",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[27],
+            spice: SPICE_DECKS[113],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26929,9 +26967,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bs250",
         source_id: "omnia:bs250",
         content_hash: [
-            0x59, 0x32, 0xa2, 0x6b, 0xe6, 0xdf, 0x26, 0xea, 0xd8, 0x1a, 0x1e, 0x3f, 0xb8, 0x2d,
-            0x11, 0x3b, 0x12, 0x93, 0x44, 0xb9, 0x22, 0x9d, 0x68, 0x58, 0x51, 0xf7, 0xb2, 0xa4,
-            0x2f, 0xe3, 0x6c, 0x6c,
+            0x09, 0x0b, 0x6c, 0xaa, 0xc7, 0x5e, 0xf4, 0x64, 0xf5, 0xc8, 0xd2, 0xb8, 0x83, 0xc5,
+            0x09, 0x0b, 0xec, 0x2b, 0xdc, 0xff, 0x68, 0xd3, 0x5a, 0xbd, 0xb9, 0x42, 0xf9, 0x78,
+            0x69, 0xbd, 0xcd, 0x7d,
         ],
         name: "BS250",
         category: "Transistors",
@@ -26965,9 +27003,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BS250_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SS",
+            entry: "OM_MOS_BS250",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[108],
+            spice: SPICE_DECKS[114],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -26979,9 +27017,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bss138",
         source_id: "omnia:bss138",
         content_hash: [
-            0x3e, 0x0a, 0xe2, 0x25, 0x2c, 0x69, 0x98, 0x24, 0xa2, 0xcd, 0x79, 0xea, 0xa9, 0x06,
-            0x55, 0xdc, 0x3a, 0x89, 0x1a, 0x07, 0x78, 0xc1, 0xbf, 0xc1, 0x09, 0x66, 0x27, 0x48,
-            0x01, 0x1f, 0xdb, 0x0a,
+            0x8c, 0x18, 0xa8, 0x52, 0x8a, 0x41, 0x4b, 0x18, 0x4a, 0x7e, 0x89, 0x48, 0x60, 0xb3,
+            0xe6, 0xa8, 0x8f, 0x49, 0xa7, 0x70, 0xf2, 0x13, 0x8f, 0xc7, 0xc3, 0x91, 0x64, 0x8e,
+            0x20, 0xdc, 0x1a, 0x84,
         ],
         name: "BSS138",
         category: "Transistors",
@@ -27015,9 +27053,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BSS138_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SS",
+            entry: "OM_MOS_BSS138",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[27],
+            spice: SPICE_DECKS[115],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27029,9 +27067,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "bss84",
         source_id: "omnia:bss84",
         content_hash: [
-            0x08, 0x24, 0xf2, 0x1a, 0xc2, 0xc1, 0x8f, 0xd6, 0x2a, 0x30, 0x9d, 0xa1, 0x61, 0x80,
-            0x46, 0x8b, 0x2f, 0xb4, 0x6e, 0x7e, 0xe7, 0x8a, 0xaf, 0x2e, 0x99, 0xff, 0x67, 0xf6,
-            0x49, 0x02, 0x08, 0x27,
+            0xfe, 0x3f, 0x56, 0x31, 0xe3, 0x1f, 0x5c, 0x03, 0x15, 0x1d, 0x0d, 0x69, 0xdf, 0x81,
+            0x2d, 0x9c, 0xf9, 0x98, 0x8a, 0x16, 0xa6, 0xfc, 0xef, 0xe4, 0x56, 0xdd, 0x37, 0x91,
+            0x0a, 0x37, 0x34, 0x92,
         ],
         name: "BSS84",
         category: "Transistors",
@@ -27065,9 +27103,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_BSS84_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SS",
+            entry: "OM_MOS_BSS84",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[108],
+            spice: SPICE_DECKS[116],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27114,7 +27152,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[109],
+            spice: SPICE_DECKS[117],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27161,7 +27199,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[109],
+            spice: SPICE_DECKS[117],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27208,7 +27246,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[109],
+            spice: SPICE_DECKS[117],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27255,7 +27293,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[109],
+            spice: SPICE_DECKS[117],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27302,7 +27340,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SCR_STD",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[110],
+            spice: SPICE_DECKS[118],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27349,7 +27387,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[109],
+            spice: SPICE_DECKS[117],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27396,7 +27434,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BUZZER_ACTIVE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[111],
+            spice: SPICE_DECKS[119],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27443,7 +27481,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_BUZZER_PIEZO",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[112],
+            spice: SPICE_DECKS[120],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27491,7 +27529,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_10V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[113],
+            spice: SPICE_DECKS[121],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27539,7 +27577,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_11V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[114],
+            spice: SPICE_DECKS[122],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27635,7 +27673,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_13V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[115],
+            spice: SPICE_DECKS[123],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27731,7 +27769,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_16V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[116],
+            spice: SPICE_DECKS[124],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27779,7 +27817,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_18V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[117],
+            spice: SPICE_DECKS[125],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27827,7 +27865,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_20V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[118],
+            spice: SPICE_DECKS[126],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27875,7 +27913,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_22V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[119],
+            spice: SPICE_DECKS[127],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -27971,7 +28009,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_27V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[120],
+            spice: SPICE_DECKS[128],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28019,7 +28057,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_2V4",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[121],
+            spice: SPICE_DECKS[129],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28067,7 +28105,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_2V7",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[122],
+            spice: SPICE_DECKS[130],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28115,7 +28153,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_30V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[123],
+            spice: SPICE_DECKS[131],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28163,7 +28201,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_33V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[124],
+            spice: SPICE_DECKS[132],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28211,7 +28249,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_3V0",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[125],
+            spice: SPICE_DECKS[133],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28259,7 +28297,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[126],
+            spice: SPICE_DECKS[134],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28307,7 +28345,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_3V6",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[127],
+            spice: SPICE_DECKS[135],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28355,7 +28393,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_3V9",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[128],
+            spice: SPICE_DECKS[136],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28403,7 +28441,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_4V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[129],
+            spice: SPICE_DECKS[137],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28547,7 +28585,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_5V6",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[130],
+            spice: SPICE_DECKS[138],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28643,7 +28681,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_6V8",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[131],
+            spice: SPICE_DECKS[139],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28691,7 +28729,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_7V5",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[132],
+            spice: SPICE_DECKS[140],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28739,7 +28777,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_ZENER_8V2",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[133],
+            spice: SPICE_DECKS[141],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28834,7 +28872,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SCR_SENS_4A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[134],
+            spice: SPICE_DECKS[142],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28881,7 +28919,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_1000U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[135],
+            spice: SPICE_DECKS[143],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28928,7 +28966,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_100U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[136],
+            spice: SPICE_DECKS[144],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -28975,7 +29013,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_10U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[137],
+            spice: SPICE_DECKS[145],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29022,7 +29060,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_2200U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[138],
+            spice: SPICE_DECKS[146],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29069,7 +29107,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_220U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[139],
+            spice: SPICE_DECKS[147],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29116,7 +29154,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_470U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[140],
+            spice: SPICE_DECKS[148],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29163,7 +29201,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_47U_ESR",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[141],
+            spice: SPICE_DECKS[149],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29210,7 +29248,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_MLCC_100N",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[142],
+            spice: SPICE_DECKS[150],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29257,7 +29295,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_MLCC_10U",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[143],
+            spice: SPICE_DECKS[151],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29304,7 +29342,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_MLCC_1U",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[144],
+            spice: SPICE_DECKS[152],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29351,7 +29389,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SUPERCAP_1F",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[145],
+            spice: SPICE_DECKS[153],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29398,7 +29436,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_CAP_TANT_10U",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[146],
+            spice: SPICE_DECKS[154],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29482,7 +29520,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NOR_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[147],
+            spice: SPICE_DECKS[155],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29531,7 +29569,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_INV_CD4000",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[148],
+            spice: SPICE_DECKS[156],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29579,7 +29617,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[149],
+            spice: SPICE_DECKS[157],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29627,7 +29665,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DFF_CD4000",
             terminals: &[0, 1, 4, 5, 2, 3],
-            spice: SPICE_DECKS[150],
+            spice: SPICE_DECKS[158],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29675,7 +29713,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_CD4000",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[151],
+            spice: SPICE_DECKS[159],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29723,7 +29761,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[152],
+            spice: SPICE_DECKS[160],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29771,7 +29809,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[153],
+            spice: SPICE_DECKS[161],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29819,7 +29857,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XNOR_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[154],
+            spice: SPICE_DECKS[162],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29867,7 +29905,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[155],
+            spice: SPICE_DECKS[163],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29916,7 +29954,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_NAND_CD4000",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[156],
+            spice: SPICE_DECKS[164],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29958,7 +29996,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "DIODE_SIGNAL",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[157],
+            spice: SPICE_DECKS[165],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -29970,9 +30008,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "dmg2302u",
         source_id: "omnia:dmg2302u",
         content_hash: [
-            0xb4, 0xac, 0x55, 0xb2, 0x4c, 0x6e, 0xe4, 0x85, 0x3c, 0x6c, 0xa2, 0x55, 0x23, 0x86,
-            0x2c, 0x84, 0x6a, 0xce, 0xcd, 0x3c, 0xc5, 0x2b, 0xd6, 0x11, 0xbf, 0x5a, 0xeb, 0x1e,
-            0x45, 0xc6, 0x5b, 0x73,
+            0x62, 0x08, 0x55, 0x84, 0x1d, 0x6f, 0x3a, 0xc2, 0x23, 0xcd, 0x30, 0x24, 0x0f, 0xa3,
+            0xdb, 0x63, 0x05, 0x3e, 0xad, 0x40, 0xee, 0x19, 0x5f, 0x28, 0x8c, 0x8c, 0xb4, 0x65,
+            0x3c, 0xb0, 0x40, 0xf8,
         ],
         name: "DMG2302U",
         category: "Transistors",
@@ -30005,9 +30043,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_DMG2302U_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SMD_LL",
+            entry: "OM_MOS_DMG2302U",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[74],
+            spice: SPICE_DECKS[166],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30019,9 +30057,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "dmg2305ux",
         source_id: "omnia:dmg2305ux",
         content_hash: [
-            0x5d, 0x49, 0xc2, 0x63, 0x02, 0xb0, 0x82, 0xb1, 0xb0, 0x8d, 0xc7, 0x0d, 0xf5, 0xb9,
-            0xb3, 0xcc, 0x1c, 0x70, 0xfc, 0x7c, 0x06, 0x1a, 0x71, 0x93, 0xcc, 0xd6, 0x4e, 0x42,
-            0xc3, 0x07, 0x19, 0x08,
+            0x91, 0xd7, 0x17, 0xc3, 0x21, 0x1a, 0x02, 0x92, 0xc6, 0x6b, 0x15, 0xf7, 0x2e, 0xeb,
+            0x64, 0x3e, 0xf0, 0x37, 0xbc, 0x5e, 0x36, 0xc9, 0x9b, 0x57, 0x5c, 0x39, 0xc5, 0xd1,
+            0xa3, 0x70, 0x51, 0xd7,
         ],
         name: "DMG2305UX",
         category: "Transistors",
@@ -30054,9 +30092,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_DMG2305UX_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SMD_LL",
+            entry: "OM_MOS_DMG2305UX",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[75],
+            spice: SPICE_DECKS[167],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30145,7 +30183,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[158],
+            spice: SPICE_DECKS[168],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30186,7 +30224,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FERRITE_120R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[159],
+            spice: SPICE_DECKS[169],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30227,7 +30265,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FERRITE_1K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[160],
+            spice: SPICE_DECKS[170],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30268,7 +30306,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FERRITE_600R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[161],
+            spice: SPICE_DECKS[171],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30280,9 +30318,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fqp27p06",
         source_id: "omnia:fqp27p06",
         content_hash: [
-            0x5a, 0x61, 0x76, 0xe8, 0x9a, 0x2e, 0xc7, 0x3c, 0x3c, 0x21, 0xe6, 0x25, 0x3b, 0xe9,
-            0x21, 0xa8, 0x8d, 0x35, 0xe2, 0xad, 0x66, 0xe7, 0x77, 0x17, 0xa2, 0x99, 0xba, 0x7a,
-            0x13, 0x07, 0xb8, 0x3c,
+            0xb2, 0xd8, 0x2b, 0x64, 0x58, 0xa0, 0x85, 0xce, 0xeb, 0xaa, 0x0d, 0x7c, 0x64, 0xdc,
+            0xf6, 0x4b, 0x4d, 0x05, 0x59, 0xfc, 0xfe, 0x63, 0x09, 0x23, 0x3a, 0x4a, 0xf9, 0x62,
+            0x61, 0xc9, 0x6b, 0x4e,
         ],
         name: "FQP27P06",
         category: "Transistors",
@@ -30315,9 +30353,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_FQP27P06_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_PWR",
+            entry: "OM_MOS_FQP27P06",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[162],
+            spice: SPICE_DECKS[172],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30329,9 +30367,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "fqp30n06l",
         source_id: "omnia:fqp30n06l",
         content_hash: [
-            0xd6, 0x78, 0x69, 0x8c, 0xce, 0x06, 0xc1, 0xdb, 0x1c, 0x45, 0x1b, 0x8d, 0x6a, 0x0e,
-            0x9e, 0xb2, 0x35, 0x24, 0x10, 0x7b, 0x10, 0x39, 0x42, 0xa0, 0xbe, 0xbf, 0x49, 0x03,
-            0x3f, 0x7c, 0x78, 0xd2,
+            0xef, 0x01, 0x52, 0x92, 0x2e, 0x7c, 0xd7, 0x73, 0xef, 0xef, 0x24, 0xec, 0x73, 0xa5,
+            0xb2, 0x16, 0x31, 0x4a, 0xef, 0xbb, 0xff, 0xa6, 0x67, 0x79, 0x20, 0x92, 0x4a, 0xa4,
+            0x60, 0x01, 0x77, 0x9a,
         ],
         name: "FQP30N06L",
         category: "Transistors",
@@ -30365,9 +30403,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_FQP30N06L_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_LL",
+            entry: "OM_MOS_FQP30N06L",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[163],
+            spice: SPICE_DECKS[173],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30415,7 +30453,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_FAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[174],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30463,7 +30501,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_FAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[164],
+            spice: SPICE_DECKS[174],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30504,7 +30542,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FUSE_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[165],
+            spice: SPICE_DECKS[175],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30551,7 +30589,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FUSE_250MA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[166],
+            spice: SPICE_DECKS[176],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30592,7 +30630,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FUSE_2A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[167],
+            spice: SPICE_DECKS[177],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30639,7 +30677,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FUSE_500MA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[168],
+            spice: SPICE_DECKS[178],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30680,7 +30718,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_FUSE_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[169],
+            spice: SPICE_DECKS[179],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30727,7 +30765,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPDT_24V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[170],
+            spice: SPICE_DECKS[180],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30774,7 +30812,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_G5LE_5V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[171],
+            spice: SPICE_DECKS[181],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30930,7 +30968,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[172],
+            spice: SPICE_DECKS[182],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -30942,9 +30980,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "icm7555",
         source_id: "omnia:icm7555",
         content_hash: [
-            0x1e, 0xb7, 0xa5, 0xdd, 0xcf, 0x76, 0x64, 0x11, 0x8a, 0x4d, 0xfe, 0x64, 0x5b, 0xa5,
-            0x45, 0x83, 0x2a, 0x29, 0x75, 0x26, 0xa9, 0x30, 0xec, 0xd8, 0xa3, 0xf2, 0xcc, 0x9b,
-            0x58, 0x1b, 0xc2, 0xc2,
+            0x8a, 0x39, 0x93, 0x62, 0xd8, 0xc4, 0xd8, 0x5f, 0xda, 0x84, 0xa3, 0x7a, 0xd5, 0x80,
+            0x70, 0x7e, 0x0d, 0xc0, 0xe6, 0x29, 0x17, 0xd0, 0x90, 0xf3, 0x06, 0x23, 0x0e, 0xf7,
+            0x77, 0x7c, 0x6a, 0x7f,
         ],
         name: "ICM7555",
         category: "Timers & Oscillators",
@@ -30971,7 +31009,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555_CMOS",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[173],
+            spice: SPICE_DECKS[183],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31061,9 +31099,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf1404",
         source_id: "omnia:irf1404",
         content_hash: [
-            0x83, 0xc9, 0x02, 0x82, 0x31, 0x77, 0x40, 0xd6, 0x1d, 0x82, 0xa8, 0xa1, 0xb5, 0xe6,
-            0xb7, 0x49, 0x29, 0x8c, 0xb4, 0x42, 0x83, 0x19, 0x52, 0x7f, 0xc4, 0x12, 0x6d, 0x90,
-            0xc2, 0xff, 0x16, 0xd6,
+            0x20, 0x01, 0x01, 0x6b, 0x21, 0xef, 0x6a, 0xb5, 0xb2, 0xe0, 0xb2, 0x18, 0xdc, 0x94,
+            0x78, 0xa5, 0x62, 0xd0, 0xc8, 0xe5, 0xf4, 0x07, 0x4d, 0x96, 0x1c, 0xbc, 0x33, 0xa5,
+            0x7a, 0x95, 0x62, 0x2d,
         ],
         name: "IRF1404",
         category: "Transistors",
@@ -31096,9 +31134,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF1404_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD_3M5",
+            entry: "OM_MOS_IRF1404",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[174],
+            spice: SPICE_DECKS[184],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31110,9 +31148,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf3205",
         source_id: "omnia:irf3205",
         content_hash: [
-            0x59, 0xfe, 0xa1, 0xa6, 0x94, 0x06, 0x97, 0xdf, 0x4e, 0x32, 0xc9, 0xfc, 0x21, 0x6b,
-            0x2d, 0xd1, 0xa0, 0x41, 0x4e, 0xcf, 0x58, 0x41, 0xa4, 0x79, 0xa7, 0xa3, 0x10, 0xd7,
-            0x47, 0x8a, 0x43, 0xc2,
+            0xc3, 0x44, 0x72, 0x49, 0x13, 0x12, 0x55, 0xdb, 0x8d, 0xfd, 0xa7, 0x6e, 0x68, 0x38,
+            0x09, 0x6d, 0xc4, 0x8a, 0xc3, 0xa0, 0xc3, 0x6b, 0x99, 0xdf, 0xe3, 0xed, 0xb6, 0x36,
+            0x6f, 0x96, 0x41, 0x31,
         ],
         name: "IRF3205",
         category: "Transistors",
@@ -31146,9 +31184,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF3205_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD_LR",
+            entry: "OM_MOS_IRF3205",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[175],
+            spice: SPICE_DECKS[185],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31160,9 +31198,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf3710",
         source_id: "omnia:irf3710",
         content_hash: [
-            0x64, 0xe2, 0x0f, 0xab, 0x85, 0x53, 0xbb, 0x9d, 0x8e, 0xf1, 0xe4, 0x70, 0xb0, 0x71,
-            0x51, 0x42, 0x52, 0x2f, 0x8d, 0xe8, 0x07, 0x17, 0x15, 0x79, 0x53, 0x10, 0x2d, 0x8e,
-            0x74, 0xb4, 0xde, 0x2e,
+            0xed, 0xf2, 0x5f, 0xac, 0xa8, 0xd1, 0xd0, 0x2f, 0xb0, 0x5e, 0x8c, 0xa7, 0x2f, 0x7b,
+            0x6f, 0xe6, 0xcd, 0xc4, 0x33, 0x3a, 0xf8, 0x3a, 0xb7, 0x70, 0xcf, 0x0c, 0x40, 0x18,
+            0x43, 0xd1, 0x67, 0x1f,
         ],
         name: "IRF3710",
         category: "Transistors",
@@ -31195,9 +31233,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF3710_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD",
+            entry: "OM_MOS_IRF3710",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[176],
+            spice: SPICE_DECKS[186],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31209,9 +31247,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf4905",
         source_id: "omnia:irf4905",
         content_hash: [
-            0x80, 0xd4, 0x88, 0x27, 0x90, 0x64, 0x21, 0x58, 0x9f, 0x7d, 0x1e, 0x1b, 0xd5, 0x63,
-            0x8f, 0x09, 0xf5, 0x18, 0xf6, 0x34, 0x1e, 0x19, 0x73, 0xce, 0xc2, 0x52, 0xd8, 0x5c,
-            0x1d, 0xc9, 0xb5, 0x0c,
+            0xf2, 0xe9, 0x9b, 0x22, 0xb7, 0x79, 0xf4, 0xbd, 0xed, 0x8b, 0xbf, 0x14, 0x18, 0x99,
+            0x29, 0x3b, 0x05, 0x55, 0x16, 0xb1, 0x7c, 0x82, 0x64, 0x0c, 0xf7, 0x5f, 0x95, 0x84,
+            0x93, 0x3c, 0xc4, 0x6d,
         ],
         name: "IRF4905",
         category: "Transistors",
@@ -31245,9 +31283,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF4905_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_PWR_LR",
+            entry: "OM_MOS_IRF4905",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[177],
+            spice: SPICE_DECKS[187],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31259,9 +31297,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf520n",
         source_id: "omnia:irf520n",
         content_hash: [
-            0xed, 0x16, 0xb0, 0x03, 0x4d, 0x25, 0xad, 0xb7, 0x09, 0x96, 0x0d, 0xf1, 0xe9, 0x08,
-            0xd9, 0x2c, 0x68, 0x80, 0xc3, 0x07, 0x26, 0x92, 0xbe, 0xd0, 0x30, 0x47, 0x3b, 0xff,
-            0x88, 0x6d, 0x8d, 0x90,
+            0x91, 0x41, 0x84, 0x7e, 0x1b, 0xe5, 0xbb, 0xb8, 0x9c, 0x96, 0x7b, 0x74, 0xee, 0xd5,
+            0x83, 0xf7, 0xbe, 0x9d, 0xf2, 0x3f, 0xb9, 0x17, 0xf5, 0xc9, 0xd8, 0xae, 0xbd, 0x3d,
+            0x3b, 0x91, 0xe8, 0xba,
         ],
         name: "IRF520N",
         category: "Transistors",
@@ -31294,9 +31332,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF520N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD",
+            entry: "OM_MOS_IRF520N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[176],
+            spice: SPICE_DECKS[188],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31308,9 +31346,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf530n",
         source_id: "omnia:irf530n",
         content_hash: [
-            0x4a, 0xa8, 0xc8, 0x8d, 0xf2, 0xd1, 0x7f, 0x5f, 0xf9, 0x2b, 0x8c, 0x73, 0xf9, 0xbe,
-            0x33, 0x55, 0x79, 0x7a, 0x90, 0x18, 0x8f, 0x70, 0x23, 0x45, 0x2f, 0xe2, 0xbe, 0xce,
-            0x90, 0xd6, 0x91, 0xf8,
+            0x10, 0xe7, 0xfa, 0xaf, 0x09, 0xfe, 0x50, 0x54, 0x67, 0x60, 0xba, 0x33, 0x2a, 0x32,
+            0x13, 0x86, 0xcd, 0x3f, 0xa5, 0x0a, 0xd8, 0x0a, 0x74, 0x7b, 0x80, 0x44, 0xdf, 0x5e,
+            0x9d, 0xa9, 0x6a, 0x40,
         ],
         name: "IRF530N",
         category: "Transistors",
@@ -31344,9 +31382,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF530N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD",
+            entry: "OM_MOS_IRF530N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[176],
+            spice: SPICE_DECKS[189],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31358,9 +31396,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf540n",
         source_id: "omnia:irf540n",
         content_hash: [
-            0xe3, 0x73, 0x7a, 0x85, 0xb8, 0x08, 0x9c, 0x46, 0x79, 0xc6, 0xb8, 0x08, 0x5e, 0x25,
-            0xe9, 0x2c, 0x1b, 0x8e, 0x3d, 0x2e, 0x89, 0x1a, 0x71, 0xd9, 0x9e, 0xa0, 0xf7, 0x2f,
-            0xdd, 0xb0, 0xa2, 0x18,
+            0x9a, 0xe7, 0x5d, 0x4b, 0x51, 0xd9, 0xc5, 0x5a, 0x82, 0x57, 0xc3, 0x0f, 0x8e, 0xa6,
+            0xbf, 0x31, 0xd9, 0x28, 0x33, 0x8f, 0xb8, 0xc0, 0x1b, 0x22, 0xfd, 0x43, 0xce, 0x76,
+            0x96, 0x7c, 0xbe, 0xc4,
         ],
         name: "IRF540N",
         category: "Transistors",
@@ -31394,9 +31432,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF540N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD",
+            entry: "OM_MOS_IRF540N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[176],
+            spice: SPICE_DECKS[190],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31408,9 +31446,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf640n",
         source_id: "omnia:irf640n",
         content_hash: [
-            0xd0, 0x44, 0xaa, 0x7c, 0x6d, 0xef, 0x73, 0x0d, 0x37, 0x7e, 0x56, 0x04, 0xd9, 0x0c,
-            0x40, 0x0c, 0x71, 0x06, 0xa1, 0x30, 0x6b, 0xd5, 0x0d, 0x4f, 0x7c, 0xea, 0x7c, 0xf5,
-            0x03, 0xa5, 0x27, 0xd4,
+            0x92, 0xe3, 0x3d, 0x32, 0xf3, 0xb4, 0xd5, 0x6a, 0x31, 0x9b, 0x8f, 0x41, 0x10, 0xdb,
+            0x5b, 0x2d, 0x77, 0x87, 0x7c, 0x20, 0xf9, 0x4f, 0x29, 0x31, 0x72, 0xac, 0xd0, 0xff,
+            0xc7, 0xb4, 0x93, 0xb1,
         ],
         name: "IRF640N",
         category: "Transistors",
@@ -31444,9 +31482,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF640N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_200V",
+            entry: "OM_MOS_IRF640N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[178],
+            spice: SPICE_DECKS[191],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31458,9 +31496,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf740",
         source_id: "omnia:irf740",
         content_hash: [
-            0x0c, 0x77, 0x4f, 0xd6, 0x37, 0x7e, 0x67, 0x27, 0x1b, 0xb9, 0x73, 0x9a, 0x70, 0x16,
-            0x74, 0x98, 0x22, 0x0d, 0x2c, 0x02, 0x03, 0xc7, 0x17, 0x40, 0x97, 0x77, 0x71, 0x0d,
-            0xf0, 0x4c, 0xac, 0x66,
+            0x3b, 0x58, 0x94, 0x5f, 0xe0, 0xbf, 0x54, 0xca, 0x81, 0x80, 0x9c, 0xd9, 0x87, 0xde,
+            0x85, 0x7b, 0xfb, 0xbb, 0x46, 0xba, 0xa0, 0xfb, 0xdf, 0xe0, 0x9c, 0x54, 0x29, 0xf1,
+            0x05, 0xad, 0x6e, 0x45,
         ],
         name: "IRF740",
         category: "Transistors",
@@ -31494,9 +31532,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF740_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_HV",
+            entry: "OM_MOS_IRF740",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[179],
+            spice: SPICE_DECKS[192],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31508,9 +31546,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf840",
         source_id: "omnia:irf840",
         content_hash: [
-            0xbd, 0x36, 0x58, 0x94, 0x0c, 0x08, 0x24, 0x1e, 0xc7, 0x3a, 0x66, 0xb2, 0xf9, 0x01,
-            0x7a, 0x99, 0x8a, 0x70, 0x0d, 0x13, 0xb0, 0xee, 0xd2, 0x50, 0x17, 0xe3, 0x96, 0xb9,
-            0xa0, 0x95, 0x00, 0xd2,
+            0x97, 0x5f, 0x7e, 0xeb, 0xf5, 0xdc, 0xb3, 0xd7, 0xcb, 0xd7, 0x2f, 0xea, 0xe3, 0x3f,
+            0x49, 0x3a, 0x94, 0x7c, 0x3d, 0x19, 0x10, 0x58, 0x4b, 0x4d, 0x04, 0x0a, 0x6f, 0x79,
+            0x3e, 0x5a, 0x06, 0x0b,
         ],
         name: "IRF840",
         category: "Transistors",
@@ -31544,9 +31582,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF840_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_HV",
+            entry: "OM_MOS_IRF840",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[179],
+            spice: SPICE_DECKS[193],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31558,9 +31596,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf9530n",
         source_id: "omnia:irf9530n",
         content_hash: [
-            0xf0, 0x36, 0xfe, 0xd0, 0x68, 0x0e, 0x58, 0xbb, 0x82, 0x26, 0x7c, 0x86, 0xdf, 0xd6,
-            0xe4, 0x51, 0xab, 0xe4, 0x4b, 0x48, 0x3a, 0xd3, 0x32, 0xf1, 0x48, 0xce, 0x0a, 0xfe,
-            0x34, 0x87, 0x75, 0xb4,
+            0xaf, 0xda, 0x36, 0xa4, 0x8e, 0x1d, 0xf3, 0x3f, 0x95, 0x46, 0x92, 0x69, 0xe7, 0x75,
+            0x39, 0x1d, 0x0d, 0xe1, 0xcc, 0xdd, 0xb9, 0x42, 0x30, 0x24, 0xcd, 0xf1, 0x96, 0x30,
+            0x5a, 0xa3, 0x96, 0x99,
         ],
         name: "IRF9530N",
         category: "Transistors",
@@ -31593,9 +31631,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF9530N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_PWR",
+            entry: "OM_MOS_IRF9530N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[162],
+            spice: SPICE_DECKS[194],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31607,9 +31645,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf9540n",
         source_id: "omnia:irf9540n",
         content_hash: [
-            0x58, 0xbf, 0x89, 0x12, 0x86, 0x8c, 0xe7, 0x99, 0xa4, 0x21, 0xb1, 0xeb, 0x34, 0x6b,
-            0xc8, 0xf7, 0x89, 0x5d, 0x17, 0x14, 0xd4, 0xe8, 0x87, 0xa7, 0x2b, 0x32, 0x43, 0x26,
-            0xc4, 0xb2, 0x3d, 0x11,
+            0x6d, 0x91, 0xa9, 0x06, 0x52, 0x91, 0x13, 0xf3, 0xd7, 0x04, 0x81, 0xc1, 0xd9, 0x5b,
+            0x1b, 0xa8, 0xf3, 0x47, 0x6c, 0x12, 0x4c, 0x3b, 0x55, 0x94, 0x61, 0xe8, 0xf5, 0x58,
+            0xb6, 0x2f, 0x55, 0xb5,
         ],
         name: "IRF9540N",
         category: "Transistors",
@@ -31643,9 +31681,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF9540N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_PWR",
+            entry: "OM_MOS_IRF9540N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[162],
+            spice: SPICE_DECKS[195],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31657,9 +31695,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irf9z34n",
         source_id: "omnia:irf9z34n",
         content_hash: [
-            0xa4, 0xe2, 0x53, 0x24, 0x74, 0xf0, 0xf4, 0xbc, 0x36, 0x2b, 0x6e, 0xad, 0x1a, 0x23,
-            0xb4, 0x12, 0xf6, 0xbe, 0xc2, 0x92, 0x75, 0x56, 0xae, 0x00, 0x7b, 0x2c, 0xb3, 0x6c,
-            0x8d, 0x63, 0x56, 0x32,
+            0x3b, 0xaa, 0xbc, 0xe7, 0x29, 0xc0, 0xeb, 0x00, 0x9c, 0x36, 0xe9, 0xb4, 0x2a, 0xc9,
+            0x0d, 0x9b, 0x0f, 0xe2, 0xc7, 0x70, 0x18, 0xfb, 0x9d, 0x09, 0x05, 0x2c, 0x38, 0x04,
+            0xeb, 0x76, 0x51, 0xf0,
         ],
         name: "IRF9Z34N",
         category: "Transistors",
@@ -31692,9 +31730,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRF9Z34N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_PWR",
+            entry: "OM_MOS_IRF9Z34N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[162],
+            spice: SPICE_DECKS[196],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31706,9 +31744,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irfz44n",
         source_id: "omnia:irfz44n",
         content_hash: [
-            0x1b, 0x67, 0xd3, 0xb4, 0x29, 0x42, 0xe9, 0xd3, 0x5d, 0x00, 0x91, 0xa6, 0x32, 0x05,
-            0x97, 0x33, 0xa0, 0x67, 0x72, 0x07, 0x67, 0xe6, 0x83, 0x43, 0x7b, 0x9a, 0xe5, 0x86,
-            0xf9, 0x45, 0x49, 0x86,
+            0x58, 0xcd, 0xc3, 0x1a, 0x9f, 0xb0, 0xcf, 0x5a, 0x33, 0x19, 0xa7, 0xb6, 0x44, 0x66,
+            0x84, 0x56, 0xdf, 0xbd, 0xb1, 0x14, 0xc2, 0x50, 0x66, 0x4f, 0xc3, 0xe7, 0x46, 0xaa,
+            0x7f, 0xe2, 0xf2, 0x32,
         ],
         name: "IRFZ44N",
         category: "Transistors",
@@ -31742,9 +31780,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRFZ44N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_STD",
+            entry: "OM_MOS_IRFZ44N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[176],
+            spice: SPICE_DECKS[197],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31756,9 +31794,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irl540n",
         source_id: "omnia:irl540n",
         content_hash: [
-            0x21, 0x2d, 0xe2, 0x88, 0xad, 0x51, 0x7d, 0x0f, 0x82, 0xd0, 0x0d, 0x57, 0x38, 0x46,
-            0xfa, 0x91, 0xac, 0x3d, 0xa6, 0x46, 0x08, 0xd5, 0xbc, 0xf3, 0x48, 0x4d, 0xd7, 0xf6,
-            0xb7, 0xce, 0x21, 0x80,
+            0xfe, 0x77, 0xe2, 0xde, 0xc1, 0xe3, 0x68, 0x4c, 0xd4, 0x60, 0x0c, 0x59, 0x26, 0x53,
+            0xb0, 0xff, 0xd6, 0x16, 0xb6, 0xc3, 0xe6, 0x2f, 0xde, 0x04, 0x0e, 0x2f, 0x09, 0x05,
+            0xb8, 0xe4, 0x0a, 0x50,
         ],
         name: "IRL540N",
         category: "Transistors",
@@ -31792,9 +31830,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRL540N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_LL",
+            entry: "OM_MOS_IRL540N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[163],
+            spice: SPICE_DECKS[198],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31806,9 +31844,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irlb8721",
         source_id: "omnia:irlb8721",
         content_hash: [
-            0x0d, 0x15, 0xe5, 0xb6, 0xf0, 0x52, 0xb8, 0x3a, 0xb8, 0xbb, 0x99, 0x6a, 0x43, 0x5c,
-            0x48, 0xc6, 0x79, 0xcb, 0x80, 0x47, 0x1c, 0x3d, 0xf0, 0x82, 0x83, 0x87, 0x8c, 0x8d,
-            0xbe, 0xbc, 0xe4, 0x12,
+            0xe1, 0xc5, 0xa9, 0x4f, 0xab, 0x69, 0xd2, 0x08, 0x0d, 0x82, 0x14, 0x1e, 0x85, 0x6a,
+            0xd1, 0x47, 0xc5, 0x94, 0x82, 0x85, 0xf1, 0x30, 0xcb, 0x88, 0x7c, 0x0f, 0x7f, 0x6d,
+            0x2b, 0x77, 0x36, 0x6e,
         ],
         name: "IRLB8721",
         category: "Transistors",
@@ -31842,9 +31880,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRLB8721_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_LL_6M5",
+            entry: "OM_MOS_IRLB8721",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[180],
+            spice: SPICE_DECKS[199],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31856,9 +31894,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irlml2502",
         source_id: "omnia:irlml2502",
         content_hash: [
-            0xc3, 0x3a, 0x8b, 0x96, 0xc1, 0xb7, 0x95, 0xfa, 0xb7, 0xac, 0xe4, 0xa2, 0xa1, 0xcc,
-            0xb2, 0x66, 0x1a, 0xbf, 0x34, 0x7d, 0xdf, 0x78, 0x33, 0x01, 0x87, 0xee, 0x9f, 0xf3,
-            0x44, 0x93, 0x86, 0xc6,
+            0x7e, 0x9e, 0xb2, 0xd7, 0x9a, 0x08, 0xb7, 0xb9, 0xa9, 0x38, 0xf7, 0x82, 0x10, 0x4f,
+            0x20, 0xf0, 0x08, 0x4e, 0x61, 0x82, 0x46, 0x86, 0xe9, 0x63, 0xe9, 0x00, 0x15, 0xd0,
+            0xef, 0xae, 0xf3, 0x35,
         ],
         name: "IRLML2502",
         category: "Transistors",
@@ -31892,9 +31930,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRLML2502_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SMD_LL",
+            entry: "OM_MOS_IRLML2502",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[74],
+            spice: SPICE_DECKS[200],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31906,9 +31944,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irlml6402",
         source_id: "omnia:irlml6402",
         content_hash: [
-            0x9d, 0xc7, 0xc4, 0x52, 0xd4, 0xb8, 0x24, 0x2e, 0xdd, 0x61, 0x66, 0x55, 0xe1, 0xe7,
-            0xf3, 0x2a, 0xbf, 0x4d, 0xd2, 0x40, 0x27, 0x66, 0x59, 0x01, 0x95, 0xb1, 0x0a, 0x65,
-            0xd6, 0x88, 0x9e, 0x00,
+            0x17, 0x9a, 0xd3, 0x98, 0x79, 0x42, 0x8d, 0x42, 0x80, 0x79, 0x0f, 0x78, 0xbc, 0xca,
+            0xbd, 0xdf, 0xed, 0x2a, 0x4d, 0x52, 0x2c, 0xc1, 0xed, 0x1f, 0x45, 0x31, 0x18, 0x04,
+            0xde, 0xad, 0x9f, 0xca,
         ],
         name: "IRLML6402",
         category: "Transistors",
@@ -31942,9 +31980,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRLML6402_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SMD_LL",
+            entry: "OM_MOS_IRLML6402",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[75],
+            spice: SPICE_DECKS[201],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -31956,9 +31994,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irlz34n",
         source_id: "omnia:irlz34n",
         content_hash: [
-            0x49, 0x46, 0x34, 0x91, 0x34, 0x85, 0xa9, 0xd1, 0xe7, 0x2c, 0x18, 0xbb, 0x04, 0xf1,
-            0xf3, 0x50, 0x80, 0xdd, 0x72, 0x40, 0x4d, 0x61, 0x46, 0xe5, 0xdc, 0xb9, 0xa3, 0x79,
-            0x62, 0x63, 0xbc, 0xaf,
+            0xfc, 0x4f, 0xb4, 0x14, 0x27, 0xd1, 0xec, 0x2a, 0x17, 0x43, 0x6a, 0x57, 0xd2, 0x70,
+            0x61, 0x44, 0x18, 0x87, 0xf3, 0x64, 0xfb, 0x75, 0x35, 0x6b, 0xb6, 0x21, 0xcf, 0x6c,
+            0x08, 0x9e, 0x19, 0x23,
         ],
         name: "IRLZ34N",
         category: "Transistors",
@@ -31992,9 +32030,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRLZ34N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_LL",
+            entry: "OM_MOS_IRLZ34N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[163],
+            spice: SPICE_DECKS[202],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32006,9 +32044,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "irlz44n",
         source_id: "omnia:irlz44n",
         content_hash: [
-            0x0a, 0xd6, 0x8c, 0x1e, 0xdb, 0xfb, 0x80, 0x02, 0x73, 0x8f, 0x00, 0x12, 0xd4, 0x29,
-            0x46, 0x8e, 0x68, 0x71, 0x80, 0x73, 0x06, 0x93, 0xdf, 0x07, 0x9a, 0x66, 0x70, 0x70,
-            0xcf, 0x8e, 0x44, 0x4c,
+            0x46, 0xe7, 0x34, 0xf2, 0x88, 0x3a, 0x85, 0xa3, 0x1f, 0x3a, 0x4e, 0x15, 0xb1, 0xa3,
+            0x78, 0x5f, 0xa1, 0xea, 0x16, 0x61, 0xdc, 0xdd, 0x4f, 0x33, 0xf4, 0x36, 0x3e, 0x77,
+            0xc9, 0x26, 0xac, 0xa3,
         ],
         name: "IRLZ44N",
         category: "Transistors",
@@ -32043,9 +32081,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_IRLZ44N_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_LL_LR",
+            entry: "OM_MOS_IRLZ44N",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[181],
+            spice: SPICE_DECKS[203],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32093,9 +32131,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j174",
         source_id: "omnia:j174",
         content_hash: [
-            0xe8, 0xbe, 0xc7, 0xdd, 0x77, 0xc4, 0xe2, 0xa2, 0xa7, 0x08, 0x44, 0x29, 0x4b, 0x02,
-            0x2c, 0x44, 0xad, 0x20, 0x9f, 0x52, 0xb1, 0x4c, 0xe9, 0x5d, 0x94, 0x6e, 0x9a, 0x96,
-            0x4d, 0x63, 0x1d, 0x4d,
+            0x00, 0x68, 0x85, 0xa1, 0x2f, 0x1c, 0x17, 0xdf, 0x78, 0x1d, 0xab, 0x9c, 0x0d, 0x19,
+            0x5f, 0x0e, 0xb8, 0x93, 0x1d, 0x51, 0x45, 0x76, 0xdb, 0x95, 0x07, 0x16, 0x14, 0xc7,
+            0x0b, 0xc7, 0x64, 0x4d,
         ],
         name: "J174",
         category: "Transistors",
@@ -32127,9 +32165,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J174_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PJFET_GP",
+            entry: "OM_JFET_J174",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[182],
+            spice: SPICE_DECKS[204],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32141,9 +32179,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j175",
         source_id: "omnia:j175",
         content_hash: [
-            0x0d, 0x1e, 0xcf, 0x26, 0x21, 0x8a, 0xd3, 0x10, 0x9f, 0x0a, 0x22, 0xb1, 0x96, 0x42,
-            0x2b, 0xfa, 0xed, 0x0a, 0x0b, 0xa0, 0x47, 0xda, 0x73, 0xae, 0x00, 0x47, 0x3e, 0x51,
-            0x62, 0xec, 0x72, 0xd7,
+            0xc8, 0x62, 0x0d, 0xc9, 0xc1, 0xbb, 0xd3, 0xf3, 0xb3, 0x38, 0x90, 0x5a, 0x5c, 0xdf,
+            0x10, 0x85, 0xa8, 0x1e, 0x55, 0x49, 0x19, 0xa6, 0xe1, 0x29, 0x4d, 0xf7, 0x39, 0xf8,
+            0x2e, 0x7d, 0xa4, 0xa3,
         ],
         name: "J175",
         category: "Transistors",
@@ -32175,9 +32213,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J175_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PJFET_GP",
+            entry: "OM_JFET_J175",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[182],
+            spice: SPICE_DECKS[205],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32189,9 +32227,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j176",
         source_id: "omnia:j176",
         content_hash: [
-            0x9c, 0x49, 0xe0, 0x0e, 0xaf, 0x5d, 0xa8, 0xaf, 0x66, 0x07, 0x98, 0xf0, 0xef, 0x1a,
-            0xc0, 0xe5, 0x79, 0x99, 0xf9, 0xac, 0x55, 0xd9, 0x89, 0x03, 0xfd, 0x19, 0x89, 0x62,
-            0xfa, 0x5d, 0xaf, 0x10,
+            0x61, 0xb2, 0xa7, 0xfa, 0x69, 0x52, 0x71, 0xbf, 0xb7, 0xa8, 0x36, 0xb8, 0xab, 0x56,
+            0x0f, 0xc2, 0x29, 0x84, 0x4d, 0x35, 0xea, 0x1e, 0xa7, 0x71, 0x0c, 0x7a, 0xfa, 0xa1,
+            0x94, 0xff, 0xff, 0x1c,
         ],
         name: "J176",
         category: "Transistors",
@@ -32222,9 +32260,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J176_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PJFET_GP",
+            entry: "OM_JFET_J176",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[182],
+            spice: SPICE_DECKS[206],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32236,9 +32274,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j177",
         source_id: "omnia:j177",
         content_hash: [
-            0xf7, 0x48, 0x05, 0x50, 0x30, 0xb0, 0xd1, 0x4c, 0x62, 0x3c, 0x67, 0xdc, 0x11, 0xb1,
-            0x5c, 0xdd, 0x77, 0x45, 0x41, 0x1c, 0x67, 0x75, 0xac, 0x77, 0x7a, 0xe2, 0xf9, 0xce,
-            0x96, 0x9a, 0x5b, 0xd2,
+            0x55, 0x17, 0x2b, 0x51, 0xb1, 0xb8, 0x54, 0x72, 0xec, 0xc0, 0x42, 0xa1, 0x7f, 0xc8,
+            0xab, 0xf5, 0x87, 0xd8, 0xe0, 0x21, 0x07, 0x60, 0xcf, 0x01, 0xfa, 0xc5, 0x57, 0x1a,
+            0xe4, 0x73, 0xed, 0xc3,
         ],
         name: "J177",
         category: "Transistors",
@@ -32270,9 +32308,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J177_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PJFET_GP",
+            entry: "OM_JFET_J177",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[182],
+            spice: SPICE_DECKS[207],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32284,9 +32322,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j201",
         source_id: "omnia:j201",
         content_hash: [
-            0x12, 0x68, 0xb2, 0x6e, 0xc3, 0xb9, 0xfa, 0xcb, 0x93, 0xd6, 0x67, 0x2e, 0x71, 0xc5,
-            0x19, 0x97, 0x27, 0x12, 0x0b, 0x1e, 0xa2, 0x72, 0xf1, 0x17, 0x95, 0x81, 0x39, 0x30,
-            0xe4, 0x75, 0x2e, 0x4c,
+            0x88, 0x80, 0x60, 0x1b, 0x46, 0x7b, 0x7b, 0x41, 0x39, 0x1a, 0x4b, 0x6f, 0xf4, 0x34,
+            0x24, 0x6c, 0x40, 0x4b, 0xd8, 0xdc, 0xb4, 0x4d, 0x58, 0x19, 0x3f, 0x14, 0xa9, 0x68,
+            0x4c, 0x53, 0x32, 0xb8,
         ],
         name: "J201",
         category: "Transistors",
@@ -32319,9 +32357,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J201_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_LOW",
+            entry: "OM_JFET_J201",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[103],
+            spice: SPICE_DECKS[208],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32333,9 +32371,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j202",
         source_id: "omnia:j202",
         content_hash: [
-            0x54, 0x53, 0x35, 0xfc, 0x34, 0xe0, 0xd9, 0xcf, 0x30, 0x6c, 0x70, 0xb5, 0xf6, 0xfb,
-            0xfa, 0x89, 0x51, 0x96, 0xbc, 0xab, 0xa4, 0x98, 0x95, 0xac, 0x48, 0x67, 0x9e, 0x63,
-            0x89, 0x40, 0x94, 0x68,
+            0xa7, 0xba, 0xe7, 0xc4, 0x87, 0xba, 0xa0, 0x12, 0x6d, 0x41, 0x3d, 0xb8, 0x6d, 0x99,
+            0x23, 0xd8, 0x98, 0xf3, 0xf0, 0x36, 0xe6, 0x49, 0x75, 0xa0, 0x2a, 0xa1, 0x65, 0xcd,
+            0x11, 0x82, 0x8f, 0xfd,
         ],
         name: "J202",
         category: "Transistors",
@@ -32367,9 +32405,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J202_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_GP",
+            entry: "OM_JFET_J202",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[25],
+            spice: SPICE_DECKS[209],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32381,9 +32419,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j309",
         source_id: "omnia:j309",
         content_hash: [
-            0xdb, 0xe0, 0xf2, 0x00, 0x34, 0x0e, 0x49, 0x8a, 0xa1, 0x7a, 0x2c, 0x01, 0x5e, 0x9d,
-            0x04, 0x16, 0x4b, 0xcd, 0x56, 0x10, 0x07, 0x7b, 0xf4, 0xb4, 0xe0, 0xd2, 0x4a, 0x37,
-            0xa6, 0x69, 0xf5, 0xec,
+            0x68, 0xeb, 0x28, 0x98, 0x69, 0xbc, 0x48, 0xe3, 0x2c, 0x5d, 0x13, 0xf0, 0x95, 0x43,
+            0x43, 0x98, 0x99, 0xb1, 0xd5, 0xa3, 0x7c, 0xce, 0x25, 0x43, 0x32, 0xc4, 0x45, 0x05,
+            0x37, 0xf3, 0xc7, 0x0f,
         ],
         name: "J309",
         category: "Transistors",
@@ -32415,9 +32453,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J309_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_HF",
+            entry: "OM_JFET_J309",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[18],
+            spice: SPICE_DECKS[210],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32429,9 +32467,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "j310",
         source_id: "omnia:j310",
         content_hash: [
-            0x95, 0x47, 0x88, 0xc8, 0x96, 0x21, 0xd9, 0x6b, 0x38, 0xa7, 0x1c, 0x65, 0x9d, 0xd3,
-            0x4a, 0x2a, 0xc4, 0x23, 0x28, 0x5e, 0x15, 0x7a, 0xb1, 0x7e, 0xf9, 0x2c, 0xb0, 0xe0,
-            0x63, 0x73, 0xba, 0x5b,
+            0xa3, 0x3f, 0x19, 0x0d, 0x35, 0x43, 0x14, 0x9c, 0x14, 0x62, 0x5b, 0x28, 0x97, 0x9f,
+            0x41, 0x33, 0x75, 0x94, 0x77, 0x30, 0x9d, 0x22, 0x66, 0x39, 0x95, 0x83, 0xb9, 0x85,
+            0xd6, 0x7e, 0xde, 0xec,
         ],
         name: "J310",
         category: "Transistors",
@@ -32464,9 +32502,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_J310_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_HF",
+            entry: "OM_JFET_J310",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[18],
+            spice: SPICE_DECKS[211],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32621,7 +32659,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_L293D",
             terminals: &[0, 1, 2, 3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9, 8],
-            spice: SPICE_DECKS[183],
+            spice: SPICE_DECKS[212],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32668,7 +32706,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_L9110S",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[184],
+            spice: SPICE_DECKS[213],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32715,7 +32753,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LAMP_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[185],
+            spice: SPICE_DECKS[214],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32762,7 +32800,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LAMP_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[186],
+            spice: SPICE_DECKS[215],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32811,7 +32849,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1117_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[71],
+            spice: SPICE_DECKS[74],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32858,7 +32896,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LDR_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[187],
+            spice: SPICE_DECKS[216],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32905,7 +32943,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LDR_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[187],
+            spice: SPICE_DECKS[216],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -32952,7 +32990,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_LDR_50K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[188],
+            spice: SPICE_DECKS[217],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33002,7 +33040,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_BLUE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[189],
+            spice: SPICE_DECKS[218],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33052,7 +33090,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_GREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[190],
+            spice: SPICE_DECKS[219],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33102,7 +33140,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_RED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[191],
+            spice: SPICE_DECKS[220],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33152,7 +33190,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_WHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[192],
+            spice: SPICE_DECKS[221],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33202,7 +33240,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_YELLOW",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[193],
+            spice: SPICE_DECKS[222],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33252,7 +33290,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_BLUE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[189],
+            spice: SPICE_DECKS[218],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33302,7 +33340,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_GREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[190],
+            spice: SPICE_DECKS[219],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33352,7 +33390,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_RED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[191],
+            spice: SPICE_DECKS[220],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33402,7 +33440,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_ORANGE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[194],
+            spice: SPICE_DECKS[223],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33451,7 +33489,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_BLUE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[189],
+            spice: SPICE_DECKS[218],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33500,7 +33538,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_GREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[190],
+            spice: SPICE_DECKS[219],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33550,7 +33588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_HPWHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[195],
+            spice: SPICE_DECKS[224],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33600,7 +33638,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_IR850",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[196],
+            spice: SPICE_DECKS[225],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33650,7 +33688,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_IR940",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[197],
+            spice: SPICE_DECKS[226],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33700,7 +33738,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_PUREGREEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[198],
+            spice: SPICE_DECKS[227],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33750,7 +33788,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_RED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[191],
+            spice: SPICE_DECKS[220],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33800,7 +33838,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_UV",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[199],
+            spice: SPICE_DECKS[228],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33849,7 +33887,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_WHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[192],
+            spice: SPICE_DECKS[221],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33898,7 +33936,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_WHITE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[192],
+            spice: SPICE_DECKS[221],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33947,7 +33985,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_LED_YELLOW",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[193],
+            spice: SPICE_DECKS[222],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -33995,7 +34033,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LF353",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[200],
+            spice: SPICE_DECKS[229],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34047,7 +34085,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LF356",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[201],
+            spice: SPICE_DECKS[230],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34099,7 +34137,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LF353",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[200],
+            spice: SPICE_DECKS[229],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34240,7 +34278,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[202],
+            spice: SPICE_DECKS[231],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34516,7 +34554,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[203],
+            spice: SPICE_DECKS[232],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34563,7 +34601,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[203],
+            spice: SPICE_DECKS[232],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34611,7 +34649,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[202],
+            spice: SPICE_DECKS[231],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34664,7 +34702,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_2940_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[204],
+            spice: SPICE_DECKS[233],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34711,7 +34749,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_311",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[234],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34760,7 +34798,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_317",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[206],
+            spice: SPICE_DECKS[235],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34808,7 +34846,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[202],
+            spice: SPICE_DECKS[231],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -34861,7 +34899,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_337",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[207],
+            spice: SPICE_DECKS[236],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34908,7 +34946,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[203],
+            spice: SPICE_DECKS[232],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -34955,7 +34993,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_LM35",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[208],
+            spice: SPICE_DECKS[237],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35003,7 +35041,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_LM358",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[202],
+            spice: SPICE_DECKS[231],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35054,7 +35092,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_OC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[203],
+            spice: SPICE_DECKS[232],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35066,9 +35104,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lm555",
         source_id: "omnia:lm555",
         content_hash: [
-            0xe4, 0xa5, 0xf7, 0x45, 0xd6, 0xef, 0x91, 0x0e, 0xf7, 0xce, 0xa7, 0x4f, 0xd3, 0x69,
-            0xda, 0x15, 0x65, 0x0e, 0x4d, 0x4c, 0x70, 0x2c, 0x1d, 0xdc, 0xa7, 0x74, 0xa7, 0x06,
-            0xe9, 0x9f, 0x85, 0xbb,
+            0xbc, 0x0e, 0x84, 0xb5, 0x57, 0xee, 0x41, 0x74, 0x2b, 0xfa, 0xbb, 0x62, 0x02, 0x39,
+            0xfc, 0xc6, 0xb7, 0xab, 0x23, 0x61, 0x5c, 0xb0, 0x6a, 0x41, 0xdf, 0x4b, 0xa1, 0x1a,
+            0x28, 0x1d, 0x10, 0x33,
         ],
         name: "LM555",
         category: "Timers & Oscillators",
@@ -35095,7 +35133,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35143,7 +35181,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[210],
+            spice: SPICE_DECKS[239],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35196,7 +35234,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[211],
+            spice: SPICE_DECKS[240],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35244,7 +35282,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_6V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[212],
+            spice: SPICE_DECKS[241],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35292,7 +35330,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_8V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[213],
+            spice: SPICE_DECKS[242],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35340,7 +35378,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_9V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[214],
+            spice: SPICE_DECKS[243],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35389,7 +35427,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[215],
+            spice: SPICE_DECKS[244],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35437,7 +35475,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_15V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[216],
+            spice: SPICE_DECKS[245],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35485,7 +35523,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_18V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[217],
+            spice: SPICE_DECKS[246],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35533,7 +35571,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_78_24V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[218],
+            spice: SPICE_DECKS[247],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35582,7 +35620,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[219],
+            spice: SPICE_DECKS[248],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35631,7 +35669,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_12V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[220],
+            spice: SPICE_DECKS[249],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35680,7 +35718,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_79_15V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[221],
+            spice: SPICE_DECKS[250],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35692,9 +35730,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "lmc555",
         source_id: "omnia:lmc555",
         content_hash: [
-            0xd4, 0x3a, 0x51, 0x8d, 0x6a, 0x5f, 0x24, 0x3c, 0x90, 0x87, 0x74, 0x63, 0x6f, 0x5b,
-            0xe9, 0x0f, 0xa3, 0x1c, 0xc2, 0xda, 0xf9, 0x47, 0x7d, 0xd5, 0x54, 0x02, 0xb7, 0x8b,
-            0x46, 0xe8, 0xf4, 0xb9,
+            0x5e, 0xc9, 0xb9, 0xd0, 0xc9, 0x61, 0x42, 0x3b, 0x0f, 0x4f, 0xbd, 0x1a, 0xca, 0x4d,
+            0x16, 0x4c, 0xf5, 0x00, 0xdc, 0xd3, 0x1d, 0xd6, 0x89, 0x79, 0xe4, 0xd5, 0xe2, 0xfa,
+            0xe4, 0x87, 0xe3, 0x91,
         ],
         name: "LMC555",
         category: "Timers & Oscillators",
@@ -35728,7 +35766,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555_CMOS",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[173],
+            spice: SPICE_DECKS[183],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35776,7 +35814,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[222],
+            spice: SPICE_DECKS[251],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -35822,7 +35860,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35864,7 +35902,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35906,7 +35944,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35948,7 +35986,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "DIODE_SIGNAL",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[157],
+            spice: SPICE_DECKS[165],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -35990,7 +36028,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36032,7 +36070,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[224],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36074,7 +36112,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[225],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36116,7 +36154,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[226],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36158,7 +36196,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[227],
+            spice: SPICE_DECKS[256],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36200,7 +36238,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36242,7 +36280,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[225],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36284,7 +36322,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[226],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36326,7 +36364,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[227],
+            spice: SPICE_DECKS[256],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36368,7 +36406,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[224],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36410,7 +36448,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[228],
+            spice: SPICE_DECKS[257],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36452,7 +36490,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36494,7 +36532,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[229],
+            spice: SPICE_DECKS[258],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36536,7 +36574,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[224],
+            spice: SPICE_DECKS[253],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36578,7 +36616,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[228],
+            spice: SPICE_DECKS[257],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36620,7 +36658,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[223],
+            spice: SPICE_DECKS[252],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36662,7 +36700,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[225],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36704,7 +36742,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[226],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36746,7 +36784,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[227],
+            spice: SPICE_DECKS[256],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36788,7 +36826,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[225],
+            spice: SPICE_DECKS[254],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36830,7 +36868,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[226],
+            spice: SPICE_DECKS[255],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36872,7 +36910,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_C",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[227],
+            spice: SPICE_DECKS[256],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36921,7 +36959,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_2950_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[230],
+            spice: SPICE_DECKS[259],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -36968,7 +37006,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_311",
             terminals: &[0, 1, 2, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[205],
+            spice: SPICE_DECKS[234],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37015,7 +37053,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[158],
+            spice: SPICE_DECKS[168],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37061,7 +37099,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TRIAC_SMALL",
             terminals: &[1, 0, 2],
-            spice: SPICE_DECKS[231],
+            spice: SPICE_DECKS[260],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37194,7 +37232,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4420",
             terminals: &[0, 1, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[232],
+            spice: SPICE_DECKS[261],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37243,7 +37281,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1700_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[233],
+            spice: SPICE_DECKS[262],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37292,7 +37330,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_REG_1700_5V",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[234],
+            spice: SPICE_DECKS[263],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37341,7 +37379,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[222],
+            spice: SPICE_DECKS[251],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37394,7 +37432,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[222],
+            spice: SPICE_DECKS[251],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37447,7 +37485,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP6001",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[222],
+            spice: SPICE_DECKS[251],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37499,7 +37537,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_MCP602",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[235],
+            spice: SPICE_DECKS[264],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -37550,7 +37588,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_PP_NANO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[236],
+            spice: SPICE_DECKS[265],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37591,7 +37629,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_MCP9700",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[237],
+            spice: SPICE_DECKS[266],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37679,7 +37717,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_MIC_ELECTRET",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[238],
+            spice: SPICE_DECKS[267],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37729,7 +37767,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[28],
+            spice: SPICE_DECKS[31],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -37779,7 +37817,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[28],
+            spice: SPICE_DECKS[31],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38020,7 +38058,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "MOSFET_NMOS_ENH",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[239],
+            spice: SPICE_DECKS[268],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38061,7 +38099,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "MOSFET_PMOS_ENH",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[240],
+            spice: SPICE_DECKS[269],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38102,7 +38140,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_VARISTOR_22V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[241],
+            spice: SPICE_DECKS[270],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38143,7 +38181,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_VARISTOR_470V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[242],
+            spice: SPICE_DECKS[271],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38155,9 +38193,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "mpf102",
         source_id: "omnia:mpf102",
         content_hash: [
-            0xfc, 0x93, 0x86, 0xac, 0xf6, 0xb0, 0xc3, 0xee, 0x7d, 0x9b, 0xef, 0xd8, 0xb0, 0xbd,
-            0x93, 0x67, 0xa0, 0x01, 0x8b, 0x86, 0x1b, 0x2e, 0xff, 0xaa, 0xce, 0xf6, 0xaf, 0x76,
-            0xd1, 0xec, 0xda, 0xd1,
+            0xb3, 0xb4, 0x49, 0x0a, 0xe9, 0x57, 0xd7, 0xf5, 0x05, 0xaf, 0x96, 0xa7, 0xfa, 0x8f,
+            0xf1, 0xb1, 0xfc, 0x57, 0xc9, 0x84, 0xa2, 0x76, 0x99, 0xef, 0x8c, 0x16, 0x67, 0xf8,
+            0x21, 0xca, 0xeb, 0x2c,
         ],
         name: "MPF102",
         category: "Transistors",
@@ -38190,9 +38228,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_MPF102_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NJFET_HF",
+            entry: "OM_JFET_MPF102",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[18],
+            spice: SPICE_DECKS[272],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38240,7 +38278,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_SS",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[98],
+            spice: SPICE_DECKS[101],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38290,7 +38328,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_HV",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[26],
+            spice: SPICE_DECKS[28],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38471,7 +38509,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[172],
+            spice: SPICE_DECKS[182],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38513,7 +38551,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_3A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[243],
+            spice: SPICE_DECKS[273],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38561,7 +38599,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_VARICAP_29P",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[92],
+            spice: SPICE_DECKS[95],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38573,9 +38611,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ndp6020p",
         source_id: "omnia:ndp6020p",
         content_hash: [
-            0xe6, 0x8a, 0xbb, 0x02, 0xd2, 0x8d, 0x80, 0xcc, 0xec, 0xba, 0x1a, 0x72, 0x05, 0x5b,
-            0xbc, 0x4e, 0x56, 0xc7, 0xe3, 0xb7, 0xb1, 0x23, 0x41, 0x97, 0x16, 0x6f, 0x60, 0xde,
-            0x78, 0x34, 0x03, 0xf8,
+            0x3e, 0x4b, 0x12, 0xfc, 0x45, 0xaf, 0x08, 0xf2, 0x5b, 0x46, 0x99, 0x0e, 0x3e, 0x16,
+            0xa6, 0x7e, 0x9e, 0xcb, 0x1f, 0x42, 0xeb, 0x0d, 0xd4, 0x22, 0x61, 0xbf, 0x77, 0x9e,
+            0xbb, 0xdb, 0x91, 0xc9,
         ],
         name: "NDP6020P",
         category: "Transistors",
@@ -38609,9 +38647,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_NDP6020P_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SMD_LL",
+            entry: "OM_MOS_NDP6020P",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[75],
+            spice: SPICE_DECKS[274],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38660,7 +38698,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_AUDIO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[244],
+            spice: SPICE_DECKS[275],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -38712,7 +38750,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_AUDIO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[244],
+            spice: SPICE_DECKS[275],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -38728,9 +38766,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ne555",
         source_id: "omnia:ne555",
         content_hash: [
-            0x19, 0x68, 0xaa, 0x7d, 0xc6, 0xea, 0x89, 0x48, 0x49, 0x05, 0x36, 0x7b, 0xbc, 0x3b,
-            0xb7, 0x7d, 0x3b, 0x6d, 0xde, 0x64, 0x95, 0x04, 0x53, 0x45, 0x37, 0xdc, 0x28, 0x42,
-            0x0b, 0x75, 0x1d, 0xa0,
+            0xba, 0x98, 0xc2, 0x0a, 0xb3, 0x2e, 0xae, 0x62, 0x3f, 0x65, 0x15, 0x94, 0x1d, 0x71,
+            0xff, 0x4e, 0x62, 0x25, 0x19, 0xd0, 0x3e, 0xa2, 0x10, 0xe4, 0x14, 0xae, 0x05, 0x7b,
+            0x6c, 0x5e, 0x2a, 0x58,
         ],
         name: "NE555",
         category: "Timers & Oscillators",
@@ -38765,7 +38803,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38777,9 +38815,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "ne556",
         source_id: "omnia:ne556",
         content_hash: [
-            0x28, 0xd5, 0x4e, 0xcf, 0xc8, 0xf6, 0x3c, 0x66, 0xd3, 0x58, 0x8d, 0xd4, 0xfc, 0xa3,
-            0x11, 0x53, 0xd1, 0xf6, 0x3c, 0x9e, 0x45, 0x83, 0x50, 0x9a, 0xb6, 0x12, 0x2e, 0xae,
-            0x8f, 0x8d, 0x30, 0xf4,
+            0x49, 0x92, 0x78, 0xec, 0x32, 0xea, 0x9a, 0xb6, 0x63, 0x7c, 0x3b, 0x69, 0xd1, 0x2f,
+            0x55, 0xf8, 0x33, 0x80, 0x57, 0x7d, 0x48, 0x50, 0xd4, 0xca, 0x79, 0x8c, 0xd1, 0x90,
+            0x57, 0xf3, 0xb4, 0xb1,
         ],
         name: "NE556",
         category: "Timers & Oscillators",
@@ -38813,7 +38851,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38861,7 +38899,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_NJM4580",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[245],
+            spice: SPICE_DECKS[276],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -38912,7 +38950,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_100K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[246],
+            spice: SPICE_DECKS[277],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -38959,7 +38997,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[247],
+            spice: SPICE_DECKS[278],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39006,7 +39044,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_10K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[247],
+            spice: SPICE_DECKS[278],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39053,7 +39091,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_NTC_4K7",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[248],
+            spice: SPICE_DECKS[279],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39101,7 +39139,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_PREC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[249],
+            spice: SPICE_DECKS[280],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39153,7 +39191,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_OPA2134",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[250],
+            spice: SPICE_DECKS[281],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39206,7 +39244,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_OPA2134",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[250],
+            spice: SPICE_DECKS[281],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39258,7 +39296,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_OPA340",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[251],
+            spice: SPICE_DECKS[282],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39303,7 +39341,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_GENERIC",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[252],
+            spice: SPICE_DECKS[283],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39348,7 +39386,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_GP",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[253],
+            spice: SPICE_DECKS[284],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39393,7 +39431,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPAMP_JFET",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[254],
+            spice: SPICE_DECKS[285],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -39438,7 +39476,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OPTO_NPN",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[255],
+            spice: SPICE_DECKS[286],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39513,7 +39551,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_6A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[31],
+            spice: SPICE_DECKS[34],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39562,7 +39600,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_BR15V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[256],
+            spice: SPICE_DECKS[287],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39609,7 +39647,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[158],
+            spice: SPICE_DECKS[168],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39656,7 +39694,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR120",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[257],
+            spice: SPICE_DECKS[288],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39703,7 +39741,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR195",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[258],
+            spice: SPICE_DECKS[289],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39750,7 +39788,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR300",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[259],
+            spice: SPICE_DECKS[290],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39797,7 +39835,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR450",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[260],
+            spice: SPICE_DECKS[291],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -39973,7 +40011,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RTD_PT100",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[261],
+            spice: SPICE_DECKS[292],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40020,7 +40058,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RTD_PT1000",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[262],
+            spice: SPICE_DECKS[293],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40067,7 +40105,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PTC_1K",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[263],
+            spice: SPICE_DECKS[294],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40114,7 +40152,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PTC_FUSE_500MA",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[264],
+            spice: SPICE_DECKS[295],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40402,7 +40440,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_RC4558",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[265],
+            spice: SPICE_DECKS[296],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -40453,7 +40491,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPST_12V",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[266],
+            spice: SPICE_DECKS[297],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40500,7 +40538,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPST_5V",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[267],
+            spice: SPICE_DECKS[298],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40744,9 +40782,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "sa555",
         source_id: "omnia:sa555",
         content_hash: [
-            0x43, 0xc4, 0xfd, 0x7e, 0x00, 0x48, 0xa3, 0xa2, 0x4f, 0x9d, 0x0f, 0xcc, 0x26, 0xf0,
-            0x6d, 0xec, 0x72, 0x57, 0x32, 0xa8, 0x18, 0x03, 0xf4, 0x22, 0xa0, 0xd5, 0x26, 0xdc,
-            0x02, 0xe9, 0x0c, 0x7b,
+            0xd9, 0xf7, 0x28, 0x9e, 0x06, 0xff, 0xda, 0x65, 0x85, 0x9b, 0x64, 0xfd, 0xea, 0x6e,
+            0x4e, 0xea, 0xff, 0x43, 0x60, 0x2d, 0x76, 0xd7, 0x5b, 0x73, 0xcc, 0xd5, 0x81, 0xb8,
+            0xe2, 0x4b, 0xc6, 0x40,
         ],
         name: "SA555",
         category: "Timers & Oscillators",
@@ -40773,7 +40811,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40815,7 +40853,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[268],
+            spice: SPICE_DECKS[299],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40857,7 +40895,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_5A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[268],
+            spice: SPICE_DECKS[299],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40869,9 +40907,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "se555",
         source_id: "omnia:se555",
         content_hash: [
-            0x01, 0xa0, 0xf3, 0x74, 0x9d, 0x2a, 0x8b, 0x77, 0x10, 0xfb, 0xb7, 0xc0, 0x0b, 0x94,
-            0xa7, 0x90, 0xf7, 0x59, 0x8a, 0xe1, 0xdf, 0x22, 0x6e, 0xa8, 0x3d, 0x90, 0x3c, 0x86,
-            0xa3, 0x36, 0x59, 0x9e,
+            0xaf, 0xff, 0x09, 0x99, 0xd5, 0x2f, 0x8b, 0x25, 0x80, 0x27, 0x36, 0x62, 0x44, 0x7a,
+            0x1a, 0x80, 0xe0, 0x79, 0x75, 0x56, 0x7f, 0x05, 0x22, 0x8c, 0x95, 0xc9, 0x16, 0xad,
+            0xba, 0x46, 0x3a, 0x3f,
         ],
         name: "SE555",
         category: "Timers & Oscillators",
@@ -40898,7 +40936,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[209],
+            spice: SPICE_DECKS[238],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40939,7 +40977,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_PHOTODIODE",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[106],
+            spice: SPICE_DECKS[111],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -40951,9 +40989,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "si2301",
         source_id: "omnia:si2301",
         content_hash: [
-            0xb7, 0xbb, 0x39, 0x7c, 0x94, 0xc6, 0x7c, 0xd8, 0x6d, 0x36, 0x4f, 0xd8, 0x86, 0xf7,
-            0x8a, 0x42, 0xf8, 0xa4, 0x92, 0xa4, 0xcd, 0xd0, 0xb7, 0x8e, 0x9b, 0x8a, 0x7b, 0xaf,
-            0xeb, 0x14, 0xc5, 0x73,
+            0x01, 0x8c, 0x9c, 0x0c, 0x75, 0xd5, 0x23, 0xbe, 0x9c, 0x94, 0x9b, 0x0b, 0xa6, 0x03,
+            0xa6, 0x05, 0x76, 0x4e, 0x63, 0xc7, 0x5e, 0x73, 0x2d, 0x42, 0xfe, 0x39, 0x2a, 0x76,
+            0x15, 0x09, 0x9b, 0xa6,
         ],
         name: "SI2301",
         category: "Transistors",
@@ -40987,9 +41025,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_SI2301_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SMD_LL",
+            entry: "OM_MOS_SI2301",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[75],
+            spice: SPICE_DECKS[300],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41001,9 +41039,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "si2302",
         source_id: "omnia:si2302",
         content_hash: [
-            0xb0, 0x58, 0x78, 0x4c, 0x8b, 0xa1, 0x57, 0x9d, 0x1a, 0x56, 0x47, 0x1b, 0x92, 0x7f,
-            0x90, 0xaa, 0x72, 0xc7, 0x9e, 0x05, 0x85, 0x9a, 0x50, 0x3e, 0xe1, 0x57, 0xea, 0xab,
-            0xcf, 0xfa, 0x57, 0xfd,
+            0xff, 0x42, 0x7d, 0x3f, 0x33, 0xa9, 0x5c, 0xc2, 0x3e, 0x10, 0x5b, 0x2d, 0xb5, 0xdb,
+            0x96, 0x7e, 0x98, 0x95, 0x86, 0xa4, 0x2e, 0x7b, 0x84, 0x95, 0x7e, 0x4c, 0x5e, 0x49,
+            0x0c, 0xf8, 0xc5, 0x1f,
         ],
         name: "SI2302",
         category: "Transistors",
@@ -41037,9 +41075,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_SI2302_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_SMD_LL",
+            entry: "OM_MOS_SI2302",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[74],
+            spice: SPICE_DECKS[301],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41051,9 +41089,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "si2307",
         source_id: "omnia:si2307",
         content_hash: [
-            0xf1, 0x8f, 0xe2, 0x30, 0x4f, 0x36, 0xd4, 0x39, 0x39, 0xd2, 0xc7, 0x69, 0x49, 0xb0,
-            0x97, 0xb1, 0x7b, 0x76, 0xb4, 0xd2, 0xc5, 0xbd, 0xb5, 0x41, 0x48, 0xca, 0x2b, 0xc0,
-            0x5a, 0xca, 0x26, 0xec,
+            0xd4, 0x8d, 0xdd, 0x6c, 0xac, 0xce, 0x66, 0xd7, 0x9e, 0xe4, 0x18, 0xb8, 0x89, 0xab,
+            0xab, 0x1c, 0xcf, 0x24, 0xa8, 0x1e, 0x06, 0x11, 0xab, 0x95, 0x24, 0x94, 0x43, 0xd2,
+            0xa0, 0x04, 0x40, 0x3d,
         ],
         name: "SI2307",
         category: "Transistors",
@@ -41086,9 +41124,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_SI2307_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SMD_LL",
+            entry: "OM_MOS_SI2307",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[75],
+            spice: SPICE_DECKS[302],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41173,7 +41211,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[269],
+            spice: SPICE_DECKS[303],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41221,7 +41259,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_12V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[270],
+            spice: SPICE_DECKS[304],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41270,7 +41308,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_15V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[271],
+            spice: SPICE_DECKS[305],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41319,7 +41357,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_18V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[272],
+            spice: SPICE_DECKS[306],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41368,7 +41406,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_24V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[273],
+            spice: SPICE_DECKS[307],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41416,7 +41454,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_24V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[274],
+            spice: SPICE_DECKS[308],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41465,7 +41503,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_33V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[275],
+            spice: SPICE_DECKS[309],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41514,7 +41552,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[276],
+            spice: SPICE_DECKS[310],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41562,7 +41600,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TVS_BI_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[277],
+            spice: SPICE_DECKS[311],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41611,7 +41649,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_TVS_UNI_6V8",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[278],
+            spice: SPICE_DECKS[312],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41660,7 +41698,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_NAND_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[279],
+            spice: SPICE_DECKS[313],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41709,7 +41747,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_INV_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[280],
+            spice: SPICE_DECKS[314],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41758,7 +41796,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_AND_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[281],
+            spice: SPICE_DECKS[315],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41807,7 +41845,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_TRI_ENLOW_3V3",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[282],
+            spice: SPICE_DECKS[316],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41856,7 +41894,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_SCHMITT_BUF_3V3",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[283],
+            spice: SPICE_DECKS[317],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41905,7 +41943,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_OR_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[284],
+            spice: SPICE_DECKS[318],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -41954,7 +41992,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_GATE_XOR_3V3",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[285],
+            spice: SPICE_DECKS[319],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42002,7 +42040,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SOLAR_5V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[286],
+            spice: SPICE_DECKS[320],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42050,7 +42088,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SOLAR_6V",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[287],
+            spice: SPICE_DECKS[321],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42097,7 +42135,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SPEAKER_4R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[288],
+            spice: SPICE_DECKS[322],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42144,7 +42182,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SPEAKER_8R",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[289],
+            spice: SPICE_DECKS[323],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42156,9 +42194,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "spp80p06p",
         source_id: "omnia:spp80p06p",
         content_hash: [
-            0xa5, 0x50, 0x20, 0x34, 0x74, 0x1c, 0x9c, 0xed, 0x09, 0x4b, 0x56, 0x0f, 0x03, 0xe0,
-            0xcc, 0x87, 0x9e, 0xa5, 0x8b, 0x50, 0xc1, 0xeb, 0x28, 0xcf, 0x07, 0xef, 0x48, 0x46,
-            0xe3, 0xf2, 0x7d, 0xbe,
+            0x99, 0xf8, 0x71, 0x7f, 0x97, 0xdd, 0xf7, 0xe5, 0x6c, 0xc8, 0x11, 0x35, 0x33, 0xc6,
+            0xc2, 0xc7, 0xa6, 0xff, 0x8e, 0x20, 0x39, 0x61, 0x97, 0x46, 0x7c, 0xb0, 0xab, 0x12,
+            0x99, 0x2c, 0x29, 0x2b,
         ],
         name: "SPP80P06P",
         category: "Transistors",
@@ -42191,9 +42229,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_SPP80P06P_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_PWR_LR",
+            entry: "OM_MOS_SPP80P06P",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[177],
+            spice: SPICE_DECKS[324],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42241,7 +42279,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPDT_5V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[290],
+            spice: SPICE_DECKS[325],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42289,7 +42327,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_RELAY_SPDT_12V",
             terminals: &[0, 1, 2, 4, 3],
-            spice: SPICE_DECKS[291],
+            spice: SPICE_DECKS[326],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42373,7 +42411,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_SCHOTTKY_2A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[292],
+            spice: SPICE_DECKS[327],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42610,9 +42648,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "stp10nk60z",
         source_id: "omnia:stp10nk60z",
         content_hash: [
-            0xd2, 0x66, 0x3c, 0x8e, 0x96, 0xf5, 0x80, 0xb7, 0x2a, 0x4f, 0x4c, 0x84, 0x57, 0xfb,
-            0x5e, 0xc6, 0xff, 0x4a, 0xec, 0xc7, 0xd0, 0x26, 0x84, 0x5b, 0x0b, 0x29, 0x42, 0x99,
-            0xe6, 0xbc, 0xe0, 0x9a,
+            0x8f, 0x9a, 0x17, 0x32, 0xc0, 0x5d, 0x4e, 0x15, 0xf4, 0x29, 0x12, 0x32, 0x19, 0xc0,
+            0xd5, 0x24, 0x8b, 0x7f, 0x07, 0x99, 0xc3, 0x83, 0xdf, 0x7f, 0x65, 0xcc, 0xe1, 0xeb,
+            0x5a, 0xf7, 0xd1, 0x13,
         ],
         name: "STP10NK60Z",
         category: "Transistors",
@@ -42646,9 +42684,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_STP10NK60Z_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_HV",
+            entry: "OM_MOS_STP10NK60Z",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[179],
+            spice: SPICE_DECKS[328],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42660,9 +42698,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "stp55nf06l",
         source_id: "omnia:stp55nf06l",
         content_hash: [
-            0x43, 0x15, 0x64, 0xdb, 0x95, 0x1a, 0xc4, 0x3f, 0xe9, 0x32, 0x7b, 0xa2, 0x93, 0xcd,
-            0x54, 0xae, 0x78, 0x05, 0x07, 0xf7, 0x9f, 0x29, 0x48, 0x33, 0x72, 0x2f, 0x21, 0xee,
-            0x53, 0x06, 0x68, 0x8b,
+            0x97, 0x41, 0x65, 0x04, 0x17, 0x24, 0x63, 0x95, 0x2a, 0xe6, 0xbf, 0x38, 0xb4, 0x31,
+            0xd4, 0x96, 0xb6, 0xb6, 0xf4, 0x8d, 0x6d, 0x32, 0x61, 0xbe, 0xed, 0xc5, 0xfa, 0x90,
+            0xfb, 0x7d, 0x97, 0xe0,
         ],
         name: "STP55NF06L",
         category: "Transistors",
@@ -42696,9 +42734,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_STP55NF06L_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_NMOS_PWR_LL_LR",
+            entry: "OM_MOS_STP55NF06L",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[181],
+            spice: SPICE_DECKS[329],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42739,7 +42777,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[293],
+            spice: SPICE_DECKS[330],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42786,7 +42824,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[294],
+            spice: SPICE_DECKS[331],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42833,7 +42871,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[295],
+            spice: SPICE_DECKS[332],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42880,7 +42918,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[295],
+            spice: SPICE_DECKS[332],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42927,7 +42965,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPDT_B",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[296],
+            spice: SPICE_DECKS[333],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -42974,7 +43012,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[293],
+            spice: SPICE_DECKS[330],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43021,7 +43059,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[294],
+            spice: SPICE_DECKS[331],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43062,7 +43100,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[293],
+            spice: SPICE_DECKS[330],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43109,7 +43147,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_OPEN",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[294],
+            spice: SPICE_DECKS[331],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43156,7 +43194,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SW_SPST_CLOSED",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[293],
+            spice: SPICE_DECKS[330],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43203,7 +43241,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4420",
             terminals: &[0, 1, 3, 7, 6, 5, 4],
-            spice: SPICE_DECKS[232],
+            spice: SPICE_DECKS[261],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43250,7 +43288,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_TC4427",
             terminals: &[0, 3, 1, 5, 2, 4],
-            spice: SPICE_DECKS[297],
+            spice: SPICE_DECKS[334],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43405,7 +43443,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SCR_SENS_4A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[134],
+            spice: SPICE_DECKS[142],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43453,7 +43491,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[298],
+            spice: SPICE_DECKS[335],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43501,7 +43539,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_NPN_PWR",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[298],
+            spice: SPICE_DECKS[335],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43549,7 +43587,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_PNP_PWR",
             terminals: &[2, 1, 0],
-            spice: SPICE_DECKS[299],
+            spice: SPICE_DECKS[336],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43597,7 +43635,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DARL_PNP_PWR",
             terminals: &[2, 1, 0],
-            spice: SPICE_DECKS[299],
+            spice: SPICE_DECKS[336],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43647,7 +43685,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_MED",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[101],
+            spice: SPICE_DECKS[104],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43697,7 +43735,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_MED",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[102],
+            spice: SPICE_DECKS[105],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43747,7 +43785,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_NPN_MED",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[101],
+            spice: SPICE_DECKS[104],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43797,7 +43835,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'Q',
             entry: "OM_PNP_MED",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[102],
+            spice: SPICE_DECKS[105],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -43846,7 +43884,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[337],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -43899,7 +43937,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[337],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -43952,7 +43990,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[337],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44004,7 +44042,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[337],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44056,7 +44094,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[337],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44108,7 +44146,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TL07X",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[300],
+            spice: SPICE_DECKS[337],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44161,7 +44199,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TL431",
             terminals: &[2, 0, 1],
-            spice: SPICE_DECKS[301],
+            spice: SPICE_DECKS[338],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44208,7 +44246,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_PP",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[302],
+            spice: SPICE_DECKS[339],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44220,9 +44258,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "tlc555",
         source_id: "omnia:tlc555",
         content_hash: [
-            0xf6, 0x41, 0x86, 0x6b, 0x44, 0x1b, 0xa0, 0xb7, 0x02, 0xec, 0x2a, 0x77, 0x71, 0xa0,
-            0x52, 0x1c, 0x7c, 0xaa, 0x8c, 0xc0, 0x26, 0x38, 0x03, 0x8c, 0x4f, 0x4c, 0x2c, 0xdb,
-            0x93, 0x83, 0x82, 0x09,
+            0xf5, 0x16, 0xad, 0x7e, 0x5b, 0x9a, 0x83, 0xc9, 0x0d, 0xb3, 0xd9, 0x50, 0xb2, 0x33,
+            0x2a, 0x63, 0x8f, 0x69, 0x84, 0xac, 0xb0, 0x67, 0xd3, 0x15, 0x1f, 0x4a, 0xbf, 0x78,
+            0x56, 0xdf, 0xdf, 0x52,
         ],
         name: "TLC555",
         category: "Timers & Oscillators",
@@ -44256,7 +44294,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_TIMER_555_CMOS",
             terminals: &[7, 3, 5, 1, 6, 2, 4, 0],
-            spice: SPICE_DECKS[173],
+            spice: SPICE_DECKS[183],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44303,7 +44341,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPTO_CTR130",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[158],
+            spice: SPICE_DECKS[168],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44351,7 +44389,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_TLV2372",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[303],
+            spice: SPICE_DECKS[340],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44402,7 +44440,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_COMP_PP_NANO",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[236],
+            spice: SPICE_DECKS[265],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44449,7 +44487,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_SENS_TMP36",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[304],
+            spice: SPICE_DECKS[341],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44497,7 +44535,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_OPAMP_741",
             terminals: &[0, 1, 3, 4, 2],
-            spice: SPICE_DECKS[210],
+            spice: SPICE_DECKS[239],
             supply: Some(BuiltinSupplyDecl {
                 pos: 3,
                 neg: 4,
@@ -44549,7 +44587,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[172],
+            spice: SPICE_DECKS[182],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44597,7 +44635,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[172],
+            spice: SPICE_DECKS[182],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44645,7 +44683,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_1A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[172],
+            spice: SPICE_DECKS[182],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44687,7 +44725,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
             spice_prefix: 'D',
             entry: "OM_RECT_UFAST_3A",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[243],
+            spice: SPICE_DECKS[273],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44735,7 +44773,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_DRV_ULN2003A",
             terminals: &[0, 1, 2, 3, 4, 5, 6, 7, 15, 14, 13, 12, 11, 10, 9, 8],
-            spice: SPICE_DECKS[305],
+            spice: SPICE_DECKS[342],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -44962,7 +45000,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[306],
+            spice: SPICE_DECKS[343],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45009,7 +45047,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_2",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[307],
+            spice: SPICE_DECKS[344],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45056,7 +45094,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_10_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[308],
+            spice: SPICE_DECKS[345],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45103,7 +45141,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_19_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[309],
+            spice: SPICE_DECKS[346],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45150,7 +45188,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_2_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[310],
+            spice: SPICE_DECKS[347],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45197,7 +45235,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_4_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[311],
+            spice: SPICE_DECKS[348],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45238,7 +45276,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_1_1",
             terminals: &[0, 1, 2, 3],
-            spice: SPICE_DECKS[306],
+            spice: SPICE_DECKS[343],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45285,7 +45323,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_CT_10_1",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[312],
+            spice: SPICE_DECKS[349],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45332,7 +45370,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XFMR_CT_20_1",
             terminals: &[0, 1, 2, 3, 4],
-            spice: SPICE_DECKS[313],
+            spice: SPICE_DECKS[350],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45373,7 +45411,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_12M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[314],
+            spice: SPICE_DECKS[351],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45414,7 +45452,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_16M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[315],
+            spice: SPICE_DECKS[352],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45455,7 +45493,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_20M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[316],
+            spice: SPICE_DECKS[353],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45496,7 +45534,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_25M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[317],
+            spice: SPICE_DECKS[354],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45543,7 +45581,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_32K768",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[318],
+            spice: SPICE_DECKS[355],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45584,7 +45622,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_4M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[319],
+            spice: SPICE_DECKS[356],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45625,7 +45663,7 @@ pub static BUILTINS: &[BuiltinPart] = &[
         sim: BuiltinSimBinding::Subckt {
             entry: "OM_XTAL_8M",
             terminals: &[0, 1],
-            spice: SPICE_DECKS[320],
+            spice: SPICE_DECKS[357],
             supply: None,
         },
         license: Some(BuiltinLicense {
@@ -45637,9 +45675,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         id: "zvp2106a",
         source_id: "omnia:zvp2106a",
         content_hash: [
-            0x2b, 0xe9, 0x75, 0xbd, 0xfa, 0x6c, 0x6f, 0x23, 0xd5, 0x3e, 0x86, 0x8e, 0x6f, 0xfb,
-            0x77, 0x43, 0xe3, 0xb7, 0xe1, 0xa3, 0x39, 0xe9, 0xa5, 0xdf, 0x88, 0x6e, 0x64, 0x5e,
-            0x1f, 0xfc, 0x26, 0x16,
+            0xc8, 0x5f, 0x79, 0x6d, 0xbb, 0xb0, 0xfc, 0x46, 0x8f, 0xc6, 0x85, 0x44, 0xc5, 0xc4,
+            0x36, 0x08, 0x92, 0x04, 0x47, 0xd7, 0x9e, 0x3e, 0x35, 0x51, 0x96, 0x9f, 0x39, 0xd9,
+            0x56, 0x4a, 0x96, 0x1e,
         ],
         name: "ZVP2106A",
         category: "Transistors",
@@ -45672,9 +45710,9 @@ pub static BUILTINS: &[BuiltinPart] = &[
         params: PART_ZVP2106A_PARAMS,
         primary_param: None,
         sim: BuiltinSimBinding::Subckt {
-            entry: "OM_PMOS_SS",
+            entry: "OM_MOS_ZVP2106A",
             terminals: &[0, 1, 2],
-            spice: SPICE_DECKS[108],
+            spice: SPICE_DECKS[358],
             supply: None,
         },
         license: Some(BuiltinLicense {

@@ -1206,11 +1206,11 @@ Cy y 0 50p
 * The latch runs at internal levels of 0 V and 1 V; only the output follows VCC.
 .model OM_555_CMP NMOS(LEVEL=1 VTO=-0.01 KP=0.2 LAMBDA=0)
 .model OM_555_CMPP PMOS(LEVEL=1 VTO=0.01 KP=0.2 LAMBDA=0)
-.model OM_555_LCH NMOS(LEVEL=1 VTO=0.7 KP=2.2m LAMBDA=0)
-.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.7 KP=2.2m LAMBDA=0)
+.model OM_555_LCH NMOS(LEVEL=1 VTO=0.45 KP=0.6m LAMBDA=0)
+.model OM_555_LCHP PMOS(LEVEL=1 VTO=-0.45 KP=0.6m LAMBDA=0)
 .model OM_555_RST NMOS(LEVEL=1 VTO=-0.7 KP=2 LAMBDA=0)
 .model OM_555_OUT NMOS(LEVEL=1 VTO=0.5 KP=0.8 LAMBDA=0.01)
-.model OM_555_DIS NMOS(LEVEL=1 VTO=0.5 KP=0.4 LAMBDA=0.01)
+.model OM_555_DIS NMOS(LEVEL=1 VTO=0.3 KP=0.29 LAMBDA=0.01)
 .subckt OM_TIMER_555 gndp trig out rst ctrl thr dis vcc
 * 5k-5k-5k divider: 2/3 VCC on ctrl, 1/3 VCC on vlo. Rq brings the supply current to 3 mA at 5 V.
 Rq vcc gndp 1.9k
@@ -1225,13 +1225,12 @@ V1 v1 gndp 1.0
 * Latch: q is 1 V while the output is high. Series resistances set the priority.
 * One holding switch is fully on at rest and both are off half way, so solver error on q
 * cannot flip it and it cannot rest half switched.
-Cq q gndp 0.02p
+Cq q gndp 0.2p
 Rz q out 1e9
 Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
 Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
-* THR above the upper threshold clears it. Once the latch moves, the threshold follows it by
-* 1 V, here and at TRIG, so a slow ramp cannot stop half way or turn back. The thresholds that
-* set the timing are those before it moves.
+* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by
+* 1 V, so a slow ramp cannot stop half way or turn back.
 Gt gndp ct thr ctrl 1m
 Gth gndp ct v1 q 1m
 Rt ct gndp 1k
@@ -1242,11 +1241,13 @@ Gs v1 cs trig vlo 1m
 Rs cs v1 1k
 Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
 Rqs q qs 800
+* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the
+* threshold must not set the latch again.
 Gsh v1 csh trig vlo 1m
-Gsq csh v1 q gndp 1m
+Gsq csh v1 q gndp 30u
 Rsh csh v1 1k
 Msh qsh csh v1 v1 OM_555_CMPP W=1u L=1u
-Rqsh q qsh 20k
+Rqsh q qsh 8k
 * RST below about 0.7 V overrides both
 Gr gndp cr gndp rst 1m
 Rr cr gndp 1k
@@ -1283,13 +1284,12 @@ V1 v1 gndp 1.0
 * Latch: q is 1 V while the output is high. Series resistances set the priority.
 * One holding switch is fully on at rest and both are off half way, so solver error on q
 * cannot flip it and it cannot rest half switched.
-Cq q gndp 0.02p
+Cq q gndp 0.2p
 Rz q out 1e9
 Mup q qb v1 v1 OM_555_LCHP W=1u L=1u
 Mdn q qb gndp gndp OM_555_LCH W=1u L=1u
-* THR above the upper threshold clears it. Once the latch moves, the threshold follows it by
-* 1 V, here and at TRIG, so a slow ramp cannot stop half way or turn back. The thresholds that
-* set the timing are those before it moves.
+* THR above the upper threshold clears it. Once the latch moves, this threshold follows it by
+* 1 V, so a slow ramp cannot stop half way or turn back.
 Gt gndp ct thr ctrl 1m
 Gth gndp ct v1 q 1m
 Rt ct gndp 1k
@@ -1300,11 +1300,13 @@ Gs v1 cs trig vlo 1m
 Rs cs v1 1k
 Ms qs cs v1 v1 OM_555_CMPP W=1u L=1u
 Rqs q qs 800
+* The same at TRIG, by 30 mV through a weaker path: a trigger that idles only just above the
+* threshold must not set the latch again.
 Gsh v1 csh trig vlo 1m
-Gsq csh v1 q gndp 1m
+Gsq csh v1 q gndp 30u
 Rsh csh v1 1k
 Msh qsh csh v1 v1 OM_555_CMPP W=1u L=1u
-Rqsh q qsh 20k
+Rqsh q qsh 8k
 * RST below about 0.7 V overrides both
 Gr gndp cr gndp rst 1m
 Rr cr gndp 1k

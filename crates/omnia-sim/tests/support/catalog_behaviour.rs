@@ -458,29 +458,82 @@ fn transistors(c: &mut Vec<Case>) {
         "V vdd 0 10\nR x 0 1k\nP g 0 10 0 1m 1u 1u 5m 10m\nU d=x g=g s=vdd",
         &[V("x", off, -0.001, 0.1), V("x", on, 9.8, 10.001)],
     );
-    // On-resistance at 10 A and 10 V of gate drive is below the data sheet's maximum.
-    for (id, sign, ohms) in [
-        ("irf3205", 1.0, 8e-3),
-        ("irf1404", 1.0, 4e-3),
-        ("irlb8721", 1.0, 8.7e-3),
-        ("irlz44n", 1.0, 22e-3),
-        ("stp55nf06l", 1.0, 18e-3),
-        ("irf640n", 1.0, 0.15),
-        ("irf4905", -1.0, 20e-3),
-        ("spp80p06p", -1.0, 23e-3),
+    // On-resistance at each gate drive the data sheet rates, at about its test current, is between
+    // half the rated maximum and the maximum.
+    for (id, gate, amps, ohms) in [
+        ("2n7000", 10.0, 0.2, 5.0),
+        ("2n7000", 4.5, 0.075, 5.3),
+        ("2n7002", 10.0, 0.2, 7.5),
+        ("2n7002", 5.0, 0.05, 7.5),
+        ("bs170", 10.0, 0.2, 5.0),
+        ("bss138", 10.0, 0.2, 3.5),
+        ("bss138", 4.5, 0.2, 6.0),
+        ("ao3400a", 10.0, 5.0, 0.0265),
+        ("ao3400a", 4.5, 5.0, 0.032),
+        ("ao3400a", 2.5, 3.0, 0.048),
+        ("si2302", 4.5, 2.8, 0.057),
+        ("si2302", 2.5, 2.5, 0.075),
+        ("irlml2502", 4.5, 4.2, 0.045),
+        ("irlml2502", 2.5, 3.6, 0.08),
+        ("dmg2302u", 4.5, 3.6, 0.09),
+        ("dmg2302u", 2.5, 3.1, 0.12),
+        ("irlz44n", 10.0, 10.0, 0.022),
+        ("irlz44n", 5.0, 10.0, 0.025),
+        ("irlz34n", 10.0, 10.0, 0.035),
+        ("irlz34n", 5.0, 10.0, 0.046),
+        ("fqp30n06l", 10.0, 10.0, 0.035),
+        ("fqp30n06l", 5.0, 10.0, 0.045),
+        ("stp55nf06l", 10.0, 10.0, 0.018),
+        ("stp55nf06l", 5.0, 10.0, 0.02),
+        ("irl540n", 10.0, 10.0, 0.044),
+        ("irl540n", 5.0, 10.0, 0.053),
+        ("irlb8721", 10.0, 10.0, 0.0087),
+        ("irlb8721", 4.5, 10.0, 0.016),
+        ("irfz44n", 10.0, 10.0, 0.0175),
+        ("irf540n", 10.0, 10.0, 0.044),
+        ("irf530n", 10.0, 9.0, 0.09),
+        ("irf520n", 10.0, 5.7, 0.2),
+        ("irf3205", 10.0, 10.0, 0.008),
+        ("irf3710", 10.0, 10.0, 0.023),
+        ("irf1404", 10.0, 10.0, 0.004),
+        ("irf640n", 10.0, 10.0, 0.15),
+        ("irf740", 10.0, 5.0, 0.55),
+        ("irf840", 10.0, 4.0, 0.85),
+        ("stp10nk60z", 10.0, 4.5, 0.75),
+        ("bs250", -10.0, 0.2, 14.0),
+        ("bss84", -5.0, 0.1, 10.0),
+        ("zvp2106a", -10.0, 0.2, 5.0),
+        ("ao3401a", -10.0, 4.0, 0.05),
+        ("ao3401a", -4.5, 3.5, 0.06),
+        ("ao3401a", -2.5, 2.5, 0.085),
+        ("si2301", -4.5, 2.3, 0.112),
+        ("si2301", -2.5, 2.0, 0.142),
+        ("irlml6402", -4.5, 3.7, 0.065),
+        ("irlml6402", -2.5, 3.1, 0.135),
+        ("dmg2305ux", -4.5, 4.2, 0.052),
+        ("dmg2305ux", -2.5, 3.4, 0.1),
+        ("si2307", -10.0, 3.0, 0.088),
+        ("si2307", -4.5, 2.5, 0.138),
+        ("irf9540n", -10.0, 10.0, 0.117),
+        ("irf9530n", -10.0, 8.0, 0.2),
+        ("irf9z34n", -10.0, 10.0, 0.1),
+        ("irf4905", -10.0, 10.0, 0.02),
+        ("fqp27p06", -10.0, 10.0, 0.07),
+        ("ndp6020p", -4.5, 10.0, 0.05),
+        ("ndp6020p", -2.5, 10.0, 0.075),
+        ("spp80p06p", -10.0, 10.0, 0.023),
     ] {
-        let limit: f64 = sign * 10.0 * ohms;
+        let gate: f64 = gate;
+        let rail = f64::copysign(10.0, gate);
+        let load = 10.0 / amps;
+        let ends = [0.5 * ohms, ohms].map(|on| rail * on / (load + on));
         case(
             c,
             "MOSFET on-resistance",
             id,
             None,
-            &format!(
-                "V g 0 {}\nV vdd 0 {}\nR vdd x 1\nU d=x g=g s=0",
-                10.0 * sign,
-                10.0 * sign
-            ),
-            &[V("x", 0.0, limit.min(0.0), limit.max(0.0))],
+            &format!("V g 0 {gate}\nV vdd 0 {rail}\nR vdd x {load}\nU d=x g=g s=0"),
+            &[V("x", 0.0, ends[0].min(ends[1]), ends[0].max(ends[1]))],
         );
     }
     // A JFET conducts with its gate at the source and pinches off with reverse gate bias.
@@ -491,7 +544,7 @@ fn transistors(c: &mut Vec<Case>) {
         njfet,
         Some(on),
         "V vdd 0 10\nR vdd x 100\nP g 0 -6 0 1m 1u 1u 5m 10m\nU d=x g=g s=0",
-        &[I("d", off, 0.0, 1e-6), I("d", on, 0.2e-3, 30e-3)],
+        &[I("d", off, 0.0, 1e-6), I("d", on, 0.2e-3, 40e-3)],
     );
     case(
         c,
@@ -501,6 +554,55 @@ fn transistors(c: &mut Vec<Case>) {
         "V vdd 0 10\nR x 0 100\nP g 0 16 10 1m 1u 1u 5m 10m\nU d=x g=g s=vdd",
         &[I("d", off, -1e-6, 0.0), I("d", on, -60e-3, -1.5e-3)],
     );
+    // Zero-bias drain current, in mA, is inside the rated range.
+    for (id, volts, lo, hi) in [
+        ("j201", 15.0, 0.2, 1.0),
+        ("j202", 15.0, 0.9, 4.5),
+        ("j309", 10.0, 12.0, 30.0),
+        ("j310", 10.0, 24.0, 60.0),
+        ("2n5457", 15.0, 1.0, 5.0),
+        ("2n5458", 15.0, 2.0, 9.0),
+        ("2n5459", 15.0, 4.0, 16.0),
+        ("2n3819", 15.0, 2.0, 20.0),
+        ("mpf102", 15.0, 2.0, 20.0),
+        ("bf245a", 15.0, 2.0, 6.5),
+        ("bf245b", 15.0, 6.0, 15.0),
+        ("bf245c", 15.0, 12.0, 25.0),
+        ("j174", -15.0, 20.0, 135.0),
+        ("j175", -15.0, 7.0, 60.0),
+        ("j176", -15.0, 2.0, 25.0),
+        ("j177", -15.0, 1.5, 20.0),
+    ] {
+        let volts: f64 = volts;
+        let ends = [
+            f64::copysign(lo * 1e-3, volts),
+            f64::copysign(hi * 1e-3, volts),
+        ];
+        case(
+            c,
+            "JFET zero-bias current",
+            id,
+            None,
+            &format!("V vdd 0 {volts}\nU d=vdd g=0 s=0"),
+            &[I("d", 0.0, ends[0].min(ends[1]), ends[0].max(ends[1]))],
+        );
+    }
+    // On-resistance of the switching JFETs at 0.1 V.
+    for (id, ohms) in [
+        ("j174", 85.0),
+        ("j175", 125.0),
+        ("j176", 250.0),
+        ("j177", 300.0),
+    ] {
+        case(
+            c,
+            "JFET on-resistance",
+            id,
+            None,
+            "V vdd 0 -0.1\nU d=vdd g=0 s=0",
+            &[I("d", 0.0, -0.2 / ohms, -0.1 / ohms)],
+        );
+    }
     // An off JFET blocks both polarities between drain and source, and an on one conducts both:
     // it has no body diode. The gate is held beyond pinch-off from either end.
     case(
@@ -1352,20 +1454,35 @@ fn timers(c: &mut Vec<Case>) {
          U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
         &[Rises("o", 2.5, 1e-6, 11, 27)],
     );
-    // THR ends the pulse although TRIG waits only a little above its own threshold.
+    // THR ends the pulse although TRIG waits only a little above its own threshold of 1.667 V.
+    for bias in [1.7, 1.75, 1.9] {
+        case(
+            c,
+            "monostable with a low trigger bias",
+            all,
+            Some(4.0 * MS),
+            &format!(
+                "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\n\
+                 P tr 0 {bias} 0 1m 1u 1u 50u 10m\n\
+                 U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc"
+            ),
+            &[
+                V("o", 0.9 * MS, -0.001, 0.2),
+                V("o", 2.0 * MS, 4.5, 5.001),
+                V("o", 2.25 * MS, -0.001, 0.2),
+                V("o", 4.0 * MS, -0.001, 0.2),
+            ],
+        );
+    }
+    // The LMC555 is rated down to 1.5 V. 0.693 x 210k x 100n = 14.6 ms a cycle.
     case(
         c,
-        "monostable with a low trigger bias",
-        all,
-        Some(4.0 * MS),
-        "V vcc 0 5\nR vcc t 10k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\nP tr 0 1.9 0 1m 1u 1u 50u 10m\n\
-         U gnd=0 trig=tr out=o rst=vcc ctrl=ct thr=t dis=t vcc=vcc",
-        &[
-            V("o", 0.9 * MS, -0.001, 0.2),
-            V("o", 2.0 * MS, 4.5, 5.001),
-            V("o", 2.25 * MS, -0.001, 0.2),
-            V("o", 4.0 * MS, -0.001, 0.2),
-        ],
+        "astable at the lowest supply",
+        "lmc555",
+        Some(175.0 * MS),
+        "V vcc 0 1.5\nR vcc d 10k\nR d t 100k\nC t 0 100n\nC ct 0 10n\nR o 0 10k\n\
+         U gnd=0 trig=t out=o rst=vcc ctrl=ct thr=t dis=d vcc=vcc",
+        &[Rises("o", 0.75, 1.0 * MS, 11, 13)],
     );
     // CTRL driven to 2.5 V through 10 kOhm: the CMOS parts' divider is far weaker. The supply
     // current is with the output low and nothing connected to it.
