@@ -220,9 +220,10 @@ def block(*pins: tuple[str, str]) -> list[tuple[str, str, str]]:
     return [(str(i), name, role) for i, (name, role) in enumerate(pins, 1)]
 
 
-# Whose data sheet the lead order comes from, for parts whose makers are known to disagree.
+# Whose data sheet the lead order comes from. Makers disagree most about JFETs, so all are here.
 LEAD_ORDER_SOURCE = {
     "2n3819": "Fairchild",
+    **dict.fromkeys(["2n5457", "2n5458", "2n5459", "j309", "j310", "mpf102"], "onsemi"),
     "j201": "Vishay",
     "j202": "Vishay",
     **dict.fromkeys(["bf245a", "bf245b", "bf245c"], "NXP"),
@@ -1315,7 +1316,7 @@ def build_all() -> dict[Path, str]:
             model_file="models/power/drivers.lib", entry=entry, pins_override=pins,
         )
     for pid, name, desc, sym, tags, pins in [
-        ("drv8833", "DRV8833PW", "Dual low-voltage H-bridge motor driver (1.5 A/ch, TSSOP-16)", "IC-Omnia-DIP16", ["motor-driver", "h-bridge"], block(
+        ("drv8833", "DRV8833PW", "Dual low-voltage H-bridge motor driver (0.5 A RMS per bridge in this TSSOP-16 PW package)", "IC-Omnia-DIP16", ["motor-driver", "h-bridge"], block(
             ("nsleep", "input"), ("aout1", "output"), ("aisen", "passive"), ("aout2", "output"),
             ("bout2", "output"), ("bisen", "passive"), ("bout1", "output"), ("nfault", "output"),
             ("bin1", "input"), ("bin2", "input"), ("vcp", "passive"), ("vm", "power"),

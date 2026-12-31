@@ -78,6 +78,12 @@ fn pinv3_to92_transistors_name_their_lead_order() {
                 "{id} ({package}): {}",
                 def.description
             );
+            // Makers disagree most about JFETs, so those also say whose numbering this is.
+            assert!(
+                !def.description.contains("JFET") || def.description.contains(" as numbered by "),
+                "{id}: {}",
+                def.description
+            );
             checked += 1;
         }
     }

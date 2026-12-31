@@ -41,6 +41,25 @@ pub(crate) fn scrolled_out(scroll: &ScrollHandle, item: usize) -> bool {
     })
 }
 
+/// Scrolls the least that shows child `item` of a list drawn at most `max_height` high.
+///
+/// `ScrollHandle::scroll_to_item` alone measures against the last frame's height, so in the frame
+/// where a window shrinks it would leave the item below the list's new end.
+pub(crate) fn keep_in_view(scroll: &ScrollHandle, item: usize, max_height: Pixels) {
+    let view = scroll.bounds();
+    if let Some(child) = scroll.bounds_for_item(item) {
+        let mut offset = scroll.offset();
+        let bottom = view.top() + view.size.height.min(max_height);
+        offset.y = offset
+            .y
+            .min(bottom - child.bottom())
+            .max(view.top() - child.top());
+        scroll.set_offset(offset);
+    }
+    // Before the first layout, and when the rows change height, the handle has the last word.
+    scroll.scroll_to_item(item);
+}
+
 type CloseHandler = Rc<dyn Fn(&PopoverCloseEvent, &mut Window, &mut App)>;
 
 #[derive(Clone, Copy, Debug)]

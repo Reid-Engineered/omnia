@@ -38,7 +38,7 @@ use crate::chrome::toolbar::{
 use crate::key_target::{KeyTarget, KeyTargetRouter, Nav, PopoverId};
 use crate::theme::{self, ThemeObserver};
 use crate::widgets::button::{ICON_BUTTON_SIZE, no_pointer_focus};
-use crate::widgets::popover::scrolled_out;
+use crate::widgets::popover::{keep_in_view, scrolled_out};
 use crate::widgets::{Icon, Popover, PopoverCloseEvent, PopoverCloseReason};
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Entity, FocusHandle, IntoElement, KeyDownEvent,
@@ -950,8 +950,9 @@ pub struct PartPicker {
     pressed_row: Option<usize>,
     /// The open popover's row list, scrolled to keep the keyboard highlight in view.
     scroll: ScrollHandle,
-    /// The wheel moved the list since the highlight last moved, so the highlight may be hidden.
-    wheeled: bool,
+    /// The list child the keyboard last scrolled to, kept in view as the window changes size. The
+    /// wheel lets go of it.
+    follow: Option<usize>,
     renders: u64,
     _state_subscription: Subscription,
     theme_observer: ThemeObserver,
@@ -1007,7 +1008,7 @@ impl PartPicker {
             show_descriptions: crate::workspace::part_descriptions_pref(cx),
             pressed_row: None,
             scroll: ScrollHandle::new(),
-            wheeled: false,
+            follow: None,
             renders: 0,
             _state_subscription: subscription,
         }
@@ -1051,9 +1052,7 @@ impl PartPicker {
             self.show_descriptions = show;
             if self.open.is_some() {
                 // Row heights change, so keep the keyboard highlight in view.
-                if let Some(row) = self.highlight {
-                    self.scroll.scroll_to_item(self.row_child_index(row));
-                }
+                self.follow = self.highlight.map(|row| self.row_child_index(row));
                 cx.notify();
             }
         }
@@ -1170,7 +1169,7 @@ impl PartPicker {
         self.highlight = None;
         self.pressed_row = None;
         self.scroll = ScrollHandle::new();
-        self.wheeled = false;
+        self.follow = None;
     }
 
     /// The list child to scroll into view for row `row`. Moving back onto the first row of a
@@ -1208,22 +1207,17 @@ impl PartPicker {
                 let next = step_highlight(self.highlight, rows, forward);
                 if next != self.highlight {
                     self.highlight = next;
-                    self.wheeled = false;
-                    if let Some(row) = next {
-                        self.scroll
-                            .scroll_to_item(self.scroll_child_for(row, forward));
-                    }
+                    self.follow = next.map(|row| self.scroll_child_for(row, forward));
                     cx.notify();
                 }
             }
             Nav::Confirm => {
-                // Enter acts on a row the user can see; one the wheel hid is shown first.
-                let wheeled = std::mem::take(&mut self.wheeled);
+                // Enter acts on a row the user can see; a hidden one is shown first.
                 if let Some(child) = self.highlight.map(|row| self.row_child_index(row))
-                    && wheeled
+                    && self.follow.is_none()
                     && scrolled_out(&self.scroll, child)
                 {
-                    self.scroll.scroll_to_item(child);
+                    self.follow = Some(child);
                     cx.notify();
                     return;
                 }
@@ -1450,6 +1444,9 @@ impl PartPicker {
         let viewport = f32::from(window.viewport_size().height);
         let list_max = (viewport - PICKER_LIST_WINDOW_RESERVE)
             .clamp(PICKER_ROW_HEIGHT * 2.0, PICKER_LIST_MAX_HEIGHT);
+        if let Some(child) = self.follow {
+            keep_in_view(&self.scroll, child, px(list_max));
+        }
         Popover::new(id)
             .aria_label(title)
             .role(Role::Menu)
@@ -1499,7 +1496,7 @@ impl PartPicker {
                     .max_h(px(list_max))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .on_scroll(cx.listener(|this, _, _, _| this.wheeled = true))
+                    .on_scroll(cx.listener(|this, _, _, _| this.follow = None))
                     .py(px(6.0))
                     .children(rows),
             )

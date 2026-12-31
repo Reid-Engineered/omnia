@@ -3,7 +3,7 @@ schema = 1
 id = "j309"
 name = "J309"
 category = "Transistors"
-description = "25 V VHF/UHF amplifier N-channel JFET (TO-92). Package pins d=1, s=2, g=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
+description = "25 V VHF/UHF amplifier N-channel JFET (TO-92). Package pins d=1, s=2, g=3 as numbered by onsemi; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "RF", "VHF"]
 designator_prefix = "J"
 

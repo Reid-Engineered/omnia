@@ -127,6 +127,21 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     cx.run_until_parked();
     assert_row_visible(cx, PANEL, first_row);
 
+    // The highlight stays in view when the window shrinks.
+    cx.simulate_keystrokes("up");
+    cx.simulate_resize(size(px(960.0), px(720.0)));
+    cx.run_until_parked();
+    let at = row(cx, last_row);
+    assert!(
+        at.bottom() > px(WINDOW_HEIGHT),
+        "{at:?} needs the taller window"
+    );
+    cx.simulate_resize(size(px(960.0), px(WINDOW_HEIGHT)));
+    cx.run_until_parked();
+    assert_row_visible(cx, PANEL, last_row);
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+
     // Enter never places a row the wheel has hidden: it shows the row again.
     wheel_to_end(cx, PANEL);
     assert_row_visible(cx, PANEL, last_row);
@@ -153,6 +168,16 @@ fn uinv12_a_long_in_use_menu_scrolls_and_places_its_last_row(cx: &mut TestAppCon
     cx.simulate_keystrokes("escape");
     let at = row(cx, "toolbar-in-use").center();
     cx.simulate_click(at, Modifiers::none());
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert_row_visible(cx, list, picker_row);
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    cx.simulate_resize(size(px(960.0), px(460.0)));
+    cx.run_until_parked();
+    let last_picker_row = &*Box::leak(format!("picker-in-use-{last}").into_boxed_str());
+    assert_row_visible(cx, list, last_picker_row);
+    cx.simulate_resize(size(px(960.0), px(WINDOW_HEIGHT)));
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
     assert_row_visible(cx, list, picker_row);

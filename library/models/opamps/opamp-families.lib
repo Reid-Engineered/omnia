@@ -5,9 +5,11 @@
 *
 * The gain node is clamped a fixed headroom inside each supply. Vhi and Vlo hold that headroom
 * plus 0.32 V, which is the most a clamp diode drops, so an overdriven output stays inside its
-* supplies at any supply voltage.
+* supplies at any supply voltage. OM_OA_CLAMP_RR is a sharper clamp for outputs that reach a
+* supply: it drops at most 0.07 to 0.085 V, so a follower tracks to within about 25 mV of the rail.
 
 .model OM_OA_CLAMP D(IS=1e-12 N=0.5 RS=1)
+.model OM_OA_CLAMP_RR D(IS=1e-12 N=0.1 RS=0.1)
 
 * Single-supply dual/quad bipolar op-amp (LM358 / LM324 class: AOL=100k, GBW=1 MHz, Rin=2 MOhm)
 .subckt OM_OPAMP_LM358 inp inn vcc vee out
@@ -20,9 +22,9 @@ G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
 Cgain gain mid 159.15e-12
 Vhi vcc vhi 1.72
-Vlo vlo vee 0.34
+Vlo vlo vee 0.07
 Dcp gain vhi OM_OA_CLAMP
-Dcn vlo gain OM_OA_CLAMP
+Dcn vlo gain OM_OA_CLAMP_RR
 Eout out_int mid gain mid 1.0
 Rout out_int out 100
 .ends OM_OPAMP_LM358
@@ -91,10 +93,10 @@ Ricm2 inn mid 1e12
 G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
 Cgain gain mid 53.05e-12
-Vhi vcc vhi 0.34
-Vlo vlo vee 0.34
-Dcp gain vhi OM_OA_CLAMP
-Dcn vlo gain OM_OA_CLAMP
+Vhi vcc vhi 0.07
+Vlo vlo vee 0.07
+Dcp gain vhi OM_OA_CLAMP_RR
+Dcn vlo gain OM_OA_CLAMP_RR
 Eout out_int mid gain mid 1.0
 Rout out_int out 45
 .ends OM_OPAMP_RRIO
@@ -109,10 +111,10 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 5e-3
 Rgain gain mid 1e7
 Cgain gain mid 15.92e-12
-Vhi vcc vhi 0.35
-Vlo vlo vee 0.35
-Dcp gain vhi OM_OA_CLAMP
-Dcn vlo gain OM_OA_CLAMP
+Vhi vcc vhi 0.085
+Vlo vlo vee 0.085
+Dcp gain vhi OM_OA_CLAMP_RR
+Dcn vlo gain OM_OA_CLAMP_RR
 Eout out_int mid gain mid 1.0
 Rout out_int out 20
 .ends OM_OPAMP_HSPEED

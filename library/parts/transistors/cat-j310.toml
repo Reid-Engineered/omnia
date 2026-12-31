@@ -3,7 +3,7 @@ schema = 1
 id = "j310"
 name = "J310"
 category = "Transistors"
-description = "25 V high-Idss RF N-channel JFET (TO-92). Package pins d=1, s=2, g=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
+description = "25 V high-Idss RF N-channel JFET (TO-92). Package pins d=1, s=2, g=3 as numbered by onsemi; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "RF", "VHF", "high-Idss"]
 designator_prefix = "J"
 

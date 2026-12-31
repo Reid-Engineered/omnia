@@ -28,7 +28,7 @@ use crate::theme::{self, ThemeObserver};
 use crate::widgets::{
     Icon, Popover,
     button::no_pointer_focus,
-    popover::{POPOVER_WINDOW_MARGIN, scrolled_out},
+    popover::{POPOVER_WINDOW_MARGIN, keep_in_view, scrolled_out},
 };
 use gpui::{
     Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
@@ -276,8 +276,9 @@ pub struct MenuBar {
     panel_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     /// The open part list's scroll position; a list taller than the window scrolls.
     part_scroll: ScrollHandle,
-    /// The wheel moved the part list since its highlight last moved, so the highlight may be hidden.
-    part_wheeled: bool,
+    /// The keyboard moved the highlight last, so the part list keeps it in view as the window
+    /// changes size. The pointer and the wheel let go of it.
+    part_follows: bool,
     activations: u64,
     renders: u64,
     _state_subscription: Subscription,
@@ -314,7 +315,7 @@ impl MenuBar {
             bar_bounds: Rc::new(RefCell::new(Bounds::default())),
             panel_bounds: Rc::new(RefCell::new(Vec::new())),
             part_scroll: ScrollHandle::new(),
-            part_wheeled: false,
+            part_follows: false,
             activations: 0,
             renders: 0,
             _state_subscription: subscription,
@@ -529,6 +530,7 @@ impl MenuBar {
                 self.part_scroll = ScrollHandle::new();
             }
             open.levels = levels;
+            self.part_follows = false;
             cx.notify();
         }
     }
@@ -600,10 +602,7 @@ impl MenuBar {
             Nav::Up | Nav::Down | Nav::Next | Nav::Prev => {
                 let forward = matches!(nav, Nav::Down | Nav::Next);
                 open.levels[depth] = step(level_entries, open.levels[depth], forward, &state);
-                if let Some(row) = open.levels[depth] {
-                    self.part_scroll.scroll_to_item(row);
-                    self.part_wheeled = false;
-                }
+                self.part_follows = true;
                 cx.notify();
             }
             Nav::Right => {
@@ -630,13 +629,12 @@ impl MenuBar {
                 }
             }
             Nav::Confirm => {
-                // Enter acts on a row the user can see; one the wheel hid is shown first.
-                let wheeled = std::mem::take(&mut self.part_wheeled);
+                // Enter acts on a row the user can see; a hidden one is shown first.
                 if let Some(row) = open.levels[depth]
-                    && wheeled
+                    && !self.part_follows
                     && scrolled_out(&self.part_scroll, row)
                 {
-                    self.part_scroll.scroll_to_item(row);
+                    self.part_follows = true;
                     cx.notify();
                     return;
                 }
@@ -860,6 +858,9 @@ impl MenuBar {
         }
         let list_max = window.viewport_size().height
             - px(2.0 * (POPOVER_WINDOW_MARGIN + MENU_PANEL_PADDING + 1.0));
+        if let Some(row) = highlight.filter(|_| self.part_follows) {
+            keep_in_view(&self.part_scroll, row, list_max);
+        }
         panel.child(
             div()
                 .id("menu-part-list")
@@ -868,7 +869,7 @@ impl MenuBar {
                 .max_h(list_max)
                 .overflow_y_scroll()
                 .track_scroll(&self.part_scroll)
-                .on_scroll(cx.listener(|this, _, _, _| this.part_wheeled = true))
+                .on_scroll(cx.listener(|this, _, _, _| this.part_follows = false))
                 .children(rows),
         )
     }

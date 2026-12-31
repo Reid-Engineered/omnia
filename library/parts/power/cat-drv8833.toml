@@ -3,7 +3,7 @@ schema = 1
 id = "drv8833"
 name = "DRV8833PW"
 category = "Motor & Power Drivers"
-description = "Dual low-voltage H-bridge motor driver (1.5 A/ch, TSSOP-16). Schematic-only symbol and pinout."
+description = "Dual low-voltage H-bridge motor driver (0.5 A RMS per bridge in this TSSOP-16 PW package). Schematic-only symbol and pinout."
 tags = ["driver", "power", "schematic-only", "motor-driver", "h-bridge"]
 designator_prefix = "U"
 

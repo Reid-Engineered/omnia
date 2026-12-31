@@ -546,6 +546,25 @@ fn amplifiers(c: &mut Vec<Case>) {
             ],
         );
     }
+    // A follower tracks a signal 50 mV from a rail that its output can reach.
+    let rail_to_rail = "mcp6002 mcp602 lmv358 tlv2372 opa340 ad8051 ad820 mcp6004 mcp6001 ad8605";
+    for (ids, input) in [
+        (rail_to_rail, 0.05),
+        (rail_to_rail, 4.95),
+        ("lm358 lm258 lm2904 lm324", 0.05),
+    ] {
+        case(
+            c,
+            "follower near a rail",
+            ids,
+            None,
+            &format!(
+                "V vcc 0 5\nV ref 0 2.5\nV in 0 {input}\nR o ref 10k\n\
+                 U in+=in in-=o v+=vcc v-=0 out=o"
+            ),
+            &[V("o", 0.0, input - 0.005, input + 0.005)],
+        );
+    }
     let pull_up = "V vcc 0 5\nV ref 0 2.5\nP in 0 1 4 1m 1u 1u 5m 10m\nR vcc o 10k";
     let (low, high) = (0.5 * MS, 2.0 * MS);
     let open = "lm393 lm2903 lm339 lm2901";
