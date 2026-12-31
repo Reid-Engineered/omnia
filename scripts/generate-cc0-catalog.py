@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Omnia's expanded CC0 built-in component catalog (500+ parts across 25 families).
+"""Generate Omnia's expanded CC0 built-in component catalog.
 
 Every generated part is licensed CC0-1.0, uses only built-in Omnia/MIT symbols and original
 CC0 SPICE models under `library/models/` (or `sim.kind = "none"` for schematic-only parts),
@@ -9,6 +9,12 @@ and carries an explicit simulation classification tag:
   - "approximate-model": generic electrical approximation with documented limits
   - "schematic-only"   : symbol and pinout without simulation model
 
+Pin numbers are the numbers of the device's real package (PD5, PINV3). A part's numbers are its
+symbol's numbers, so a device whose package numbers its leads differently uses a
+`<Base>-Pkg-<package>` variant of the symbol (`crates/omnia-symbols/pins.toml`). A part whose
+symbol cannot show the real pinout is left out. `crates/omnia-parts/tests/pinouts.rs` checks the
+result against an independent table of datasheet pinouts.
+
 Re-run with `--write` to regenerate, or without flags to verify generated files are up to date.
 """
 from __future__ import annotations
@@ -16,12 +22,19 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTS_DIR = ROOT / "library" / "parts"
 
-# Symbol pin tables matching `crates/omnia-symbols/pins.toml` exactly.
+SYMBOLS = tomllib.loads(
+    (ROOT / "crates" / "omnia-symbols" / "pins.toml").read_text(encoding="utf-8")
+)["symbols"]
+
+# What each lead of a base symbol does: (number, name, role), in the port order of its models.
+# The numbers must be those of `crates/omnia-symbols/pins.toml`; `symbol_pins` checks them and
+# derives every `-Pkg-` variant from the lead positions the artwork shares.
 SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
     "Diode-COM-Standard": [("1", "a", "passive"), ("2", "k", "passive")],
     "Diode-COM-Shottky": [("1", "a", "passive"), ("2", "k", "passive")],
@@ -41,54 +54,66 @@ SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
     "Resistor-IEEE-Varistor": [("1", "a", "passive"), ("2", "b", "passive")],
     "Transistor-COM-BJT-NPN": [("1", "c", "passive"), ("2", "b", "input"), ("3", "e", "passive")],
     "Transistor-COM-BJT-PNP": [("1", "c", "passive"), ("2", "b", "input"), ("3", "e", "passive")],
-    "Transistor-COM-Darlington-NPN": [("1", "c", "passive"), ("2", "b", "input"), ("3", "e", "passive")],
-    "Transistor-COM-Darlington-PNP": [("1", "c", "passive"), ("2", "b", "input"), ("3", "e", "passive")],
-    "Transistor-COM-Phototransitor": [("1", "c", "passive"), ("2", "b", "input"), ("3", "e", "passive")],
+    "Transistor-COM-Darlington-NPN": [("2", "c", "passive"), ("1", "b", "input"), ("3", "e", "passive")],
+    "Transistor-COM-Darlington-PNP": [("2", "c", "passive"), ("1", "b", "input"), ("3", "e", "passive")],
+    "Transistor-COM-Phototransitor": [("3", "c", "passive"), ("2", "b", "input"), ("1", "e", "passive")],
     "Transistor-COM-MOSFET-N-Enhancement": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
     "Transistor-COM-MOSFET-P-Enhancement": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
-    "Transistor-Omnia-JFET-N": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
+    "Transistor-Omnia-JFET-N": [("1", "d", "passive"), ("3", "g", "input"), ("2", "s", "passive")],
     "Transistor-Omnia-JFET-P": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
-    "Thyristor-Omnia-SCR": [("1", "a", "passive"), ("2", "k", "passive"), ("3", "g", "input")],
+    "Thyristor-Omnia-SCR": [("3", "a", "passive"), ("1", "k", "passive"), ("2", "g", "input")],
     "Thyristor-Omnia-TRIAC": [("1", "mt1", "passive"), ("2", "mt2", "passive"), ("3", "g", "input")],
     "IC-COM-OpAmp": [
         ("3", "in+", "input"),
         ("2", "in-", "input"),
-        ("1", "out", "output"),
         ("8", "v+", "power"),
         ("4", "v-", "power"),
+        ("1", "out", "output"),
     ],
-    "IC-COM-Comparator": [("3", "in+", "input"), ("2", "in-", "input"), ("1", "out", "output")],
+    "IC-Omnia-Comparator": [
+        ("3", "in+", "input"),
+        ("2", "in-", "input"),
+        ("8", "v+", "power"),
+        ("4", "v-", "power"),
+        ("1", "out", "output"),
+    ],
     "Regulator-Omnia-3Pin": [("1", "in", "power"), ("2", "gnd", "ground"), ("3", "out", "power")],
     "IC-Omnia-Switcher": [
         ("1", "vin", "power"),
-        ("2", "gnd", "ground"),
-        ("3", "out", "power"),
+        ("2", "out", "power"),
+        ("3", "gnd", "ground"),
         ("4", "fb", "input"),
+        ("5", "on/off", "input"),
     ],
     "IC-Omnia-Timer555": [
-        ("8", "vcc", "power"),
-        ("4", "rst", "input"),
-        ("6", "thr", "input"),
-        ("2", "trig", "input"),
-        ("7", "dis", "output"),
-        ("3", "out", "output"),
-        ("5", "ctrl", "input"),
         ("1", "gnd", "ground"),
+        ("2", "trig", "input"),
+        ("3", "out", "output"),
+        ("4", "rst", "input"),
+        ("5", "ctrl", "input"),
+        ("6", "thr", "input"),
+        ("7", "dis", "output"),
+        ("8", "vcc", "power"),
     ],
     "IC-COM-Logic-AND": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
     "IC-COM-Logic-OR": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
     "IC-COM-Logic-NAND": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
-    "IC-COM-Logic-NOR": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
+    "IC-COM-Logic-NOR": [("2", "a", "input"), ("3", "b", "input"), ("1", "y", "output")],
     "IC-COM-Logic-XOR": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
     "IC-COM-Logic-XNOR": [("1", "a", "input"), ("2", "b", "input"), ("3", "y", "output")],
     "IC-COM-Logic-Inverter": [("1", "a", "input"), ("2", "y", "output")],
     "IC-COM-Logic-Buffer": [("1", "a", "input"), ("2", "y", "output")],
     "IC-COM-Schmitt-Inverted": [("1", "a", "input"), ("2", "y", "output")],
+    "IC-COM-Schmitt": [("2", "a", "input"), ("4", "y", "output")],
+    "Buffer-Omnia-EnableLow": [("1", "oe", "input"), ("2", "a", "input"), ("3", "y", "output")],
+    "Buffer-Omnia-EnableHigh": [("1", "oe", "input"), ("2", "a", "input"), ("3", "y", "output")],
     "IC-COM-FlipFlop-ClockedD": [
-        ("1", "d", "input"),
-        ("2", "clk", "input"),
-        ("3", "q", "output"),
-        ("4", "qn", "output"),
+        ("2", "d", "input"),
+        ("3", "clk", "input"),
+        ("4", "set", "input"),
+        ("1", "rst", "input"),
+        ("5", "q", "output"),
+        ("6", "qn", "output"),
     ],
     "Optocoupler-Omnia-NPN": [
         ("1", "anode", "passive"),
@@ -96,10 +121,26 @@ SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
         ("3", "emitter", "passive"),
         ("4", "collector", "passive"),
     ],
+    "Optocoupler-Omnia-NPN-Base": [
+        ("1", "anode", "passive"),
+        ("2", "cathode", "passive"),
+        ("4", "emitter", "passive"),
+        ("5", "collector", "passive"),
+        ("6", "base", "input"),
+    ],
+    "Diode-Omnia-SeriesPair": [("1", "a", "passive"), ("2", "k", "passive"), ("3", "common", "passive")],
+    "Reference-Omnia-Shunt": [("1", "ref", "input"), ("2", "a", "passive"), ("3", "k", "passive")],
+    "Regulator-Omnia-Enable": [
+        ("1", "in", "power"),
+        ("2", "gnd", "ground"),
+        ("3", "en", "input"),
+        ("5", "out", "power"),
+    ],
     "Sensor-Omnia-3Pin": [("1", "vcc", "power"), ("2", "out", "output"), ("3", "gnd", "ground")],
     "Switch-COM-SPST": [("1", "a", "passive"), ("2", "b", "passive")],
     "Switch-COM-SPDT": [("1", "com", "passive"), ("2", "no", "passive"), ("3", "nc", "passive")],
     "Switch-COM-Pushbutton-NO": [("1", "a", "passive"), ("2", "b", "passive")],
+    "Switch-COM-Pushbutton-NC": [("1", "a", "passive"), ("2", "b", "passive")],
     "Relay-IEEE-SPST-NO": [
         ("1", "coil+", "passive"),
         ("2", "coil-", "passive"),
@@ -134,38 +175,12 @@ SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
     "Audio-IEEE-Microphone": [("1", "pos", "passive"), ("2", "neg", "passive")],
     "Miscellaneous-COM-Lamp-Indicator": [("1", "a", "passive"), ("2", "b", "passive")],
     "IC-Omnia-Driver": [
-        ("1", "in1", "input"),
-        ("2", "in2", "input"),
-        ("3", "vcc", "power"),
-        ("4", "gnd", "ground"),
-        ("5", "out1", "output"),
-        ("6", "out2", "output"),
-    ],
-    "IC-Omnia-Digital": [
-        ("1", "in1", "input"),
-        ("2", "in2", "input"),
-        ("3", "clk", "input"),
-        ("4", "en", "input"),
-        ("5", "vcc", "power"),
-        ("6", "q0", "output"),
-        ("7", "q1", "output"),
-        ("8", "gnd", "ground"),
-    ],
-    "IC-Omnia-MCU": [
-        ("1", "vcc", "power"),
-        ("2", "gnd", "ground"),
-        ("3", "rst", "input"),
-        ("4", "io0", "bidir"),
-        ("5", "io1", "bidir"),
-        ("6", "io2", "bidir"),
-        ("7", "tx", "output"),
-        ("8", "rx", "input"),
-    ],
-    "Display-Omnia-Module": [
-        ("1", "vcc", "power"),
-        ("2", "gnd", "ground"),
-        ("3", "sda", "bidir"),
-        ("4", "scl", "input"),
+        ("2", "in a", "input"),
+        ("3", "gnd", "ground"),
+        ("4", "in b", "input"),
+        ("5", "out b", "output"),
+        ("6", "vdd", "power"),
+        ("7", "out a", "output"),
     ],
     "Connector-Omnia-2Pin": [("1", "p1", "passive"), ("2", "p2", "passive")],
     "Connector-Omnia-4Pin": [
@@ -175,6 +190,38 @@ SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
         ("4", "p4", "passive"),
     ],
 }
+
+
+# Symbols whose default part is a hand-written manifest under `library/parts/`.
+BUILTIN_DEFAULTS = {
+    "Diode-COM-Standard", "IC-COM-OpAmp", "Optocoupler-Omnia-NPN",
+    "Transistor-COM-BJT-NPN", "Transistor-COM-BJT-PNP",
+    "Transistor-COM-MOSFET-N-Enhancement", "Transistor-COM-MOSFET-P-Enhancement",
+}
+
+
+def symbol_pins(symbol: str) -> list[tuple[str, str, str]]:
+    """The pins of `symbol`, numbered for its package, in model port order.
+
+    A `<Base>-Pkg-<package>` variant shares the artwork of `<Base>`, so the lead at a given place
+    has the same function there and takes its number from the variant.
+    """
+    base = symbol.split("-Pkg-")[0]
+    at_base = {p["number"]: tuple(p["at"]) for p in SYMBOLS[base]["pins"]}
+    number_at = {tuple(p["at"]): p["number"] for p in SYMBOLS[symbol]["pins"]}
+    rows = SYM_PINS[base]
+    assert {number for number, _, _ in rows} == at_base.keys(), f"{base} numbers differ from pins.toml"
+    assert at_base.values() and set(at_base.values()) == number_at.keys(), f"{symbol} leads differ from {base}"
+    return [(number_at[at_base[number]], name, role) for number, name, role in rows]
+
+
+def block(*pins: tuple[str, str]) -> list[tuple[str, str, str]]:
+    """Pins 1..n of a whole-package block symbol, given as (name, role)."""
+    return [(str(i), name, role) for i, (name, role) in enumerate(pins, 1)]
+
+
+def packaged(symbol: str, package: str | None) -> str:
+    return symbol if package is None else f"{symbol}-Pkg-{package}"
 
 
 def q(s: str) -> str:
@@ -202,12 +249,19 @@ def render_part(
     spice_prefix: str | None = None,
     model_file: str | None = None,
     entry: str | None = None,
-    sim_pins: list[str] | None = None,
     supply: tuple[list[str], list[str] | None] | None = None,
     pins_override: list[tuple[str, str, str]] | None = None,
+    rename: dict[str, str] | None = None,
 ) -> tuple[Path, str]:
     pid = slugify(part_id)
-    pins = pins_override if pins_override is not None else SYM_PINS[symbol]
+    if pins_override is None:
+        pins = symbol_pins(symbol)
+        if rename:
+            assert rename.keys() <= {name for _, name, _ in pins}, f"{pid}: unknown pin in {rename}"
+            pins = [(number, rename.get(name, name), role) for number, name, role in pins]
+    else:
+        pins = pins_override
+        assert {n for n, _, _ in pins} == {p["number"] for p in SYMBOLS[symbol]["pins"]}, pid
     # Validate tag caps (PK7: <= 64 tags, <= 32 bytes each)
     clean_tags: list[str] = []
     seen = set()
@@ -249,14 +303,14 @@ def render_part(
     lines.append(f"kind = {q(sim_kind)}")
     if sim_kind == "model":
         assert spice_prefix and model_file and entry
-        sp = sim_pins if sim_pins is not None else [p[0] for p in pins]
+        sp = [p[0] for p in pins if p[2] != "no_connect"]
         lines.append(f"spice_prefix = {q(spice_prefix)}")
         lines.append(f"file = {q(model_file)}")
         lines.append(f"entry = {q(entry)}")
         lines.append(f"pins = {json.dumps(sp)}")
     elif sim_kind == "subckt":
         assert model_file and entry
-        sp = sim_pins if sim_pins is not None else [p[0] for p in pins]
+        sp = [p[0] for p in pins if p[2] != "no_connect"]
         lines.append(f"file = {q(model_file)}")
         lines.append(f"entry = {q(entry)}")
         lines.append(f"pins = {json.dumps(sp)}")
@@ -282,6 +336,8 @@ def render_part(
 def build_all() -> dict[Path, str]:
     out: dict[Path, str] = {}
     used_ids: set[str] = set()
+    used_symbols: dict[str, list[str]] = {}
+    defaults: set[str] = set()
 
     def add(**kw):
         path, text = render_part(**kw)
@@ -289,9 +345,16 @@ def build_all() -> dict[Path, str]:
         assert pid not in used_ids, f"Duplicate part id {pid}"
         used_ids.add(pid)
         out[path] = text
+        used_symbols.setdefault(kw["symbol"], []).append(pid)
+        if kw.get("default"):
+            defaults.add(kw["symbol"])
+
+    def first_of(symbol: str) -> bool:
+        """Every symbol has one default part (PD11); a package variant takes its first part."""
+        return "-Pkg-" in symbol and symbol not in used_symbols
 
     # =========================================================================
-    # 1. RECTIFIER DIODES (22 parts)
+    # 1. RECTIFIER DIODES
     # =========================================================================
     rectifiers = [
         ("1n4001g", "1N4001G", "50 V 1 A silicon rectifier diode (DO-41)", "OM_RECT_1A", ["1N4001", "rectifier", "1A", "50V"]),
@@ -327,23 +390,23 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 2. SIGNAL & SCHOTTKY DIODES (24 parts)
+    # 2. SIGNAL & SCHOTTKY DIODES
     # =========================================================================
     sig_schottky = [
         ("1n914", "1N914", "100 V 200 mA fast switching signal diode (DO-35)", "Diode-COM-Standard", "OM_SIG_FAST", False, ["signal", "switching", "1N914"]),
         ("1n4448", "1N4448", "100 V 250 mA high-speed switching diode (DO-35)", "Diode-COM-Standard", "OM_SIG_FAST", False, ["signal", "switching", "1N4448"]),
-        ("bas16", "BAS16", "75 V 200 mA SMD fast switching diode (SOT-23)", "Diode-COM-Standard", "OM_SIG_FAST", False, ["signal", "SMD", "SOT-23"]),
-        ("bav99", "BAV99", "70 V fast switching signal diode element (SOT-23)", "Diode-COM-Standard", "OM_SIG_FAST", False, ["signal", "SMD", "BAV99"]),
+        ("bas16", "BAS16", "75 V 200 mA SMD fast switching diode (SOT-23)", "Diode-COM-Standard-Pkg-SOT23", "OM_SIG_FAST", False, ["signal", "SMD", "SOT-23"]),
+        ("bav99", "BAV99", "70 V fast switching diodes, series pair (SOT-23)", "Diode-Omnia-SeriesPair", "OM_SIG_FAST_PAIR", True, ["signal", "SMD", "BAV99"]),
         ("bav21", "BAV21", "250 V 200 mA high-voltage signal diode (DO-35)", "Diode-COM-Standard", "OM_SIG_HV", False, ["signal", "high-voltage", "BAV21"]),
-        ("bas116", "BAS116", "75 V low-leakage signal diode (SOT-23)", "Diode-COM-Standard", "OM_SIG_LOWLEAK", False, ["signal", "low-leakage", "SMD"]),
-        ("bav199", "BAV199", "70 V ultra-low-leakage diode element (SOT-23)", "Diode-COM-Standard", "OM_SIG_LOWLEAK", False, ["signal", "low-leakage", "SMD"]),
+        ("bas116", "BAS116", "75 V low-leakage signal diode (SOT-23)", "Diode-COM-Standard-Pkg-SOT23", "OM_SIG_LOWLEAK", False, ["signal", "low-leakage", "SMD"]),
+        ("bav199", "BAV199", "70 V ultra-low-leakage diodes, series pair (SOT-23)", "Diode-Omnia-SeriesPair", "OM_SIG_LOWLEAK_PAIR", False, ["signal", "low-leakage", "SMD"]),
         ("1n5819", "1N5819", "40 V 1 A Schottky barrier rectifier (DO-41)", "Diode-COM-Shottky", "OM_SCHOTTKY_1A", True, ["schottky", "1A", "40V"]),
         ("1n5817", "1N5817", "20 V 1 A Schottky barrier rectifier (DO-41)", "Diode-COM-Shottky", "OM_SCHOTTKY_1A", False, ["schottky", "1A", "20V"]),
         ("1n5818", "1N5818", "30 V 1 A Schottky barrier rectifier (DO-41)", "Diode-COM-Shottky", "OM_SCHOTTKY_1A", False, ["schottky", "1A", "30V"]),
         ("1n5820", "1N5820", "20 V 3 A Schottky barrier rectifier (DO-201AD)", "Diode-COM-Shottky", "OM_SCHOTTKY_3A", False, ["schottky", "3A", "20V"]),
         ("1n5821", "1N5821", "30 V 3 A Schottky barrier rectifier (DO-201AD)", "Diode-COM-Shottky", "OM_SCHOTTKY_3A", False, ["schottky", "3A", "30V"]),
         ("1n5822", "1N5822", "40 V 3 A Schottky barrier rectifier (DO-201AD)", "Diode-COM-Shottky", "OM_SCHOTTKY_3A", False, ["schottky", "3A", "40V"]),
-        ("bat54", "BAT54", "30 V 200 mA small-signal Schottky diode (SOT-23)", "Diode-COM-Shottky", "OM_SCHOTTKY_SIG", False, ["schottky", "small-signal", "SMD"]),
+        ("bat54", "BAT54", "30 V 200 mA small-signal Schottky diode (SOT-23)", "Diode-COM-Shottky-Pkg-SOT23", "OM_SCHOTTKY_SIG", False, ["schottky", "small-signal", "SMD"]),
         ("bat42", "BAT42", "30 V 200 mA small-signal Schottky diode (DO-35)", "Diode-COM-Shottky", "OM_SCHOTTKY_SIG", False, ["schottky", "small-signal"]),
         ("bat43", "BAT43", "30 V 200 mA small-signal Schottky diode (DO-35)", "Diode-COM-Shottky", "OM_SCHOTTKY_SIG", False, ["schottky", "small-signal"]),
         ("bat85", "BAT85", "30 V 200 mA fast Schottky barrier diode (DO-35)", "Diode-COM-Shottky", "OM_SCHOTTKY_SIG", False, ["schottky", "small-signal"]),
@@ -360,12 +423,14 @@ def build_all() -> dict[Path, str]:
             folder="diodes", part_id=pid, name=name, category="Diodes",
             description=f"{desc}. Generic SPICE approximation.",
             tags=["diode", "approximate-model", *tags], prefix="D",
-            symbol=sym, default=is_def, sim_kind="model", spice_prefix="D",
+            symbol=sym, default=is_def or first_of(sym),
+            sim_kind="subckt" if entry.endswith("_PAIR") else "model",
+            spice_prefix=None if entry.endswith("_PAIR") else "D",
             model_file="models/diodes/schottky-signal.lib", entry=entry,
         )
 
     # =========================================================================
-    # 3. ZENER & TVS DIODES (42 parts)
+    # 3. ZENER & TVS DIODES
     # =========================================================================
     zeners = [
         ("2v4", "2.4 V", "OM_ZENER_2V4"), ("2v7", "2.7 V", "OM_ZENER_2V7"),
@@ -437,7 +502,7 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 4. LEDs & VARICAPS (23 parts)
+    # 4. LEDs & VARICAPS
     # =========================================================================
     leds = [
         ("led-red-5mm", "LED Red 5mm", "Standard red 5 mm LED (625 nm, Vf ~1.85 V)", "OM_LED_RED", True, ["red", "5mm", "through-hole"]),
@@ -483,8 +548,18 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 5. NPN & PNP TRANSISTORS & DARLINGTONS (46 parts)
+    # 5. NPN & PNP TRANSISTORS & DARLINGTONS
     # =========================================================================
+    # Lead order of each package, pin 1 first. The base symbol is numbered C, B, E.
+    bjt_leads = {
+        "EBC": "2n3904 2n2222a pn2222a 2n4401 s8050 ss9013 ss9014 2n5088 2n5551 mpsa42 2n2369 "
+        "2n3906 2n2907a pn2907a 2n4403 s8550 ss9015 2n5087 2n5401 mpsa92",
+        "ECB": "2sc1815 bd139 2sa1015 bd140",
+        "BCE": "tip31c tip41c mje3055t 2sc5200 tip32c tip42c mje2955t 2sa1943",
+        "BEC": "mmbt3904 mmbt2222a mpsh10 2n3055 mmbt3906 mj2955",
+        "CBE": "bc337-25 bc337-40 bc547a bc548b bc548c bc327-25 bc327-40",
+    }
+    bjt_package = {pid: leads for leads, pids in bjt_leads.items() for pid in pids.split()}
     bjts = [
         ("2n3904", "2N3904", "40 V 200 mA general-purpose NPN transistor (TO-92)", "NPN", "OM_NPN_SS_GP", ["2N3904", "small-signal", "TO-92"]),
         ("mmbt3904", "MMBT3904", "40 V 200 mA SMD general-purpose NPN transistor (SOT-23)", "NPN", "OM_NPN_SS_GP", ["MMBT3904", "SMD", "SOT-23"]),
@@ -532,20 +607,23 @@ def build_all() -> dict[Path, str]:
         ("mje2955t", "MJE2955T", "60 V 10 A high-power PNP transistor (TO-220)", "PNP", "OM_PNP_PWR", ["MJE2955", "power", "TO-220"]),
         ("2sa1943", "2SA1943", "230 V 15 A audio power PNP transistor (TO-264)", "PNP", "OM_PNP_PWR", ["2SA1943", "audio", "power"]),
     ]
+    assert bjt_package.keys() == {row[0] for row in bjts}
     for pid, name, desc, pol, entry, tags in bjts:
+        leads = bjt_package[pid]
+        sym = packaged(f"Transistor-COM-BJT-{pol}", None if leads == "CBE" else leads)
         add(
             folder="transistors", part_id=pid, name=name, category="Transistors",
             description=f"{desc}. Generic SPICE approximation.",
             tags=["bjt", pol.lower(), "transistor", "approximate-model", *tags], prefix="Q",
-            symbol=f"Transistor-COM-BJT-{pol}", sim_kind="model", spice_prefix="Q",
+            symbol=sym, default=first_of(sym), sim_kind="model", spice_prefix="Q",
             model_file="models/transistors/bjt-families.lib", entry=entry,
         )
-    # Darlingtons (6 parts)
+    # Darlingtons
     for pid, name, desc, sym, entry, is_def, tags in [
         ("tip120", "TIP120", "60 V 5 A NPN power Darlington transistor (TO-220)", "Transistor-COM-Darlington-NPN", "OM_DARL_NPN_PWR", True, ["darlington", "npn", "power"]),
         ("tip122", "TIP122", "100 V 5 A NPN power Darlington transistor (TO-220)", "Transistor-COM-Darlington-NPN", "OM_DARL_NPN_PWR", False, ["darlington", "npn", "power"]),
-        ("mpsa13", "MPSA13", "30 V 500 mA NPN small-signal Darlington transistor", "Transistor-COM-Darlington-NPN", "OM_DARL_NPN_SS", False, ["darlington", "npn", "high-gain"]),
-        ("bc517", "BC517", "30 V 1 A NPN Darlington transistor (TO-92)", "Transistor-COM-Darlington-NPN", "OM_DARL_NPN_SS", False, ["darlington", "npn", "TO-92"]),
+        ("mpsa13", "MPSA13", "30 V 500 mA NPN small-signal Darlington transistor (TO-92)", "Transistor-COM-Darlington-NPN-Pkg-EBC", "OM_DARL_NPN_SS", False, ["darlington", "npn", "high-gain"]),
+        ("bc517", "BC517", "30 V 1 A NPN Darlington transistor (TO-92)", "Transistor-COM-Darlington-NPN-Pkg-CBE", "OM_DARL_NPN_SS", False, ["darlington", "npn", "TO-92"]),
         ("tip125", "TIP125", "60 V 5 A PNP power Darlington transistor (TO-220)", "Transistor-COM-Darlington-PNP", "OM_DARL_PNP_PWR", True, ["darlington", "pnp", "power"]),
         ("tip127", "TIP127", "100 V 5 A PNP power Darlington transistor (TO-220)", "Transistor-COM-Darlington-PNP", "OM_DARL_PNP_PWR", False, ["darlington", "pnp", "power"]),
     ]:
@@ -553,12 +631,12 @@ def build_all() -> dict[Path, str]:
             folder="transistors", part_id=pid, name=name, category="Transistors",
             description=f"{desc}. Behavioural SPICE macromodel.",
             tags=["transistor", "bjt", "behavioural-model", *tags], prefix="Q",
-            symbol=sym, default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/transistors/bjt-families.lib", entry=entry,
         )
 
     # =========================================================================
-    # 6. MOSFETs (40 parts)
+    # 6. MOSFETs
     # =========================================================================
     mosfets = [
         ("2n7000", "2N7000", "60 V 200 mA N-channel logic-level MOSFET (TO-92)", "N", "OM_NMOS_SS", ["2N7000", "small-signal", "TO-92"]),
@@ -574,14 +652,14 @@ def build_all() -> dict[Path, str]:
         ("fqp30n06l", "FQP30N06L", "60 V 32 A logic-level power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_LL", ["FQP30N06L", "logic-level", "power"]),
         ("stp55nf06l", "STP55NF06L", "60 V 55 A logic-level power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_LL", ["STP55NF06L", "logic-level", "power"]),
         ("irl540n", "IRL540N", "100 V 36 A logic-level power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_LL", ["IRL540N", "logic-level", "100V"]),
-        ("irlb8721", "IRLB8721", "30 V 62 A low-Rds logic-level N-channel MOSFET", "N", "OM_NMOS_PWR_LL", ["IRLB8721", "logic-level", "power"]),
+        ("irlb8721", "IRLB8721", "30 V 62 A low-Rds logic-level N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_LL", ["IRLB8721", "logic-level", "power"]),
         ("irfz44n", "IRFZ44N", "55 V 49 A power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRFZ44N", "power", "TO-220"]),
         ("irf540n", "IRF540N", "100 V 33 A power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRF540N", "power", "100V"]),
         ("irf530n", "IRF530N", "100 V 17 A power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRF530N", "power", "100V"]),
         ("irf520n", "IRF520N", "100 V 9.7 A power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRF520N", "power"]),
-        ("irf3205", "IRF3205", "55 V 110 A ultra-low-Rds power N-channel MOSFET", "N", "OM_NMOS_PWR_STD", ["IRF3205", "high-current", "power"]),
+        ("irf3205", "IRF3205", "55 V 110 A ultra-low-Rds power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRF3205", "high-current", "power"]),
         ("irf3710", "IRF3710", "100 V 57 A power N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRF3710", "power"]),
-        ("irf1404", "IRF1404", "40 V 162 A high-current N-channel MOSFET", "N", "OM_NMOS_PWR_STD", ["IRF1404", "high-current"]),
+        ("irf1404", "IRF1404", "40 V 162 A high-current N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_STD", ["IRF1404", "high-current"]),
         ("irf640n", "IRF640N", "200 V 18 A high-voltage N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_HV", ["IRF640", "200V", "high-voltage"]),
         ("irf740", "IRF740", "400 V 10 A high-voltage N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_HV", ["IRF740", "400V", "high-voltage"]),
         ("irf840", "IRF840", "500 V 8 A high-voltage N-channel MOSFET (TO-220)", "N", "OM_NMOS_PWR_HV", ["IRF840", "500V", "high-voltage"]),
@@ -603,18 +681,22 @@ def build_all() -> dict[Path, str]:
         ("spp80p06p", "SPP80P06P", "60 V 80 A high-current P-channel MOSFET (TO-220)", "P", "OM_PMOS_PWR", ["SPP80P06P", "high-current"]),
     ]
     for pid, name, desc, ch, entry, tags in mosfets:
-        sym = f"Transistor-COM-MOSFET-{ch}-Enhancement"
+        # TO-220 is G, D, S and SOT-23 is G, S, D. The TO-92 parts differ from each other.
+        leads = {"2n7000": "SGD", "bs170": None, "bs250": None, "zvp2106a": None}.get(
+            pid, "GSD" if "SOT-23" in desc else "GDS"
+        )
+        sym = packaged(f"Transistor-COM-MOSFET-{ch}-Enhancement", leads)
         ch_tag = "n-channel" if ch == "N" else "p-channel"
         add(
             folder="transistors", part_id=pid, name=name, category="Transistors",
             description=f"{desc}. Generic Level-1 SPICE approximation.",
             tags=["mosfet", ch_tag, "fet", "transistor", "approximate-model", *tags],
-            prefix="M", symbol=sym, sim_kind="subckt",
+            prefix="M", symbol=sym, default=first_of(sym), sim_kind="subckt",
             model_file="models/transistors/mosfet-families.lib", entry=entry,
         )
 
     # =========================================================================
-    # 7. JFETs (14 parts)
+    # 7. JFETs
     # =========================================================================
     jfets = [
         ("j201", "J201", "40 V low-Idss N-channel audio JFET (TO-92)", "N", "OM_NJFET_LOW", True, ["audio", "guitar", "low-noise"]),
@@ -626,51 +708,53 @@ def build_all() -> dict[Path, str]:
         ("2n5459", "2N5459", "25 V high-Idss N-channel JFET (TO-92)", "N", "OM_NJFET_HF", False, ["audio", "analog-switch"]),
         ("2n3819", "2N3819", "25 V VHF/RF N-channel JFET (TO-92)", "N", "OM_NJFET_HF", False, ["RF", "oscillator"]),
         ("mpf102", "MPF102", "25 V VHF amplifier N-channel JFET (TO-92)", "N", "OM_NJFET_HF", False, ["RF", "VHF", "amplifier"]),
-        ("bf245a", "BF245A", "30 V N-channel JFET, low-Idss group A", "N", "OM_NJFET_LOW", False, ["RF", "audio"]),
-        ("bf245b", "BF245B", "30 V N-channel JFET, mid-Idss group B", "N", "OM_NJFET_GP", False, ["RF", "audio"]),
-        ("bf245c", "BF245C", "30 V N-channel JFET, high-Idss group C", "N", "OM_NJFET_HF", False, ["RF", "audio"]),
+        ("bf245a", "BF245A", "30 V N-channel JFET, low-Idss group A (TO-92)", "N", "OM_NJFET_LOW", False, ["RF", "audio"]),
+        ("bf245b", "BF245B", "30 V N-channel JFET, mid-Idss group B (TO-92)", "N", "OM_NJFET_GP", False, ["RF", "audio"]),
+        ("bf245c", "BF245C", "30 V N-channel JFET, high-Idss group C (TO-92)", "N", "OM_NJFET_HF", False, ["RF", "audio"]),
         ("j174", "J174", "30 V P-channel JFET switch (TO-92)", "P", "OM_PJFET_GP", True, ["p-channel", "switch"]),
         ("j175", "J175", "30 V P-channel JFET switch/amplifier (TO-92)", "P", "OM_PJFET_GP", False, ["p-channel", "switch"]),
         ("j176", "J176", "30 V P-channel JFET (TO-92)", "P", "OM_PJFET_GP", False, ["p-channel"]),
         ("j177", "J177", "30 V low-Vp P-channel JFET (TO-92)", "P", "OM_PJFET_GP", False, ["p-channel", "audio"]),
     ]
     for pid, name, desc, ch, entry, is_def, tags in jfets:
-        sym = f"Transistor-Omnia-JFET-{ch}"
+        # The N-channel base symbol is D, S, G and the P-channel one is D, G, S.
+        leads = {"2n3819": "DGS", "bf245a": "GSD", "bf245b": "GSD", "bf245c": "GSD"}.get(pid)
+        sym = packaged(f"Transistor-Omnia-JFET-{ch}", leads)
         add(
             folder="transistors", part_id=pid, name=name, category="Transistors",
             description=f"{desc}. Behavioural SPICE JFET approximation.",
             tags=["jfet", "fet", "transistor", "behavioural-model", *tags], prefix="J",
-            symbol=sym, default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/transistors/jfet-thyristor.lib", entry=entry,
         )
 
     # =========================================================================
-    # 8. THYRISTORS & TRIACs (12 parts)
+    # 8. THYRISTORS & TRIACs
     # =========================================================================
     for pid, name, desc, sym, entry, is_def, tags in [
         ("2n5060", "2N5060", "30 V 0.8 A sensitive-gate SCR thyristor (TO-92)", "Thyristor-Omnia-SCR", "OM_SCR_SENS", True, ["scr", "thyristor", "sensitive-gate"]),
         ("2n5064", "2N5064", "200 V 0.8 A sensitive-gate SCR thyristor (TO-92)", "Thyristor-Omnia-SCR", "OM_SCR_SENS", False, ["scr", "thyristor"]),
         ("mcr100-6", "MCR100-6", "400 V 0.8 A sensitive-gate SCR thyristor (TO-92)", "Thyristor-Omnia-SCR", "OM_SCR_SENS", False, ["scr", "thyristor"]),
-        ("c106d", "C106D", "400 V 4 A sensitive-gate SCR thyristor (TO-126)", "Thyristor-Omnia-SCR", "OM_SCR_STD", False, ["scr", "thyristor", "4A"]),
-        ("bt151-500r", "BT151-500R", "500 V 12 A power SCR thyristor (TO-220)", "Thyristor-Omnia-SCR", "OM_SCR_STD", False, ["scr", "thyristor", "12A"]),
-        ("tic106d", "TIC106D", "400 V 5 A power SCR thyristor (TO-220)", "Thyristor-Omnia-SCR", "OM_SCR_STD", False, ["scr", "thyristor", "5A"]),
+        ("c106d", "C106D", "400 V 4 A sensitive-gate SCR thyristor (TO-126)", "Thyristor-Omnia-SCR-Pkg-KAG", "OM_SCR_STD", False, ["scr", "thyristor", "4A"]),
+        ("bt151-500r", "BT151-500R", "500 V 12 A power SCR thyristor (TO-220)", "Thyristor-Omnia-SCR-Pkg-KAG", "OM_SCR_STD", False, ["scr", "thyristor", "12A"]),
+        ("tic106d", "TIC106D", "400 V 5 A power SCR thyristor (TO-220)", "Thyristor-Omnia-SCR-Pkg-KAG", "OM_SCR_STD", False, ["scr", "thyristor", "5A"]),
         ("bt136-600", "BT136-600", "600 V 4 A AC TRIAC (TO-220)", "Thyristor-Omnia-TRIAC", "OM_TRIAC", True, ["triac", "ac-switch", "4A"]),
         ("bt137-600", "BT137-600", "600 V 8 A AC TRIAC (TO-220)", "Thyristor-Omnia-TRIAC", "OM_TRIAC", False, ["triac", "ac-switch", "8A"]),
         ("bt138-600", "BT138-600", "600 V 12 A AC TRIAC (TO-220)", "Thyristor-Omnia-TRIAC", "OM_TRIAC", False, ["triac", "ac-switch", "12A"]),
         ("bt139-600", "BT139-600", "600 V 16 A AC TRIAC (TO-220)", "Thyristor-Omnia-TRIAC", "OM_TRIAC", False, ["triac", "ac-switch", "16A"]),
         ("bta16-600b", "BTA16-600B", "600 V 16 A insulated-tab TRIAC (TO-220)", "Thyristor-Omnia-TRIAC", "OM_TRIAC", False, ["triac", "16A", "dimmer"]),
-        ("mac97a6", "MAC97A6", "400 V 0.6 A logic-level small-signal TRIAC (TO-92)", "Thyristor-Omnia-TRIAC", "OM_TRIAC", False, ["triac", "small-signal"]),
+        ("mac97a6", "MAC97A6", "400 V 0.6 A logic-level small-signal TRIAC (TO-92)", "Thyristor-Omnia-TRIAC-Pkg-M1GM2", "OM_TRIAC", False, ["triac", "small-signal"]),
     ]:
         add(
             folder="transistors", part_id=pid, name=name, category="Thyristors",
             description=f"{desc}. Behavioural regenerative SPICE model.",
             tags=["power-control", "behavioural-model", *tags], prefix="Q",
-            symbol=sym, default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/transistors/jfet-thyristor.lib", entry=entry,
         )
 
     # =========================================================================
-    # 9. OPERATIONAL AMPLIFIERS (32 parts)
+    # 9. OPERATIONAL AMPLIFIERS
     # =========================================================================
     opamps = [
         ("lm358", "LM358", "Dual single-supply general-purpose op-amp (1 MHz GBW)", "OM_OPAMP_LM358", ["12", "0"], ["single-supply", "dual"]),
@@ -678,7 +762,7 @@ def build_all() -> dict[Path, str]:
         ("lm258", "LM258", "Industrial dual single-supply op-amp", "OM_OPAMP_LM358", ["12", "0"], ["single-supply", "dual"]),
         ("lm2904", "LM2904", "Automotive dual single-supply op-amp", "OM_OPAMP_LM358", ["12", "0"], ["single-supply", "dual"]),
         ("lm741", "LM741", "Classic general-purpose bipolar op-amp (1 MHz GBW)", "OM_OPAMP_741", ["15", "-15"], ["classic", "bipolar"]),
-        ("ua741", "uA741", "Classic general-purpose bipolar op-amp (DIP-8)", "OM_OPAMP_741", ["15", "-15"], ["classic", "bipolar"]),
+        ("ua741", "uA741", "Classic general-purpose bipolar op-amp", "OM_OPAMP_741", ["15", "-15"], ["classic", "bipolar"]),
         ("rc4558", "RC4558", "Dual general-purpose audio bipolar op-amp", "OM_OPAMP_741", ["15", "-15"], ["audio", "dual"]),
         ("njm4580", "NJM4580", "Dual low-noise audio bipolar op-amp", "OM_OPAMP_AUDIO", ["15", "-15"], ["audio", "low-noise"]),
         ("tl071", "TL071", "Single low-noise JFET-input op-amp (3 MHz GBW)", "OM_OPAMP_TL07X", ["15", "-15"], ["jfet", "audio", "single"]),
@@ -704,124 +788,174 @@ def build_all() -> dict[Path, str]:
         ("ad8605", "AD8605", "Precision 10 MHz low-noise rail-to-rail CMOS op-amp", "OM_OPAMP_RRIO", ["5", "0"], ["rrio", "precision"]),
         ("ad8051", "AD8051", "Low-cost 110 MHz high-speed rail-to-rail op-amp", "OM_OPAMP_HSPEED", ["5", "-5"], ["high-speed", "video"]),
         ("op07", "OP07", "Ultra-low-offset precision bipolar op-amp", "OM_OPAMP_PREC", ["15", "-15"], ["precision", "low-offset"]),
-        ("ad820", "AD820", "Single-supply rail-to-rail FET-input precision op-amp", "OM_OPAMP_PREC", ["15", "0"], ["precision", "single-supply"]),
+        ("ad820", "AD820", "Single-supply rail-to-rail FET-input precision op-amp", "OM_OPAMP_RRIO", ["15", "0"], ["precision", "single-supply"]),
     ]
+    quad = {"lm324", "tl074", "tl084", "mcp6004"}
+    single = {
+        "lm741", "ua741", "tl071", "tl081", "lf356", "lf411", "ne5534", "opa340", "ad8051", "op07", "ad820",
+    }
+    sot23 = {"mcp6001", "ad8605"}
     for pid, name, desc, entry, implicit, tags in opamps:
+        if pid in quad:
+            package, view = "Quad14", " Shows amplifier A of 4 (14-pin package)."
+        elif pid in single:
+            package, view = "Single8", " 8-pin package; offset-trim pins are not shown."
+        elif pid in sot23:
+            package, view = "SOT23-5", " SOT-23-5 package."
+        else:
+            package, view = None, " Shows amplifier A of 2 (8-pin package)."
+        sym = packaged("IC-COM-OpAmp", package)
+        pos, neg = (n for n, pin, _ in symbol_pins(sym) if pin in ("v+", "v-"))
         add(
             folder="opamps", part_id=pid, name=name, category="Op-Amps",
-            description=f"{desc}. Behavioural SPICE macromodel.",
+            description=f"{desc}.{view} Behavioural SPICE macromodel.",
             tags=["opamp", "analog", "amplifier", "behavioural-model", *tags], prefix="U",
-            symbol="IC-COM-OpAmp", sim_kind="subckt",
+            symbol=sym, default=first_of(sym), sim_kind="subckt",
             model_file="models/opamps/opamp-families.lib", entry=entry,
-            sim_pins=["3", "2", "8", "4", "1"],
-            supply=(["8", "4"], implicit),
+            supply=([pos, neg], implicit),
         )
 
     # =========================================================================
-    # 10. COMPARATORS (10 parts)
+    # 10. COMPARATORS
     # =========================================================================
-    comparators = [
-        ("lm393", "LM393", "Dual low-power open-collector voltage comparator", "OM_COMP_OC", True, ["open-collector", "dual"]),
-        ("lm339", "LM339", "Quad low-power open-collector voltage comparator", "OM_COMP_OC", False, ["open-collector", "quad"]),
-        ("lm311", "LM311", "Fast differential voltage comparator with strobe", "OM_COMP_OC", False, ["open-collector", "fast"]),
-        ("lm2903", "LM2903", "Automotive dual open-collector comparator", "OM_COMP_OC", False, ["open-collector", "dual"]),
-        ("lm2901", "LM2901", "Automotive quad open-collector comparator", "OM_COMP_OC", False, ["open-collector", "quad"]),
-        ("tlc3702", "TLC3702", "Dual micropower LinCMOS push-pull comparator", "OM_COMP_PP", False, ["push-pull", "cmos"]),
-        ("tlv3701", "TLV3701", "Nanopower push-pull rail-to-rail comparator", "OM_COMP_PP", False, ["push-pull", "low-power"]),
-        ("mcp6541", "MCP6541", "1.6 V push-pull sub-microamp comparator", "OM_COMP_PP", False, ["push-pull", "cmos"]),
-        ("max9030", "MAX9030", "Low-cost single-supply push-pull comparator", "OM_COMP_PP", False, ["push-pull"]),
-        ("lt1011", "LT1011", "Precision fast open-collector comparator", "OM_COMP_OC", False, ["open-collector", "precision"]),
-    ]
-    for pid, name, desc, entry, is_def, tags in comparators:
+    for pid, name, desc, package, entry, is_def, tags in [
+        ("lm393", "LM393", "Dual low-power open-collector voltage comparator", None, "OM_COMP_OC", True, ["open-collector", "dual"]),
+        ("lm2903", "LM2903", "Automotive dual open-collector comparator", None, "OM_COMP_OC", False, ["open-collector", "dual"]),
+        ("tlc3702", "TLC3702", "Dual micropower LinCMOS push-pull comparator", None, "OM_COMP_PP", False, ["push-pull", "cmos"]),
+        ("lm339", "LM339", "Quad low-power open-collector voltage comparator", "Quad14", "OM_COMP_OC", False, ["open-collector", "quad"]),
+        ("lm2901", "LM2901", "Automotive quad open-collector comparator", "Quad14", "OM_COMP_OC", False, ["open-collector", "quad"]),
+        ("tlv3701", "TLV3701", "Nanopower push-pull rail-to-rail comparator", "Single8", "OM_COMP_PP", False, ["push-pull", "low-power"]),
+        ("mcp6541", "MCP6541", "1.6 V push-pull sub-microamp comparator", "Single8", "OM_COMP_PP", False, ["push-pull", "cmos"]),
+    ]:
+        sym = packaged("IC-Omnia-Comparator", package)
+        view = {
+            None: "Shows comparator A of 2 (8-pin package).",
+            "Quad14": "Shows one comparator of 4 (14-pin package).",
+            "Single8": "8-pin package.",
+        }[package]
         add(
             folder="opamps", part_id=pid, name=name, category="Comparators",
-            description=f"{desc}. Behavioural SPICE macromodel.",
+            description=f"{desc}. {view} Needs a supply on V+ and V-. Behavioural SPICE macromodel.",
             tags=["comparator", "analog", "behavioural-model", *tags], prefix="U",
-            symbol="IC-COM-Comparator", default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/opamps/opamp-families.lib", entry=entry,
-            sim_pins=["3", "2", "1"],
+        )
+    for pid, name, desc, is_def, tags in [
+        ("lm311", "LM311", "Fast differential voltage comparator with strobe", True, ["open-collector", "fast"]),
+        ("lt1011", "LT1011", "Precision fast open-collector comparator with strobe", False, ["open-collector", "precision"]),
+    ]:
+        add(
+            folder="opamps", part_id=pid, name=name, category="Comparators",
+            description=f"{desc}. Whole 8-pin package; pin 1 is the output transistor's emitter. Behavioural SPICE macromodel.",
+            tags=["comparator", "analog", "behavioural-model", *tags], prefix="U",
+            symbol="IC-Omnia-DIP8", default=is_def, sim_kind="subckt",
+            model_file="models/opamps/opamp-families.lib", entry="OM_COMP_311",
+            pins_override=block(
+                ("emit", "passive"), ("in+", "input"), ("in-", "input"), ("v-", "power"),
+                ("bal", "input"), ("strobe", "input"), ("out", "output"), ("v+", "power"),
+            ),
         )
 
     # =========================================================================
-    # 11. LINEAR VOLTAGE REGULATORS (29 parts)
+    # 11. LINEAR VOLTAGE REGULATORS
     # =========================================================================
     lin_regs = [
-        ("lm7805", "LM7805", "+5 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_5V", True, ["5V", "7805", "1A"]),
-        ("lm7806", "LM7806", "+6 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_6V", False, ["6V", "7806"]),
-        ("lm7808", "LM7808", "+8 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_8V", False, ["8V", "7808"]),
-        ("lm7809", "LM7809", "+9 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_9V", False, ["9V", "7809"]),
-        ("lm7812", "LM7812", "+12 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_12V", False, ["12V", "7812", "1A"]),
-        ("lm7815", "LM7815", "+15 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_15V", False, ["15V", "7815"]),
-        ("lm7818", "LM7818", "+18 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_18V", False, ["18V", "7818"]),
-        ("lm7824", "LM7824", "+24 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_POS_24V", False, ["24V", "7824"]),
-        ("78l05", "78L05", "+5 V 100 mA positive linear regulator (TO-92)", "OM_REG_POS_5V", False, ["5V", "100mA", "TO-92"]),
-        ("78l09", "78L09", "+9 V 100 mA positive linear regulator (TO-92)", "OM_REG_POS_9V", False, ["9V", "100mA", "TO-92"]),
-        ("78l12", "78L12", "+12 V 100 mA positive linear regulator (TO-92)", "OM_REG_POS_12V", False, ["12V", "100mA", "TO-92"]),
-        ("lm7905", "LM7905", "-5 V 1 A fixed negative linear regulator (TO-220)", "OM_REG_NEG_5V", False, ["-5V", "7905", "negative"]),
-        ("lm7912", "LM7912", "-12 V 1 A fixed negative linear regulator (TO-220)", "OM_REG_NEG_12V", False, ["-12V", "7912", "negative"]),
-        ("lm7915", "LM7915", "-15 V 1 A fixed negative linear regulator (TO-220)", "OM_REG_NEG_15V", False, ["-15V", "7915", "negative"]),
-        ("79l05", "79L05", "-5 V 100 mA negative linear regulator (TO-92)", "OM_REG_NEG_5V", False, ["-5V", "negative", "TO-92"]),
-        ("lm317", "LM317", "1.25-37 V 1.5 A adjustable positive linear regulator", "OM_REG_ADJ_POS", False, ["adjustable", "LM317", "1.5A"]),
-        ("lm337", "LM337", "-1.25 to -37 V 1.5 A adjustable negative regulator", "OM_REG_ADJ_NEG", False, ["adjustable", "LM337", "negative"]),
-        ("ams1117-1.8", "AMS1117-1.8", "+1.8 V 1 A LDO linear regulator (SOT-223)", "OM_REG_POS_1V8", False, ["LDO", "1.8V", "SMD"]),
-        ("ams1117-2.5", "AMS1117-2.5", "+2.5 V 1 A LDO linear regulator (SOT-223)", "OM_REG_POS_2V5", False, ["LDO", "2.5V", "SMD"]),
-        ("ams1117-3.3", "AMS1117-3.3", "+3.3 V 1 A LDO linear regulator (SOT-223)", "OM_REG_POS_3V3", False, ["LDO", "3.3V", "SMD"]),
-        ("ams1117-5.0", "AMS1117-5.0", "+5.0 V 1 A LDO linear regulator (SOT-223)", "OM_REG_POS_5V", False, ["LDO", "5V", "SMD"]),
-        ("ams1117-adj", "AMS1117-ADJ", "Adjustable 1 A LDO linear regulator (SOT-223)", "OM_REG_ADJ_POS", False, ["LDO", "adjustable", "SMD"]),
-        ("mcp1700-33", "MCP1700-3302E", "+3.3 V 250 mA ultra-low-Iq LDO regulator", "OM_REG_POS_3V3", False, ["LDO", "3.3V", "low-Iq"]),
-        ("mcp1700-50", "MCP1700-5002E", "+5.0 V 250 mA ultra-low-Iq LDO regulator", "OM_REG_POS_5V", False, ["LDO", "5V", "low-Iq"]),
-        ("ap2112k-3.3", "AP2112K-3.3", "+3.3 V 600 mA CMOS LDO regulator (SOT-23-5)", "OM_REG_POS_3V3", False, ["LDO", "3.3V", "600mA"]),
-        ("lp2950-3.3", "LP2950-3.3", "+3.3 V 100 mA micropower LDO regulator (TO-92)", "OM_REG_POS_3V3", False, ["LDO", "3.3V", "TO-92"]),
-        ("ld1117v33", "LD1117V33", "+3.3 V 800 mA LDO linear regulator (TO-220)", "OM_REG_POS_3V3", False, ["LDO", "3.3V", "TO-220"]),
-        ("lm2940-5.0", "LM2940CT-5.0", "+5.0 V 1 A automotive low-dropout regulator", "OM_REG_POS_5V", False, ["LDO", "5V", "automotive"]),
-        ("tl431", "TL431", "2.495 V programmable precision shunt reference", "OM_TL431", False, ["reference", "shunt", "TL431"]),
+        ("lm7805", "LM7805", "+5 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_5V", True, ["5V", "7805", "1A"]),
+        ("lm7806", "LM7806", "+6 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_6V", False, ["6V", "7806"]),
+        ("lm7808", "LM7808", "+8 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_8V", False, ["8V", "7808"]),
+        ("lm7809", "LM7809", "+9 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_9V", False, ["9V", "7809"]),
+        ("lm7812", "LM7812", "+12 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_12V", False, ["12V", "7812", "1A"]),
+        ("lm7815", "LM7815", "+15 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_15V", False, ["15V", "7815"]),
+        ("lm7818", "LM7818", "+18 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_18V", False, ["18V", "7818"]),
+        ("lm7824", "LM7824", "+24 V 1 A fixed positive linear regulator (TO-220)", "OM_REG_78_24V", False, ["24V", "7824"]),
+        ("78l05", "78L05", "+5 V 100 mA positive linear regulator (TO-92)", "OM_REG_78L_5V", False, ["5V", "100mA", "TO-92"]),
+        ("78l09", "78L09", "+9 V 100 mA positive linear regulator (TO-92)", "OM_REG_78L_9V", False, ["9V", "100mA", "TO-92"]),
+        ("78l12", "78L12", "+12 V 100 mA positive linear regulator (TO-92)", "OM_REG_78L_12V", False, ["12V", "100mA", "TO-92"]),
+        ("lm7905", "LM7905", "-5 V 1 A fixed negative linear regulator (TO-220)", "OM_REG_79_5V", False, ["-5V", "7905", "negative"]),
+        ("lm7912", "LM7912", "-12 V 1 A fixed negative linear regulator (TO-220)", "OM_REG_79_12V", False, ["-12V", "7912", "negative"]),
+        ("lm7915", "LM7915", "-15 V 1 A fixed negative linear regulator (TO-220)", "OM_REG_79_15V", False, ["-15V", "7915", "negative"]),
+        ("79l05", "79L05", "-5 V 100 mA negative linear regulator (TO-92)", "OM_REG_79L_5V", False, ["-5V", "negative", "TO-92"]),
+        ("lm317", "LM317", "1.25-37 V 1.5 A adjustable positive linear regulator (TO-220)", "OM_REG_317", False, ["adjustable", "LM317", "1.5A"]),
+        ("lm337", "LM337", "-1.25 to -37 V 1.5 A adjustable negative regulator (TO-220)", "OM_REG_337", False, ["adjustable", "LM337", "negative"]),
+        ("ams1117-1.8", "AMS1117-1.8", "+1.8 V 1 A LDO linear regulator (SOT-223)", "OM_REG_1117_1V8", False, ["LDO", "1.8V", "SMD"]),
+        ("ams1117-2.5", "AMS1117-2.5", "+2.5 V 1 A LDO linear regulator (SOT-223)", "OM_REG_1117_2V5", False, ["LDO", "2.5V", "SMD"]),
+        ("ams1117-3.3", "AMS1117-3.3", "+3.3 V 1 A LDO linear regulator (SOT-223)", "OM_REG_1117_3V3", False, ["LDO", "3.3V", "SMD"]),
+        ("ams1117-5.0", "AMS1117-5.0", "+5.0 V 1 A LDO linear regulator (SOT-223)", "OM_REG_1117_5V", False, ["LDO", "5V", "SMD"]),
+        ("ams1117-adj", "AMS1117-ADJ", "Adjustable 1 A LDO linear regulator (SOT-223)", "OM_REG_1117_ADJ", False, ["LDO", "adjustable", "SMD"]),
+        ("mcp1700-33", "MCP1700-3302E/TO", "+3.3 V 250 mA ultra-low-Iq LDO regulator (TO-92)", "OM_REG_1700_3V3", False, ["LDO", "3.3V", "low-Iq"]),
+        ("mcp1700-50", "MCP1700-5002E/TO", "+5.0 V 250 mA ultra-low-Iq LDO regulator (TO-92)", "OM_REG_1700_5V", False, ["LDO", "5V", "low-Iq"]),
+        ("ap2112k-3.3", "AP2112K-3.3", "+3.3 V 600 mA CMOS LDO regulator (SOT-23-5)", "OM_REG_2112_3V3", False, ["LDO", "3.3V", "600mA"]),
+        ("lp2950-3.3", "LP2950-3.3", "+3.3 V 100 mA micropower LDO regulator (TO-92)", "OM_REG_2950_3V3", False, ["LDO", "3.3V", "TO-92"]),
+        ("ld1117v33", "LD1117V33", "+3.3 V 800 mA LDO linear regulator (TO-220)", "OM_REG_1117_3V3", False, ["LDO", "3.3V", "TO-220"]),
+        ("lm2940-5.0", "LM2940CT-5.0", "+5.0 V 1 A automotive low-dropout regulator (TO-220)", "OM_REG_2940_5V", False, ["LDO", "5V", "automotive"]),
+        ("tl431", "TL431", "2.495 V programmable precision shunt reference (TO-92)", "OM_TL431", False, ["reference", "shunt", "TL431"]),
     ]
+    # Lead order of each package, pin 1 first: Input, Ground (or adjust) and Output.
+    reg_leads = {
+        "IGO": "lm7805 lm7806 lm7808 lm7809 lm7812 lm7815 lm7818 lm7824 lm2940-5.0",
+        "OGI": "78l05 78l09 78l12 lp2950-3.3",
+        "GIO": "lm7905 lm7912 lm7915 79l05 lm337 mcp1700-33 mcp1700-50",
+        "GOI": "lm317 ams1117-1.8 ams1117-2.5 ams1117-3.3 ams1117-5.0 ams1117-adj ld1117v33",
+    }
+    reg_package = {pid: leads for leads, pids in reg_leads.items() for pid in pids.split()}
     for pid, name, desc, entry, is_def, tags in lin_regs:
-        pins_ov = None
-        if pid in ("lm317", "lm337", "ams1117-adj"):
-            pins_ov = [("1", "in", "power"), ("2", "adj", "input"), ("3", "out", "power")]
-        elif pid == "tl431":
-            pins_ov = [("1", "k", "passive"), ("2", "ref", "input"), ("3", "a", "passive")]
+        rename = None
+        if pid == "tl431":
+            sym = "Reference-Omnia-Shunt"
+        elif pid == "ap2112k-3.3":
+            sym = "Regulator-Omnia-Enable"
+        else:
+            leads = reg_package[pid]
+            sym = packaged("Regulator-Omnia-3Pin", None if leads == "IGO" else leads)
+            if pid in ("lm317", "lm337", "ams1117-adj"):
+                rename = {"gnd": "adj"}
         add(
             folder="power", part_id=pid, name=name, category="Voltage Regulators",
             description=f"{desc}. Behavioural SPICE macromodel.",
             tags=["regulator", "linear", "power", "behavioural-model", *tags], prefix="U",
-            symbol="Regulator-Omnia-3Pin", default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or "3Pin" not in sym or first_of(sym), sim_kind="subckt",
             model_file="models/power/regulators.lib", entry=entry,
-            pins_override=pins_ov,
+            rename=rename,
         )
 
     # =========================================================================
-    # 12. SWITCHING REGULATORS (15 parts)
+    # 12. SWITCHING REGULATORS
     # =========================================================================
-    switchers = [
-        ("lm2596-5.0", "LM2596-5.0", "5 V 3 A 150 kHz step-down buck converter", "OM_BUCK_5V", True, ["buck", "5V", "3A"]),
-        ("lm2596-3.3", "LM2596-3.3", "3.3 V 3 A 150 kHz step-down buck converter", "OM_BUCK_3V3", False, ["buck", "3.3V", "3A"]),
-        ("lm2596-12", "LM2596-12", "12 V 3 A 150 kHz step-down buck converter", "OM_BUCK_12V", False, ["buck", "12V", "3A"]),
-        ("lm2596-adj", "LM2596-ADJ", "Adjustable 3 A 150 kHz step-down buck converter", "OM_BUCK_ADJ", False, ["buck", "adjustable", "3A"]),
-        ("lm2576-5.0", "LM2576-5.0", "5 V 3 A 52 kHz step-down buck converter", "OM_BUCK_5V", False, ["buck", "5V", "3A"]),
-        ("lm2576-adj", "LM2576-ADJ", "Adjustable 3 A 52 kHz step-down buck converter", "OM_BUCK_ADJ", False, ["buck", "adjustable"]),
-        ("lm2675-5.0", "LM2675-5.0", "5 V 1 A 260 kHz step-down buck converter", "OM_BUCK_5V", False, ["buck", "5V", "1A"]),
-        ("mc34063", "MC34063A", "1.5 A universal buck/boost/inverting DC-DC controller", "OM_BUCK_ADJ", False, ["buck", "boost", "dcdc"]),
-        ("mt3608", "MT3608", "2 A 1.2 MHz step-up boost converter (SOT-23-6)", "OM_BOOST_ADJ", False, ["boost", "step-up", "2A"]),
-        ("mp1584", "MP1584EN", "3 A 1.5 MHz compact step-down buck converter", "OM_BUCK_ADJ", False, ["buck", "3A", "SMD"]),
-        ("xl6009", "XL6009", "4 A 400 kHz step-up boost converter", "OM_BOOST_ADJ", False, ["boost", "4A"]),
-        ("xl4015", "XL4015", "5 A 180 kHz high-current step-down buck converter", "OM_BUCK_ADJ", False, ["buck", "5A"]),
-        ("tps5430", "TPS5430", "3 A 5.5-36 V wide-input step-down buck converter", "OM_BUCK_ADJ", False, ["buck", "36V", "3A"]),
-        ("tps63020", "TPS63020", "High-efficiency single-inductor buck-boost converter", "OM_BUCK_3V3", False, ["buck-boost", "3.3V"]),
-        ("ltc3440", "LTC3440", "600 mA synchronous buck-boost DC-DC converter", "OM_BUCK_3V3", False, ["buck-boost", "low-power"]),
-    ]
-    for pid, name, desc, entry, is_def, tags in switchers:
+    # Schematic-only: an averaged model has to balance input and output power, which needs a
+    # nonlinear source that RIS-C does not have.
+    for pid, name, desc, is_def, tags in [
+        ("lm2596-5.0", "LM2596-5.0", "5 V 3 A 150 kHz step-down buck converter (TO-220-5)", True, ["buck", "5V", "3A"]),
+        ("lm2596-3.3", "LM2596-3.3", "3.3 V 3 A 150 kHz step-down buck converter (TO-220-5)", False, ["buck", "3.3V", "3A"]),
+        ("lm2596-12", "LM2596-12", "12 V 3 A 150 kHz step-down buck converter (TO-220-5)", False, ["buck", "12V", "3A"]),
+        ("lm2596-adj", "LM2596-ADJ", "Adjustable 3 A 150 kHz step-down buck converter (TO-220-5)", False, ["buck", "adjustable", "3A"]),
+        ("lm2576-5.0", "LM2576-5.0", "5 V 3 A 52 kHz step-down buck converter (TO-220-5)", False, ["buck", "5V", "3A"]),
+        ("lm2576-adj", "LM2576-ADJ", "Adjustable 3 A 52 kHz step-down buck converter (TO-220-5)", False, ["buck", "adjustable"]),
+    ]:
         add(
             folder="power", part_id=pid, name=name, category="Switching Regulators",
-            description=f"{desc}. Averaged behavioural SPICE model.",
-            tags=["smps", "dcdc", "regulator", "power", "behavioural-model", *tags], prefix="U",
-            symbol="IC-Omnia-Switcher", default=is_def, sim_kind="subckt",
-            model_file="models/power/regulators.lib", entry=entry,
+            description=f"{desc}. Schematic-only symbol and pinout.",
+            tags=["smps", "dcdc", "regulator", "power", "schematic-only", *tags], prefix="U",
+            symbol="IC-Omnia-Switcher", default=is_def, sim_kind="none",
+        )
+    for pid, name, desc, tags, pins in [
+        ("lm2675-5.0", "LM2675-5.0", "5 V 1 A 260 kHz step-down buck converter (8-pin)", ["buck", "5V", "1A"], block(
+            ("cb", "passive"), ("nc", "no_connect"), ("nc", "no_connect"), ("fb", "input"),
+            ("on/off", "input"), ("gnd", "ground"), ("vin", "power"), ("vsw", "output"),
+        )),
+        ("mc34063", "MC34063A", "1.5 A universal buck/boost/inverting DC-DC controller (8-pin)", ["buck", "boost", "dcdc"], block(
+            ("sw c", "passive"), ("sw e", "passive"), ("ct", "passive"), ("gnd", "ground"),
+            ("fb", "input"), ("vcc", "power"), ("ipk", "input"), ("drv c", "passive"),
+        )),
+    ]:
+        add(
+            folder="power", part_id=pid, name=name, category="Switching Regulators",
+            description=f"{desc}. Schematic-only symbol and pinout.",
+            tags=["smps", "dcdc", "regulator", "power", "schematic-only", *tags], prefix="U",
+            symbol="IC-Omnia-DIP8", sim_kind="none", pins_override=pins,
         )
 
     # =========================================================================
-    # 13. TIMERS & OSCILLATORS (10 parts)
+    # 13. TIMERS & OSCILLATORS
     # =========================================================================
     timers = [
         ("ne555", "NE555", "Classic precision bipolar 555 timer IC (DIP-8)", "OM_TIMER_555", True, ["555", "timer", "oscillator", "astable", "monostable"]),
@@ -831,30 +965,20 @@ def build_all() -> dict[Path, str]:
         ("icm7555", "ICM7555", "General-purpose CMOS 555 timer IC", "OM_TIMER_555", False, ["555", "cmos"]),
         ("sa555", "SA555", "Industrial-temperature precision 555 timer IC", "OM_TIMER_555", False, ["555", "industrial"]),
         ("se555", "SE555", "Extended-temperature precision 555 timer IC", "OM_TIMER_555", False, ["555", "precision"]),
-        ("ne556", "NE556", "Dual precision 555 timer IC (single channel view)", "OM_TIMER_555", False, ["555", "556", "dual-timer"]),
-        ("cd4047", "CD4047", "CMOS low-power monostable/astable multivibrator", None, False, ["oscillator", "multivibrator", "4000-series"]),
-        ("cd4060", "CD4060", "14-stage binary ripple counter and oscillator", None, False, ["oscillator", "counter", "4000-series"]),
+        ("ne556", "NE556", "Dual precision 555 timer IC. Shows timer 1 of 2 (14-pin package)", "OM_TIMER_555", False, ["555", "556", "dual-timer"]),
     ]
     for pid, name, desc, entry, is_def, tags in timers:
-        if entry:
-            add(
-                folder="analog", part_id=pid, name=name, category="Timers & Oscillators",
-                description=f"{desc}. Behavioural SPICE 555 macromodel.",
-                tags=["timer", "analog", "behavioural-model", *tags], prefix="U",
-                symbol="IC-Omnia-Timer555", default=is_def, sim_kind="subckt",
-                model_file="models/logic/gates-timers.lib", entry=entry,
-                sim_pins=["1", "2", "3", "4", "5", "6", "7", "8"],
-            )
-        else:
-            add(
-                folder="analog", part_id=pid, name=name, category="Timers & Oscillators",
-                description=f"{desc}. Schematic-only symbol and pinout.",
-                tags=["timer", "schematic-only", *tags], prefix="U",
-                symbol="IC-Omnia-Digital", sim_kind="none",
-            )
+        sym = packaged("IC-Omnia-Timer555", "Dual14" if pid == "ne556" else None)
+        add(
+            folder="analog", part_id=pid, name=name, category="Timers & Oscillators",
+            description=f"{desc}. Behavioural SPICE 555 macromodel.",
+            tags=["timer", "analog", "behavioural-model", *tags], prefix="U",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
+            model_file="models/logic/gates-timers.lib", entry=entry,
+        )
 
     # =========================================================================
-    # 14. LOGIC GATES (38 parts — ALL behavioural SPICE!)
+    # 14. LOGIC GATES
     # =========================================================================
     gates = [
         # 74HC (5 V CMOS)
@@ -865,111 +989,76 @@ def build_all() -> dict[Path, str]:
         ("74hc14", "74HC14", "Hex Schmitt-trigger inverter (5 V CMOS)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_5V", True, ["74HC", "schmitt", "inverter"]),
         ("74hc32", "74HC32", "Quad 2-input OR gate (5 V CMOS)", "IC-COM-Logic-OR", "OM_GATE_OR_5V", True, ["74HC", "OR", "cmos"]),
         ("74hc86", "74HC86", "Quad 2-input XOR gate (5 V CMOS)", "IC-COM-Logic-XOR", "OM_GATE_XOR_5V", True, ["74HC", "XOR", "cmos"]),
-        ("74hc266", "74HC266", "Quad 2-input XNOR gate (5 V CMOS)", "IC-COM-Logic-XNOR", "OM_GATE_XNOR_5V", True, ["74HC", "XNOR", "cmos"]),
+        ("74hc266", "74HC266", "Quad 2-input XNOR gate with open-drain outputs (5 V CMOS)", "IC-COM-Logic-XNOR", "OM_GATE_XNOR_OD_5V", True, ["74HC", "XNOR", "cmos"]),
         ("74hc34", "74HC34", "Hex non-inverting buffer gate (5 V CMOS)", "IC-COM-Logic-Buffer", "OM_GATE_BUF_5V", True, ["74HC", "buffer"]),
         # 74HCT (TTL-compatible CMOS)
-        ("74hct00", "74HCT00", "Quad 2-input NAND gate (TTL-input CMOS)", "IC-COM-Logic-NAND", "OM_GATE_NAND_5V", False, ["74HCT", "NAND"]),
-        ("74hct02", "74HCT02", "Quad 2-input NOR gate (TTL-input CMOS)", "IC-COM-Logic-NOR", "OM_GATE_NOR_5V", False, ["74HCT", "NOR"]),
-        ("74hct04", "74HCT04", "Hex inverter gate (TTL-input CMOS)", "IC-COM-Logic-Inverter", "OM_GATE_INV_5V", False, ["74HCT", "NOT"]),
-        ("74hct08", "74HCT08", "Quad 2-input AND gate (TTL-input CMOS)", "IC-COM-Logic-AND", "OM_GATE_AND_5V", False, ["74HCT", "AND"]),
-        ("74hct14", "74HCT14", "Hex Schmitt-trigger inverter (TTL-input CMOS)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_5V", False, ["74HCT", "schmitt"]),
-        ("74hct32", "74HCT32", "Quad 2-input OR gate (TTL-input CMOS)", "IC-COM-Logic-OR", "OM_GATE_OR_5V", False, ["74HCT", "OR"]),
-        ("74hct86", "74HCT86", "Quad 2-input XOR gate (TTL-input CMOS)", "IC-COM-Logic-XOR", "OM_GATE_XOR_5V", False, ["74HCT", "XOR"]),
+        ("74hct00", "74HCT00", "Quad 2-input NAND gate (TTL-input CMOS)", "IC-COM-Logic-NAND", "OM_GATE_NAND_HCT", False, ["74HCT", "NAND"]),
+        ("74hct02", "74HCT02", "Quad 2-input NOR gate (TTL-input CMOS)", "IC-COM-Logic-NOR", "OM_GATE_NOR_HCT", False, ["74HCT", "NOR"]),
+        ("74hct04", "74HCT04", "Hex inverter gate (TTL-input CMOS)", "IC-COM-Logic-Inverter", "OM_GATE_INV_HCT", False, ["74HCT", "NOT"]),
+        ("74hct08", "74HCT08", "Quad 2-input AND gate (TTL-input CMOS)", "IC-COM-Logic-AND", "OM_GATE_AND_HCT", False, ["74HCT", "AND"]),
+        ("74hct14", "74HCT14", "Hex Schmitt-trigger inverter (TTL-input CMOS)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_HCT", False, ["74HCT", "schmitt"]),
+        ("74hct32", "74HCT32", "Quad 2-input OR gate (TTL-input CMOS)", "IC-COM-Logic-OR", "OM_GATE_OR_HCT", False, ["74HCT", "OR"]),
+        ("74hct86", "74HCT86", "Quad 2-input XOR gate (TTL-input CMOS)", "IC-COM-Logic-XOR", "OM_GATE_XOR_HCT", False, ["74HCT", "XOR"]),
         # 74LS (classic TTL)
-        ("74ls00", "74LS00", "Quad 2-input NAND gate (Low-power Schottky TTL)", "IC-COM-Logic-NAND", "OM_GATE_NAND_5V", False, ["74LS", "TTL", "NAND"]),
-        ("74ls02", "74LS02", "Quad 2-input NOR gate (Low-power Schottky TTL)", "IC-COM-Logic-NOR", "OM_GATE_NOR_5V", False, ["74LS", "TTL", "NOR"]),
-        ("74ls04", "74LS04", "Hex inverter gate (Low-power Schottky TTL)", "IC-COM-Logic-Inverter", "OM_GATE_INV_5V", False, ["74LS", "TTL", "NOT"]),
-        ("74ls08", "74LS08", "Quad 2-input AND gate (Low-power Schottky TTL)", "IC-COM-Logic-AND", "OM_GATE_AND_5V", False, ["74LS", "TTL", "AND"]),
-        ("74ls14", "74LS14", "Hex Schmitt-trigger inverter (TTL)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_5V", False, ["74LS", "TTL", "schmitt"]),
-        ("74ls32", "74LS32", "Quad 2-input OR gate (Low-power Schottky TTL)", "IC-COM-Logic-OR", "OM_GATE_OR_5V", False, ["74LS", "TTL", "OR"]),
-        ("74ls86", "74LS86", "Quad 2-input XOR gate (Low-power Schottky TTL)", "IC-COM-Logic-XOR", "OM_GATE_XOR_5V", False, ["74LS", "TTL", "XOR"]),
+        ("74ls00", "74LS00", "Quad 2-input NAND gate (Low-power Schottky TTL)", "IC-COM-Logic-NAND", "OM_GATE_NAND_LS", False, ["74LS", "TTL", "NAND"]),
+        ("74ls02", "74LS02", "Quad 2-input NOR gate (Low-power Schottky TTL)", "IC-COM-Logic-NOR", "OM_GATE_NOR_LS", False, ["74LS", "TTL", "NOR"]),
+        ("74ls04", "74LS04", "Hex inverter gate (Low-power Schottky TTL)", "IC-COM-Logic-Inverter", "OM_GATE_INV_LS", False, ["74LS", "TTL", "NOT"]),
+        ("74ls08", "74LS08", "Quad 2-input AND gate (Low-power Schottky TTL)", "IC-COM-Logic-AND", "OM_GATE_AND_LS", False, ["74LS", "TTL", "AND"]),
+        ("74ls14", "74LS14", "Hex Schmitt-trigger inverter (TTL)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_LS", False, ["74LS", "TTL", "schmitt"]),
+        ("74ls32", "74LS32", "Quad 2-input OR gate (Low-power Schottky TTL)", "IC-COM-Logic-OR", "OM_GATE_OR_LS", False, ["74LS", "TTL", "OR"]),
+        ("74ls86", "74LS86", "Quad 2-input XOR gate (Low-power Schottky TTL)", "IC-COM-Logic-XOR", "OM_GATE_XOR_LS", False, ["74LS", "TTL", "XOR"]),
         # CD4000 series
-        ("cd4001", "CD4001", "Quad 2-input NOR gate (CD4000 CMOS)", "IC-COM-Logic-NOR", "OM_GATE_NOR_5V", False, ["CD4000", "NOR"]),
-        ("cd4011", "CD4011", "Quad 2-input NAND gate (CD4000 CMOS)", "IC-COM-Logic-NAND", "OM_GATE_NAND_5V", False, ["CD4000", "NAND"]),
-        ("cd4069", "CD4069", "Hex unbuffered inverter (CD4000 CMOS)", "IC-COM-Logic-Inverter", "OM_GATE_INV_5V", False, ["CD4000", "NOT"]),
-        ("cd4070", "CD4070", "Quad 2-input XOR gate (CD4000 CMOS)", "IC-COM-Logic-XOR", "OM_GATE_XOR_5V", False, ["CD4000", "XOR"]),
-        ("cd4071", "CD4071", "Quad 2-input OR gate (CD4000 CMOS)", "IC-COM-Logic-OR", "OM_GATE_OR_5V", False, ["CD4000", "OR"]),
-        ("cd4077", "CD4077", "Quad 2-input XNOR gate (CD4000 CMOS)", "IC-COM-Logic-XNOR", "OM_GATE_XNOR_5V", False, ["CD4000", "XNOR"]),
-        ("cd4081", "CD4081", "Quad 2-input AND gate (CD4000 CMOS)", "IC-COM-Logic-AND", "OM_GATE_AND_5V", False, ["CD4000", "AND"]),
-        ("cd4093", "CD4093", "Quad 2-input NAND Schmitt trigger (CD4000 CMOS)", "IC-COM-Logic-NAND", "OM_GATE_NAND_5V", False, ["CD4000", "schmitt", "NAND"]),
-        ("cd40106", "CD40106", "Hex Schmitt-trigger inverter (CD4000 CMOS)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_5V", False, ["CD4000", "schmitt", "oscillator"]),
+        ("cd4001", "CD4001", "Quad 2-input NOR gate (CD4000 CMOS)", "IC-COM-Logic-NOR-Pkg-CD4001", "OM_GATE_NOR_CD4000", False, ["CD4000", "NOR"]),
+        ("cd4011", "CD4011", "Quad 2-input NAND gate (CD4000 CMOS)", "IC-COM-Logic-NAND", "OM_GATE_NAND_CD4000", False, ["CD4000", "NAND"]),
+        ("cd4069", "CD4069", "Hex unbuffered inverter (CD4000 CMOS)", "IC-COM-Logic-Inverter", "OM_GATE_INV_CD4000", False, ["CD4000", "NOT"]),
+        ("cd4070", "CD4070", "Quad 2-input XOR gate (CD4000 CMOS)", "IC-COM-Logic-XOR", "OM_GATE_XOR_CD4000", False, ["CD4000", "XOR"]),
+        ("cd4071", "CD4071", "Quad 2-input OR gate (CD4000 CMOS)", "IC-COM-Logic-OR", "OM_GATE_OR_CD4000", False, ["CD4000", "OR"]),
+        ("cd4077", "CD4077", "Quad 2-input XNOR gate (CD4000 CMOS)", "IC-COM-Logic-XNOR", "OM_GATE_XNOR_CD4000", False, ["CD4000", "XNOR"]),
+        ("cd4081", "CD4081", "Quad 2-input AND gate (CD4000 CMOS)", "IC-COM-Logic-AND", "OM_GATE_AND_CD4000", False, ["CD4000", "AND"]),
+        ("cd4093", "CD4093", "Quad 2-input NAND Schmitt trigger (CD4000 CMOS)", "IC-COM-Logic-NAND", "OM_GATE_SCHMITT_NAND_CD4000", False, ["CD4000", "schmitt", "NAND"]),
+        ("cd40106", "CD40106", "Hex Schmitt-trigger inverter (CD4000 CMOS)", "IC-COM-Schmitt-Inverted", "OM_GATE_SCHMITT_INV_CD4000", False, ["CD4000", "schmitt", "oscillator"]),
         # 3.3 V single-gate LVC
-        ("sn74lvc1g00", "SN74LVC1G00", "Single 2-input NAND gate (3.3 V LVC)", "IC-COM-Logic-NAND", "OM_GATE_NAND_3V3", False, ["LVC", "3.3V", "NAND"]),
-        ("sn74lvc1g04", "SN74LVC1G04", "Single inverter gate (3.3 V LVC)", "IC-COM-Logic-Inverter", "OM_GATE_INV_3V3", False, ["LVC", "3.3V", "NOT"]),
-        ("sn74lvc1g08", "SN74LVC1G08", "Single 2-input AND gate (3.3 V LVC)", "IC-COM-Logic-AND", "OM_GATE_AND_3V3", False, ["LVC", "3.3V", "AND"]),
-        ("sn74lvc1g17", "SN74LVC1G17", "Single Schmitt-trigger buffer (3.3 V LVC)", "IC-COM-Logic-Buffer", "OM_GATE_BUF_3V3", False, ["LVC", "3.3V", "buffer"]),
-        ("sn74lvc1g32", "SN74LVC1G32", "Single 2-input OR gate (3.3 V LVC)", "IC-COM-Logic-OR", "OM_GATE_OR_3V3", False, ["LVC", "3.3V", "OR"]),
-        ("sn74lvc1g86", "SN74LVC1G86", "Single 2-input XOR gate (3.3 V LVC)", "IC-COM-Logic-XOR", "OM_GATE_XOR_3V3", False, ["LVC", "3.3V", "XOR"]),
+        ("sn74lvc1g00", "SN74LVC1G00", "Single 2-input NAND gate (3.3 V LVC)", "IC-COM-Logic-NAND-Pkg-SOT23-5", "OM_GATE_NAND_3V3", False, ["LVC", "3.3V", "NAND"]),
+        ("sn74lvc1g04", "SN74LVC1G04", "Single inverter gate (3.3 V LVC)", "IC-COM-Logic-Inverter-Pkg-SOT23-5", "OM_GATE_INV_3V3", False, ["LVC", "3.3V", "NOT"]),
+        ("sn74lvc1g08", "SN74LVC1G08", "Single 2-input AND gate (3.3 V LVC)", "IC-COM-Logic-AND-Pkg-SOT23-5", "OM_GATE_AND_3V3", False, ["LVC", "3.3V", "AND"]),
+        ("sn74lvc1g17", "SN74LVC1G17", "Single Schmitt-trigger buffer (3.3 V LVC)", "IC-COM-Schmitt", "OM_GATE_SCHMITT_BUF_3V3", True, ["LVC", "3.3V", "buffer"]),
+        ("sn74lvc1g32", "SN74LVC1G32", "Single 2-input OR gate (3.3 V LVC)", "IC-COM-Logic-OR-Pkg-SOT23-5", "OM_GATE_OR_3V3", False, ["LVC", "3.3V", "OR"]),
+        ("sn74lvc1g86", "SN74LVC1G86", "Single 2-input XOR gate (3.3 V LVC)", "IC-COM-Logic-XOR-Pkg-SOT23-5", "OM_GATE_XOR_3V3", False, ["LVC", "3.3V", "XOR"]),
     ]
     for pid, name, desc, sym, entry, is_def, tags in gates:
+        units = {"Quad": "Shows gate 1 of 4. ", "Hex": "Shows gate 1 of 6. "}.get(desc.split()[0], "")
+        rail = "3.3 V" if entry.endswith("_3V3") else "5 V"
         add(
             folder="logic", part_id=pid, name=name, category="Logic Gates",
-            description=f"{desc}. Behavioural SPICE gate model.",
+            description=f"{desc}. {units}Behavioural SPICE model on a fixed internal {rail} rail.",
             tags=["logic", "gate", "digital", "behavioural-model", *tags], prefix="U",
-            symbol=sym, default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/logic/gates-timers.lib", entry=entry,
         )
 
     # =========================================================================
-    # 15. DIGITAL LOGIC ICs (35 parts: 12 behavioural flip-flops/buffers + 23 schematic-only ICs)
+    # 15. FLIP-FLOPS & BUS BUFFERS
     # =========================================================================
     for pid, name, desc, sym, entry, is_def, tags in [
-        ("74hc74", "74HC74", "Dual D-type positive-edge flip-flop (5 V CMOS)", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", True, ["flip-flop", "D-FF", "74HC"]),
-        ("74hct74", "74HCT74", "Dual D-type flip-flop (TTL-compatible CMOS)", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", False, ["flip-flop", "D-FF", "74HCT"]),
-        ("74ls74", "74LS74", "Dual D-type positive-edge flip-flop (TTL)", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", False, ["flip-flop", "D-FF", "74LS"]),
-        ("cd4013", "CD4013", "Dual D-type flip-flop with set/reset (CD4000)", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", False, ["flip-flop", "D-FF", "CD4000"]),
-        ("74hc73", "74HC73", "Dual J-K flip-flop with reset (5 V CMOS)", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", False, ["flip-flop", "JK-FF", "74HC"]),
-        ("74hc109", "74HC109", "Dual J-K-bar edge-triggered flip-flop", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", False, ["flip-flop", "74HC"]),
-        ("74hc112", "74HC112", "Dual negative-edge J-K flip-flop", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", False, ["flip-flop", "74HC"]),
-        ("74hc125", "74HC125", "Quad bus buffer with active-low 3-state outputs", "IC-COM-Logic-Buffer", "OM_GATE_BUF_5V", False, ["buffer", "tri-state", "74HC"]),
-        ("74hc126", "74HC126", "Quad bus buffer with active-high 3-state outputs", "IC-COM-Logic-Buffer", "OM_GATE_BUF_5V", False, ["buffer", "tri-state", "74HC"]),
-        ("74hc244", "74HC244", "Octal 3-state buffer/line driver (single lane view)", "IC-COM-Logic-Buffer", "OM_GATE_BUF_5V", False, ["buffer", "bus-driver", "74HC"]),
-        ("74hc245", "74HC245", "Octal bidirectional bus transceiver (single lane view)", "IC-COM-Logic-Buffer", "OM_GATE_BUF_5V", False, ["transceiver", "bus", "74HC"]),
-        ("sn74lvc1g125", "SN74LVC1G125", "Single 3.3 V bus buffer gate", "IC-COM-Logic-Buffer", "OM_GATE_BUF_3V3", False, ["buffer", "3.3V", "LVC"]),
+        ("74hc74", "74HC74", "Dual D-type positive-edge flip-flop (5 V CMOS). Shows flip-flop 1 of 2; set and reset are active-low", "IC-COM-FlipFlop-ClockedD", "OM_DFF_5V", True, ["flip-flop", "D-FF", "74HC"]),
+        ("74hct74", "74HCT74", "Dual D-type flip-flop (TTL-input CMOS). Shows flip-flop 1 of 2; set and reset are active-low", "IC-COM-FlipFlop-ClockedD", "OM_DFF_HCT", False, ["flip-flop", "D-FF", "74HCT"]),
+        ("74ls74", "74LS74", "Dual D-type positive-edge flip-flop (TTL). Shows flip-flop 1 of 2; set and reset are active-low", "IC-COM-FlipFlop-ClockedD", "OM_DFF_LS", False, ["flip-flop", "D-FF", "74LS"]),
+        ("cd4013", "CD4013", "Dual D-type flip-flop (CD4000). Shows flip-flop 1 of 2; set and reset are active-high", "IC-COM-FlipFlop-ClockedD-Pkg-CD4013", "OM_DFF_CD4000", False, ["flip-flop", "D-FF", "CD4000"]),
+        ("74hc125", "74HC125", "Quad bus buffer with active-low 3-state enables. Shows buffer 1 of 4", "Buffer-Omnia-EnableLow", "OM_GATE_TRI_ENLOW_5V", True, ["buffer", "tri-state", "74HC"]),
+        ("74hc126", "74HC126", "Quad bus buffer with active-high 3-state enables. Shows buffer 1 of 4", "Buffer-Omnia-EnableHigh", "OM_GATE_TRI_ENHIGH_5V", True, ["buffer", "tri-state", "74HC"]),
+        ("sn74lvc1g125", "SN74LVC1G125", "Single bus buffer with an active-low 3-state enable (SOT-23-5)", "Buffer-Omnia-EnableLow-Pkg-SOT23-5", "OM_GATE_TRI_ENLOW_3V3", False, ["buffer", "tri-state", "3.3V", "LVC"]),
     ]:
+        rail = "3.3 V" if entry.endswith("_3V3") else "5 V"
         add(
             folder="logic", part_id=pid, name=name, category="Digital ICs",
-            description=f"{desc}. Behavioural SPICE model.",
+            description=f"{desc}. Behavioural SPICE model on a fixed internal {rail} rail.",
             tags=["digital", "ic", "behavioural-model", *tags], prefix="U",
-            symbol=sym, default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/logic/gates-timers.lib", entry=entry,
         )
 
-    digital_schem = [
-        ("74hc595", "74HC595", "8-bit serial-in parallel-out shift register with latch", True, ["shift-register", "SIPO", "SPI"]),
-        ("74hc164", "74HC164", "8-bit serial-in parallel-out shift register", False, ["shift-register", "SIPO"]),
-        ("74hc165", "74HC165", "8-bit parallel-in serial-out shift register", False, ["shift-register", "PISO"]),
-        ("74hc138", "74HC138", "3-to-8 line decoder / demultiplexer", False, ["decoder", "demux"]),
-        ("74hc139", "74HC139", "Dual 2-to-4 line decoder / demultiplexer", False, ["decoder", "demux"]),
-        ("74hc151", "74HC151", "8-input digital multiplexer", False, ["mux", "multiplexer"]),
-        ("74hc153", "74HC153", "Dual 4-input digital multiplexer", False, ["mux", "multiplexer"]),
-        ("74hc157", "74HC157", "Quad 2-input digital multiplexer", False, ["mux", "multiplexer"]),
-        ("74hc161", "74HC161", "4-bit synchronous binary counter with async reset", False, ["counter", "binary"]),
-        ("74hc163", "74HC163", "4-bit synchronous binary counter with sync reset", False, ["counter", "binary"]),
-        ("74hc193", "74HC193", "4-bit synchronous up/down binary counter", False, ["counter", "up-down"]),
-        ("74hc373", "74HC373", "Octal transparent D-type latch (3-state)", False, ["latch", "octal"]),
-        ("74hc374", "74HC374", "Octal edge-triggered D-type flip-flop (3-state)", False, ["register", "octal"]),
-        ("74hc573", "74HC573", "Octal flow-through D-type transparent latch", False, ["latch", "octal"]),
-        ("74hc574", "74HC574", "Octal flow-through D-type flip-flop", False, ["register", "octal"]),
-        ("74hc4040", "74HC4040", "12-stage binary ripple counter", False, ["counter", "divider"]),
-        ("74hc4051", "74HC4051", "8-channel analog multiplexer / demultiplexer", False, ["analog-mux", "switch"]),
-        ("74hc4052", "74HC4052", "Dual 4-channel analog multiplexer / demultiplexer", False, ["analog-mux", "switch"]),
-        ("74hc4053", "74HC4053", "Triple 2-channel analog multiplexer / demultiplexer", False, ["analog-mux", "switch"]),
-        ("74hc4066", "74HC4066", "Quad bilateral analog switch IC", False, ["analog-switch"]),
-        ("cd4017", "CD4017", "Decade counter with 10 decoded outputs (CD4000)", False, ["counter", "decade", "CD4000"]),
-        ("cd4020", "CD4020", "14-stage binary ripple counter (CD4000)", False, ["counter", "CD4000"]),
-        ("cd4040", "CD4040", "12-stage binary ripple counter (CD4000)", False, ["counter", "CD4000"]),
-    ]
-    for pid, name, desc, is_def, tags in digital_schem:
-        add(
-            folder="logic", part_id=pid, name=name, category="Digital ICs",
-            description=f"{desc}. Schematic-only symbol and pinout.",
-            tags=["digital", "ic", "schematic-only", *tags], prefix="U",
-            symbol="IC-Omnia-Digital", default=is_def, sim_kind="none",
-        )
-
     # =========================================================================
-    # 16. OPTOCOUPLERS (12 parts)
+    # 16. OPTOCOUPLERS
     # =========================================================================
     optos = [
         ("pc817", "PC817", "General-purpose 4-pin phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["PC817", "isolation"]),
@@ -977,26 +1066,27 @@ def build_all() -> dict[Path, str]:
         ("pc817b", "PC817B", "Phototransistor optocoupler, rank B (CTR 130-260%)", "OM_OPTO_CTR130", ["PC817", "rank-B"]),
         ("pc817c", "PC817C", "Phototransistor optocoupler, rank C (CTR 200-400%)", "OM_OPTO_CTR250", ["PC817", "rank-C"]),
         ("pc817d", "PC817D", "Phototransistor optocoupler, rank D (CTR 300-600%)", "OM_OPTO_CTR400", ["PC817", "rank-D"]),
-        ("4n25", "4N25", "Classic phototransistor optocoupler (CTR ~50%)", "OM_OPTO_CTR50", ["4N25", "isolation"]),
-        ("4n26", "4N26", "General-purpose phototransistor optocoupler (CTR ~50%)", "OM_OPTO_CTR50", ["4N26", "isolation"]),
-        ("4n35", "4N35", "High-CTR phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["4N35", "isolation"]),
-        ("4n36", "4N36", "Phototransistor optocoupler (CTR ~130%)", "OM_OPTO_CTR130", ["4N36", "isolation"]),
+        ("4n25", "4N25", "Classic phototransistor optocoupler (CTR ~50%)", "OM_OPTO6_CTR50", ["4N25", "isolation"]),
+        ("4n26", "4N26", "General-purpose phototransistor optocoupler (CTR ~50%)", "OM_OPTO6_CTR50", ["4N26", "isolation"]),
+        ("4n35", "4N35", "High-CTR phototransistor optocoupler (CTR ~130%)", "OM_OPTO6_CTR130", ["4N35", "isolation"]),
+        ("4n36", "4N36", "Phototransistor optocoupler (CTR ~130%)", "OM_OPTO6_CTR130", ["4N36", "isolation"]),
         ("ltv-817", "LTV-817", "4-pin DIP/SMD phototransistor optocoupler", "OM_OPTO_CTR130", ["LTV-817", "isolation"]),
         ("tlp521", "TLP521", "4-pin phototransistor optocoupler", "OM_OPTO_CTR130", ["TLP521", "isolation"]),
         ("el817", "EL817", "High-isolation 4-pin phototransistor optocoupler", "OM_OPTO_CTR250", ["EL817", "isolation"]),
     ]
     for pid, name, desc, entry, tags in optos:
+        six_pin = entry.startswith("OM_OPTO6")
         add(
             folder="optoelectronics", part_id=pid, name=name, category="Optocouplers",
             description=f"{desc}. Behavioural SPICE macromodel.",
             tags=["optocoupler", "optoisolator", "behavioural-model", *tags], prefix="U",
-            symbol="Optocoupler-Omnia-NPN", sim_kind="subckt",
+            symbol="Optocoupler-Omnia-NPN-Base" if six_pin else "Optocoupler-Omnia-NPN",
+            default=pid == "4n25", sim_kind="subckt",
             model_file="models/optoelectronics/opto-families.lib", entry=entry,
-            sim_pins=["1", "2", "3", "4"],
         )
 
     # =========================================================================
-    # 17. SENSORS (22 parts)
+    # 17. SENSORS
     # =========================================================================
     sensors_2pin = [
         ("ntc-10k-b3950", "NTC 10k B3950", "10 kOhm @ 25 C NTC thermistor (B=3950 K)", "Resistor-IEEE-Thermistor", "OM_NTC_10K", True, ["thermistor", "temperature", "NTC"]),
@@ -1020,11 +1110,10 @@ def build_all() -> dict[Path, str]:
         )
     # Photodiodes & phototransistors
     for pid, name, desc, sym, mfile, entry, is_def, tags in [
-        ("bpw34", "BPW34", "Silicon PIN photodiode (430-1100 nm)", "Diode-COM-Photodiode", "models/diodes/leds-opto.lib", "OM_PHOTODIODE", True, ["photodiode", "light", "opto"]),
-        ("bpw41n", "BPW41N", "Daylight-filtered IR silicon PIN photodiode", "Diode-COM-Photodiode", "models/diodes/leds-opto.lib", "OM_PHOTODIODE", False, ["photodiode", "IR"]),
-        ("sfh203", "SFH203", "Fast 5 ns silicon PIN photodiode", "Diode-COM-Photodiode", "models/diodes/leds-opto.lib", "OM_PHOTODIODE", False, ["photodiode", "fast"]),
-        ("temt6000", "TEMT6000", "Ambient light NPN phototransistor sensor", "Transistor-COM-Phototransitor", "models/transistors/bjt-families.lib", "OM_PHOTOTRANS", True, ["phototransistor", "light"]),
-        ("bpw77nb", "BPW77NB", "High-sensitivity silicon NPN phototransistor", "Transistor-COM-Phototransitor", "models/transistors/bjt-families.lib", "OM_PHOTOTRANS", False, ["phototransistor", "light"]),
+        ("bpw34", "BPW34", "Silicon PIN photodiode (430-1100 nm), modelled in the dark", "Diode-COM-Photodiode", "models/diodes/leds-opto.lib", "OM_PHOTODIODE", True, ["photodiode", "light", "opto"]),
+        ("bpw41n", "BPW41N", "Daylight-filtered IR silicon PIN photodiode, modelled in the dark", "Diode-COM-Photodiode", "models/diodes/leds-opto.lib", "OM_PHOTODIODE", False, ["photodiode", "IR"]),
+        ("sfh203", "SFH203", "Fast 5 ns silicon PIN photodiode, modelled in the dark", "Diode-COM-Photodiode", "models/diodes/leds-opto.lib", "OM_PHOTODIODE", False, ["photodiode", "fast"]),
+        ("bpw77nb", "BPW77NB", "High-sensitivity silicon NPN phototransistor (TO-18) in fixed ambient light", "Transistor-COM-Phototransitor", "models/transistors/bjt-families.lib", "OM_PHOTOTRANS", True, ["phototransistor", "light"]),
     ]:
         add(
             folder="sensors", part_id=pid, name=name, category="Sensors",
@@ -1033,26 +1122,49 @@ def build_all() -> dict[Path, str]:
             symbol=sym, default=is_def, sim_kind="subckt",
             model_file=mfile, entry=entry,
         )
-    # 3-pin active sensors
+    # Analog temperature sensors, at a fixed 25 C
     for pid, name, desc, entry, is_def, tags in [
-        ("lm35", "LM35DZ", "Precision centigrade temperature sensor (10 mV/C, 250 mV @ 25 C)", "OM_SENS_LM35", True, ["temperature", "analog", "LM35"]),
-        ("tmp36", "TMP36", "Low-voltage analog temperature sensor (750 mV @ 25 C)", "OM_SENS_TMP36", False, ["temperature", "analog", "TMP36"]),
-        ("mcp9700", "MCP9700A", "Low-power linear active thermistor IC (750 mV @ 25 C)", "OM_SENS_TMP36", False, ["temperature", "analog"]),
-        ("acs712-05b", "ACS712-05B", "+/-5 A Hall-effect linear current sensor (Vcc/2 zero)", "OM_SENS_HALF_VCC", False, ["current", "hall", "ACS712"]),
-        ("acs712-20a", "ACS712-20A", "+/-20 A Hall-effect linear current sensor", "OM_SENS_HALF_VCC", False, ["current", "hall", "ACS712"]),
-        ("ss49e", "SS49E", "Linear ratiometric Hall-effect magnetic sensor", "OM_SENS_HALF_VCC", False, ["hall", "magnetic", "analog"]),
-        ("a3144", "A3144", "Unipolar Hall-effect magnetic switch sensor", "OM_SENS_HALL_DIG", False, ["hall", "magnetic", "switch"]),
+        ("lm35", "LM35DZ", "Precision centigrade temperature sensor (10 mV/C, 250 mV @ 25 C, TO-92)", "OM_SENS_LM35", True, ["temperature", "analog", "LM35"]),
+        ("tmp36", "TMP36", "Low-voltage analog temperature sensor (750 mV @ 25 C, TO-92)", "OM_SENS_TMP36", False, ["temperature", "analog", "TMP36"]),
+        ("mcp9700", "MCP9700A", "Low-power linear active thermistor IC (750 mV @ 25 C, TO-92)", "OM_SENS_TMP36", False, ["temperature", "analog"]),
     ]:
         add(
             folder="sensors", part_id=pid, name=name, category="Sensors",
-            description=f"{desc}. Nominal operating-point behavioural SPICE model.",
+            description=f"{desc}. Behavioural SPICE model at a fixed 25 C.",
             tags=["sensor", "behavioural-model", *tags], prefix="U",
             symbol="Sensor-Omnia-3Pin", default=is_def, sim_kind="subckt",
             model_file="models/sensors/sensor-families.lib", entry=entry,
         )
+    # Magnetic sensors: a circuit has no magnetic field, so these are schematic-only
+    for pid, name, desc, tags in [
+        ("ss49e", "SS49E", "Linear ratiometric Hall-effect magnetic sensor (3-pin SIP)", ["hall", "magnetic", "analog"]),
+        ("a3144", "A3144", "Unipolar Hall-effect magnetic switch, open-collector output (3-pin SIP)", ["hall", "magnetic", "switch"]),
+    ]:
+        sym = "Sensor-Omnia-3Pin-Pkg-VGO"
+        add(
+            folder="sensors", part_id=pid, name=name, category="Sensors",
+            description=f"{desc}. Schematic-only symbol and pinout.",
+            tags=["sensor", "schematic-only", *tags], prefix="U",
+            symbol=sym, default=first_of(sym), sim_kind="none",
+        )
+    for pid, name, desc, entry, tags in [
+        ("acs712-05b", "ACS712-05B", "+/-5 A Hall-effect linear current sensor (185 mV/A around Vcc/2)", "OM_SENS_ACS712_05B", ["current", "hall", "ACS712"]),
+        ("acs712-20a", "ACS712-20A", "+/-20 A Hall-effect linear current sensor (100 mV/A around Vcc/2)", "OM_SENS_ACS712_20A", ["current", "hall", "ACS712"]),
+    ]:
+        add(
+            folder="sensors", part_id=pid, name=name, category="Sensors",
+            description=f"{desc}. Whole 8-pin package. Behavioural SPICE model.",
+            tags=["sensor", "behavioural-model", *tags], prefix="U",
+            symbol="IC-Omnia-DIP8", sim_kind="subckt",
+            model_file="models/sensors/sensor-families.lib", entry=entry,
+            pins_override=block(
+                ("ip+", "passive"), ("ip+", "passive"), ("ip-", "passive"), ("ip-", "passive"),
+                ("gnd", "ground"), ("filter", "passive"), ("viout", "output"), ("vcc", "power"),
+            ),
+        )
 
     # =========================================================================
-    # 18. SWITCHES & RELAYS (16 parts)
+    # 18. SWITCHES & RELAYS
     # =========================================================================
     switches_relays = [
         ("sw-spst-closed", "SPST Switch (Closed)", "Single-pole single-throw toggle switch, closed state (20 mOhm)", "Switch-COM-SPST", "OM_SW_SPST_CLOSED", True, "SW", ["switch", "spst", "toggle"]),
@@ -1064,13 +1176,13 @@ def build_all() -> dict[Path, str]:
         ("sw-slide-spdt", "Slide Switch SPDT", "Miniature PCB SPDT slide switch (Pos A)", "Switch-COM-SPDT", "OM_SW_SPDT_A", False, "SW", ["switch", "spdt", "slide"]),
         ("sw-tact-no", "Tactile Pushbutton (NO)", "6x6 mm momentary normally-open tactile pushbutton", "Switch-COM-Pushbutton-NO", "OM_SW_SPST_OPEN", True, "SW", ["pushbutton", "tactile", "momentary"]),
         ("sw-tact-pressed", "Tactile Pushbutton (Pressed)", "6x6 mm momentary tactile pushbutton (actuated/closed)", "Switch-COM-Pushbutton-NO", "OM_SW_SPST_CLOSED", False, "SW", ["pushbutton", "tactile", "closed"]),
-        ("sw-tact-nc", "Pushbutton (NC)", "Momentary normally-closed pushbutton switch", "Switch-COM-Pushbutton-NO", "OM_SW_SPST_CLOSED", False, "SW", ["pushbutton", "nc"]),
+        ("sw-tact-nc", "Pushbutton (NC)", "Momentary normally-closed pushbutton switch (at rest)", "Switch-COM-Pushbutton-NC", "OM_SW_SPST_CLOSED", True, "SW", ["pushbutton", "nc"]),
         ("relay-spst-5v", "Relay SPST-NO 5V", "5 V coil SPST-NO electromechanical relay (70 Ohm coil)", "Relay-IEEE-SPST-NO", "OM_RELAY_SPST_5V", True, "K", ["relay", "5V", "spst"]),
         ("relay-spst-12v", "Relay SPST-NO 12V", "12 V coil SPST-NO electromechanical relay (400 Ohm coil)", "Relay-IEEE-SPST-NO", "OM_RELAY_SPST_12V", False, "K", ["relay", "12V", "spst"]),
-        ("srd-05vdc-sl-c", "SRD-05VDC-SL-C", "5 V coil 10 A SPDT sugar-cube relay", "Relay-IEEE-SPDT", "OM_RELAY_SPDT_5V", True, "K", ["relay", "5V", "spdt", "10A"]),
-        ("srd-12vdc-sl-c", "SRD-12VDC-SL-C", "12 V coil 10 A SPDT sugar-cube relay", "Relay-IEEE-SPDT", "OM_RELAY_SPDT_12V", False, "K", ["relay", "12V", "spdt", "10A"]),
-        ("g5le-1-5v", "G5LE-1-5V", "5 V coil 10 A SPDT power PCB relay", "Relay-IEEE-SPDT", "OM_RELAY_SPDT_5V", False, "K", ["relay", "5V", "spdt"]),
-        ("g2r-1-24v", "G2R-1-24V", "24 V coil 10 A SPDT industrial relay", "Relay-IEEE-SPDT", "OM_RELAY_SPDT_24V", False, "K", ["relay", "24V", "spdt"]),
+        ("srd-05vdc-sl-c", "SRD-05VDC-SL-C", "5 V coil 10 A SPDT sugar-cube relay; its terminals carry no maker numbers", "Relay-IEEE-SPDT", "OM_RELAY_SPDT_5V", True, "K", ["relay", "5V", "spdt", "10A"]),
+        ("srd-12vdc-sl-c", "SRD-12VDC-SL-C", "12 V coil 10 A SPDT sugar-cube relay; its terminals carry no maker numbers", "Relay-IEEE-SPDT", "OM_RELAY_SPDT_12V", False, "K", ["relay", "12V", "spdt", "10A"]),
+        ("g5le-1-5v", "G5LE-1-5V", "5 V coil 10 A SPDT power PCB relay", "Relay-IEEE-SPDT-Pkg-G5LE", "OM_RELAY_SPDT_5V", False, "K", ["relay", "5V", "spdt"]),
+        ("g2r-1-24v", "G2R-1-24V", "24 V coil 10 A SPDT industrial relay", "Relay-IEEE-SPDT-Pkg-G2R", "OM_RELAY_SPDT_24V", False, "K", ["relay", "24V", "spdt"]),
     ]
     for pid, name, desc, sym, entry, is_def, pfx, tags in switches_relays:
         cat = "Relays" if pfx == "K" else "Switches"
@@ -1078,12 +1190,12 @@ def build_all() -> dict[Path, str]:
             folder="electromech", part_id=pid, name=name, category=cat,
             description=f"{desc}. Behavioural SPICE model.",
             tags=["electromechanical", "behavioural-model", *tags], prefix=pfx,
-            symbol=sym, default=is_def, sim_kind="subckt",
+            symbol=sym, default=is_def or first_of(sym), sim_kind="subckt",
             model_file="models/electromech/switches-relays-magnetics.lib", entry=entry,
         )
 
     # =========================================================================
-    # 19. TRANSFORMERS & MAGNETICS (12 parts)
+    # 19. TRANSFORMERS & MAGNETICS
     # =========================================================================
     xfmrs = [
         ("xfmr-1-1", "Transformer 1:1 Isolation", "1:1 audio/signal isolation coupled-inductor transformer", "Transformer-COM-Standard", "OM_XFMR_1_1", True, ["transformer", "isolation", "1:1"]),
@@ -1110,7 +1222,7 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 20. SPECIALISED PASSIVES (27 parts)
+    # 20. SPECIALISED PASSIVES
     # =========================================================================
     spec_passives = [
         ("cap-elec-10u", "Electrolytic 10uF 25V", "10 uF 25 V aluminum electrolytic capacitor (ESR 0.8 Ohm)", "Capacitor-IEEE-Polarized", "OM_CAP_10U_ESR", True, "C", ["capacitor", "electrolytic", "esr"]),
@@ -1138,8 +1250,8 @@ def build_all() -> dict[Path, str]:
         ("fuse-2a", "Fuse 2A", "2 A fast-blow circuit protection fuse (60 mOhm)", "Fuse-IEC", "OM_FUSE_2A", False, "F", ["fuse", "protection", "2A"]),
         ("fuse-5a", "Fuse 5A", "5 A power circuit protection fuse (20 mOhm)", "Fuse-IEC", "OM_FUSE_5A", False, "F", ["fuse", "protection", "5A"]),
         ("ptc-fuse-500ma", "Polyfuse 500mA PTC", "500 mA hold resettable PTC polyfuse (0.45 Ohm cold)", "Fuse-IEC", "OM_PTC_FUSE_500MA", False, "F", ["polyfuse", "ptc", "resettable"]),
-        ("mov-07d220k", "MOV-07D220K Varistor", "22 V RMS metal-oxide surge varistor (clamping model)", "Resistor-IEEE-Varistor", "OM_VARISTOR_22V", False, "RV", ["varistor", "mov", "surge"]),
-        ("mov-14d471k", "MOV-14D471K Varistor", "470 V AC mains surge protection varistor (clamping model)", "Resistor-IEEE-Varistor", "OM_VARISTOR_470V", True, "RV", ["varistor", "mov", "mains"]),
+        ("mov-07d220k", "MOV-07D220K Varistor", "Metal-oxide surge varistor, 22 V varistor voltage at 1 mA (clamping model)", "Resistor-IEEE-Varistor", "OM_VARISTOR_22V", False, "RV", ["varistor", "mov", "surge"]),
+        ("mov-14d471k", "MOV-14D471K Varistor", "Mains surge metal-oxide varistor, 470 V varistor voltage at 1 mA (clamping model)", "Resistor-IEEE-Varistor", "OM_VARISTOR_470V", True, "RV", ["varistor", "mov", "mains"]),
     ]
     for pid, name, desc, sym, entry, is_def, pfx, tags in spec_passives:
         add(
@@ -1151,44 +1263,60 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 21. POWER & MOTOR DRIVERS (15 parts)
+    # 21. POWER & MOTOR DRIVERS
     # =========================================================================
-    drivers = [
-        ("l293d", "L293D", "Quadruple half-H motor driver (600 mA/ch, 4.5-36 V)", "OM_HBRIDGE_DRV", True, ["motor-driver", "h-bridge"]),
-        ("l298n", "L298N", "Dual full-bridge 2 A DC/stepper motor driver", "OM_HBRIDGE_DRV", False, ["motor-driver", "h-bridge", "2A"]),
-        ("drv8833", "DRV8833", "Dual low-voltage H-bridge motor driver (1.5 A/ch)", "OM_HBRIDGE_DRV", False, ["motor-driver", "h-bridge"]),
-        ("tb6612fng", "TB6612FNG", "Dual MOSFET H-bridge motor driver (1.2 A/ch)", "OM_HBRIDGE_DRV", False, ["motor-driver", "mosfet"]),
-        ("l9110s", "L9110S", "Compact 800 mA H-bridge DC motor driver", "OM_HBRIDGE_DRV", False, ["motor-driver", "h-bridge"]),
-        ("uln2003a", "ULN2003A", "7-channel 500 mA Darlington low-side sink array", "OM_SINK_DRV", False, ["darlington", "relay-driver", "sink"]),
-        ("uln2803a", "ULN2803A", "8-channel 500 mA Darlington low-side sink array", "OM_SINK_DRV", False, ["darlington", "relay-driver", "sink"]),
-        ("tc4420", "TC4420", "6 A high-speed non-inverting MOSFET gate driver", "OM_GATE_DRV", False, ["gate-driver", "mosfet"]),
-        ("tc4427", "TC4427", "Dual 1.5 A high-speed MOSFET gate driver", "OM_GATE_DRV", False, ["gate-driver", "mosfet"]),
-        ("mcp1407", "MCP1407", "6 A high-speed power MOSFET driver", "OM_GATE_DRV", False, ["gate-driver", "mosfet"]),
-        ("ir2110", "IR2110", "500 V high- and low-side half-bridge gate driver", "OM_GATE_DRV", False, ["gate-driver", "half-bridge"]),
-        ("ir2104", "IR2104", "600 V half-bridge MOSFET/IGBT gate driver", "OM_GATE_DRV", False, ["gate-driver", "half-bridge"]),
-        ("drv8825", "DRV8825", "Microstepping bipolar stepper motor driver (schematic-only)", None, False, ["stepper", "motor-driver"]),
-        ("a4988", "A4988", "DMOS microstepping stepper motor driver (schematic-only)", None, False, ["stepper", "motor-driver"]),
-        ("tps2051", "TPS2051B", "500 mA current-limited USB power distribution switch", None, False, ["power-switch", "usb"]),
-    ]
-    for pid, name, desc, entry, is_def, tags in drivers:
-        if entry:
-            add(
-                folder="power", part_id=pid, name=name, category="Motor & Power Drivers",
-                description=f"{desc}. Behavioural SPICE macromodel.",
-                tags=["driver", "power", "behavioural-model", *tags], prefix="U",
-                symbol="IC-Omnia-Driver", default=is_def, sim_kind="subckt",
-                model_file="models/passives/specialized-passives.lib", entry=entry,
-            )
-        else:
-            add(
-                folder="power", part_id=pid, name=name, category="Motor & Power Drivers",
-                description=f"{desc}. Schematic-only symbol and pinout.",
-                tags=["driver", "power", "schematic-only", *tags], prefix="U",
-                symbol="IC-Omnia-Driver", sim_kind="none",
-            )
+    gate_driver_pins = block(
+        ("vdd", "power"), ("in", "input"), ("nc", "no_connect"), ("gnd", "ground"),
+        ("gnd", "ground"), ("out", "output"), ("out", "output"), ("vdd", "power"),
+    )
+    for pid, name, desc, sym, entry, is_def, tags, pins in [
+        ("l293d", "L293D", "Quadruple half-H motor driver (600 mA/ch, 4.5-36 V)", "IC-Omnia-DIP16", "OM_DRV_L293D", True, ["motor-driver", "h-bridge"], block(
+            ("en1,2", "input"), ("1a", "input"), ("1y", "output"), ("gnd", "ground"),
+            ("gnd", "ground"), ("2y", "output"), ("2a", "input"), ("vcc2", "power"),
+            ("en3,4", "input"), ("3a", "input"), ("3y", "output"), ("gnd", "ground"),
+            ("gnd", "ground"), ("4y", "output"), ("4a", "input"), ("vcc1", "power"),
+        )),
+        ("uln2003a", "ULN2003A", "7-channel 500 mA Darlington low-side sink array", "IC-Omnia-DIP16", "OM_DRV_ULN2003A", False, ["darlington", "relay-driver", "sink"], block(
+            *[(f"{n}b", "input") for n in range(1, 8)], ("e", "ground"),
+            ("com", "passive"), *[(f"{n}c", "output") for n in range(7, 0, -1)],
+        )),
+        ("l9110s", "L9110S", "Compact 800 mA H-bridge DC motor driver", "IC-Omnia-DIP8", "OM_DRV_L9110S", False, ["motor-driver", "h-bridge"], block(
+            ("oa", "output"), ("vcc", "power"), ("vcc", "power"), ("ob", "output"),
+            ("gnd", "ground"), ("ia", "input"), ("ib", "input"), ("gnd", "ground"),
+        )),
+        ("tc4427", "TC4427", "Dual 1.5 A high-speed non-inverting MOSFET gate driver (8-pin)", "IC-Omnia-Driver", "OM_DRV_TC4427", True, ["gate-driver", "mosfet"], None),
+        ("tc4420", "TC4420", "6 A high-speed non-inverting MOSFET gate driver", "IC-Omnia-DIP8", "OM_DRV_TC4420", False, ["gate-driver", "mosfet"], gate_driver_pins),
+        ("mcp1407", "MCP1407", "6 A high-speed non-inverting power MOSFET driver", "IC-Omnia-DIP8", "OM_DRV_TC4420", False, ["gate-driver", "mosfet"], gate_driver_pins),
+    ]:
+        whole = "" if pins is None else f" Whole {len(pins)}-pin package."
+        add(
+            folder="power", part_id=pid, name=name, category="Motor & Power Drivers",
+            description=f"{desc}.{whole} Behavioural SPICE macromodel.",
+            tags=["driver", "power", "behavioural-model", *tags], prefix="U",
+            symbol=sym, default=is_def, sim_kind="subckt",
+            model_file="models/power/drivers.lib", entry=entry, pins_override=pins,
+        )
+    for pid, name, desc, sym, tags, pins in [
+        ("drv8833", "DRV8833PW", "Dual low-voltage H-bridge motor driver (1.5 A/ch, TSSOP-16)", "IC-Omnia-DIP16", ["motor-driver", "h-bridge"], block(
+            ("nsleep", "input"), ("aout1", "output"), ("aisen", "passive"), ("aout2", "output"),
+            ("bout2", "output"), ("bisen", "passive"), ("bout1", "output"), ("nfault", "output"),
+            ("bin1", "input"), ("bin2", "input"), ("vcp", "passive"), ("vm", "power"),
+            ("gnd", "ground"), ("vint", "passive"), ("ain2", "input"), ("ain1", "input"),
+        )),
+        ("ir2104", "IR2104", "600 V half-bridge MOSFET/IGBT gate driver (8-pin)", "IC-Omnia-DIP8", ["gate-driver", "half-bridge"], block(
+            ("vcc", "power"), ("in", "input"), ("sd", "input"), ("com", "ground"),
+            ("lo", "output"), ("vs", "passive"), ("ho", "output"), ("vb", "power"),
+        )),
+    ]:
+        add(
+            folder="power", part_id=pid, name=name, category="Motor & Power Drivers",
+            description=f"{desc}. Schematic-only symbol and pinout.",
+            tags=["driver", "power", "schematic-only", *tags], prefix="U",
+            symbol=sym, sim_kind="none", pins_override=pins,
+        )
 
     # =========================================================================
-    # 22. BATTERIES & ENERGY SOURCES (13 parts)
+    # 22. BATTERIES & ENERGY SOURCES
     # =========================================================================
     batteries = [
         ("batt-aa-1v5", "AA Alkaline 1.5V", "Single AA 1.5 V alkaline cell (Rint 150 mOhm)", "Source-COM-Battery-Single", "OM_BATT_AA", True, ["battery", "alkaline", "1.5V"]),
@@ -1216,57 +1344,9 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 23. MICROCONTROLLERS (18 parts, schematic-only)
+    # 23. AUDIO & INDICATORS
     # =========================================================================
-    mcus = [
-        ("atmega328p", "ATmega328P", "8-bit AVR microcontroller (32 KB Flash, 20 MHz)", True, ["avr", "arduino", "8-bit"]),
-        ("atmega2560", "ATmega2560", "8-bit AVR microcontroller (256 KB Flash, 100-pin)", False, ["avr", "arduino", "mega"]),
-        ("attiny85", "ATtiny85", "Compact 8-pin 8-bit AVR microcontroller (8 KB Flash)", False, ["avr", "attiny", "8-pin"]),
-        ("attiny13a", "ATtiny13A", "Low-cost 8-pin AVR microcontroller (1 KB Flash)", False, ["avr", "attiny"]),
-        ("attiny84", "ATtiny84", "14-pin 8-bit AVR microcontroller (8 KB Flash)", False, ["avr", "attiny"]),
-        ("rp2040", "RP2040", "Dual-core ARM Cortex-M0+ microcontroller with PIO", False, ["arm", "pico", "rp2040", "32-bit"]),
-        ("rp2350", "RP2350", "Dual-core Cortex-M33 / Hazard3 microcontroller", False, ["arm", "riscv", "rp2350"]),
-        ("esp32-wroom-32", "ESP32-WROOM-32", "Dual-core Wi-Fi + Bluetooth LE MCU module", False, ["esp32", "wifi", "ble", "iot"]),
-        ("esp32-s3", "ESP32-S3", "Dual-core LX7 Wi-Fi + BLE 5 MCU with USB OTG", False, ["esp32", "wifi", "usb"]),
-        ("esp32-c3", "ESP32-C3", "Single-core RISC-V Wi-Fi + BLE 5 MCU", False, ["esp32", "riscv", "wifi"]),
-        ("esp8266-12e", "ESP8266-12E", "32-bit Wi-Fi microcontroller module", False, ["esp8266", "wifi", "iot"]),
-        ("stm32f103c8t6", "STM32F103C8T6", "72 MHz ARM Cortex-M3 MCU (64 KB Flash, Blue Pill)", False, ["stm32", "arm", "cortex-m3"]),
-        ("stm32f411ceu6", "STM32F411CEU6", "100 MHz ARM Cortex-M4 MCU with FPU (512 KB Flash)", False, ["stm32", "arm", "cortex-m4"]),
-        ("stm32g030f6", "STM32G030F6", "64 MHz value-line ARM Cortex-M0+ MCU (TSSOP-20)", False, ["stm32", "arm", "cortex-m0+"]),
-        ("pic16f877a", "PIC16F877A", "Classic 8-bit 40-pin PIC microcontroller", False, ["pic", "8-bit"]),
-        ("pic12f675", "PIC12F675", "8-pin 8-bit PIC microcontroller with 10-bit ADC", False, ["pic", "8-pin"]),
-        ("nrf52840", "nRF52840", "ARM Cortex-M4 Bluetooth 5 / Thread / Zigbee SoC", False, ["ble", "arm", "wireless"]),
-        ("samd21g18", "ATSAMD21G18", "48 MHz ARM Cortex-M0+ MCU with native USB", False, ["arm", "samd21", "usb"]),
-    ]
-    for pid, name, desc, is_def, tags in mcus:
-        add(
-            folder="mcu", part_id=pid, name=name, category="Microcontrollers",
-            description=f"{desc}. Schematic-only symbol and pinout.",
-            tags=["mcu", "microcontroller", "schematic-only", *tags], prefix="U",
-            symbol="IC-Omnia-MCU", default=is_def, sim_kind="none",
-        )
-
-    # =========================================================================
-    # 24. DISPLAYS, AUDIO & INDICATORS (15 parts)
-    # =========================================================================
-    displays = [
-        ("oled-ssd1306", "SSD1306 128x64 OLED", "0.96 inch 128x64 monochrome I2C OLED display module", True, ["oled", "i2c", "display"]),
-        ("lcd-hd44780-16x2", "HD44780 16x2 LCD", "16x2 character LCD display module (I2C/parallel)", False, ["lcd", "character", "display"]),
-        ("lcd-hd44780-20x4", "HD44780 20x4 LCD", "20x4 character LCD display module", False, ["lcd", "character", "display"]),
-        ("tft-st7735", "ST7735 1.8in TFT", "128x160 color SPI TFT LCD display module", False, ["tft", "spi", "color"]),
-        ("7seg-cc", "7-Segment Display (CC)", "Single-digit common-cathode 7-segment LED display", False, ["7-segment", "led", "display"]),
-        ("7seg-ca", "7-Segment Display (CA)", "Single-digit common-anode 7-segment LED display", False, ["7-segment", "led", "display"]),
-        ("max7219-matrix", "MAX7219 8x8 LED Matrix", "SPI-driven 8x8 LED dot-matrix display module", False, ["led-matrix", "spi", "display"]),
-        ("ws2812b", "WS2812B Addressable RGB", "5 V single-wire addressable RGB NeoPixel LED", False, ["rgb", "addressable", "led"]),
-    ]
-    for pid, name, desc, is_def, tags in displays:
-        add(
-            folder="indicators", part_id=pid, name=name, category="Displays",
-            description=f"{desc}. Schematic-only symbol and pinout.",
-            tags=["display", "indicator", "schematic-only", *tags], prefix="DS",
-            symbol="Display-Omnia-Module", default=is_def, sim_kind="none",
-        )
-    # Audio & lamps (behavioural SPICE!)
+    # Audio & lamps
     for pid, name, desc, sym, entry, is_def, pfx, tags in [
         ("buzzer-piezo", "Piezo Buzzer", "Passive piezoelectric buzzer element (20 nF || 100 kOhm)", "Audio-COM-Buzzer", "OM_BUZZER_PIEZO", True, "LS", ["buzzer", "piezo", "audio"]),
         ("buzzer-active-5v", "Active Buzzer 5V", "5 V self-oscillating magnetic buzzer (160 Ohm)", "Audio-COM-Buzzer", "OM_BUZZER_ACTIVE", False, "LS", ["buzzer", "5V", "audio"]),
@@ -1285,15 +1365,15 @@ def build_all() -> dict[Path, str]:
         )
 
     # =========================================================================
-    # 25. CONNECTORS (20 parts, schematic-only)
+    # 24. CONNECTORS (schematic-only)
     # =========================================================================
     conns_2 = [
         ("hdr-1x2", "Pin Header 1x2", "2.54 mm pitch 2-pin male/female header", True, ["header", "2.54mm", "2-pin"]),
         ("term-2pin", "Screw Terminal 2-Pin", "5.08 mm pitch 2-position PCB screw terminal block", False, ["terminal", "power", "2-pin"]),
-        ("barrel-jack-5.5", "DC Barrel Jack 5.5x2.1mm", "Standard center-positive DC power barrel jack", False, ["dc-jack", "barrel", "power"]),
+        ("barrel-jack-5.5", "DC Barrel Jack 5.5x2.1mm", "Center-positive DC power barrel jack: pin 1 center, pin 2 sleeve. The sleeve switch contact is not shown", False, ["dc-jack", "barrel", "power"]),
         ("jst-xh-2pin", "JST-XH 2-Pin", "2.50 mm pitch 2-pin shrouded wire-to-board connector", False, ["jst", "jst-xh", "2-pin"]),
         ("jst-ph-2pin", "JST-PH 2-Pin (LiPo)", "2.00 mm pitch 2-pin LiPo battery connector", False, ["jst", "jst-ph", "battery"]),
-        ("sma-rf", "SMA RF Connector", "50 Ohm coaxial SMA RF jack (signal + shield)", False, ["rf", "coax", "sma"]),
+        ("sma-rf", "SMA RF Connector", "50 Ohm coaxial SMA RF jack: pin 1 signal, pin 2 shield", False, ["rf", "coax", "sma"]),
         ("test-point-pair", "Test Point Pair", "2-pin probe / ground test point header", False, ["test-point", "probe"]),
         ("ac-mains-inlet", "AC Mains 2-Pin Inlet", "2-pole IEC C8 / PCB mains input connector", False, ["mains", "ac", "power"]),
     ]
@@ -1306,17 +1386,8 @@ def build_all() -> dict[Path, str]:
         )
     conns_4 = [
         ("hdr-1x4", "Pin Header 1x4", "2.54 mm pitch 4-pin header (I2C/UART/power)", True, ["header", "2.54mm", "4-pin"]),
-        ("hdr-1x3", "Pin Header 1x3", "2.54 mm pitch 3-pin servo/signal header (4-pin symbol)", False, ["header", "3-pin", "servo"]),
-        ("hdr-1x6", "Pin Header 1x6 (FTDI)", "2.54 mm 6-pin UART/FTDI programming header", False, ["header", "uart", "ftdi"]),
-        ("hdr-1x8", "Pin Header 1x8", "2.54 mm 8-pin general expansion header", False, ["header", "expansion"]),
-        ("hdr-2x3-icsp", "ICSP 2x3 Header", "AVR/SPI 6-pin in-circuit serial programming header", False, ["icsp", "spi", "avr"]),
-        ("hdr-2x5-swd", "SWD/JTAG 2x5 Header", "10-pin ARM Cortex SWD/JTAG debug header", False, ["swd", "jtag", "arm"]),
         ("term-4pin", "Screw Terminal 4-Pin", "5.08 mm pitch 4-position PCB screw terminal block", False, ["terminal", "4-pin"]),
-        ("usb-c-receptacle", "USB-C Receptacle", "USB Type-C power/data receptacle (VBUS, GND, D+, D-)", False, ["usb", "usb-c", "power"]),
-        ("usb-micro-b", "USB Micro-B Receptacle", "USB 2.0 Micro-B receptacle (VBUS, GND, D+, D-)", False, ["usb", "micro-usb"]),
         ("jst-xh-4pin", "JST-XH 4-Pin", "2.50 mm pitch 4-pin JST-XH connector (I2C/stepper)", False, ["jst", "jst-xh", "4-pin"]),
-        ("audio-jack-3.5mm", "Audio Jack 3.5mm TRS", "3.5 mm stereo TRS phone jack (Tip, Ring, Sleeve)", False, ["audio", "trs", "jack"]),
-        ("rj45-ethernet", "RJ45 Ethernet Jack", "8P8C modular RJ45 Ethernet / RS-485 jack", False, ["rj45", "ethernet", "network"]),
     ]
     for pid, name, desc, is_def, tags in conns_4:
         add(
@@ -1326,6 +1397,8 @@ def build_all() -> dict[Path, str]:
             symbol="Connector-Omnia-4Pin", default=is_def, sim_kind="none",
         )
 
+    missing = used_symbols.keys() - defaults - BUILTIN_DEFAULTS
+    assert not missing, f"symbols without a default part (PD11): {sorted(missing)}"
     return out
 
 

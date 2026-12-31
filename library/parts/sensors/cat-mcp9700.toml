@@ -3,7 +3,7 @@ schema = 1
 id = "mcp9700"
 name = "MCP9700A"
 category = "Sensors"
-description = "Low-power linear active thermistor IC (750 mV @ 25 C). Nominal operating-point behavioural SPICE model."
+description = "Low-power linear active thermistor IC (750 mV @ 25 C, TO-92). Behavioural SPICE model at a fixed 25 C."
 tags = ["sensor", "behavioural-model", "temperature", "analog"]
 designator_prefix = "U"
 

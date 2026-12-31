@@ -1,6 +1,7 @@
 * SPDX-License-Identifier: CC0-1.0
 * Original behavioural sensor and audio transducer models (authored for Omnia).
-* Nominal 25 C / room-light / zero-field operating point models for schematic simulation.
+* Temperature and light sensors sit at a fixed 25 C or room-light operating point; current
+* sensors follow the current through them. Models for schematic simulation.
 
 * Resistive sensors (nominal 25 C / ambient operating point)
 .subckt OM_NTC_4K7 a b
@@ -35,34 +36,64 @@ R1 a b 10k
 R1 a b 50k
 .ends OM_LDR_50K
 
-* 3-pin active analog sensors: pins (vcc, out, gnd)
+* 3-pin analog temperature sensors at a fixed 25 C: pins (vcc, out, gnd)
+* The output is only driven while the part is powered.
+.model OM_SENS_PWR NMOS(LEVEL=1 VTO=1.5 KP=0.2 LAMBDA=0)
+
 * LM35: 10 mV/C -> 250 mV at 25 C
 .subckt OM_SENS_LM35 vcc out gnd
 Rq vcc gnd 80k
-Vout out_i gnd 0.25
-Rout out_i out 10
+Vout n1 gnd 0.25
+M1 n2 vcc n1 gnd OM_SENS_PWR W=1u L=1u
+Rout n2 out 10
+Rpd out gnd 1e6
 .ends OM_SENS_LM35
 
 * TMP36 / MCP9700: 500 mV + 10 mV/C -> 750 mV at 25 C
 .subckt OM_SENS_TMP36 vcc out gnd
 Rq vcc gnd 100k
-Vout out_i gnd 0.75
-Rout out_i out 50
+Vout n1 gnd 0.75
+M1 n2 vcc n1 gnd OM_SENS_PWR W=1u L=1u
+Rout n2 out 50
+Rpd out gnd 1e6
 .ends OM_SENS_TMP36
 
-* Linear ratiometric Hall / current sensor (SS49E / ACS712): Vout = 0.5 * Vcc quiescent
-.subckt OM_SENS_HALF_VCC vcc out gnd
-Rq vcc gnd 1k
-Eout out_i gnd vcc gnd 0.5
-Rout out_i out 100
-.ends OM_SENS_HALF_VCC
+* ACS712 current sensor: pins (ip1, ip2, im3, im4, gnd, filter, viout, vcc)
+* Output is half the supply plus the sensitivity times the current from IP+ to IP-. The
+* conductor is 1.2 mOhm and isolated from the output side. FILTER is the 1.7 kOhm node.
+.subckt OM_SENS_ACS712_05B ip1 ip2 im3 im4 gnd filt out vcc
+R1 ip1 np 0.2m
+R2 ip2 np 0.2m
+Vsense np nc 0
+Rc nc nm 1.0m
+R3 nm im3 0.2m
+R4 nm im4 0.2m
+Riso nm gnd 1e9
+Rq vcc gnd 500
+Emid n1 gnd vcc gnd 0.5
+Hsens n2 n1 Vsense 0.185
+Rfilt n2 filt 1.7k
+Cfilt filt gnd 10p
+Ebuf n3 gnd filt gnd 1.0
+Rout n3 out 2
+.ends OM_SENS_ACS712_05B
 
-* Digital open-collector Hall switch (A3144): off-state high-Z output
-.subckt OM_SENS_HALL_DIG vcc out gnd
-Rq vcc gnd 1k
-Roff out gnd 1e7
-Cout out gnd 10p
-.ends OM_SENS_HALL_DIG
+.subckt OM_SENS_ACS712_20A ip1 ip2 im3 im4 gnd filt out vcc
+R1 ip1 np 0.2m
+R2 ip2 np 0.2m
+Vsense np nc 0
+Rc nc nm 1.0m
+R3 nm im3 0.2m
+R4 nm im4 0.2m
+Riso nm gnd 1e9
+Rq vcc gnd 500
+Emid n1 gnd vcc gnd 0.5
+Hsens n2 n1 Vsense 0.100
+Rfilt n2 filt 1.7k
+Cfilt filt gnd 10p
+Ebuf n3 gnd filt gnd 1.0
+Rout n3 out 2
+.ends OM_SENS_ACS712_20A
 
 * Audio transducers
 .subckt OM_SPEAKER_8R p n

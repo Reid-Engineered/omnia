@@ -3,12 +3,12 @@ schema = 1
 id = "tl071"
 name = "TL071"
 category = "Op-Amps"
-description = "Single low-noise JFET-input op-amp (3 MHz GBW). Behavioural SPICE macromodel."
+description = "Single low-noise JFET-input op-amp (3 MHz GBW). 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "jfet", "audio", "single"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-OpAmp"
+builtin = "IC-COM-OpAmp-Pkg-Single8"
 
 [[pins]]
 number = "3"
@@ -21,12 +21,7 @@ name = "in-"
 role = "input"
 
 [[pins]]
-number = "1"
-name = "out"
-role = "output"
-
-[[pins]]
-number = "8"
+number = "7"
 name = "v+"
 role = "power"
 
@@ -35,14 +30,19 @@ number = "4"
 name = "v-"
 role = "power"
 
+[[pins]]
+number = "6"
+name = "out"
+role = "output"
+
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
 entry = "OM_OPAMP_TL07X"
-pins = ["3", "2", "8", "4", "1"]
+pins = ["3", "2", "7", "4", "6"]
 
 [sim.supply]
-pins = ["8", "4"]
+pins = ["7", "4"]
 implicit = ["15", "-15"]
 
 [license]

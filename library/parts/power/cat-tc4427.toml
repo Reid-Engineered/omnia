@@ -3,49 +3,50 @@ schema = 1
 id = "tc4427"
 name = "TC4427"
 category = "Motor & Power Drivers"
-description = "Dual 1.5 A high-speed MOSFET gate driver. Behavioural SPICE macromodel."
+description = "Dual 1.5 A high-speed non-inverting MOSFET gate driver (8-pin). Behavioural SPICE macromodel."
 tags = ["driver", "power", "behavioural-model", "gate-driver", "mosfet"]
 designator_prefix = "U"
 
 [symbol]
 builtin = "IC-Omnia-Driver"
-
-[[pins]]
-number = "1"
-name = "in1"
-role = "input"
+default = true
 
 [[pins]]
 number = "2"
-name = "in2"
+name = "in a"
 role = "input"
 
 [[pins]]
 number = "3"
-name = "vcc"
-role = "power"
-
-[[pins]]
-number = "4"
 name = "gnd"
 role = "ground"
 
 [[pins]]
+number = "4"
+name = "in b"
+role = "input"
+
+[[pins]]
 number = "5"
-name = "out1"
+name = "out b"
 role = "output"
 
 [[pins]]
 number = "6"
-name = "out2"
+name = "vdd"
+role = "power"
+
+[[pins]]
+number = "7"
+name = "out a"
 role = "output"
 
 [sim]
 kind = "subckt"
-file = "models/passives/specialized-passives.lib"
-entry = "OM_GATE_DRV"
-pins = ["1", "2", "3", "4", "5", "6"]
+file = "models/power/drivers.lib"
+entry = "OM_DRV_TC4427"
+pins = ["2", "3", "4", "5", "6", "7"]
 
 [license]
 spdx = "CC0-1.0"
-source = "models/passives/specialized-passives.lib"
+source = "models/power/drivers.lib"

@@ -112,7 +112,7 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
         ("Transistor-COM-Darlington-NPN", SymbolClass::Component),
         ("Transistor-COM-Darlington-PNP", SymbolClass::Component),
         ("Transistor-COM-Phototransitor", SymbolClass::Component),
-        ("IC-COM-Comparator", SymbolClass::Component),
+        ("IC-Omnia-Comparator", SymbolClass::Component),
         ("IC-COM-Logic-AND", SymbolClass::Component),
         ("IC-COM-Logic-OR", SymbolClass::Component),
         ("IC-COM-Logic-NAND", SymbolClass::Component),
@@ -122,10 +122,12 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
         ("IC-COM-Logic-Inverter", SymbolClass::Component),
         ("IC-COM-Logic-Buffer", SymbolClass::Component),
         ("IC-COM-Schmitt-Inverted", SymbolClass::Component),
+        ("IC-COM-Schmitt", SymbolClass::Component),
         ("IC-COM-FlipFlop-ClockedD", SymbolClass::Component),
         ("Switch-COM-SPST", SymbolClass::Component),
         ("Switch-COM-SPDT", SymbolClass::Component),
         ("Switch-COM-Pushbutton-NO", SymbolClass::Component),
+        ("Switch-COM-Pushbutton-NC", SymbolClass::Component),
         ("Relay-IEEE-SPST-NO", SymbolClass::Component),
         ("Relay-IEEE-SPDT", SymbolClass::Component),
         ("Transformer-COM-Standard", SymbolClass::Component),
@@ -144,12 +146,82 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
         ("Thyristor-Omnia-TRIAC", SymbolClass::Component),
         ("Sensor-Omnia-3Pin", SymbolClass::Component),
         ("IC-Omnia-Driver", SymbolClass::Component),
-        ("IC-Omnia-Digital", SymbolClass::Component),
-        ("IC-Omnia-MCU", SymbolClass::Component),
-        ("Display-Omnia-Module", SymbolClass::Component),
         ("Connector-Omnia-2Pin", SymbolClass::Component),
         ("Connector-Omnia-4Pin", SymbolClass::Component),
         ("Capacitor-IEC-NonPolarized", SymbolClass::Component),
+        ("Reference-Omnia-Shunt", SymbolClass::Component),
+        ("Regulator-Omnia-Enable", SymbolClass::Component),
+        ("Buffer-Omnia-EnableLow", SymbolClass::Component),
+        ("Buffer-Omnia-EnableHigh", SymbolClass::Component),
+        ("Optocoupler-Omnia-NPN-Base", SymbolClass::Component),
+        ("Diode-Omnia-SeriesPair", SymbolClass::Component),
+        ("IC-Omnia-DIP8", SymbolClass::Component),
+        ("IC-Omnia-DIP16", SymbolClass::Component),
+        ("Transistor-COM-BJT-NPN-Pkg-EBC", SymbolClass::Component),
+        ("Transistor-COM-BJT-NPN-Pkg-ECB", SymbolClass::Component),
+        ("Transistor-COM-BJT-NPN-Pkg-BCE", SymbolClass::Component),
+        ("Transistor-COM-BJT-NPN-Pkg-BEC", SymbolClass::Component),
+        ("Transistor-COM-BJT-PNP-Pkg-EBC", SymbolClass::Component),
+        ("Transistor-COM-BJT-PNP-Pkg-ECB", SymbolClass::Component),
+        ("Transistor-COM-BJT-PNP-Pkg-BCE", SymbolClass::Component),
+        ("Transistor-COM-BJT-PNP-Pkg-BEC", SymbolClass::Component),
+        (
+            "Transistor-COM-MOSFET-N-Enhancement-Pkg-SGD",
+            SymbolClass::Component,
+        ),
+        (
+            "Transistor-COM-MOSFET-N-Enhancement-Pkg-GSD",
+            SymbolClass::Component,
+        ),
+        (
+            "Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS",
+            SymbolClass::Component,
+        ),
+        (
+            "Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD",
+            SymbolClass::Component,
+        ),
+        (
+            "Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS",
+            SymbolClass::Component,
+        ),
+        ("Transistor-Omnia-JFET-N-Pkg-DGS", SymbolClass::Component),
+        ("Transistor-Omnia-JFET-N-Pkg-GSD", SymbolClass::Component),
+        (
+            "Transistor-COM-Darlington-NPN-Pkg-EBC",
+            SymbolClass::Component,
+        ),
+        (
+            "Transistor-COM-Darlington-NPN-Pkg-CBE",
+            SymbolClass::Component,
+        ),
+        ("Thyristor-Omnia-SCR-Pkg-KAG", SymbolClass::Component),
+        ("Thyristor-Omnia-TRIAC-Pkg-M1GM2", SymbolClass::Component),
+        ("Diode-COM-Standard-Pkg-SOT23", SymbolClass::Component),
+        ("Diode-COM-Shottky-Pkg-SOT23", SymbolClass::Component),
+        ("IC-COM-OpAmp-Pkg-Quad14", SymbolClass::Component),
+        ("IC-COM-OpAmp-Pkg-Single8", SymbolClass::Component),
+        ("IC-COM-OpAmp-Pkg-SOT23-5", SymbolClass::Component),
+        ("IC-Omnia-Comparator-Pkg-Quad14", SymbolClass::Component),
+        ("IC-Omnia-Comparator-Pkg-Single8", SymbolClass::Component),
+        ("IC-COM-Logic-AND-Pkg-SOT23-5", SymbolClass::Component),
+        ("IC-COM-Logic-OR-Pkg-SOT23-5", SymbolClass::Component),
+        ("IC-COM-Logic-NAND-Pkg-SOT23-5", SymbolClass::Component),
+        ("IC-COM-Logic-XOR-Pkg-SOT23-5", SymbolClass::Component),
+        ("IC-COM-Logic-NOR-Pkg-CD4001", SymbolClass::Component),
+        ("IC-COM-Logic-Inverter-Pkg-SOT23-5", SymbolClass::Component),
+        (
+            "IC-COM-FlipFlop-ClockedD-Pkg-CD4013",
+            SymbolClass::Component,
+        ),
+        ("Buffer-Omnia-EnableLow-Pkg-SOT23-5", SymbolClass::Component),
+        ("IC-Omnia-Timer555-Pkg-Dual14", SymbolClass::Component),
+        ("Regulator-Omnia-3Pin-Pkg-OGI", SymbolClass::Component),
+        ("Regulator-Omnia-3Pin-Pkg-GIO", SymbolClass::Component),
+        ("Regulator-Omnia-3Pin-Pkg-GOI", SymbolClass::Component),
+        ("Sensor-Omnia-3Pin-Pkg-VGO", SymbolClass::Component),
+        ("Relay-IEEE-SPDT-Pkg-G5LE", SymbolClass::Component),
+        ("Relay-IEEE-SPDT-Pkg-G2R", SymbolClass::Component),
     ];
     assert_eq!(lib.len(), expected.len());
     assert!(!lib.is_empty());
@@ -178,7 +250,9 @@ fn write_svg_at_original_stroke_matches_source_svg_under_resvg() {
     let omnia_svg_dir = workspace_root().join("crates/omnia-symbols/svg");
 
     for def in lib.iter() {
-        let filename = format!("{}.svg", def.name);
+        // Package variants (`<base>-Pkg-<package>`) reuse their base symbol's drawing.
+        let artwork = def.name.split("-Pkg-").next().unwrap();
+        let filename = format!("{artwork}.svg");
         let svg_path = {
             let vendor = vendor_svg_dir.join(&filename);
             if vendor.exists() {

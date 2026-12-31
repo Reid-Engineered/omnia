@@ -8,7 +8,8 @@ tags = ["optocoupler", "optoisolator", "behavioural-model", "4N25", "isolation"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "Optocoupler-Omnia-NPN"
+builtin = "Optocoupler-Omnia-NPN-Base"
+default = true
 
 [[pins]]
 number = "1"
@@ -21,20 +22,25 @@ name = "cathode"
 role = "passive"
 
 [[pins]]
-number = "3"
+number = "4"
 name = "emitter"
 role = "passive"
 
 [[pins]]
-number = "4"
+number = "5"
 name = "collector"
 role = "passive"
+
+[[pins]]
+number = "6"
+name = "base"
+role = "input"
 
 [sim]
 kind = "subckt"
 file = "models/optoelectronics/opto-families.lib"
-entry = "OM_OPTO_CTR50"
-pins = ["1", "2", "3", "4"]
+entry = "OM_OPTO6_CTR50"
+pins = ["1", "2", "4", "5", "6"]
 
 [license]
 spdx = "CC0-1.0"

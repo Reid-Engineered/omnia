@@ -3,7 +3,7 @@ schema = 1
 id = "74hct14"
 name = "74HCT14"
 category = "Logic Gates"
-description = "Hex Schmitt-trigger inverter (TTL-input CMOS). Behavioural SPICE gate model."
+description = "Hex Schmitt-trigger inverter (TTL-input CMOS). Shows gate 1 of 6. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "74HCT", "schmitt"]
 designator_prefix = "U"
 
@@ -23,7 +23,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_GATE_SCHMITT_INV_5V"
+entry = "OM_GATE_SCHMITT_INV_HCT"
 pins = ["1", "2"]
 
 [license]

@@ -3,7 +3,7 @@ schema = 1
 id = "bpw41n"
 name = "BPW41N"
 category = "Sensors"
-description = "Daylight-filtered IR silicon PIN photodiode. Behavioural SPICE model."
+description = "Daylight-filtered IR silicon PIN photodiode, modelled in the dark. Behavioural SPICE model."
 tags = ["sensor", "behavioural-model", "photodiode", "IR"]
 designator_prefix = "D"
 

@@ -3,15 +3,16 @@ schema = 1
 id = "bpw77nb"
 name = "BPW77NB"
 category = "Sensors"
-description = "High-sensitivity silicon NPN phototransistor. Behavioural SPICE model."
+description = "High-sensitivity silicon NPN phototransistor (TO-18) in fixed ambient light. Behavioural SPICE model."
 tags = ["sensor", "behavioural-model", "phototransistor", "light"]
 designator_prefix = "Q"
 
 [symbol]
 builtin = "Transistor-COM-Phototransitor"
+default = true
 
 [[pins]]
-number = "1"
+number = "3"
 name = "c"
 role = "passive"
 
@@ -21,7 +22,7 @@ name = "b"
 role = "input"
 
 [[pins]]
-number = "3"
+number = "1"
 name = "e"
 role = "passive"
 
@@ -29,7 +30,7 @@ role = "passive"
 kind = "subckt"
 file = "models/transistors/bjt-families.lib"
 entry = "OM_PHOTOTRANS"
-pins = ["1", "2", "3"]
+pins = ["3", "2", "1"]
 
 [license]
 spdx = "CC0-1.0"

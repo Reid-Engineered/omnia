@@ -25,3 +25,14 @@
 
 * 5 A Schottky power rectifier (SB540 / SB560 / SS54 / SR560 class, Vf ~0.48 V)
 .model OM_SCHOTTKY_5A D(IS=4.5e-5 N=1.15 RS=0.025 CJO=350p VJ=0.45 M=0.40 TT=5n BV=60 IBV=1m)
+
+* Series pairs in one SOT-23 (BAV99 / BAV199): pins (a, k, common)
+.subckt OM_SIG_FAST_PAIR a k com
+D1 a com OM_SIG_FAST
+D2 com k OM_SIG_FAST
+.ends OM_SIG_FAST_PAIR
+
+.subckt OM_SIG_LOWLEAK_PAIR a k com
+D1 a com OM_SIG_LOWLEAK
+D2 com k OM_SIG_LOWLEAK
+.ends OM_SIG_LOWLEAK_PAIR

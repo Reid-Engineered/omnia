@@ -3,7 +3,7 @@ schema = 1
 id = "bpw34"
 name = "BPW34"
 category = "Sensors"
-description = "Silicon PIN photodiode (430-1100 nm). Behavioural SPICE model."
+description = "Silicon PIN photodiode (430-1100 nm), modelled in the dark. Behavioural SPICE model."
 tags = ["sensor", "behavioural-model", "photodiode", "light", "opto"]
 designator_prefix = "D"
 

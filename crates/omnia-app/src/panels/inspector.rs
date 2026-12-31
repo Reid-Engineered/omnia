@@ -2660,7 +2660,13 @@ mod tests {
         let opamp = catalog.resolve("omnia:opamp-gp").unwrap().embedded.symbol;
         let variants = catalog_variants(opamp);
         let ids: Vec<_> = variants.iter().map(|v| v.source_id.as_ref()).collect();
-        assert!(ids.len() >= 35, "{ids:?}");
+        let sharing_the_symbol = catalog
+            .search(&PartQuery::default())
+            .iter()
+            .filter(|part| part.symbol == Some(opamp))
+            .count();
+        assert_eq!(ids.len(), sharing_the_symbol, "{ids:?}");
+        assert!(ids.contains(&"omnia:lm358"), "{ids:?}");
         assert_eq!(ids[0], "omnia:opamp-generic", "default variant comes first");
         assert_eq!(
             &ids[1..3],

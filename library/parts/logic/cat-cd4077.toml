@@ -3,7 +3,7 @@ schema = 1
 id = "cd4077"
 name = "CD4077"
 category = "Logic Gates"
-description = "Quad 2-input XNOR gate (CD4000 CMOS). Behavioural SPICE gate model."
+description = "Quad 2-input XNOR gate (CD4000 CMOS). Shows gate 1 of 4. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "CD4000", "XNOR"]
 designator_prefix = "U"
 
@@ -28,7 +28,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_GATE_XNOR_5V"
+entry = "OM_GATE_XNOR_CD4000"
 pins = ["1", "2", "3"]
 
 [license]

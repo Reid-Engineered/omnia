@@ -8,7 +8,8 @@ tags = ["jfet", "fet", "transistor", "behavioural-model", "RF", "oscillator"]
 designator_prefix = "J"
 
 [symbol]
-builtin = "Transistor-Omnia-JFET-N"
+builtin = "Transistor-Omnia-JFET-N-Pkg-DGS"
+default = true
 
 [[pins]]
 number = "1"

@@ -3,7 +3,7 @@ schema = 1
 id = "srd-12vdc-sl-c"
 name = "SRD-12VDC-SL-C"
 category = "Relays"
-description = "12 V coil 10 A SPDT sugar-cube relay. Behavioural SPICE model."
+description = "12 V coil 10 A SPDT sugar-cube relay; its terminals carry no maker numbers. Behavioural SPICE model."
 tags = ["electromechanical", "behavioural-model", "relay", "12V", "spdt", "10A"]
 designator_prefix = "K"
 

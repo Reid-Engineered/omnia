@@ -5,7 +5,7 @@
 .model OM_OPTO_LED D(IS=1e-18 N=1.75 RS=2.0 CJO=30p BV=6 IBV=10u)
 .model OM_OPTO_NPN NPN(IS=1e-14 BF=200 VAF=80 RC=2 RE=0.5 CJE=10p CJC=6p TF=2u)
 
-* CTR ~50% (4N25 / PC817A class)
+* CTR ~50% (PC817 rank below A)
 .subckt OM_OPTO_CTR50 a k e c
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0
@@ -15,7 +15,7 @@ Rbe b e 100k
 Riso k e 1e11
 .ends OM_OPTO_CTR50
 
-* CTR ~130% (PC817B / 4N35 / TLP521 class)
+* CTR ~130% (PC817B / TLP521 class)
 .subckt OM_OPTO_CTR130 a k e c
 Dled a n_sense OM_OPTO_LED
 Vsense n_sense k 0
@@ -44,3 +44,23 @@ Fctr e b Vsense 0.020
 Rbe b e 100k
 Riso k e 1e11
 .ends OM_OPTO_CTR400
+
+* CTR ~50% six-pin part with the phototransistor base brought out (4N25 / 4N35 class)
+.subckt OM_OPTO6_CTR50 a k e c b
+Dled a n_sense OM_OPTO_LED
+Vsense n_sense k 0
+Qout c b e OM_OPTO_NPN
+Fctr e b Vsense 0.0025
+Rbe b e 1e6
+Riso k e 1e11
+.ends OM_OPTO6_CTR50
+
+* CTR ~130% six-pin part with the phototransistor base brought out (4N25 / 4N35 class)
+.subckt OM_OPTO6_CTR130 a k e c b
+Dled a n_sense OM_OPTO_LED
+Vsense n_sense k 0
+Qout c b e OM_OPTO_NPN
+Fctr e b Vsense 0.0065
+Rbe b e 1e6
+Riso k e 1e11
+.ends OM_OPTO6_CTR130

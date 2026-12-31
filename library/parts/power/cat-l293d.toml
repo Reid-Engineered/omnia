@@ -3,28 +3,28 @@ schema = 1
 id = "l293d"
 name = "L293D"
 category = "Motor & Power Drivers"
-description = "Quadruple half-H motor driver (600 mA/ch, 4.5-36 V). Behavioural SPICE macromodel."
+description = "Quadruple half-H motor driver (600 mA/ch, 4.5-36 V). Whole 16-pin package. Behavioural SPICE macromodel."
 tags = ["driver", "power", "behavioural-model", "motor-driver", "h-bridge"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-Omnia-Driver"
+builtin = "IC-Omnia-DIP16"
 default = true
 
 [[pins]]
 number = "1"
-name = "in1"
+name = "en1,2"
 role = "input"
 
 [[pins]]
 number = "2"
-name = "in2"
+name = "1a"
 role = "input"
 
 [[pins]]
 number = "3"
-name = "vcc"
-role = "power"
+name = "1y"
+role = "output"
 
 [[pins]]
 number = "4"
@@ -33,20 +33,70 @@ role = "ground"
 
 [[pins]]
 number = "5"
-name = "out1"
-role = "output"
+name = "gnd"
+role = "ground"
 
 [[pins]]
 number = "6"
-name = "out2"
+name = "2y"
 role = "output"
+
+[[pins]]
+number = "7"
+name = "2a"
+role = "input"
+
+[[pins]]
+number = "8"
+name = "vcc2"
+role = "power"
+
+[[pins]]
+number = "9"
+name = "en3,4"
+role = "input"
+
+[[pins]]
+number = "10"
+name = "3a"
+role = "input"
+
+[[pins]]
+number = "11"
+name = "3y"
+role = "output"
+
+[[pins]]
+number = "12"
+name = "gnd"
+role = "ground"
+
+[[pins]]
+number = "13"
+name = "gnd"
+role = "ground"
+
+[[pins]]
+number = "14"
+name = "4y"
+role = "output"
+
+[[pins]]
+number = "15"
+name = "4a"
+role = "input"
+
+[[pins]]
+number = "16"
+name = "vcc1"
+role = "power"
 
 [sim]
 kind = "subckt"
-file = "models/passives/specialized-passives.lib"
-entry = "OM_HBRIDGE_DRV"
-pins = ["1", "2", "3", "4", "5", "6"]
+file = "models/power/drivers.lib"
+entry = "OM_DRV_L293D"
+pins = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"]
 
 [license]
 spdx = "CC0-1.0"
-source = "models/passives/specialized-passives.lib"
+source = "models/power/drivers.lib"

@@ -1,9 +1,13 @@
 * SPDX-License-Identifier: CC0-1.0
 * Original behavioural operational amplifier and comparator macromodels (authored for Omnia).
-* Compatible with ngspice and RIS-C; uses R, C, E, G, D, Q, S primitives only.
+* Op-amp load current is not reflected in the supply pins, comparator load current is.
+* Compatible with ngspice and RIS-C; uses R, C, E, G, D, M, V and I primitives only.
+*
+* The gain node is clamped a fixed headroom inside each supply. Vhi and Vlo hold that headroom
+* plus 0.32 V, which is the most a clamp diode drops, so an overdriven output stays inside its
+* supplies at any supply voltage.
 
-.model OM_OA_CLAMP D(IS=1e-12 N=1 RS=1)
-.model OM_CMP_OUT_NPN NPN(IS=1e-14 BF=120 VAF=80 RC=5 RE=0.5 CJE=6p CJC=3p)
+.model OM_OA_CLAMP D(IS=1e-12 N=0.5 RS=1)
 
 * Single-supply dual/quad bipolar op-amp (LM358 / LM324 class: AOL=100k, GBW=1 MHz, Rin=2 MOhm)
 .subckt OM_OPAMP_LM358 inp inn vcc vee out
@@ -15,8 +19,8 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
 Cgain gain mid 159.15e-12
-Ehi vhi mid vcc mid 0.88
-Elo vlo mid vee mid 0.99
+Vhi vcc vhi 1.72
+Vlo vlo vee 0.34
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -33,8 +37,8 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 1e-3
 Rgain gain mid 2e8
 Cgain gain mid 159.15e-12
-Ehi vhi mid vcc mid 0.82
-Elo vlo mid vee mid 0.82
+Vhi vcc vhi 1.82
+Vlo vlo vee 1.82
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -51,8 +55,8 @@ Ricm2 inn mid 1e12
 G1 mid gain inp inn 1e-3
 Rgain gain mid 2e8
 Cgain gain mid 53.05e-12
-Ehi vhi mid vcc mid 0.88
-Elo vlo mid vee mid 0.88
+Vhi vcc vhi 1.82
+Vlo vlo vee 1.82
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -69,8 +73,8 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 2e-3
 Rgain gain mid 5e7
 Cgain gain mid 31.83e-12
-Ehi vhi mid vcc mid 0.87
-Elo vlo mid vee mid 0.87
+Vhi vcc vhi 1.82
+Vlo vlo vee 1.82
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -87,8 +91,8 @@ Ricm2 inn mid 1e12
 G1 mid gain inp inn 1e-3
 Rgain gain mid 1e8
 Cgain gain mid 53.05e-12
-Ehi vhi mid vcc mid 0.99
-Elo vlo mid vee mid 0.99
+Vhi vcc vhi 0.34
+Vlo vlo vee 0.34
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -105,8 +109,8 @@ Ricm2 inn mid 1e9
 G1 mid gain inp inn 5e-3
 Rgain gain mid 1e7
 Cgain gain mid 15.92e-12
-Ehi vhi mid vcc mid 0.90
-Elo vlo mid vee mid 0.90
+Vhi vcc vhi 0.35
+Vlo vlo vee 0.35
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
@@ -123,33 +127,80 @@ Ricm2 inn mid 1e10
 G1 mid gain inp inn 1e-3
 Rgain gain mid 4e8
 Cgain gain mid 265.26e-12
-Ehi vhi mid vcc mid 0.85
-Elo vlo mid vee mid 0.85
+Vhi vcc vhi 1.82
+Vlo vlo vee 1.82
 Dcp gain vhi OM_OA_CLAMP
 Dcn vlo gain OM_OA_CLAMP
 Eout out_int mid gain mid 1.0
 Rout out_int out 50
 .ends OM_OPAMP_PREC
 
-* Open-collector 3-pin comparator (LM393 / LM339 / LM311 / LM2903 class; pulls low when inn > inp)
-.model OM_CMP_SW SW(RON=12 ROFF=1e8 VT=0.0 VH=0.002)
-.subckt OM_COMP_OC inp inn out
+* Comparators: pins (inp, inn, vcc, vee, out). A linear gain stage drives level-1 MOSFET
+* outputs, so the output changes over smoothly within about 1 mV of balance. The sink path runs
+* through a second transistor that only conducts while the part is powered. A 500 ns start-up
+* offset lets oscillators leave their balance point.
+.model OM_CMP_N0 NMOS(LEVEL=1 VTO=0.0 KP=2 LAMBDA=0)
+.model OM_CMP_PWR NMOS(LEVEL=1 VTO=1.0 KP=8m LAMBDA=0.02)
+
+* Open-collector comparator (LM393 / LM339 / LM2903 class): sinks to vee when inn > inp
+.subckt OM_COMP_OC inp inn vcc vee out
 Rin inp inn 1e7
-Ricm1 inp 0 1e9
-Ricm2 inn 0 1e9
-S1 out 0 inn inp OM_CMP_SW
-Cout out 0 5p
+Ricm1 inp vee 1e9
+Ricm2 inn vee 1e9
+Rq vcc vee 12k
+Gd vee g inn inp 5m
+Rg g vee 1k
+Cg g vee 200p
+Ik vee g PULSE(0 20u 0 5n 5n 500n 1e6)
+M1 out g x vee OM_CMP_N0 W=1u L=1u
+M2 x vcc vee vee OM_CMP_PWR W=1u L=1u
+Rx x vee 1e6
 .ends OM_COMP_OC
 
-* Push-pull 3-pin comparator (MCP6541 / TLV3701 / MAX9030 class; outputs 5 V high / 0 V low)
-.model OM_CMP_PP_HI SW(RON=25 ROFF=1e8 VT=0.0 VH=0.003)
-.model OM_CMP_PP_LO SW(RON=25 ROFF=1e8 VT=0.0 VH=0.003)
-.subckt OM_COMP_PP inp inn out
+* Push-pull comparator (TLC3702 / TLV3701 / MCP6541 class): swings between vee and vcc
+.subckt OM_COMP_PP inp inn vcc vee out
 Rin inp inn 1e10
-Ricm1 inp 0 1e10
-Ricm2 inn 0 1e10
-Vref vhi 0 5.0
-Shi vhi out inp inn OM_CMP_PP_HI
-Slo out 0 inn inp OM_CMP_PP_LO
-Cout out 0 5p
+Ricm1 inp vee 1e10
+Ricm2 inn vee 1e10
+Rq vcc vee 1e6
+Gu out gh inp inn 5m
+Ru gh out 1k
+Cu gh out 200p
+Rhi vcc y1 40
+M1 y1 gh out out OM_CMP_N0 W=1u L=1u
+Gd vee g inn inp 5m
+Rg g vee 1k
+Cg g vee 200p
+Ik vee g PULSE(0 20u 0 5n 5n 500n 1e6)
+M2 out g x vee OM_CMP_N0 W=1u L=1u
+M3 x vcc vee vee OM_CMP_PWR W=1u L=1u
+Rx x vee 1e6
 .ends OM_COMP_PP
+
+* LM311 / LT1011: pins (emit, inp, inn, vee, bal, strb, col, vcc)
+* The output transistor sits between the open COL and EMIT pins. Pulling STRB below the middle
+* of the supply switches the output off; left open, STRB is inactive.
+.subckt OM_COMP_311 emit inp inn vee bal strb col vcc
+Rin inp inn 1e7
+Ricm1 inp vee 1e9
+Ricm2 inn vee 1e9
+Rq vcc vee 6k
+Rbal vcc bal 10k
+Rstrb vcc strb 10k
+Emid mid vee vcc vee 0.5
+* Three transistors in series: input balance, strobe and supply. Their gate drives ride on EMIT.
+Gd emit g1 inn inp 5m
+Rg1 g1 emit 1k
+Cg1 g1 emit 200p
+Ik emit g1 PULSE(0 20u 0 5n 5n 500n 1e6)
+Gst emit g2 strb mid 1m
+Rg2 g2 emit 1k
+Gpw emit g3 vcc vee 1m
+Rg3 g3 emit 1k
+M1 col g1 n1 emit OM_CMP_N0 W=1u L=1u
+M2 n1 g2 n2 emit OM_CMP_N0 W=1u L=1u
+M3 n2 g3 emit emit OM_CMP_PWR W=1.5u L=1u
+Rn1 n1 emit 1e6
+Rn2 n2 emit 1e6
+Rcol col emit 1e8
+.ends OM_COMP_311

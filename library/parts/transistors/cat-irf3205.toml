@@ -3,20 +3,20 @@ schema = 1
 id = "irf3205"
 name = "IRF3205"
 category = "Transistors"
-description = "55 V 110 A ultra-low-Rds power N-channel MOSFET. Generic Level-1 SPICE approximation."
+description = "55 V 110 A ultra-low-Rds power N-channel MOSFET (TO-220). Generic Level-1 SPICE approximation."
 tags = ["mosfet", "n-channel", "fet", "transistor", "approximate-model", "IRF3205", "high-current", "power"]
 designator_prefix = "M"
 
 [symbol]
-builtin = "Transistor-COM-MOSFET-N-Enhancement"
+builtin = "Transistor-COM-MOSFET-N-Enhancement-Pkg-GDS"
 
 [[pins]]
-number = "1"
+number = "2"
 name = "d"
 role = "passive"
 
 [[pins]]
-number = "2"
+number = "1"
 name = "g"
 role = "input"
 
@@ -29,7 +29,7 @@ role = "passive"
 kind = "subckt"
 file = "models/transistors/mosfet-families.lib"
 entry = "OM_NMOS_PWR_STD"
-pins = ["1", "2", "3"]
+pins = ["2", "1", "3"]
 
 [license]
 spdx = "CC0-1.0"

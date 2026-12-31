@@ -12,12 +12,12 @@ builtin = "Transistor-COM-Darlington-PNP"
 default = true
 
 [[pins]]
-number = "1"
+number = "2"
 name = "c"
 role = "passive"
 
 [[pins]]
-number = "2"
+number = "1"
 name = "b"
 role = "input"
 
@@ -30,7 +30,7 @@ role = "passive"
 kind = "subckt"
 file = "models/transistors/bjt-families.lib"
 entry = "OM_DARL_PNP_PWR"
-pins = ["1", "2", "3"]
+pins = ["2", "1", "3"]
 
 [license]
 spdx = "CC0-1.0"

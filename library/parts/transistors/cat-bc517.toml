@@ -8,7 +8,8 @@ tags = ["transistor", "bjt", "behavioural-model", "darlington", "npn", "TO-92"]
 designator_prefix = "Q"
 
 [symbol]
-builtin = "Transistor-COM-Darlington-NPN"
+builtin = "Transistor-COM-Darlington-NPN-Pkg-CBE"
+default = true
 
 [[pins]]
 number = "1"

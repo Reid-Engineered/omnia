@@ -462,19 +462,29 @@ fn uinv12_toolbox_header_pane_tabs_then_inspector_between_toolbar_and_sheet(
         cx.update(|window, cx| inspector.read(cx).holds_focus(window, cx))
     };
 
-    // 1. An empty Inspector has only its button: toolbar, the seven stops, then the sheet.
+    // 1. An empty Inspector has only its button: toolbar, the seven stops, then the sheet. The
+    // toolbar's own stops are the enabled ones, in order, and nothing comes between them and the
+    // Toolbox.
+    let (expected, _) = collect_expected_tab_stops(&h, cx);
+    let first = expected
+        .iter()
+        .position(|(_, handle)| *handle == analysis)
+        .expect("analysis stop");
+    let sheet = expected
+        .iter()
+        .position(|(name, _)| *name == "sheet")
+        .expect("sheet stop");
     cx.update(|window, cx| window.focus(&analysis, cx));
     cx.run_until_parked();
-    let mut reached = false;
-    for _ in 0..40 {
+    for (name, stop) in &expected[first + 1..sheet] {
         press(cx, "tab");
-        assert!(!h.sheet_focused(cx), "the Toolbox comes before the sheet");
-        if h.focused(&stops[0], cx) {
-            reached = true;
-            break;
-        }
+        assert!(h.focused(stop, cx), "toolbar stop {name}");
     }
-    assert!(reached, "Tab from the toolbar reaches the close button");
+    press(cx, "tab");
+    assert!(
+        h.focused(&stops[0], cx),
+        "Tab from the last toolbar stop reaches the close button"
+    );
     for (n, stop) in stops.iter().enumerate().skip(1) {
         press(cx, "tab");
         assert!(h.focused(stop, cx), "stop {n}");

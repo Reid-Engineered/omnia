@@ -29,7 +29,7 @@ role = "power"
 [sim]
 kind = "subckt"
 file = "models/power/regulators.lib"
-entry = "OM_REG_POS_5V"
+entry = "OM_REG_78_5V"
 pins = ["1", "2", "3"]
 
 [license]

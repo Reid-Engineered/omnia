@@ -1,6 +1,6 @@
 * SPDX-License-Identifier: CC0-1.0
-* Original behavioural specialized passive and driver models (authored for Omnia).
-* Includes ESR capacitors, BVD quartz crystals, fuses, MOV varistors and power drivers.
+* Original behavioural specialized passive models (authored for Omnia).
+* Includes ESR capacitors, BVD quartz crystals, fuses and MOV varistors.
 
 * Polarized / MLCC capacitors with realistic ESR and leakage resistance: pins (pos, neg)
 .subckt OM_CAP_10U_ESR pos neg
@@ -174,40 +174,3 @@ D2 b mid OM_MOV_470V
 R1 mid a 1e9
 R2 mid b 1e9
 .ends OM_VARISTOR_470V
-
-* Power & motor driver behavioural macromodels: pins (in1, in2, vcc, gnd, out1, out2)
-.model OM_DRV_SW_HI SW(RON=0.8 ROFF=1e8 VT=2.0 VH=0.2)
-.model OM_DRV_SW_LO SW(RON=0.8 ROFF=1e8 VT=-2.0 VH=0.2)
-
-* Dual half-bridge / H-bridge motor driver (L293D / L298N / DRV8833 / L9110S class)
-.subckt OM_HBRIDGE_DRV in1 in2 vcc gnd out1 out2
-Rin1 in1 gnd 100k
-Rin2 in2 gnd 100k
-Rq vcc gnd 5k
-S1h vcc out1 in1 gnd OM_DRV_SW_HI
-S1l out1 gnd gnd in1 OM_DRV_SW_LO
-S2h vcc out2 in2 gnd OM_DRV_SW_HI
-S2l out2 gnd gnd in2 OM_DRV_SW_LO
-.ends OM_HBRIDGE_DRV
-
-* Dual low-side open-collector Darlington sink driver (ULN2003A / ULN2803A class)
-.subckt OM_SINK_DRV in1 in2 vcc gnd out1 out2
-Rin1 in1 gnd 10k
-Rin2 in2 gnd 10k
-Rq vcc gnd 1e6
-S1 out1 gnd in1 gnd OM_DRV_SW_HI
-S2 out2 gnd in2 gnd OM_DRV_SW_HI
-Rpu1 vcc out1 1e8
-Rpu2 vcc out2 1e8
-.ends OM_SINK_DRV
-
-* Dual MOSFET gate driver (TC4420 / TC4427 / MCP1407 / IR2110 class)
-.subckt OM_GATE_DRV in1 in2 vcc gnd out1 out2
-Rin1 in1 gnd 100k
-Rin2 in2 gnd 100k
-Rq vcc gnd 2k
-S1h vcc out1 in1 gnd OM_DRV_SW_HI
-S1l out1 gnd gnd in1 OM_DRV_SW_LO
-S2h vcc out2 in2 gnd OM_DRV_SW_HI
-S2l out2 gnd gnd in2 OM_DRV_SW_LO
-.ends OM_GATE_DRV

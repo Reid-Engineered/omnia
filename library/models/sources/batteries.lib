@@ -68,19 +68,23 @@ Vemf n1 neg 12.6
 Rint pos n1 0.02
 .ends OM_BATT_SLA_12V
 
-* Photovoltaic solar cell (nominal sunlight: Isc + diode knee + series R)
-.model OM_PV_DIODE D(IS=1e-9 N=10 RS=0.5)
+* Photovoltaic panels in full sun: short-circuit current, one diode for the whole series string,
+* and shunt and series resistance.
+.model OM_PV_5V D(IS=1e-9 N=11.5 RS=0.5)
+.model OM_PV_6V D(IS=1e-9 N=13 RS=0.5)
 
+* 5 V 100 mA panel: 5.5 V open circuit
 .subckt OM_SOLAR_5V pos neg
 Iph neg n1 0.10
-D1 n1 neg OM_PV_DIODE
+D1 n1 neg OM_PV_5V
 Rsh n1 neg 1k
 Rs n1 pos 2.0
 .ends OM_SOLAR_5V
 
+* 6 V 1 W panel: 6.5 V open circuit, 200 mA short circuit
 .subckt OM_SOLAR_6V pos neg
 Iph neg n1 0.20
-D1 n1 neg OM_PV_DIODE
+D1 n1 neg OM_PV_6V
 Rsh n1 neg 1k
 Rs n1 pos 1.2
 .ends OM_SOLAR_6V

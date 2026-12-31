@@ -3,7 +3,7 @@ schema = 1
 id = "sma-rf"
 name = "SMA RF Connector"
 category = "Connectors"
-description = "50 Ohm coaxial SMA RF jack (signal + shield). Schematic-only symbol and pinout."
+description = "50 Ohm coaxial SMA RF jack: pin 1 signal, pin 2 shield. Schematic-only symbol and pinout."
 tags = ["connector", "schematic-only", "rf", "coax", "sma"]
 designator_prefix = "J"
 

@@ -3,28 +3,29 @@ schema = 1
 id = "sn74lvc1g17"
 name = "SN74LVC1G17"
 category = "Logic Gates"
-description = "Single Schmitt-trigger buffer (3.3 V LVC). Behavioural SPICE gate model."
+description = "Single Schmitt-trigger buffer (3.3 V LVC). Behavioural SPICE model on a fixed internal 3.3 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "LVC", "3.3V", "buffer"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Logic-Buffer"
+builtin = "IC-COM-Schmitt"
+default = true
 
 [[pins]]
-number = "1"
+number = "2"
 name = "a"
 role = "input"
 
 [[pins]]
-number = "2"
+number = "4"
 name = "y"
 role = "output"
 
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_GATE_BUF_3V3"
-pins = ["1", "2"]
+entry = "OM_GATE_SCHMITT_BUF_3V3"
+pins = ["2", "4"]
 
 [license]
 spdx = "CC0-1.0"

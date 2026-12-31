@@ -3,7 +3,7 @@ schema = 1
 id = "lm2940-5.0"
 name = "LM2940CT-5.0"
 category = "Voltage Regulators"
-description = "+5.0 V 1 A automotive low-dropout regulator. Behavioural SPICE macromodel."
+description = "+5.0 V 1 A automotive low-dropout regulator (TO-220). Behavioural SPICE macromodel."
 tags = ["regulator", "linear", "power", "behavioural-model", "LDO", "5V", "automotive"]
 designator_prefix = "U"
 
@@ -28,7 +28,7 @@ role = "power"
 [sim]
 kind = "subckt"
 file = "models/power/regulators.lib"
-entry = "OM_REG_POS_5V"
+entry = "OM_REG_2940_5V"
 pins = ["1", "2", "3"]
 
 [license]

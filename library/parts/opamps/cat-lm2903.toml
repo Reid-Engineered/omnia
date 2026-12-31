@@ -3,12 +3,12 @@ schema = 1
 id = "lm2903"
 name = "LM2903"
 category = "Comparators"
-description = "Automotive dual open-collector comparator. Behavioural SPICE macromodel."
+description = "Automotive dual open-collector comparator. Shows comparator A of 2 (8-pin package). Needs a supply on V+ and V-. Behavioural SPICE macromodel."
 tags = ["comparator", "analog", "behavioural-model", "open-collector", "dual"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Comparator"
+builtin = "IC-Omnia-Comparator"
 
 [[pins]]
 number = "3"
@@ -21,6 +21,16 @@ name = "in-"
 role = "input"
 
 [[pins]]
+number = "8"
+name = "v+"
+role = "power"
+
+[[pins]]
+number = "4"
+name = "v-"
+role = "power"
+
+[[pins]]
 number = "1"
 name = "out"
 role = "output"
@@ -29,7 +39,7 @@ role = "output"
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
 entry = "OM_COMP_OC"
-pins = ["3", "2", "1"]
+pins = ["3", "2", "8", "4", "1"]
 
 [license]
 spdx = "CC0-1.0"

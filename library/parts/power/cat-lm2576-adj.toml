@@ -3,8 +3,8 @@ schema = 1
 id = "lm2576-adj"
 name = "LM2576-ADJ"
 category = "Switching Regulators"
-description = "Adjustable 3 A 52 kHz step-down buck converter. Averaged behavioural SPICE model."
-tags = ["smps", "dcdc", "regulator", "power", "behavioural-model", "buck", "adjustable"]
+description = "Adjustable 3 A 52 kHz step-down buck converter (TO-220-5). Schematic-only symbol and pinout."
+tags = ["smps", "dcdc", "regulator", "power", "schematic-only", "buck", "adjustable"]
 designator_prefix = "U"
 
 [symbol]
@@ -17,25 +17,26 @@ role = "power"
 
 [[pins]]
 number = "2"
-name = "gnd"
-role = "ground"
+name = "out"
+role = "power"
 
 [[pins]]
 number = "3"
-name = "out"
-role = "power"
+name = "gnd"
+role = "ground"
 
 [[pins]]
 number = "4"
 name = "fb"
 role = "input"
 
+[[pins]]
+number = "5"
+name = "on/off"
+role = "input"
+
 [sim]
-kind = "subckt"
-file = "models/power/regulators.lib"
-entry = "OM_BUCK_ADJ"
-pins = ["1", "2", "3", "4"]
+kind = "none"
 
 [license]
 spdx = "CC0-1.0"
-source = "models/power/regulators.lib"

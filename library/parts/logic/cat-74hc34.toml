@@ -3,7 +3,7 @@ schema = 1
 id = "74hc34"
 name = "74HC34"
 category = "Logic Gates"
-description = "Hex non-inverting buffer gate (5 V CMOS). Behavioural SPICE gate model."
+description = "Hex non-inverting buffer gate (5 V CMOS). Shows gate 1 of 6. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "74HC", "buffer"]
 designator_prefix = "U"
 

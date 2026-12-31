@@ -3,12 +3,12 @@ schema = 1
 id = "mcp6541"
 name = "MCP6541"
 category = "Comparators"
-description = "1.6 V push-pull sub-microamp comparator. Behavioural SPICE macromodel."
+description = "1.6 V push-pull sub-microamp comparator. 8-pin package. Needs a supply on V+ and V-. Behavioural SPICE macromodel."
 tags = ["comparator", "analog", "behavioural-model", "push-pull", "cmos"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Comparator"
+builtin = "IC-Omnia-Comparator-Pkg-Single8"
 
 [[pins]]
 number = "3"
@@ -21,7 +21,17 @@ name = "in-"
 role = "input"
 
 [[pins]]
-number = "1"
+number = "7"
+name = "v+"
+role = "power"
+
+[[pins]]
+number = "4"
+name = "v-"
+role = "power"
+
+[[pins]]
+number = "6"
 name = "out"
 role = "output"
 
@@ -29,7 +39,7 @@ role = "output"
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
 entry = "OM_COMP_PP"
-pins = ["3", "2", "1"]
+pins = ["3", "2", "7", "4", "6"]
 
 [license]
 spdx = "CC0-1.0"

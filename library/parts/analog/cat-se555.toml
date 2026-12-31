@@ -11,13 +11,28 @@ designator_prefix = "U"
 builtin = "IC-Omnia-Timer555"
 
 [[pins]]
-number = "8"
-name = "vcc"
-role = "power"
+number = "1"
+name = "gnd"
+role = "ground"
+
+[[pins]]
+number = "2"
+name = "trig"
+role = "input"
+
+[[pins]]
+number = "3"
+name = "out"
+role = "output"
 
 [[pins]]
 number = "4"
 name = "rst"
+role = "input"
+
+[[pins]]
+number = "5"
+name = "ctrl"
 role = "input"
 
 [[pins]]
@@ -26,29 +41,14 @@ name = "thr"
 role = "input"
 
 [[pins]]
-number = "2"
-name = "trig"
-role = "input"
-
-[[pins]]
 number = "7"
 name = "dis"
 role = "output"
 
 [[pins]]
-number = "3"
-name = "out"
-role = "output"
-
-[[pins]]
-number = "5"
-name = "ctrl"
-role = "input"
-
-[[pins]]
-number = "1"
-name = "gnd"
-role = "ground"
+number = "8"
+name = "vcc"
+role = "power"
 
 [sim]
 kind = "subckt"

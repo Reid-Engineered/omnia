@@ -3,12 +3,12 @@ schema = 1
 id = "ad8051"
 name = "AD8051"
 category = "Op-Amps"
-description = "Low-cost 110 MHz high-speed rail-to-rail op-amp. Behavioural SPICE macromodel."
+description = "Low-cost 110 MHz high-speed rail-to-rail op-amp. 8-pin package; offset-trim pins are not shown. Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "high-speed", "video"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-OpAmp"
+builtin = "IC-COM-OpAmp-Pkg-Single8"
 
 [[pins]]
 number = "3"
@@ -21,12 +21,7 @@ name = "in-"
 role = "input"
 
 [[pins]]
-number = "1"
-name = "out"
-role = "output"
-
-[[pins]]
-number = "8"
+number = "7"
 name = "v+"
 role = "power"
 
@@ -35,14 +30,19 @@ number = "4"
 name = "v-"
 role = "power"
 
+[[pins]]
+number = "6"
+name = "out"
+role = "output"
+
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
 entry = "OM_OPAMP_HSPEED"
-pins = ["3", "2", "8", "4", "1"]
+pins = ["3", "2", "7", "4", "6"]
 
 [sim.supply]
-pins = ["8", "4"]
+pins = ["7", "4"]
 implicit = ["5", "-5"]
 
 [license]

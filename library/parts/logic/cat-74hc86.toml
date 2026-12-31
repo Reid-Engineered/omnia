@@ -3,7 +3,7 @@ schema = 1
 id = "74hc86"
 name = "74HC86"
 category = "Logic Gates"
-description = "Quad 2-input XOR gate (5 V CMOS). Behavioural SPICE gate model."
+description = "Quad 2-input XOR gate (5 V CMOS). Shows gate 1 of 4. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "74HC", "XOR", "cmos"]
 designator_prefix = "U"
 

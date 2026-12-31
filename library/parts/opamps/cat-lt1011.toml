@@ -3,33 +3,58 @@ schema = 1
 id = "lt1011"
 name = "LT1011"
 category = "Comparators"
-description = "Precision fast open-collector comparator. Behavioural SPICE macromodel."
+description = "Precision fast open-collector comparator with strobe. Whole 8-pin package; pin 1 is the output transistor's emitter. Behavioural SPICE macromodel."
 tags = ["comparator", "analog", "behavioural-model", "open-collector", "precision"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Comparator"
+builtin = "IC-Omnia-DIP8"
 
 [[pins]]
-number = "3"
+number = "1"
+name = "emit"
+role = "passive"
+
+[[pins]]
+number = "2"
 name = "in+"
 role = "input"
 
 [[pins]]
-number = "2"
+number = "3"
 name = "in-"
 role = "input"
 
 [[pins]]
-number = "1"
+number = "4"
+name = "v-"
+role = "power"
+
+[[pins]]
+number = "5"
+name = "bal"
+role = "input"
+
+[[pins]]
+number = "6"
+name = "strobe"
+role = "input"
+
+[[pins]]
+number = "7"
 name = "out"
 role = "output"
+
+[[pins]]
+number = "8"
+name = "v+"
+role = "power"
 
 [sim]
 kind = "subckt"
 file = "models/opamps/opamp-families.lib"
-entry = "OM_COMP_OC"
-pins = ["3", "2", "1"]
+entry = "OM_COMP_311"
+pins = ["1", "2", "3", "4", "5", "6", "7", "8"]
 
 [license]
 spdx = "CC0-1.0"

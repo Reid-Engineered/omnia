@@ -3,20 +3,21 @@ schema = 1
 id = "sn74lvc1g04"
 name = "SN74LVC1G04"
 category = "Logic Gates"
-description = "Single inverter gate (3.3 V LVC). Behavioural SPICE gate model."
+description = "Single inverter gate (3.3 V LVC). Behavioural SPICE model on a fixed internal 3.3 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "LVC", "3.3V", "NOT"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Logic-Inverter"
+builtin = "IC-COM-Logic-Inverter-Pkg-SOT23-5"
+default = true
 
 [[pins]]
-number = "1"
+number = "2"
 name = "a"
 role = "input"
 
 [[pins]]
-number = "2"
+number = "4"
 name = "y"
 role = "output"
 
@@ -24,7 +25,7 @@ role = "output"
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
 entry = "OM_GATE_INV_3V3"
-pins = ["1", "2"]
+pins = ["2", "4"]
 
 [license]
 spdx = "CC0-1.0"

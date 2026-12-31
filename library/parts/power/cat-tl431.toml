@@ -3,26 +3,27 @@ schema = 1
 id = "tl431"
 name = "TL431"
 category = "Voltage Regulators"
-description = "2.495 V programmable precision shunt reference. Behavioural SPICE macromodel."
+description = "2.495 V programmable precision shunt reference (TO-92). Behavioural SPICE macromodel."
 tags = ["regulator", "linear", "power", "behavioural-model", "reference", "shunt", "TL431"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "Regulator-Omnia-3Pin"
+builtin = "Reference-Omnia-Shunt"
+default = true
 
 [[pins]]
 number = "1"
-name = "k"
-role = "passive"
-
-[[pins]]
-number = "2"
 name = "ref"
 role = "input"
 
 [[pins]]
-number = "3"
+number = "2"
 name = "a"
+role = "passive"
+
+[[pins]]
+number = "3"
+name = "k"
 role = "passive"
 
 [sim]

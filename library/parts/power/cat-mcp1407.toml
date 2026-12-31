@@ -3,27 +3,27 @@ schema = 1
 id = "mcp1407"
 name = "MCP1407"
 category = "Motor & Power Drivers"
-description = "6 A high-speed power MOSFET driver. Behavioural SPICE macromodel."
+description = "6 A high-speed non-inverting power MOSFET driver. Whole 8-pin package. Behavioural SPICE macromodel."
 tags = ["driver", "power", "behavioural-model", "gate-driver", "mosfet"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-Omnia-Driver"
+builtin = "IC-Omnia-DIP8"
 
 [[pins]]
 number = "1"
-name = "in1"
-role = "input"
+name = "vdd"
+role = "power"
 
 [[pins]]
 number = "2"
-name = "in2"
+name = "in"
 role = "input"
 
 [[pins]]
 number = "3"
-name = "vcc"
-role = "power"
+name = "nc"
+role = "no_connect"
 
 [[pins]]
 number = "4"
@@ -32,20 +32,30 @@ role = "ground"
 
 [[pins]]
 number = "5"
-name = "out1"
-role = "output"
+name = "gnd"
+role = "ground"
 
 [[pins]]
 number = "6"
-name = "out2"
+name = "out"
 role = "output"
+
+[[pins]]
+number = "7"
+name = "out"
+role = "output"
+
+[[pins]]
+number = "8"
+name = "vdd"
+role = "power"
 
 [sim]
 kind = "subckt"
-file = "models/passives/specialized-passives.lib"
-entry = "OM_GATE_DRV"
-pins = ["1", "2", "3", "4", "5", "6"]
+file = "models/power/drivers.lib"
+entry = "OM_DRV_TC4420"
+pins = ["1", "2", "4", "5", "6", "7", "8"]
 
 [license]
 spdx = "CC0-1.0"
-source = "models/passives/specialized-passives.lib"
+source = "models/power/drivers.lib"

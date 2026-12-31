@@ -184,23 +184,31 @@ fn build_embedded_10k(seed: u64, with_baseline: bool) -> (Doc, Option<Doc>) {
     let base_doc = generate(StressSheet::Parts10k, seed);
     let occurring: BTreeSet<SymbolId> = base_doc.parts().map(|(_, p)| p.symbol).collect();
 
-    // (1) Default built-in catalog definition for each symbol occurring in `Parts10k`, in
-    // `source_id` order, keeping `Embedded10k` fixed as extra catalog variants are added
-    // (`parts-plan.md` "Stress sheets stay fixed").
+    // (1) The built-in catalog definitions whose symbol occurred in `Parts10k` when `PB4` and
+    // `PB5` were recorded. The list is fixed, so the workload and its recorded numbers stay
+    // comparable as the catalog grows (`parts-plan.md` "Stress sheets stay fixed").
+    const BASE_PARTS: [&str; 8] = [
+        "capacitor",
+        "diode-signal",
+        "ground",
+        "opamp-generic",
+        "opamp-gp",
+        "opamp-jfet",
+        "potentiometer",
+        "resistor",
+    ];
     let catalog = Catalog::builtin();
     let mut base_defs: Vec<(String, Arc<str>, Arc<EmbeddedPartDef>)> = Vec::new();
-    for &symbol in &occurring {
-        if let Some(def) = catalog.default_for_symbol(symbol) {
-            let embedded = catalog
-                .to_embedded(&def.source_id)
-                .expect("built-in default catalog entry embeds");
-            let id = def
-                .source_id
-                .strip_prefix("omnia:")
-                .unwrap_or(&def.source_id)
-                .to_owned();
-            base_defs.push((id, Arc::clone(&def.source_id), embedded));
-        }
+    for id in BASE_PARTS {
+        let source_id: Arc<str> = format!("omnia:{id}").into();
+        let embedded = catalog
+            .to_embedded(&source_id)
+            .expect("built-in catalog entry embeds");
+        assert!(
+            occurring.contains(&embedded.symbol),
+            "{id} does not occur in Parts10k"
+        );
+        base_defs.push((id.to_owned(), source_id, embedded));
     }
     base_defs.sort_by(|a, b| a.1.cmp(&b.1));
     assert!(
@@ -457,6 +465,30 @@ mod tests {
             assert_eq!(id_e, id_u);
             assert_eq!(wire_e, wire_u);
         }
+
+        // The 50 definitions are the eight recorded base parts in turn, whatever the catalog holds
+        // today. The stress-sheet fingerprints cover geometry and values, not definitions.
+        let base = [
+            "capacitor",
+            "diode-signal",
+            "ground",
+            "opamp-generic",
+            "opamp-gp",
+            "opamp-jfet",
+            "potentiometer",
+            "resistor",
+        ];
+        let mut expected: Vec<String> = (0..EMBEDDED_10K_DEF_COUNT)
+            .map(|i| format!("bench:{}-{i:02}", base[i % base.len()]))
+            .collect();
+        let mut actual: Vec<String> = pair_a
+            .embedded
+            .part_defs()
+            .map(|(_, def)| def.source_id.to_string())
+            .collect();
+        expected.sort();
+        actual.sort();
+        assert_eq!(actual, expected);
 
         // Mix of primitives, `.model` (diode-signal) and `.subckt` (opamp-generic).
         let mut primitives = 0usize;

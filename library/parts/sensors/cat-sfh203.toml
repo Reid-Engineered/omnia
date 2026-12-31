@@ -3,7 +3,7 @@ schema = 1
 id = "sfh203"
 name = "SFH203"
 category = "Sensors"
-description = "Fast 5 ns silicon PIN photodiode. Behavioural SPICE model."
+description = "Fast 5 ns silicon PIN photodiode, modelled in the dark. Behavioural SPICE model."
 tags = ["sensor", "behavioural-model", "photodiode", "fast"]
 designator_prefix = "D"
 

@@ -3,7 +3,7 @@ schema = 1
 id = "barrel-jack-5.5"
 name = "DC Barrel Jack 5.5x2.1mm"
 category = "Connectors"
-description = "Standard center-positive DC power barrel jack. Schematic-only symbol and pinout."
+description = "Center-positive DC power barrel jack: pin 1 center, pin 2 sleeve. The sleeve switch contact is not shown. Schematic-only symbol and pinout."
 tags = ["connector", "schematic-only", "dc-jack", "barrel", "power"]
 designator_prefix = "J"
 

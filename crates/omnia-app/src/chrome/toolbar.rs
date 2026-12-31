@@ -1820,6 +1820,19 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(h.saves.get(), 1, "disabled Save must not dispatch");
 
+        // The disabled place-strip button of a category with no symbol, and the disabled "In use"
+        // picker of an empty sheet, open nothing (UINV5).
+        for selector in ["toolbar-place-mcu", "toolbar-in-use"] {
+            let center = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_click(center, Modifiers::none());
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_, cx| h.toolbar.read(cx).picker().read(cx).open_popover()),
+            None
+        );
+        assert_eq!(h.saves.get(), 1);
+
         // Disabled run controls dispatch nothing (UINV5).
         let run_center = cx.debug_bounds("toolbar-simulate.run").unwrap().center();
         cx.simulate_click(run_center, Modifiers::none());

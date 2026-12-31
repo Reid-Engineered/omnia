@@ -3,28 +3,34 @@ schema = 1
 id = "74hc126"
 name = "74HC126"
 category = "Digital ICs"
-description = "Quad bus buffer with active-high 3-state outputs. Behavioural SPICE model."
+description = "Quad bus buffer with active-high 3-state enables. Shows buffer 1 of 4. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["digital", "ic", "behavioural-model", "buffer", "tri-state", "74HC"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Logic-Buffer"
+builtin = "Buffer-Omnia-EnableHigh"
+default = true
 
 [[pins]]
 number = "1"
-name = "a"
+name = "oe"
 role = "input"
 
 [[pins]]
 number = "2"
+name = "a"
+role = "input"
+
+[[pins]]
+number = "3"
 name = "y"
 role = "output"
 
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_GATE_BUF_5V"
-pins = ["1", "2"]
+entry = "OM_GATE_TRI_ENHIGH_5V"
+pins = ["1", "2", "3"]
 
 [license]
 spdx = "CC0-1.0"

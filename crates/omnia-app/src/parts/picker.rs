@@ -260,6 +260,13 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Regulates or clamps reverse voltage",
     ),
     part(
+        "Diode-Omnia-SeriesPair",
+        "diodes",
+        "Dual diode (series)",
+        None,
+        "Two diodes in series with a centre tap",
+    ),
+    part(
         "Diode-COM-Photodiode",
         "diodes",
         "Photodiode",
@@ -358,7 +365,7 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Amplifies the difference of its inputs",
     ),
     part(
-        "IC-COM-Comparator",
+        "IC-Omnia-Comparator",
         "analog",
         "Comparator",
         None,
@@ -377,6 +384,20 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Optocoupler (NPN)",
         None,
         "Uses light to isolate input and output",
+    ),
+    part(
+        "Optocoupler-Omnia-NPN-Base",
+        "analog",
+        "Optocoupler (6-pin)",
+        None,
+        "Isolator with a phototransistor base pin",
+    ),
+    part(
+        "Reference-Omnia-Shunt",
+        "analog",
+        "Shunt reference",
+        None,
+        "Adjustable precision voltage reference",
     ),
     part(
         "IC-COM-Logic-AND",
@@ -442,25 +463,32 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Inverting gate with input hysteresis",
     ),
     part(
+        "IC-COM-Schmitt",
+        "logic",
+        "Schmitt buffer",
+        Some("Single-input"),
+        "Non-inverting gate with hysteresis",
+    ),
+    part(
+        "Buffer-Omnia-EnableLow",
+        "logic",
+        "Tri-state buffer (/OE)",
+        Some("Single-input"),
+        "Buffer enabled by a low level",
+    ),
+    part(
+        "Buffer-Omnia-EnableHigh",
+        "logic",
+        "Tri-state buffer (OE)",
+        Some("Single-input"),
+        "Buffer enabled by a high level",
+    ),
+    part(
         "IC-COM-FlipFlop-ClockedD",
         "logic",
         "D flip-flop",
         Some("Sequential"),
         "Edge-triggered 1-bit storage latch",
-    ),
-    part(
-        "IC-Omnia-Digital",
-        "logic",
-        "Digital IC",
-        Some("Sequential"),
-        "Counters, registers and multiplexers",
-    ),
-    part(
-        "IC-Omnia-MCU",
-        "mcu",
-        "Microcontroller",
-        None,
-        "Programmable MCU (schematic-only)",
     ),
     part(
         "Diode-COM-LED",
@@ -475,13 +503,6 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Indicator lamp",
         Some("Light"),
         "Incandescent panel indicator lamp",
-    ),
-    part(
-        "Display-Omnia-Module",
-        "indicators",
-        "Display module",
-        Some("Light"),
-        "OLED, LCD or 7-segment display",
     ),
     part(
         "Audio-COM-Buzzer",
@@ -524,6 +545,13 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         "Linear regulator",
         Some("Regulators"),
         "Fixed or adjustable voltage regulator",
+    ),
+    part(
+        "Regulator-Omnia-Enable",
+        "power",
+        "Regulator with enable",
+        Some("Regulators"),
+        "Linear regulator with an enable pin",
     ),
     part(
         "IC-Omnia-Switcher",
@@ -644,18 +672,58 @@ pub const SYMBOL_CATALOG: &[CatalogPart] = &[
         None,
         "Momentary tactile switch",
     ),
+    part(
+        "Switch-COM-Pushbutton-NC",
+        "switches",
+        "Pushbutton (NC)",
+        None,
+        "Opens its contact while pressed",
+    ),
 ];
 
+/// Symbols whose pins carry package numbers of one device rather than a function, so there is no
+/// generic part to place. They are listed for their display names only.
+const PACKAGE_SYMBOLS: &[CatalogPart] = &[
+    part(
+        "IC-Omnia-DIP8",
+        "analog",
+        "8-pin IC",
+        None,
+        "Numbered 8-pin package",
+    ),
+    part(
+        "IC-Omnia-DIP16",
+        "power",
+        "16-pin IC",
+        None,
+        "Numbered 16-pin package",
+    ),
+];
+
+/// The base symbol's name of a package variant (`<base>-Pkg-<package>`: the same drawing with
+/// that package's pin numbers, `PINV3`), or `name` itself.
+fn base_symbol_name(name: &str) -> &str {
+    name.split_once("-Pkg-").map_or(name, |(base, _)| base)
+}
+
+/// Whether `def` is placed only as a named catalog part, from the component browser, and not
+/// from the place strip or the Place menu.
+pub fn browser_only(def: &SymbolDef) -> bool {
+    base_symbol_name(def.name) != def.name
+        || PACKAGE_SYMBOLS.iter().any(|part| part.name == def.name)
+}
+
 /// The catalog row of `def` ([`SYMBOL_CATALOG`], else a "Miscellaneous" row under its
-/// library name), with its index for ordering.
+/// library name), with its index for ordering. A package variant has its base symbol's row.
 fn catalog_part(def: &SymbolDef) -> (usize, CatalogPart) {
     SYMBOL_CATALOG
         .iter()
+        .chain(PACKAGE_SYMBOLS)
         .enumerate()
-        .find(|(_, part)| part.name == def.name)
+        .find(|(_, part)| part.name == base_symbol_name(def.name))
         .map_or(
             (
-                SYMBOL_CATALOG.len(),
+                SYMBOL_CATALOG.len() + PACKAGE_SYMBOLS.len(),
                 CatalogPart {
                     name: def.name,
                     category: FALLBACK_CATEGORY,
@@ -725,7 +793,7 @@ fn by_label_then_id(a: (&str, SymbolId), b: (&str, SymbolId)) -> std::cmp::Order
 pub fn category_entries(library: &SymbolLibrary, category_id: &str) -> Vec<PickerEntry> {
     let mut entries: Vec<(usize, PickerEntry)> = library
         .iter()
-        .filter(|def| def.class != SymbolClass::Instrument)
+        .filter(|def| def.class != SymbolClass::Instrument && !browser_only(def))
         .filter_map(|def| {
             let (order, part) = catalog_part(def);
             (part.category == category_id).then_some((
@@ -1727,8 +1795,17 @@ mod tests {
                 .iter()
                 .filter(|part| part.name == def.name)
                 .count();
-            let expected = usize::from(def.class != SymbolClass::Instrument);
-            assert_eq!(rows, expected, "component-strip rows for {}", def.name);
+            let listed = def.class != SymbolClass::Instrument && !browser_only(def);
+            assert_eq!(
+                rows,
+                usize::from(listed),
+                "component-strip rows for {}",
+                def.name
+            );
+            // Every symbol has a display name, package variants their base symbol's.
+            if def.class != SymbolClass::Instrument {
+                assert_ne!(symbol_category(def).1, def.name);
+            }
         }
         for part in SYMBOL_CATALOG {
             let name = part.name;
@@ -1786,7 +1863,7 @@ mod tests {
             listed,
             library
                 .iter()
-                .filter(|def| def.class != SymbolClass::Instrument)
+                .filter(|def| def.class != SymbolClass::Instrument && !browser_only(def))
                 .count(),
         );
         let basic = &menu[1];
@@ -1812,7 +1889,7 @@ mod tests {
             .filter(|group| group.entries.is_empty())
             .map(|group| group.category.id)
             .collect();
-        assert!(empty.is_empty(), "all 12 categories populated: {empty:?}");
+        assert_eq!(empty, ["mcu"], "every other category has a symbol");
     }
 
     #[test]

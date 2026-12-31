@@ -715,16 +715,38 @@ amended decision:
   symbols without changing defaults. Their source ids derive from upstream device UUIDs
   and the gain group where needed. Names identify approximate simulation bindings. Device
   metadata and independently authored models are reviewed separately under `PK11`.
-- The expanded CC0 built-in catalog (`scripts/generate-cc0-catalog.py`, 575 additional parts
-  across 25 component families, bringing the built-in catalog to 631 definitions across 78
-  symbols) uses vendored MIT symbols (`vendor/electronic-symbols/SVG/`) and original Omnia
-  symbols (`crates/omnia-symbols/svg/`), with original `CC0-1.0` SPICE models under
-  `library/models/` (verified in both `ngspice` and `RIS-C`) and `SimClassification`
-  metadata (`Verified`, `Behavioural`, `Approximate`, `SchematicOnly`) surfaced in the
-  searchable Component Library Browser (`Place > Browse Components…`).
-  The browser has three columns: family, component (under the search field), and the selected
-  part's symbol, function and model. It shows only what every definition carries, so it has no
-  footprint, manufacturer or link field.
+- **Expanded CC0 built-in catalog** (added 2026-12-31, PR #426). `scripts/generate-cc0-catalog.py`
+  writes 494 parts, which bring the built-in catalog to 550 definitions in 24 families over 126
+  symbols. Symbols are vendored MIT artwork (`vendor/electronic-symbols/SVG/`) or original Omnia
+  artwork (`crates/omnia-symbols/svg/`); models are original `CC0-1.0` SPICE under
+  `library/models/`. 26 parts have no model (switching regulators, two bridge drivers, digital and
+  linear Hall sensors, connectors and instruments) and are classified `SchematicOnly`.
+  - *Pin numbers are the device's* (`PD5`, `PINV3`). A named device uses a symbol that carries its
+    package's pin numbers. Where a package numbers the same drawing differently, `pins.toml` has a
+    variant named `<base>-Pkg-<package>` that reuses the base artwork. A device whose pins no symbol
+    can show is left out of the catalog until it has one. That is why there are no
+    microcontrollers, displays, counters, shift registers, decoders or multiplexers.
+    `crates/omnia-parts/tests/pinouts.rs` compares every device of three or more pins with a
+    pinout table recorded from data sheets, separately from the generator.
+  - *One unit per symbol.* A part with several gates, comparators or amplifiers draws and simulates
+    the unit on its lowest pins.
+  - *Every model has a behaviour test.* `crates/omnia-sim/tests/support/catalog_behaviour.rs` wires
+    each modelled part by package pin number into a small circuit and checks what it does: an
+    amplifier's gain and output swing, a gate's truth table, a regulator's output, line and
+    current limit, a 555's period, a relay's pull-in. `omnia-sim-risc` and `omnia-sim-ngspice` run
+    the same table with the same limits, and a modelled part without a case fails the build.
+  - *Known limits.* The models are generic for a device class. Logic gates have no supply pins and
+    run from a fixed internal rail (5 V for 74HC, 74HCT and CD4000, 3.3 V for LVC, 3.5 V high level
+    for 74LS). Op-amp load current is not drawn from the supply pins. Sensors read a fixed ambient.
+    An operating point of a 555 shows its power-up reset state, with the output low. `RIS-C` can
+    fail to find the operating point of a network of many cascaded gates (about 1 in 60 random
+    networks of 4 to 12 gates in development); `ngspice` solved the ones that were compared.
+  - *Browser* (`Place > Browse Components…`). Three columns: family, component (under the search
+    field), and the selected part's symbol, function and model. It shows only what every definition
+    carries, so it has no footprint, manufacturer or link field. Tab cycles the fidelity filter, the
+    families, the search field, its Clear button and Place, and never leaves the browser
+    (`UINV12`, `UINV13`). Package-variant symbols are placed from here only; the place strip and
+    the Place menu list each base symbol once.
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress

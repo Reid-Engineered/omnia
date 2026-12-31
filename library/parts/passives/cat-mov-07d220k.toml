@@ -3,7 +3,7 @@ schema = 1
 id = "mov-07d220k"
 name = "MOV-07D220K Varistor"
 category = "Passives"
-description = "22 V RMS metal-oxide surge varistor (clamping model). Behavioural SPICE model."
+description = "Metal-oxide surge varistor, 22 V varistor voltage at 1 mA (clamping model). Behavioural SPICE model."
 tags = ["passive", "behavioural-model", "varistor", "mov", "surge"]
 designator_prefix = "RV"
 

@@ -7,27 +7,34 @@
 //!
 //! The card keeps the ERC issues popover's look (`sim/erc_bar.rs`, `design/omnia-5-erc.figcraft`):
 //! 11 px radius, edge-to-edge 1 px `rule` hairlines, 42 px header and 43 px action footer.
+//!
+//! Tab and Shift+Tab cycle the browser's own controls ([`Stop`]) and never leave it (`UINV12`,
+//! `UINV13`). The fidelity filter and the family list are one stop each: Left and Right, or Up
+//! and Down, choose within them. Everywhere else Up and Down move through the components, so a
+//! search can be typed and its result picked without leaving the field. Enter places the selected
+//! component and Esc closes the browser from every stop.
 
 use crate::{
-    keymap::{NavCancel, NavConfirm, NavDown, NavUp},
+    keymap::{NavCancel, NavConfirm, NavDown, NavLeft, NavNext, NavPrev, NavRight, NavUp},
     theme::{self, ThemeObserver},
     widgets::{
         Icon,
-        button::no_pointer_focus,
+        button::{activation, no_pointer_focus},
         text_field::{TextField, TextFieldEvent},
     },
 };
 use gpui::{
-    AnyElement, BoxShadow, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle, ScrollStrategy,
-    SharedString, Stateful, Subscription, UniformListScrollHandle, Window, div, point, prelude::*,
-    px, uniform_list,
+    AnyElement, BoxShadow, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, IntoElement, MouseButton, ParentElement as _, Render, Role, ScrollHandle,
+    ScrollStrategy, SharedString, Stateful, Subscription, UniformListScrollHandle, Window, div,
+    point, prelude::*, px, uniform_list,
 };
 use omnia_doc::part_def::EmbeddedSimBinding;
 use omnia_parts::{Catalog, PartQuery, PartSummary, SimClassification};
 use omnia_theme::Theme;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Floating popover width (184 px families + 244 px components + 292 px details).
@@ -54,6 +61,43 @@ const SYMBOL_BOX_HEIGHT: f32 = 100.0;
 /// Side of the symbol drawing inside that box.
 const SYMBOL_SIZE: f32 = crate::assets::SYMBOL_PREVIEW_SIZE;
 
+/// The fidelity filter's choices: element id, label and classification (`None` shows all).
+const FIDELITIES: [(&str, &str, Option<SimClassification>); 5] = [
+    ("browser-fid-all", "All", None),
+    (
+        "browser-fid-verified",
+        "Verified",
+        Some(SimClassification::Verified),
+    ),
+    (
+        "browser-fid-behavioural",
+        "Behavioural",
+        Some(SimClassification::Behavioural),
+    ),
+    (
+        "browser-fid-approximate",
+        "Approximate",
+        Some(SimClassification::Approximate),
+    ),
+    (
+        "browser-fid-schematic",
+        "Schematic only",
+        Some(SimClassification::SchematicOnly),
+    ),
+];
+
+/// The browser's keyboard stops, in Tab order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stop {
+    Fidelity,
+    Families,
+    Search,
+    /// Listed only while the search field holds text.
+    ClearSearch,
+    /// Listed only while a component is selected.
+    Place,
+}
+
 /// Event emitted by [`ComponentBrowserDialog`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentBrowserEvent {
@@ -76,6 +120,10 @@ pub struct ComponentBrowserDialog {
     search: Entity<TextField>,
     list_scroll: UniformListScrollHandle,
     cat_scroll: ScrollHandle,
+    fidelity_focus: FocusHandle,
+    families_focus: FocusHandle,
+    clear_focus: FocusHandle,
+    place_focus: FocusHandle,
     theme_observer: ThemeObserver,
     _subscriptions: Vec<Subscription>,
 }
@@ -121,6 +169,10 @@ impl ComponentBrowserDialog {
             search,
             list_scroll: UniformListScrollHandle::new(),
             cat_scroll: ScrollHandle::new(),
+            fidelity_focus: cx.focus_handle(),
+            families_focus: cx.focus_handle(),
+            clear_focus: cx.focus_handle(),
+            place_focus: cx.focus_handle(),
             theme_observer: ThemeObserver::default(),
             _subscriptions: vec![search_sub],
         };
@@ -131,6 +183,96 @@ impl ComponentBrowserDialog {
     /// Focus handle given initial focus when the popup opens (the search input).
     pub fn default_focus(&self, cx: &gpui::App) -> FocusHandle {
         self.search.read(cx).focus_handle(cx)
+    }
+
+    /// The stops Tab visits now, in order, with their focus handles.
+    pub fn stops(&self, cx: &gpui::App) -> Vec<(Stop, FocusHandle)> {
+        let mut stops = vec![
+            (Stop::Fidelity, self.fidelity_focus.clone()),
+            (Stop::Families, self.families_focus.clone()),
+            (Stop::Search, self.default_focus(cx)),
+        ];
+        if !self.search.read(cx).text().is_empty() {
+            stops.push((Stop::ClearSearch, self.clear_focus.clone()));
+        }
+        if self.selected_part().is_some() {
+            stops.push((Stop::Place, self.place_focus.clone()));
+        }
+        stops
+    }
+
+    /// Moves focus to the next or previous stop, wrapping round. Focus that is on none of them
+    /// (a stop that has just gone) returns to the search field.
+    fn cycle_focus(&self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let stops = self.stops(cx);
+        let next = match stops
+            .iter()
+            .position(|(_, handle)| handle.is_focused(window))
+        {
+            Some(at) if forward => (at + 1) % stops.len(),
+            Some(at) => (at + stops.len() - 1) % stops.len(),
+            None => stops
+                .iter()
+                .position(|(stop, _)| *stop == Stop::Search)
+                .unwrap_or(0),
+        };
+        window.focus(&stops[next].1, cx);
+    }
+
+    /// Up or Down: through the families while they hold focus, else through the components.
+    fn move_vertically(&mut self, delta: isize, window: &Window, cx: &mut Context<Self>) {
+        if !self.families_focus.is_focused(window) {
+            self.move_selection(delta, cx);
+            return;
+        }
+        // Row 0 is "All families".
+        let current = self
+            .selected_category
+            .as_deref()
+            .and_then(|chosen| self.categories.iter().position(|(cat, _)| cat == chosen))
+            .map_or(0, |at| at + 1);
+        let row = current
+            .saturating_add_signed(delta)
+            .min(self.categories.len());
+        let category = row
+            .checked_sub(1)
+            .map(|at| self.categories[at].0.to_string());
+        self.set_category(category, cx);
+        self.scroll_to_category();
+    }
+
+    /// Left or Right: through the fidelity filter while it holds focus.
+    fn move_horizontally(&mut self, delta: isize, window: &Window, cx: &mut Context<Self>) {
+        if !self.fidelity_focus.is_focused(window) {
+            return;
+        }
+        let current = FIDELITIES
+            .iter()
+            .position(|(_, _, fidelity)| *fidelity == self.selected_fidelity)
+            .unwrap_or(0);
+        let next = current
+            .saturating_add_signed(delta)
+            .min(FIDELITIES.len() - 1);
+        self.set_fidelity(FIDELITIES[next].2, cx);
+        self.scroll_to_category();
+    }
+
+    fn scroll_to_category(&self) {
+        let row = self
+            .selected_category
+            .as_deref()
+            .and_then(|chosen| self.categories.iter().position(|(cat, _)| cat == chosen))
+            .map_or(0, |at| at + 1);
+        self.cat_scroll.scroll_to_item(row);
+    }
+
+    /// Empties the search field and, from the keyboard, returns to it as its button goes away.
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_search_text("", Some(window), cx);
+        if self.clear_focus.is_focused(window) {
+            let search = self.default_focus(cx);
+            window.focus(&search, cx);
+        }
     }
 
     /// Current number of matching parts shown in the results list.
@@ -281,15 +423,20 @@ impl ComponentBrowserDialog {
         id: &'static str,
         label: &'static str,
         fid: Option<SimClassification>,
+        focused: bool,
         active: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let selected = self.selected_fidelity == fid;
-        div()
-            .id(id)
+        no_pointer_focus(div().id(id))
             .debug_selector(move || id.to_owned())
+            .role(Role::Tab)
+            .aria_label(label)
+            .aria_selected(selected)
+            .border_1()
+            .border_color(focus_border(selected && focused, active))
             .h(px(24.0))
-            .px(px(8.0))
+            .px(px(7.0))
             .rounded(px(6.0))
             .flex()
             .items_center()
@@ -307,15 +454,27 @@ impl ComponentBrowserDialog {
             .into_any_element()
     }
 
+    /// The row of `self.categories[at]`, or of "All families".
     fn render_family_row(
         &self,
-        id: SharedString,
-        label: SharedString,
-        count: usize,
-        category: Option<String>,
+        at: Option<usize>,
+        focused: bool,
         active: &Theme,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let (id, label, count, category) = match at {
+            Some(at) => {
+                let (name, count) = &self.categories[at];
+                let id = SharedString::from(format!("browser-cat-{at}"));
+                (id, name.clone(), *count, Some(name.to_string()))
+            }
+            None => (
+                "browser-cat-all".into(),
+                "All families".into(),
+                self.categories.iter().map(|(_, count)| count).sum(),
+                None,
+            ),
+        };
         let selected = self.selected_category == category;
         let selector = id.to_string();
         no_pointer_focus(
@@ -329,7 +488,9 @@ impl ComponentBrowserDialog {
         .flex_none()
         .mx(px(6.0))
         .h(px(ROW_HEIGHT))
-        .px(px(10.0))
+        .px(px(9.0))
+        .border_1()
+        .border_color(focus_border(selected && focused, active))
         .rounded(px(7.0))
         .flex()
         .items_center()
@@ -355,13 +516,14 @@ impl ComponentBrowserDialog {
     fn render_part_rows(
         &self,
         range: Range<usize>,
+        highlighted: bool,
         active: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         range
             .filter_map(|row| {
                 let part = self.all_parts.get(*self.filtered.get(row)?)?;
-                Some(self.render_part_row(row, part, active, cx))
+                Some(self.render_part_row(row, part, highlighted, active, cx))
             })
             .collect()
     }
@@ -370,6 +532,7 @@ impl ComponentBrowserDialog {
         &self,
         row: usize,
         part: &PartSummary,
+        highlighted: bool,
         active: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -391,13 +554,9 @@ impl ComponentBrowserDialog {
         .items_center()
         .gap(px(8.0))
         .cursor_pointer()
-        // Always draw the 1 px border so keyboard highlight never shifts layout (as ERC rows).
+        // Ringed while Up and Down move through the components, not the families.
         .border_1()
-        .border_color(if selected {
-            theme::color(active.focus_ring)
-        } else {
-            gpui::transparent_black()
-        })
+        .border_color(focus_border(selected && highlighted, active))
         .when(selected, |el| el.bg(theme::color(active.bg_raised)))
         .hover(|s| s.bg(theme::color(active.bg_raised)))
         .child(
@@ -505,7 +664,12 @@ impl ComponentBrowserDialog {
             }))
     }
 
-    fn render_footer(&self, active: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn render_footer(
+        &self,
+        active: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let bar = |id: &'static str| {
             div()
                 .id(id)
@@ -530,24 +694,48 @@ impl ComponentBrowserDialog {
             ));
         };
         let label = SharedString::from(format!("Place {}", part.name));
-        no_pointer_focus(
-            bar("browser-place")
-                .role(Role::Button)
-                .aria_label(label.clone()),
+        let place = cx.listener(|this, _: &ClickEvent, _, cx| this.place_selected(cx));
+        let button = bar("browser-place")
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .track_focus(&self.place_focus.clone().tab_stop(true))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::color(active.bg_raised)))
+            .child(label_text(label, 12.5, true, active).min_w_0().truncate())
+            .child(
+                Icon::new("arrow-up-right")
+                    .size(px(14.0))
+                    .color(active.text_secondary),
+            )
+            // Drawn over the bar, whose own border is its top rule.
+            .when(self.place_focus.is_focused(window), |button| {
+                button.relative().child(
+                    div()
+                        .debug_selector(|| "browser-place-focus".to_owned())
+                        .absolute()
+                        .inset(px(2.0))
+                        .border_1()
+                        .border_color(theme::color(active.focus_ring))
+                        .rounded(px(BROWSER_POPOVER_RADIUS - 3.0)),
+                )
+            });
+        activation(
+            button,
+            &"browser-place".into(),
+            Some(Rc::new(place)),
+            window,
+            cx,
         )
-        .cursor_pointer()
-        .hover(|style| style.bg(theme::color(active.bg_raised)))
-        .child(label_text(label, 12.5, true, active).min_w_0().truncate())
-        .child(
-            Icon::new("arrow-up-right")
-                .size(px(14.0))
-                .color(active.text_secondary),
-        )
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_mouse_up(
-            MouseButton::Left,
-            cx.listener(|this, _, _, cx| this.place_selected(cx)),
-        )
+    }
+}
+
+/// The 1 px border every row and tab carries: the focus ring, or clear so that nothing shifts
+/// when the ring appears.
+fn focus_border(ringed: bool, active: &Theme) -> gpui::Hsla {
+    if ringed {
+        theme::color(active.focus_ring)
+    } else {
+        gpui::transparent_black()
     }
 }
 
@@ -623,7 +811,7 @@ fn match_terms(part: &PartSummary, terms: &[String]) -> Option<u8> {
 }
 
 impl Render for ComponentBrowserDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let active = self.theme_observer.theme(cx);
         let total = self.all_parts.len();
         let matched = self.filtered.len();
@@ -659,7 +847,12 @@ impl Render for ComponentBrowserDialog {
                     .child(label_text(status_text, 11.5, false, active)),
             );
 
-        let filter_bar = div()
+        let fidelity_focused = self.fidelity_focus.is_focused(window);
+        let families_focused = self.families_focus.is_focused(window);
+        let filter_bar = no_pointer_focus(div().id("browser-fidelity"))
+            .role(Role::TabList)
+            .aria_label("Simulation model")
+            .track_focus(&self.fidelity_focus.clone().tab_stop(true))
             .flex_none()
             .h(px(FILTER_BAR_HEIGHT))
             .px(px(8.0))
@@ -668,39 +861,15 @@ impl Render for ComponentBrowserDialog {
             .flex()
             .items_center()
             .gap(px(2.0))
-            .children(
-                [
-                    ("browser-fid-all", "All", None),
-                    (
-                        "browser-fid-verified",
-                        "Verified",
-                        Some(SimClassification::Verified),
-                    ),
-                    (
-                        "browser-fid-behavioural",
-                        "Behavioural",
-                        Some(SimClassification::Behavioural),
-                    ),
-                    (
-                        "browser-fid-approximate",
-                        "Approximate",
-                        Some(SimClassification::Approximate),
-                    ),
-                    (
-                        "browser-fid-schematic",
-                        "Schematic only",
-                        Some(SimClassification::SchematicOnly),
-                    ),
-                ]
-                .map(|(id, label, fid)| self.render_fidelity_tab(id, label, fid, active, cx)),
-            );
+            .children(FIDELITIES.map(|(id, label, fid)| {
+                self.render_fidelity_tab(id, label, fid, fidelity_focused, active, cx)
+            }));
 
-        let all_count = self.categories.iter().map(|(_, count)| count).sum();
-        let mut families = div()
-            .id("browser-categories")
+        let mut families = no_pointer_focus(div().id("browser-categories"))
             .debug_selector(|| "browser-categories".to_owned())
             .role(Role::List)
             .aria_label("Families")
+            .track_focus(&self.families_focus.clone().tab_stop(true))
             .track_scroll(&self.cat_scroll)
             .overflow_y_scroll()
             .flex_none()
@@ -711,23 +880,10 @@ impl Render for ComponentBrowserDialog {
             .flex()
             .flex_col()
             .py(px(6.0))
-            .child(self.render_family_row(
-                "browser-cat-all".into(),
-                "All families".into(),
-                all_count,
-                None,
-                active,
-                cx,
-            ));
-        for (idx, (label, count)) in self.categories.iter().enumerate() {
-            families = families.child(self.render_family_row(
-                format!("browser-cat-{idx}").into(),
-                label.clone(),
-                *count,
-                Some(label.to_string()),
-                active,
-                cx,
-            ));
+            .child(self.render_family_row(None, families_focused, active, cx));
+        for at in 0..self.categories.len() {
+            families =
+                families.child(self.render_family_row(Some(at), families_focused, active, cx));
         }
 
         let search_bar = div()
@@ -754,31 +910,32 @@ impl Render for ComponentBrowserDialog {
                     .child(self.search.clone()),
             )
             .when(is_searching, |row| {
-                row.child(
-                    no_pointer_focus(
-                        div()
-                            .id("browser-clear-search")
-                            .debug_selector(|| "browser-clear-search".to_owned())
-                            .role(Role::Button)
-                            .aria_label("Clear search")
-                            .flex_none()
-                            .size(px(22.0))
-                            .rounded(px(5.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme::color(active.bg_raised)))
-                            .child(Icon::new("x").size(px(13.0)).color(active.text_secondary)),
-                    )
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.set_search_text("", Some(window), cx);
-                        }),
-                    ),
-                )
+                let clear =
+                    cx.listener(|this, _: &ClickEvent, window, cx| this.clear_search(window, cx));
+                let button = div()
+                    .id("browser-clear-search")
+                    .debug_selector(|| "browser-clear-search".to_owned())
+                    .role(Role::Button)
+                    .aria_label("Clear search")
+                    .track_focus(&self.clear_focus.clone().tab_stop(true))
+                    .flex_none()
+                    .size(px(22.0))
+                    .rounded(px(5.0))
+                    .border_1()
+                    .border_color(focus_border(self.clear_focus.is_focused(window), active))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme::color(active.bg_raised)))
+                    .child(Icon::new("x").size(px(13.0)).color(active.text_secondary));
+                row.child(activation(
+                    button,
+                    &"browser-clear-search".into(),
+                    Some(Rc::new(clear)),
+                    window,
+                    cx,
+                ))
             });
 
         let results = div()
@@ -805,7 +962,7 @@ impl Render for ComponentBrowserDialog {
                             "browser-result-rows",
                             matched,
                             cx.processor(move |this, range, _, cx| {
-                                this.render_part_rows(range, active, cx)
+                                this.render_part_rows(range, !families_focused, active, cx)
                             }),
                         )
                         .track_scroll(&self.list_scroll)
@@ -848,14 +1005,30 @@ impl Render for ComponentBrowserDialog {
             .flex()
             .flex_col()
             .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
-            .on_action(cx.listener(|this, _: &NavDown, _, cx| {
-                this.move_selection(1, cx);
+            .on_action(cx.listener(|this, _: &NavNext, window, cx| {
+                this.cycle_focus(true, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NavUp, _, cx| {
-                this.move_selection(-1, cx);
+            .on_action(cx.listener(|this, _: &NavPrev, window, cx| {
+                this.cycle_focus(false, window, cx);
             }))
-            .on_action(cx.listener(|this, _: &NavConfirm, _, cx| {
-                this.place_selected(cx);
+            .on_action(cx.listener(|this, _: &NavDown, window, cx| {
+                this.move_vertically(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavUp, window, cx| {
+                this.move_vertically(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavRight, window, cx| {
+                this.move_horizontally(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavLeft, window, cx| {
+                this.move_horizontally(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NavConfirm, window, cx| {
+                if this.clear_focus.is_focused(window) {
+                    this.clear_search(window, cx);
+                } else {
+                    this.place_selected(cx);
+                }
             }))
             .on_action(cx.listener(|_, _: &NavCancel, _, cx| {
                 cx.emit(ComponentBrowserEvent::Cancel);
@@ -871,15 +1044,16 @@ impl Render for ComponentBrowserDialog {
                     .child(components)
                     .child(self.render_details(active)),
             )
-            .child(self.render_footer(active, cx))
+            .child(self.render_footer(active, window, cx))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shell::test_support::H;
     use crate::theme::ActiveTheme;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, VisualTestContext};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -903,10 +1077,10 @@ mod tests {
             dialog
         });
 
-        // Default view lists all 631 built-in parts.
+        // Default view lists every built-in part.
         window
             .update(cx, |dialog, _, _| {
-                assert!(dialog.total_count() >= 600);
+                assert_eq!(dialog.total_count(), Catalog::builtin().len());
                 assert_eq!(dialog.match_count(), dialog.total_count());
             })
             .unwrap();
@@ -941,12 +1115,18 @@ mod tests {
             })
             .unwrap();
 
-        // Filtering by SchematicOnly returns microcontrollers, displays, connectors, etc.
+        // Filtering by SchematicOnly returns connectors, switching regulators, etc.
         window
             .update(cx, |dialog, window, cx| {
                 dialog.set_search_text("", Some(window), cx);
                 dialog.set_fidelity(Some(SimClassification::SchematicOnly), cx);
-                assert!(dialog.match_count() >= 60);
+                let schematic_only = dialog
+                    .all_parts
+                    .iter()
+                    .filter(|part| part.sim_classification == SimClassification::SchematicOnly)
+                    .count();
+                assert_eq!(dialog.match_count(), schematic_only);
+                assert!(schematic_only > 0);
                 assert!(
                     dialog
                         .selected_part()
@@ -979,7 +1159,7 @@ mod tests {
                 for (query, name, model) in [
                     ("ne555", "NE555", Some(".subckt OM_TIMER_555")),
                     ("bat54", "BAT54", Some(".model OM_SCHOTTKY_SIG")),
-                    ("atmega328p", "ATmega328P", None),
+                    ("lm2596-5.0", "LM2596", None),
                 ] {
                     dialog.set_search_text(query, Some(window), cx);
                     let part = dialog.selected_part().expect("a match");
@@ -1003,6 +1183,237 @@ mod tests {
                 assert!(dialog.selected_part().is_none() && dialog.selected_model.is_none());
             })
             .unwrap();
+    }
+
+    fn open_in_shell(cx: &mut TestAppContext) -> (H, &mut VisualTestContext) {
+        let (h, cx) = crate::shell::test_support::open(cx);
+        reopen(&h, cx);
+        (h, cx)
+    }
+
+    /// Opens the browser over the sheet, with the search field focused.
+    fn reopen(h: &H, cx: &mut VisualTestContext) -> Entity<ComponentBrowserDialog> {
+        cx.update(|window, cx| {
+            let sheet = h.canvas.read(cx).focus_handle().clone();
+            window.focus(&sheet, cx);
+            h.shell
+                .update(cx, |shell, cx| shell.open_component_browser(window, cx));
+        });
+        cx.run_until_parked();
+        let dialog = dialog(h, cx).expect("browser opens");
+        assert_eq!(focused_stop(&dialog, cx), Some(Stop::Search));
+        dialog
+    }
+
+    fn dialog(h: &H, cx: &mut VisualTestContext) -> Option<Entity<ComponentBrowserDialog>> {
+        cx.update(|_, cx| {
+            let modal = h.shell.read(cx).modal_layer().read(cx);
+            modal.active_dialog()?.clone().downcast().ok()
+        })
+    }
+
+    fn focused_stop(
+        dialog: &Entity<ComponentBrowserDialog>,
+        cx: &mut VisualTestContext,
+    ) -> Option<Stop> {
+        cx.update(|window, cx| {
+            let stops = dialog.read(cx).stops(cx);
+            let at = stops.iter().find(|(_, handle)| handle.is_focused(window));
+            at.map(|(stop, _)| *stop)
+        })
+    }
+
+    fn keys(cx: &mut VisualTestContext, keys: &str) {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    }
+
+    /// `UINV12`, `UINV13`: Tab and Shift+Tab visit every control of the browser, in order, and
+    /// never reach the workspace behind it.
+    #[gpui::test]
+    fn uinv12_tab_cycles_the_browser_and_never_leaves_it(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        let dialog = dialog(&h, cx).unwrap();
+        for typed in [false, true] {
+            let mut order = vec![Stop::Search];
+            if typed {
+                cx.simulate_input("555");
+                cx.run_until_parked();
+                order.push(Stop::ClearSearch);
+            }
+            order.extend([Stop::Place, Stop::Fidelity, Stop::Families]);
+            for step in 1..=2 * order.len() {
+                keys(cx, "tab");
+                assert_eq!(
+                    focused_stop(&dialog, cx),
+                    Some(order[step % order.len()]),
+                    "Tab {step}, typed {typed}"
+                );
+            }
+            for step in 1..=2 * order.len() {
+                keys(cx, "shift-tab");
+                assert_eq!(
+                    focused_stop(&dialog, cx),
+                    Some(order[(order.len() - step % order.len()) % order.len()]),
+                    "Shift+Tab {step}, typed {typed}"
+                );
+            }
+        }
+    }
+
+    /// `UINV12`: from every stop Esc closes the browser and returns to the sheet.
+    #[gpui::test]
+    fn uinv12_esc_closes_the_browser_from_every_stop(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        for tabs in 0..5 {
+            let browser = dialog(&h, cx).unwrap();
+            cx.simulate_input("555");
+            for _ in 0..tabs {
+                keys(cx, "tab");
+            }
+            let stop = focused_stop(&browser, cx);
+            assert!(stop.is_some());
+            keys(cx, "escape");
+            assert!(dialog(&h, cx).is_none(), "Esc from {stop:?}");
+            cx.update(|window, cx| {
+                assert!(h.canvas.read(cx).focus_handle().is_focused(window));
+            });
+            reopen(&h, cx);
+        }
+    }
+
+    /// `UINV12`: Enter places the selected component from every stop but the Clear button, which
+    /// it presses. Space presses the focused button.
+    #[gpui::test]
+    fn uinv12_enter_and_space_act_on_the_focused_stop(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        for (tabs, key) in [
+            (0, "enter"),
+            (2, "enter"),
+            (2, "space"),
+            (3, "enter"),
+            (4, "enter"),
+        ] {
+            cx.simulate_input("ne555");
+            for _ in 0..tabs {
+                keys(cx, "tab");
+            }
+            keys(cx, key);
+            assert!(dialog(&h, cx).is_none(), "{key} after {tabs} tabs places");
+            cx.simulate_click(
+                crate::shell::test_support::SHEET_POINT,
+                gpui::Modifiers::none(),
+            );
+            keys(cx, "escape");
+            cx.update(|_, cx| {
+                let document = h.workspace.read(cx).active_document().unwrap().clone();
+                let doc = document.read(cx).doc().clone();
+                doc.update(cx, |doc, _| {
+                    let (_, def) = doc.part_defs().next().expect("a placed part");
+                    assert_eq!(&*def.source_id, "omnia:ne555");
+                    assert_eq!(doc.part_count(), 1);
+                    doc.undo().expect("undo placement");
+                });
+            });
+            reopen(&h, cx);
+        }
+        for key in ["enter", "space"] {
+            let browser = dialog(&h, cx).unwrap();
+            cx.simulate_input("ne555");
+            keys(cx, "tab");
+            assert_eq!(focused_stop(&browser, cx), Some(Stop::ClearSearch));
+            keys(cx, key);
+            assert_eq!(focused_stop(&browser, cx), Some(Stop::Search), "{key}");
+            cx.update(|_, cx| {
+                let browser = browser.read(cx);
+                assert_eq!(browser.match_count(), browser.total_count());
+            });
+        }
+    }
+
+    /// `UINV12`: the fidelity filter and the families are operable without a pointer, and the
+    /// arrows still move through the components from the other stops.
+    #[gpui::test]
+    fn uinv12_arrows_choose_fidelity_family_and_component(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        let browser = dialog(&h, cx).unwrap();
+        let state = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let b = browser.read(cx);
+                (
+                    b.selected_fidelity,
+                    b.selected_category.clone(),
+                    b.selected_index,
+                )
+            })
+        };
+        keys(cx, "down down up");
+        assert_eq!(state(cx), (None, None, Some(1)));
+
+        keys(cx, "shift-tab");
+        assert_eq!(focused_stop(&browser, cx), Some(Stop::Families));
+        let families: Vec<String> = cx.update(|_, cx| {
+            let categories = &browser.read(cx).categories;
+            categories
+                .iter()
+                .map(|(name, _)| name.to_string())
+                .collect()
+        });
+        for family in &families {
+            keys(cx, "down");
+            assert_eq!(state(cx), (None, Some(family.clone()), Some(0)));
+            // The chosen row is scrolled into view.
+            let at = families.iter().position(|name| name == family).unwrap();
+            let row = cx.debug_bounds(row_selector(at)).expect("family row");
+            let list = cx.debug_bounds("browser-categories").unwrap();
+            assert!(
+                row.top() >= list.top() && row.bottom() <= list.bottom(),
+                "{family}: {row:?} in {list:?}"
+            );
+        }
+        keys(cx, "down");
+        assert_eq!(state(cx).1.as_ref(), families.last(), "stops at the end");
+        for _ in 0..families.len() + 1 {
+            keys(cx, "up");
+        }
+        assert_eq!(state(cx).1, None, "back to All families");
+
+        keys(cx, "shift-tab");
+        assert_eq!(focused_stop(&browser, cx), Some(Stop::Fidelity));
+        for (_, _, fidelity) in &FIDELITIES[1..] {
+            keys(cx, "right");
+            assert_eq!(state(cx).0, *fidelity);
+        }
+        keys(cx, "right");
+        assert_eq!(state(cx).0, Some(SimClassification::SchematicOnly));
+        keys(cx, "left left left left left");
+        assert_eq!(state(cx).0, None);
+        keys(cx, "down");
+        assert_eq!(state(cx), (None, None, Some(1)));
+    }
+
+    /// A press inside the browser never takes focus from the search field (`UINV12`).
+    #[gpui::test]
+    fn pointer_presses_keep_the_search_field_focused(cx: &mut TestAppContext) {
+        let (h, cx) = open_in_shell(cx);
+        let browser = dialog(&h, cx).unwrap();
+        for selector in [
+            "browser-fid-behavioural",
+            "browser-cat-1",
+            "browser-row-1",
+            "browser-details",
+            "browser-popover-header",
+        ] {
+            let at = cx.debug_bounds(selector).expect(selector).center();
+            cx.simulate_click(at, gpui::Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(focused_stop(&browser, cx), Some(Stop::Search), "{selector}");
+        }
+    }
+
+    /// `debug_bounds` takes a static name; the few family rows are leaked once per test run.
+    fn row_selector(at: usize) -> &'static str {
+        Box::leak(format!("browser-cat-{at}").into_boxed_str())
     }
 
     #[gpui::test]

@@ -3,12 +3,13 @@ schema = 1
 id = "sn74lvc1g00"
 name = "SN74LVC1G00"
 category = "Logic Gates"
-description = "Single 2-input NAND gate (3.3 V LVC). Behavioural SPICE gate model."
+description = "Single 2-input NAND gate (3.3 V LVC). Behavioural SPICE model on a fixed internal 3.3 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "LVC", "3.3V", "NAND"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Logic-NAND"
+builtin = "IC-COM-Logic-NAND-Pkg-SOT23-5"
+default = true
 
 [[pins]]
 number = "1"
@@ -21,7 +22,7 @@ name = "b"
 role = "input"
 
 [[pins]]
-number = "3"
+number = "4"
 name = "y"
 role = "output"
 
@@ -29,7 +30,7 @@ role = "output"
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
 entry = "OM_GATE_NAND_3V3"
-pins = ["1", "2", "3"]
+pins = ["1", "2", "4"]
 
 [license]
 spdx = "CC0-1.0"

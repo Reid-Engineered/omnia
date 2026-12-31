@@ -8,7 +8,8 @@ tags = ["diode", "approximate-model", "schottky", "small-signal", "SMD"]
 designator_prefix = "D"
 
 [symbol]
-builtin = "Diode-COM-Shottky"
+builtin = "Diode-COM-Shottky-Pkg-SOT23"
+default = true
 
 [[pins]]
 number = "1"
@@ -16,7 +17,7 @@ name = "a"
 role = "passive"
 
 [[pins]]
-number = "2"
+number = "3"
 name = "k"
 role = "passive"
 
@@ -25,7 +26,7 @@ kind = "model"
 spice_prefix = "D"
 file = "models/diodes/schottky-signal.lib"
 entry = "OM_SCHOTTKY_SIG"
-pins = ["1", "2"]
+pins = ["1", "3"]
 
 [license]
 spdx = "CC0-1.0"

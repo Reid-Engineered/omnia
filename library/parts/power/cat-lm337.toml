@@ -3,22 +3,22 @@ schema = 1
 id = "lm337"
 name = "LM337"
 category = "Voltage Regulators"
-description = "-1.25 to -37 V 1.5 A adjustable negative regulator. Behavioural SPICE macromodel."
+description = "-1.25 to -37 V 1.5 A adjustable negative regulator (TO-220). Behavioural SPICE macromodel."
 tags = ["regulator", "linear", "power", "behavioural-model", "adjustable", "LM337", "negative"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "Regulator-Omnia-3Pin"
+builtin = "Regulator-Omnia-3Pin-Pkg-GIO"
 
 [[pins]]
-number = "1"
+number = "2"
 name = "in"
 role = "power"
 
 [[pins]]
-number = "2"
+number = "1"
 name = "adj"
-role = "input"
+role = "ground"
 
 [[pins]]
 number = "3"
@@ -28,8 +28,8 @@ role = "power"
 [sim]
 kind = "subckt"
 file = "models/power/regulators.lib"
-entry = "OM_REG_ADJ_NEG"
-pins = ["1", "2", "3"]
+entry = "OM_REG_337"
+pins = ["2", "1", "3"]
 
 [license]
 spdx = "CC0-1.0"

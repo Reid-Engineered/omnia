@@ -3,7 +3,7 @@ schema = 1
 id = "74hct74"
 name = "74HCT74"
 category = "Digital ICs"
-description = "Dual D-type flip-flop (TTL-compatible CMOS). Behavioural SPICE model."
+description = "Dual D-type flip-flop (TTL-input CMOS). Shows flip-flop 1 of 2; set and reset are active-low. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["digital", "ic", "behavioural-model", "flip-flop", "D-FF", "74HCT"]
 designator_prefix = "U"
 
@@ -11,30 +11,40 @@ designator_prefix = "U"
 builtin = "IC-COM-FlipFlop-ClockedD"
 
 [[pins]]
-number = "1"
+number = "2"
 name = "d"
 role = "input"
 
 [[pins]]
-number = "2"
+number = "3"
 name = "clk"
 role = "input"
 
 [[pins]]
-number = "3"
+number = "4"
+name = "set"
+role = "input"
+
+[[pins]]
+number = "1"
+name = "rst"
+role = "input"
+
+[[pins]]
+number = "5"
 name = "q"
 role = "output"
 
 [[pins]]
-number = "4"
+number = "6"
 name = "qn"
 role = "output"
 
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_DFF_5V"
-pins = ["1", "2", "3", "4"]
+entry = "OM_DFF_HCT"
+pins = ["2", "3", "4", "1", "5", "6"]
 
 [license]
 spdx = "CC0-1.0"

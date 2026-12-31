@@ -3,7 +3,7 @@ schema = 1
 id = "mov-14d471k"
 name = "MOV-14D471K Varistor"
 category = "Passives"
-description = "470 V AC mains surge protection varistor (clamping model). Behavioural SPICE model."
+description = "Mains surge metal-oxide varistor, 470 V varistor voltage at 1 mA (clamping model). Behavioural SPICE model."
 tags = ["passive", "behavioural-model", "varistor", "mov", "mains"]
 designator_prefix = "RV"
 

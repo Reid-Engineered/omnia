@@ -3,7 +3,7 @@ schema = 1
 id = "opa2134"
 name = "OPA2134"
 category = "Op-Amps"
-description = "Dual high-performance FET-input audio op-amp (8 MHz). Behavioural SPICE macromodel."
+description = "Dual high-performance FET-input audio op-amp (8 MHz). Shows amplifier A of 2 (8-pin package). Behavioural SPICE macromodel."
 tags = ["opamp", "analog", "amplifier", "behavioural-model", "audio", "hifi", "dual"]
 designator_prefix = "U"
 
@@ -21,11 +21,6 @@ name = "in-"
 role = "input"
 
 [[pins]]
-number = "1"
-name = "out"
-role = "output"
-
-[[pins]]
 number = "8"
 name = "v+"
 role = "power"
@@ -34,6 +29,11 @@ role = "power"
 number = "4"
 name = "v-"
 role = "power"
+
+[[pins]]
+number = "1"
+name = "out"
+role = "output"
 
 [sim]
 kind = "subckt"

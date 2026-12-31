@@ -3,7 +3,7 @@ schema = 1
 id = "tmp36"
 name = "TMP36"
 category = "Sensors"
-description = "Low-voltage analog temperature sensor (750 mV @ 25 C). Nominal operating-point behavioural SPICE model."
+description = "Low-voltage analog temperature sensor (750 mV @ 25 C, TO-92). Behavioural SPICE model at a fixed 25 C."
 tags = ["sensor", "behavioural-model", "temperature", "analog", "TMP36"]
 designator_prefix = "U"
 

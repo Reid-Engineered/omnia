@@ -3,12 +3,13 @@ schema = 1
 id = "cd4001"
 name = "CD4001"
 category = "Logic Gates"
-description = "Quad 2-input NOR gate (CD4000 CMOS). Behavioural SPICE gate model."
+description = "Quad 2-input NOR gate (CD4000 CMOS). Shows gate 1 of 4. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "CD4000", "NOR"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-COM-Logic-NOR"
+builtin = "IC-COM-Logic-NOR-Pkg-CD4001"
+default = true
 
 [[pins]]
 number = "1"
@@ -28,7 +29,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_GATE_NOR_5V"
+entry = "OM_GATE_NOR_CD4000"
 pins = ["1", "2", "3"]
 
 [license]

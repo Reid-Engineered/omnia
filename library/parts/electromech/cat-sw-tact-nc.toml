@@ -3,12 +3,13 @@ schema = 1
 id = "sw-tact-nc"
 name = "Pushbutton (NC)"
 category = "Switches"
-description = "Momentary normally-closed pushbutton switch. Behavioural SPICE model."
+description = "Momentary normally-closed pushbutton switch (at rest). Behavioural SPICE model."
 tags = ["electromechanical", "behavioural-model", "pushbutton", "nc"]
 designator_prefix = "SW"
 
 [symbol]
-builtin = "Switch-COM-Pushbutton-NO"
+builtin = "Switch-COM-Pushbutton-NC"
+default = true
 
 [[pins]]
 number = "1"

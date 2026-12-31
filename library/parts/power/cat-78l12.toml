@@ -8,10 +8,10 @@ tags = ["regulator", "linear", "power", "behavioural-model", "12V", "100mA", "TO
 designator_prefix = "U"
 
 [symbol]
-builtin = "Regulator-Omnia-3Pin"
+builtin = "Regulator-Omnia-3Pin-Pkg-OGI"
 
 [[pins]]
-number = "1"
+number = "3"
 name = "in"
 role = "power"
 
@@ -21,15 +21,15 @@ name = "gnd"
 role = "ground"
 
 [[pins]]
-number = "3"
+number = "1"
 name = "out"
 role = "power"
 
 [sim]
 kind = "subckt"
 file = "models/power/regulators.lib"
-entry = "OM_REG_POS_12V"
-pins = ["1", "2", "3"]
+entry = "OM_REG_78L_12V"
+pins = ["3", "2", "1"]
 
 [license]
 spdx = "CC0-1.0"

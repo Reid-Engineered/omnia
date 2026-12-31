@@ -8,7 +8,8 @@ tags = ["electromechanical", "behavioural-model", "relay", "24V", "spdt"]
 designator_prefix = "K"
 
 [symbol]
-builtin = "Relay-IEEE-SPDT"
+builtin = "Relay-IEEE-SPDT-Pkg-G2R"
+default = true
 
 [[pins]]
 number = "1"
@@ -16,22 +17,22 @@ name = "coil+"
 role = "passive"
 
 [[pins]]
-number = "2"
+number = "5"
 name = "coil-"
 role = "passive"
 
 [[pins]]
-number = "3"
+number = "4"
 name = "com"
 role = "passive"
 
 [[pins]]
-number = "4"
+number = "2"
 name = "nc"
 role = "passive"
 
 [[pins]]
-number = "5"
+number = "3"
 name = "no"
 role = "passive"
 
@@ -39,7 +40,7 @@ role = "passive"
 kind = "subckt"
 file = "models/electromech/switches-relays-magnetics.lib"
 entry = "OM_RELAY_SPDT_24V"
-pins = ["1", "2", "3", "4", "5"]
+pins = ["1", "5", "4", "2", "3"]
 
 [license]
 spdx = "CC0-1.0"

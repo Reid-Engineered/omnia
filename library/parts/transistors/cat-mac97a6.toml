@@ -8,7 +8,8 @@ tags = ["power-control", "behavioural-model", "triac", "small-signal"]
 designator_prefix = "Q"
 
 [symbol]
-builtin = "Thyristor-Omnia-TRIAC"
+builtin = "Thyristor-Omnia-TRIAC-Pkg-M1GM2"
+default = true
 
 [[pins]]
 number = "1"
@@ -16,12 +17,12 @@ name = "mt1"
 role = "passive"
 
 [[pins]]
-number = "2"
+number = "3"
 name = "mt2"
 role = "passive"
 
 [[pins]]
-number = "3"
+number = "2"
 name = "g"
 role = "input"
 
@@ -29,7 +30,7 @@ role = "input"
 kind = "subckt"
 file = "models/transistors/jfet-thyristor.lib"
 entry = "OM_TRIAC"
-pins = ["1", "2", "3"]
+pins = ["1", "3", "2"]
 
 [license]
 spdx = "CC0-1.0"

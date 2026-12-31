@@ -3,7 +3,7 @@ schema = 1
 id = "74ls32"
 name = "74LS32"
 category = "Logic Gates"
-description = "Quad 2-input OR gate (Low-power Schottky TTL). Behavioural SPICE gate model."
+description = "Quad 2-input OR gate (Low-power Schottky TTL). Shows gate 1 of 4. Behavioural SPICE model on a fixed internal 5 V rail."
 tags = ["logic", "gate", "digital", "behavioural-model", "74LS", "TTL", "OR"]
 designator_prefix = "U"
 
@@ -28,7 +28,7 @@ role = "output"
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
-entry = "OM_GATE_OR_5V"
+entry = "OM_GATE_OR_LS"
 pins = ["1", "2", "3"]
 
 [license]

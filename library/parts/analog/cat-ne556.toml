@@ -3,17 +3,28 @@ schema = 1
 id = "ne556"
 name = "NE556"
 category = "Timers & Oscillators"
-description = "Dual precision 555 timer IC (single channel view). Behavioural SPICE 555 macromodel."
+description = "Dual precision 555 timer IC. Shows timer 1 of 2 (14-pin package). Behavioural SPICE 555 macromodel."
 tags = ["timer", "analog", "behavioural-model", "555", "556", "dual-timer"]
 designator_prefix = "U"
 
 [symbol]
-builtin = "IC-Omnia-Timer555"
+builtin = "IC-Omnia-Timer555-Pkg-Dual14"
+default = true
 
 [[pins]]
-number = "8"
-name = "vcc"
-role = "power"
+number = "7"
+name = "gnd"
+role = "ground"
+
+[[pins]]
+number = "6"
+name = "trig"
+role = "input"
+
+[[pins]]
+number = "5"
+name = "out"
+role = "output"
 
 [[pins]]
 number = "4"
@@ -21,40 +32,30 @@ name = "rst"
 role = "input"
 
 [[pins]]
-number = "6"
-name = "thr"
-role = "input"
-
-[[pins]]
-number = "2"
-name = "trig"
-role = "input"
-
-[[pins]]
-number = "7"
-name = "dis"
-role = "output"
-
-[[pins]]
 number = "3"
-name = "out"
-role = "output"
-
-[[pins]]
-number = "5"
 name = "ctrl"
 role = "input"
 
 [[pins]]
+number = "2"
+name = "thr"
+role = "input"
+
+[[pins]]
 number = "1"
-name = "gnd"
-role = "ground"
+name = "dis"
+role = "output"
+
+[[pins]]
+number = "14"
+name = "vcc"
+role = "power"
 
 [sim]
 kind = "subckt"
 file = "models/logic/gates-timers.lib"
 entry = "OM_TIMER_555"
-pins = ["1", "2", "3", "4", "5", "6", "7", "8"]
+pins = ["7", "6", "5", "4", "3", "2", "1", "14"]
 
 [license]
 spdx = "CC0-1.0"
