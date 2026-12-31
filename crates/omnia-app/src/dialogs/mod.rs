@@ -2,6 +2,7 @@
 
 pub mod about;
 pub mod error;
+pub mod new_project;
 pub mod prefs;
 pub mod shortcuts;
 pub mod unsaved;
@@ -9,6 +10,7 @@ pub(crate) mod wizard;
 
 pub use about::{AboutDialog, AboutDialogEvent, NoticeSection};
 pub use error::{ErrorDialog, ErrorDialogEvent};
+pub use new_project::{NewProjectDialog, NewProjectDialogEvent};
 pub use prefs::{PreferencesDialog, PreferencesDialogEvent};
 pub use shortcuts::{ShortcutGroup, ShortcutRow, ShortcutsDialog, ShortcutsDialogEvent};
 pub use unsaved::{UnsavedChoice, UnsavedDialog, UnsavedDialogEvent, UnsavedItem};

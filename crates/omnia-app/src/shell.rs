@@ -16,16 +16,17 @@
 
 use crate::{
     actions::{
-        About, AskBeforeAgentEdits, CommandState, KeyContext, Preferences, Quit, ScreenKind,
-        SetTheme, ShowShortcuts, action_spec,
+        About, AskBeforeAgentEdits, CommandState, KeyContext, NewProject, Preferences, Quit,
+        ScreenKind, SetTheme, ShowShortcuts, action_spec,
     },
     agent_host::AgentHost,
     approval::{AGENT_DIALOG_MARGIN_PX, AGENT_SHEET_TOP_OFFSET_PX, AgentApprovalDialog},
     chrome::{MenuBar, tab_order, title_bar},
     dialogs::{
-        AboutDialog, AboutDialogEvent, ErrorDialog, ErrorDialogEvent, PreferencesDialog,
-        PreferencesDialogEvent, ShortcutsDialog, ShortcutsDialogEvent, UnsavedChoice,
-        UnsavedDialog, UnsavedDialogEvent,
+        AboutDialog, AboutDialogEvent, ErrorDialog, ErrorDialogEvent, NewProjectDialog,
+        NewProjectDialogEvent, PreferencesDialog, PreferencesDialogEvent, ShortcutsDialog,
+        ShortcutsDialogEvent, UnsavedChoice, UnsavedDialog, UnsavedDialogEvent,
+        new_project::default_location,
     },
     files::{ErrorAction, FileError, FileErrorReport},
     first_boot::{FirstBootEvent, FirstBootScreen},
@@ -250,6 +251,7 @@ enum StartScreen {
 enum ModalKind {
     Error(u64),
     FolderPickerError,
+    NewProject,
     CloseDirty,
     QuitDirty,
     RecoveryOffer { restored: bool },
@@ -893,6 +895,7 @@ impl Shell {
             ModalKind::QuitDirty => ws.resolve_quit(choice, window, cx),
             ModalKind::Error(_)
             | ModalKind::FolderPickerError
+            | ModalKind::NewProject
             | ModalKind::RecoveryOffer { .. }
             | ModalKind::ComponentWizard
             | ModalKind::Preferences
@@ -1462,7 +1465,7 @@ impl Shell {
         match picked {
             Ok(folders) => {
                 for folder in folders.into_iter().flatten() {
-                    self.add_project(folder, cx);
+                    self.add_project(folder, false, cx);
                 }
             }
             Err(err) => {
@@ -1473,8 +1476,9 @@ impl Shell {
     }
 
     /// Saves `folder` as a project unless it is one already, perhaps under another name. That is
-    /// decided in the background, since any of the folders may be on a slow drive (`UB1`).
-    fn add_project(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    /// decided in the background, since any of the folders may be on a slow drive (`UB1`). `created`
+    /// is for a folder the New project dialog just made, whose view then opens.
+    fn add_project(&mut self, folder: PathBuf, created: bool, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(list) = this.update(cx, |_, cx| cx.default_global::<ProjectList>().clone())
@@ -1491,7 +1495,7 @@ impl Shell {
                     if *cx.default_global::<ProjectList>() != list {
                         return false;
                     }
-                    shell.finish_adding_project(folder.clone(), saved, cx);
+                    shell.finish_adding_project(folder.clone(), saved, created, cx);
                     true
                 });
                 if !matches!(done, Ok(false)) {
@@ -1506,14 +1510,25 @@ impl Shell {
         &mut self,
         folder: PathBuf,
         saved: Option<PathBuf>,
+        created: bool,
         cx: &mut Context<Self>,
     ) {
+        // A saved project whose folder had gone is that project again.
+        if created && let Some(saved) = saved {
+            return self.show_created_project(saved, cx);
+        }
         let (kind, title, detail) = if let Some(saved) = saved {
             let detail = saved.display().to_string();
             (ToastKind::Info, "Already a project.", detail)
         } else {
-            match cx.default_global::<ProjectList>().add(folder) {
-                Ok(_) => return self.projects_changed(cx),
+            match cx.default_global::<ProjectList>().add(folder.clone()) {
+                Ok(_) => {
+                    self.projects_changed(cx);
+                    if created {
+                        self.show_created_project(folder, cx);
+                    }
+                    return;
+                }
                 Err(err) => (
                     ToastKind::Warning,
                     "Could not add the folder.",
@@ -1524,6 +1539,67 @@ impl Shell {
         self.workspace.update(cx, |ws, cx| {
             ws.push_toast(kind, title, Some(detail.into()), cx);
         });
+    }
+
+    fn show_created_project(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.home.update(cx, |home, cx| {
+            home.refresh(cx);
+            home.show_saved_project(folder, cx);
+        });
+    }
+
+    /// Opens the New project dialog (`UD26`).
+    pub fn open_new_project_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.modal.read(cx).is_open() || !self.action_enabled("file.new_project", cx) {
+            return;
+        }
+        let ws = self.workspace.clone();
+        self.prepare_for_modal(&ws, window, cx);
+        // Beside the project added last, if there is one.
+        let location = cx
+            .try_global::<ProjectList>()
+            .and_then(|list| list.entries().last()?.path.parent().map(PathBuf::from))
+            .or_else(default_location);
+        let dialog = cx.new(|cx| NewProjectDialog::new(location.as_deref(), window, cx));
+        let focus = dialog.read(cx).default_focus(cx);
+        let sub = cx.subscribe_in(
+            &dialog,
+            window,
+            move |shell, _, event: &NewProjectDialogEvent, window, cx| {
+                shell.close_modal(window, cx);
+                if let NewProjectDialogEvent::Created(folder) = event {
+                    shell.on_project_created(folder.clone(), window, cx);
+                }
+                shell.drain_next_modal(&ws, window, cx);
+            },
+        );
+        let cancelled = dialog.downgrade();
+        self.modal_kind = Some(ModalKind::NewProject);
+        self._modal_subscriptions = vec![sub];
+        self.modal.update(cx, |modal, cx| {
+            modal.open_dialog(
+                dialog.into(),
+                focus,
+                move |_, cx| {
+                    let _ = cancelled.update(cx, |dialog, cx| dialog.cancel(cx));
+                },
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// Saves the new folder as a project and shows it on Home, where a design started now belongs
+    /// to it.
+    fn on_project_created(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(self.screen, Screen::Home(_)) {
+            self.show_home(window, cx);
+        }
+        self.home
+            .update(cx, |home, cx| home.clear_filters(window, cx));
+        // The button that opened the dialog is not on the project's view.
+        self.home.focus_handle(cx).focus(window, cx);
+        self.add_project(folder, true, cx);
     }
 
     /// Saves the changed [`ProjectList`] and shows it. Home reads it again whenever it is shown.
@@ -1539,8 +1615,9 @@ impl Shell {
         match event {
             HomeEvent::OpenSettings => self.open_preferences_dialog(window, cx),
             HomeEvent::NewDesign => {
+                let folder = self.home.read(cx).new_design_folder();
                 ws.update(cx, |ws, cx| {
-                    ws.new_document(window, cx);
+                    ws.new_document_in(folder, window, cx);
                 });
             }
             HomeEvent::OpenPrompt => {
@@ -1571,11 +1648,12 @@ impl Shell {
                 ws.update(cx, |ws, cx| ws.remove_recent_path(path, cx));
                 self.home.update(cx, |home, cx| home.refresh(cx));
             }
+            HomeEvent::NewProject => self.open_new_project_dialog(window, cx),
             HomeEvent::AddFolder => self.prompt_for_project_folder(window, cx),
             HomeEvent::AddProject(path) => {
                 // The folder's button goes away once it is saved.
                 self.home.focus_handle(cx).focus(window, cx);
-                self.add_project(path.clone(), cx);
+                self.add_project(path.clone(), false, cx);
             }
             HomeEvent::RemoveProject(path) => {
                 self.home.focus_handle(cx).focus(window, cx);
@@ -1636,6 +1714,9 @@ impl Render for Shell {
                         this.open_component_wizard(window, cx)
                     }),
                 )
+                .on_action(cx.listener(|this, _: &NewProject, window, cx| {
+                    this.open_new_project_dialog(window, cx);
+                }))
                 .on_action(cx.listener(|this, _: &Preferences, window, cx| {
                     this.open_preferences_dialog(window, cx);
                 }))

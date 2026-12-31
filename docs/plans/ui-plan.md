@@ -344,8 +344,8 @@ while the canvas §10 reference/golden upgrade gate is pending.
   `VALID_CONTEXT_STACKS` and `UNMODIFIED_ALLOWED_CONTEXTS` in `keymap.rs`, so UINV4 allows
   unmodified keys only in `Sheet`, `Dialog` and `TextField`.
 - Who binds what:
-  - `Shell` and `Workspace` bind every modifier shortcut: Ctrl+N, O, S, Shift+S, W, Q, Z, Y,
-    Shift+Z, X, C, V, A, comma, =, -, 0, 1, 2, 3, Tab, Shift+Tab, F1, F10, F11, and Delete.
+  - `Shell` and `Workspace` bind every modifier shortcut: Ctrl+N, Shift+N, O, S, Shift+S, W, Q, Z,
+    Y, Shift+Z, X, C, V, A, comma, =, -, 0, 1, 2, 3, Tab, Shift+Tab, F1, F10, F11, and Delete.
   - `Sheet` binds the single-key canvas tools from T5.2 (R, X, Y, W, and Space as T1.5 and
     T6.2 use it), each once, from `ACTIONS`, so typing in a text field can never rotate a
     part. Esc is not bound in `Sheet` (UQ14): the shell's `NavCancel` handler calls `SheetCanvas::cancel` (T5.2) when the sheet is
@@ -531,7 +531,8 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
   save point is set only after the rename succeeds, to the cursor captured when serialising, so
   edits made during the write leave the document modified. A failure leaves the old file
   untouched (UINV7).
-- **Save As** (Ctrl+Shift+S): native save picker with the current name. `.omnia` is appended
+- **Save As** (Ctrl+Shift+S): native save picker with the current name, in the design's own
+  folder; an untitled design started in a project is offered that project's folder (UD26). `.omnia` is appended
   when missing. Saving to a path open in another tab is refused with a dialog.
 - **Close tab** (Ctrl+W, middle-click, the hover "×" that replaces the dot): if modified, the
   unsaved-changes dialog asks "Save", "Don't Save" or "Cancel".
@@ -798,7 +799,9 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
   - `Projects` (`UQ3`, folders of standalone `.omnia` sheets): Chakra Petch `Projects` header,
     `+ New project ⇧⌘N`, `Add folder…`, multi-sheet mosaic folder cards, and a dashed `+ New
     project` card. How projects are saved, scanned and created is UD26 (U9). U9.3 built
-    `Add folder…`; both `New project` entries come with U9.4.
+    `Add folder…` and U9.4 both `New project` entries. The dashed card follows the saved projects,
+    or the recent folders when nothing is saved; an empty page has the button alone. Its icon is
+    `plus`, as on `+ New blank sheet`, because the design's folder-plus icon is not vendored.
 - First boot (`Setup · verified 0.1`, locked 2026-12-03): Appearance, Schematic symbols, Part
   libraries, and Simulator (`ngspice` stable / `RIS-C` preview), Enter accepts defaults and writes
   `prefs.ron`.
@@ -1245,6 +1248,16 @@ agent's edit in it are illustrative.
   picker the error dialog opens, or a toast if another dialog is open (UD11). **New project** (Ctrl+Shift+N)
   asks for a name and a location and creates the folder; an existing name is an error, never
   reused. A new design started from a project offers that folder in Save As.
+- **The New project dialog** (U9.4; no mockup exists, for the owner to look at in UH8) has Name,
+  Location with Browse… (UG4), Cancel and Create. Location starts as the folder holding the project
+  added last, else the user's Documents or home folder. Only the project's folder is created, never
+  a missing location. Names are refused by the same rules on every system, so a project can be
+  copied between them: a dot at either end, `/ \ : * ? " < > |`, control characters and Windows
+  device names. An error is shown in the dialog, which stays open. Cancelling while the folder is
+  being created removes it again if it is empty. Afterwards the new project is shown on Home, also
+  when the dialog was opened from the workspace, and open designs stay open.
+- **"Started from a project"** means a new design made on Home while a saved project is open there.
+  One made in the workspace has no project folder, and a recovered untitled design loses its own.
 - **Remove from projects**, in the project's view, forgets the path and touches no file.
   A folder that cannot be found keeps its card, marked "Folder not found"; one without permission
   says "Folder can't be read".
@@ -1386,7 +1399,8 @@ crates/omnia-app/src/
   chrome/tab_strip.rs  TabStrip, scrolling                                           (U1.7, U4.3)
   status_bar.rs        StatusBar (T1.5's file, extended), hint dropping              (U1.8, U4.3)
   readout.rs           Readout element, Readouts, slot dropping                      (U1.8, U4.3)
-  dialogs/             unsaved.rs, error.rs, prefs.rs, shortcuts.rs, about.rs        (U2.4, U3.3)
+  dialogs/             unsaved.rs, error.rs, prefs.rs, shortcuts.rs, about.rs,       (U2.4, U3.3)
+                       new_project.rs                                                (U9.4)
   toast.rs             ToastLayer                                                    (U2.4)
   instruments/         strip.rs, layer.rs (InstrumentLayer, FloatingFrame)           (U1.7, U4.1)
   panels/              mod.rs: DockLayout (UK11 arithmetic), Panel, StubPanel        (U1.7, U4.3)
@@ -1429,7 +1443,7 @@ pub fn color(c: omnia_theme::Rgba) -> gpui::Hsla;          // the only token-to-
 pub fn theme(cx: &gpui::App) -> &'static omnia_theme::Theme;
 
 // ---- actions.rs ----
-gpui::actions!(omnia, [NewDocument, Open, Save, SaveAs, CloseTab, Quit, ShowHome, Preferences,
+gpui::actions!(omnia, [NewDocument, NewProject, Open, Save, SaveAs, CloseTab, Quit, ShowHome, Preferences,
     Undo, Redo, Cut, Copy, Paste, Delete, SelectAll, ZoomIn, ZoomOut, ZoomArea, ZoomFit,
     ToggleFullScreen, ToggleToolbox, ToggleSpreadsheet, ToggleResults, NextTab, PreviousTab,
     RunSimulation, PauseSimulation, StopSimulation, ShowShortcuts, About, FocusMenuBar,
@@ -1526,6 +1540,8 @@ impl Document {
     pub fn doc(&self) -> &Entity<omnia_doc::Doc>;
     pub fn canvas(&self) -> &Entity<omnia_canvas::SheetCanvas>;
     pub fn path(&self) -> Option<&Path>;
+    pub fn save_folder(&self) -> Option<&Path>;                            // UD26, U9.4
+    pub fn set_save_folder(&mut self, folder: Option<PathBuf>);
     pub fn name(&self) -> &SharedString;
     pub fn state(&self) -> DocState;
     pub fn saved_mark(&self) -> HistoryMark;
@@ -1714,6 +1730,8 @@ impl Workspace {
     pub fn apply_theme(&mut self, cx: &mut Context<Self>); // U3.2 (UD13): run on ActiveTheme changes
     pub fn show_title(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn new_document(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
+    pub fn new_document_in(&mut self, folder: Option<PathBuf>, window: &mut Window,
+                           cx: &mut Context<Self>) -> Option<Entity<Document>>;      // UD26, U9.4
     pub fn open_doc(&mut self, doc: Entity<Doc>, path: Option<PathBuf>, name: SharedString,
                     window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<Document>>;
     pub fn open_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>);
@@ -1791,6 +1809,7 @@ impl Shell {
     pub fn open_preferences_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn open_shortcuts_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>);
     pub fn open_about_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    pub fn open_new_project_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>); // U9.4
 }
 pub struct ModalLayer { /* dialog, previous_focus */ }
 impl ModalLayer {
@@ -1847,6 +1866,7 @@ pub enum HomeEvent {
     RestoreRecovery(RecoveryEntry), DiscardRecovery(RecoveryEntry), RemoveRecent(PathBuf),
     OpenTemplate(TemplateItem), OpenSettings,
     AddFolder, AddProject(PathBuf), RemoveProject(PathBuf),                // UD26, U9.3
+    NewProject,                                                            // UD26, U9.4
 }
 impl EventEmitter<HomeEvent> for HomeScreen {}
 impl HomeScreen {
@@ -1892,7 +1912,7 @@ impl FirstBootScreen {
 }
 
 // ---- dialogs/mod.rs, dialogs/unsaved.rs, dialogs/error.rs, dialogs/prefs.rs,
-//      dialogs/shortcuts.rs & dialogs/about.rs ----
+//      dialogs/shortcuts.rs, dialogs/about.rs & dialogs/new_project.rs ----
 pub const DIALOG_WIDTH: f32 = 440.0;
 pub const DIALOG_RADIUS: f32 = 12.0;
 pub struct UnsavedItem { pub name: SharedString, pub path: Option<PathBuf> }
@@ -1958,6 +1978,14 @@ impl AboutDialog {
     pub fn close(&mut self, cx: &mut Context<Self>);
 }
 impl EventEmitter<AboutDialogEvent> for AboutDialog {}
+pub enum NewProjectDialogEvent { Created(PathBuf), Cancel }                // UD26, U9.4
+impl NewProjectDialog {
+    pub fn new(location: Option<&Path>, window: &Window, cx: &mut Context<Self>) -> Self;
+    pub fn default_focus(&self, cx: &App) -> FocusHandle;
+    pub fn error(&self) -> Option<&str>;
+    pub fn cancel(&mut self, cx: &mut Context<Self>);
+}
+impl EventEmitter<NewProjectDialogEvent> for NewProjectDialog {}
 
 // ---- toast.rs ----
 pub const MAX_TOASTS: usize = 3;

@@ -1059,6 +1059,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Document>> {
+        self.new_document_in(None, window, cx)
+    }
+
+    /// [`Self::new_document`] for a design started in the project `folder`, which Save As then
+    /// offers (`UD26`).
+    pub fn new_document_in(
+        &mut self,
+        folder: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Document>> {
         let Some(sheet) = &mut self.sheet else {
             return None;
         };
@@ -1069,7 +1080,11 @@ impl Workspace {
         let n = sheet.next_untitled;
         sheet.next_untitled = n.saturating_add(1);
         let theme = theme::theme(cx);
-        let doc = cx.new(|cx| Document::untitled(n, theme, cx));
+        let doc = cx.new(|cx| {
+            let mut doc = Document::untitled(n, theme, cx);
+            doc.set_save_folder(folder);
+            doc
+        });
         self.add_document(doc.clone(), window, cx);
         Some(doc)
     }
@@ -1572,7 +1587,10 @@ impl Workspace {
                     path.file_name().map(|n| n.to_string_lossy().into_owned()),
                 ),
                 None => (
-                    std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                    doc.save_folder().map_or_else(
+                        || std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+                        Path::to_path_buf,
+                    ),
                     Some(format!("{}.{}", doc.name(), files::OMNIA_EXTENSION)),
                 ),
             }

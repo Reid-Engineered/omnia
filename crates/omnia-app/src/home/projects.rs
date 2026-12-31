@@ -297,6 +297,14 @@ impl HomeScreen {
         self.saved_projects.iter().find(|p| p.path == *path)
     }
 
+    /// The folder a design started now belongs in: the opened saved project, unless it is gone
+    /// (`UD26`).
+    pub(crate) fn new_design_folder(&self) -> Option<PathBuf> {
+        self.open_saved_project()
+            .filter(|project| !matches!(project.contents, ProjectContents::Missing))
+            .map(|project| project.path.clone())
+    }
+
     pub(super) fn project_cards(&self) -> &[RecentCardData] {
         &self.open_project.cards
     }
