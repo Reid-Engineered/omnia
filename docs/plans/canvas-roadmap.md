@@ -2888,9 +2888,10 @@ ui-roadmap.md U7.2 (ui-plan.md UD22, section 14). Nothing built or measured.
                        dated 2026-12-29: one D-Bus message can use up memory, end the
                        connection or cause a panic (`zbus`, `zvariant`; denial of service,
                        CVSS local vector). Patched versions are inside the ranges the pinned
-                       GPUI accepts, so only `Cargo.lock` changes: zbus 5.19.0 to 5.19.2
+                       GPUI accepts, so no manifest changes: in `Cargo.lock`, zbus 5.19.0 to 5.19.2
                        and 6.9.0 to 6.11.1 with their zbus_macros, zbus_utils 6.2.2, zocket
-                       0.3.0, zruntime 0.3.1, zvariant 5.15.2, zvariant_utils 4.2.1; all
+                       0.3.0 and zruntime 0.3.1 (both now on windows-sys 0.101.0),
+                       zvariant 5.15.2, zvariant_utils 4.2.1; all
                        MIT, from `cargo metadata`, and no new crate. zbus 5.19.2 also has
                        the fix for RUSTSEC-2026-0724, so the owner's exception of
                        2026-12-27 and the `[bans]` entry that guarded it are removed: no
