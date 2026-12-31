@@ -673,9 +673,16 @@ fn main() {
 
     let fixture_root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("u3-7-fixtures");
     // Cards print the folder of a design, with the home directory as `~`. The images must not carry
-    // where this checkout is, so the fixtures are at home.
-    // SAFETY: nothing has started a thread yet.
-    unsafe { std::env::set_var("HOME", &fixture_root) };
+    // where this checkout is, so the suite runs in a child process whose home holds the fixtures.
+    if std::env::var_os("HOME").as_deref() != Some(fixture_root.as_os_str()) {
+        let suite = std::env::current_exe().expect("path of this test");
+        let status = std::process::Command::new(suite)
+            .args(std::env::args_os().skip(1))
+            .env("HOME", &fixture_root)
+            .status()
+            .expect("run the suite with its own home");
+        std::process::exit(status.code().unwrap_or(1));
+    }
     let build = move |_: &mut Window, cx: &mut App| -> Entity<Probe> {
         omnia_app::load_fonts(cx).expect("register bundled Omnia fonts");
         cx.set_global(ActiveTheme::new(THEMES[0].1));
