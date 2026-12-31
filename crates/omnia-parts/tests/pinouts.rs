@@ -69,12 +69,12 @@ fn pinv3_to92_transistors_name_their_lead_order() {
                 .into_iter()
                 .map(|(number, name)| format!("{name}={number}"))
                 .collect();
-            let note = format!(
-                "Package pins {}; other makers may order the leads differently",
-                leads.join(", ")
-            );
+            let order = format!("Package pins {}", leads.join(", "));
             assert!(
-                def.description.contains(&note),
+                def.description.contains(&order)
+                    && def
+                        .description
+                        .contains("; other makers may order the leads differently"),
                 "{id} ({package}): {}",
                 def.description
             );

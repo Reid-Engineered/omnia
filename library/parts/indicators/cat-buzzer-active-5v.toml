@@ -3,8 +3,8 @@ schema = 1
 id = "buzzer-active-5v"
 name = "Active Buzzer 5V"
 category = "Indicators"
-description = "5 V self-oscillating magnetic buzzer (160 Ohm). Behavioural SPICE load model."
-tags = ["audio-indicator", "behavioural-model", "buzzer", "5V", "audio"]
+description = "5 V magnetic buzzer with built-in driver, as its average 30 mA supply load only; the tone is not simulated. Approximate SPICE load model."
+tags = ["audio-indicator", "approximate-model", "buzzer", "5V", "audio"]
 designator_prefix = "LS"
 
 [symbol]

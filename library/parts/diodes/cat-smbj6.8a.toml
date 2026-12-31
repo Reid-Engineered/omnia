@@ -3,7 +3,7 @@ schema = 1
 id = "smbj6.8a"
 name = "SMBJ6.8A"
 category = "Diodes"
-description = "6.8 V 600 W unidirectional TVS protection diode. Generic SPICE approximation."
+description = "6.8 V breakdown (5.8 V stand-off) 600 W unidirectional TVS protection diode. Generic SPICE approximation."
 tags = ["diode", "protection", "approximate-model", "TVS", "ESD", "6.8V"]
 designator_prefix = "D"
 

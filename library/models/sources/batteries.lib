@@ -70,20 +70,20 @@ Rint pos n1 0.02
 
 * Photovoltaic panels in full sun: short-circuit current, one diode for the whole series string,
 * and shunt and series resistance.
-.model OM_PV_5V D(IS=1e-9 N=11.5 RS=0.5)
-.model OM_PV_6V D(IS=1e-9 N=13 RS=0.5)
+.model OM_PV_5V D(IS=1e-9 N=13.2 RS=0.5)
+.model OM_PV_6V D(IS=1e-9 N=15 RS=0.5)
 
-* 5 V 100 mA panel: 5.5 V open circuit
+* 5 V panel: 100 mA at 5 V, 6.2 V open circuit, 110 mA short circuit
 .subckt OM_SOLAR_5V pos neg
-Iph neg n1 0.10
+Iph neg n1 0.11
 D1 n1 neg OM_PV_5V
 Rsh n1 neg 1k
 Rs n1 pos 2.0
 .ends OM_SOLAR_5V
 
-* 6 V 1 W panel: 6.5 V open circuit, 200 mA short circuit
+* 6 V 1 W panel: 167 mA at 6 V, 7.3 V open circuit, 185 mA short circuit
 .subckt OM_SOLAR_6V pos neg
-Iph neg n1 0.20
+Iph neg n1 0.185
 D1 n1 neg OM_PV_6V
 Rsh n1 neg 1k
 Rs n1 pos 1.2

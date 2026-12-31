@@ -60,7 +60,7 @@ SYM_PINS: dict[str, list[tuple[str, str, str]]] = {
     "Transistor-COM-MOSFET-N-Enhancement": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
     "Transistor-COM-MOSFET-P-Enhancement": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
     "Transistor-Omnia-JFET-N": [("1", "d", "passive"), ("3", "g", "input"), ("2", "s", "passive")],
-    "Transistor-Omnia-JFET-P": [("1", "d", "passive"), ("2", "g", "input"), ("3", "s", "passive")],
+    "Transistor-Omnia-JFET-P": [("3", "d", "passive"), ("2", "g", "input"), ("1", "s", "passive")],
     "Thyristor-Omnia-SCR": [("3", "a", "passive"), ("1", "k", "passive"), ("2", "g", "input")],
     "Thyristor-Omnia-TRIAC": [("1", "mt1", "passive"), ("2", "mt2", "passive"), ("3", "g", "input")],
     "IC-COM-OpAmp": [
@@ -220,6 +220,16 @@ def block(*pins: tuple[str, str]) -> list[tuple[str, str, str]]:
     return [(str(i), name, role) for i, (name, role) in enumerate(pins, 1)]
 
 
+# Whose data sheet the lead order comes from, for parts whose makers are known to disagree.
+LEAD_ORDER_SOURCE = {
+    "2n3819": "Fairchild",
+    "j201": "Vishay",
+    "j202": "Vishay",
+    **dict.fromkeys(["bf245a", "bf245b", "bf245c"], "NXP"),
+    **dict.fromkeys(["j174", "j175", "j176", "j177"], "NXP and InterFET"),
+}
+
+
 def packaged(symbol: str, package: str | None) -> str:
     return symbol if package is None else f"{symbol}-Pkg-{package}"
 
@@ -265,6 +275,8 @@ def render_part(
     # Makers do not agree on the lead order of TO-92 transistors, so name the one used here.
     if "(TO-92)" in description and (folder == "transistors" or pid == "tl431"):
         order = ", ".join(f"{name}={number}" for number, name, _ in sorted(pins))
+        if pid in LEAD_ORDER_SOURCE:
+            order += f" as numbered by {LEAD_ORDER_SOURCE[pid]}"
         description = description.replace(
             "(TO-92)", f"(TO-92). Package pins {order}; other makers may order the leads differently"
         )
@@ -487,7 +499,7 @@ def build_all() -> dict[Path, str]:
     # Unidirectional & Bidirectional TVS diodes
     for pid, name, desc, kind, entry, tags in [
         ("smbj5.0a", "SMBJ5.0A", "5.0 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_5V", ["TVS", "ESD", "5V"]),
-        ("smbj6.8a", "SMBJ6.8A", "6.8 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_6V8", ["TVS", "ESD", "6.8V"]),
+        ("smbj6.8a", "SMBJ6.8A", "6.8 V breakdown (5.8 V stand-off) 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_6V8", ["TVS", "ESD", "6.8V"]),
         ("smbj12a", "SMBJ12A", "12 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_12V", ["TVS", "ESD", "12V"]),
         ("smbj15a", "SMBJ15A", "15 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_15V", ["TVS", "ESD", "15V"]),
         ("smbj18a", "SMBJ18A", "18 V 600 W unidirectional TVS protection diode", "model", "OM_TVS_UNI_18V", ["TVS", "ESD", "18V"]),
@@ -723,8 +735,8 @@ def build_all() -> dict[Path, str]:
         ("j177", "J177", "30 V low-Vp P-channel JFET (TO-92)", "P", "OM_PJFET_GP", False, ["p-channel", "audio"]),
     ]
     for pid, name, desc, ch, entry, is_def, tags in jfets:
-        # The N-channel base symbol is D, S, G and the P-channel one is D, G, S.
-        leads = {"2n3819": "DGS", "bf245a": "GSD", "bf245b": "GSD", "bf245c": "GSD"}.get(pid)
+        # The N-channel base symbol is D, S, G and the P-channel one is S, G, D.
+        leads = {"2n3819": "DGS"}.get(pid)
         sym = packaged(f"Transistor-Omnia-JFET-{ch}", leads)
         add(
             folder="transistors", part_id=pid, name=name, category="Transistors",
@@ -1337,8 +1349,8 @@ def build_all() -> dict[Path, str]:
         ("batt-lipo-2s", "LiPo 2S 7.4V Pack", "7.4 V 2-cell series LiPo battery pack (Rint 90 mOhm)", "Source-COM-Battery-Multiple", "OM_BATT_LIPO_2S", False, ["battery", "lipo", "7.4V"]),
         ("batt-lipo-3s", "LiPo 3S 11.1V Pack", "11.1 V 3-cell series LiPo battery pack (Rint 120 mOhm)", "Source-COM-Battery-Multiple", "OM_BATT_LIPO_3S", False, ["battery", "lipo", "11.1V"]),
         ("batt-sla-12v", "Lead-Acid 12V Battery", "12.6 V sealed lead-acid battery (Rint 20 mOhm)", "Source-COM-Battery-Multiple", "OM_BATT_SLA_12V", False, ["battery", "lead-acid", "12V"]),
-        ("solar-5v-100ma", "Solar Cell 5V 100mA", "Small 5 V / 100 mA photovoltaic solar module", "Source-COM-Photovoltaic", "OM_SOLAR_5V", True, ["solar", "pv", "energy"]),
-        ("solar-6v-1w", "Solar Panel 6V 1W", "6 V / 200 mA photovoltaic solar panel", "Source-COM-Photovoltaic", "OM_SOLAR_6V", False, ["solar", "pv", "energy"]),
+        ("solar-5v-100ma", "Solar Cell 5V 100mA", "Small photovoltaic solar module in full sun, 100 mA at 5 V", "Source-COM-Photovoltaic", "OM_SOLAR_5V", True, ["solar", "pv", "energy"]),
+        ("solar-6v-1w", "Solar Panel 6V 1W", "Photovoltaic solar panel in full sun, 1 W at 6 V", "Source-COM-Photovoltaic", "OM_SOLAR_6V", False, ["solar", "pv", "energy"]),
     ]
     for pid, name, desc, sym, entry, is_def, tags in batteries:
         add(
@@ -1355,17 +1367,18 @@ def build_all() -> dict[Path, str]:
     # Audio & lamps
     for pid, name, desc, sym, entry, is_def, pfx, tags in [
         ("buzzer-piezo", "Piezo Buzzer", "Passive piezoelectric buzzer element (20 nF || 100 kOhm)", "Audio-COM-Buzzer", "OM_BUZZER_PIEZO", True, "LS", ["buzzer", "piezo", "audio"]),
-        ("buzzer-active-5v", "Active Buzzer 5V", "5 V self-oscillating magnetic buzzer (160 Ohm)", "Audio-COM-Buzzer", "OM_BUZZER_ACTIVE", False, "LS", ["buzzer", "5V", "audio"]),
+        ("buzzer-active-5v", "Active Buzzer 5V", "5 V magnetic buzzer with built-in driver, as its average 30 mA supply load only; the tone is not simulated", "Audio-COM-Buzzer", "OM_BUZZER_ACTIVE", False, "LS", ["buzzer", "5V", "audio"]),
         ("speaker-8r", "Speaker 8 Ohm", "8 Ohm dynamic loudspeaker (7.2 Ohm + 0.6 mH voice coil)", "Audio-COM-Loudspeaker", "OM_SPEAKER_8R", True, "LS", ["speaker", "8ohm", "audio"]),
         ("speaker-4r", "Speaker 4 Ohm", "4 Ohm dynamic loudspeaker (3.6 Ohm + 0.4 mH voice coil)", "Audio-COM-Loudspeaker", "OM_SPEAKER_4R", False, "LS", ["speaker", "4ohm", "audio"]),
         ("mic-electret", "Electret Microphone", "2-terminal electret condenser microphone capsule (0.3 mA)", "Audio-IEEE-Microphone", "OM_MIC_ELECTRET", True, "MK", ["microphone", "electret", "audio"]),
         ("lamp-5v", "Indicator Lamp 5V", "5 V 100 mA miniature filament indicator lamp (50 Ohm)", "Miscellaneous-COM-Lamp-Indicator", "OM_LAMP_5V", True, "LA", ["lamp", "indicator", "5V"]),
         ("lamp-12v", "Indicator Lamp 12V", "12 V 100 mA panel indicator lamp (120 Ohm)", "Miscellaneous-COM-Lamp-Indicator", "OM_LAMP_12V", False, "LA", ["lamp", "indicator", "12V"]),
     ]:
+        kind = "Approximate" if pid == "buzzer-active-5v" else "Behavioural"
         add(
             folder="indicators", part_id=pid, name=name, category="Indicators",
-            description=f"{desc}. Behavioural SPICE load model.",
-            tags=["audio-indicator", "behavioural-model", *tags], prefix=pfx,
+            description=f"{desc}. {kind} SPICE load model.",
+            tags=["audio-indicator", f"{kind.lower()}-model", *tags], prefix=pfx,
             symbol=sym, default=is_def, sim_kind="subckt",
             model_file="models/sensors/sensor-families.lib", entry=entry,
         )

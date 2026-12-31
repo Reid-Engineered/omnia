@@ -25,11 +25,11 @@ use crate::key_target::{KeyTarget, KeyTargetRouter, Nav};
 use crate::keymap::{self, NavCancel, NavConfirm, NavDown, NavLeft, NavRight, OpenMenu};
 use crate::parts::picker::{in_use_entries, part_menu};
 use crate::theme::{self, ThemeObserver};
-use crate::widgets::{Icon, Popover, button::no_pointer_focus};
+use crate::widgets::{Icon, Popover, button::no_pointer_focus, popover::POPOVER_WINDOW_MARGIN};
 use gpui::{
     Bounds, Context, Div, Entity, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    OperatingSystem, Pixels, Render, Role, SharedString, Subscription, Toggled, WeakEntity, Window,
-    canvas, div, point, prelude::*, px, relative,
+    OperatingSystem, Pixels, Render, Role, ScrollHandle, SharedString, Subscription, Toggled,
+    WeakEntity, Window, canvas, div, point, prelude::*, px, relative,
 };
 use omnia_doc::{Doc, SymbolId};
 use omnia_symbols::SymbolLibrary;
@@ -45,6 +45,8 @@ pub const MENU_ROW_HEIGHT: f32 = 26.0;
 pub const MENU_PANEL_MIN_WIDTH: f32 = 220.0;
 /// `deferred` priority of the top-level panel; each submenu level draws one above.
 pub const MENU_PANEL_PRIORITY: usize = 2;
+/// Padding inside a menu panel.
+const MENU_PANEL_PADDING: f32 = 4.0;
 /// Top-level menus shown on the Home screen (`UK2`, `UD2`, `UD15`): editor-only menus are omitted.
 pub const HOME_MENUS: &[TopMenu] = &[TopMenu::File, TopMenu::Help];
 
@@ -94,6 +96,11 @@ impl MenuEntry {
     pub fn row_id(&self) -> String {
         match self {
             Self::Action(spec) => format!("menu-item-{}", spec.id),
+            // Catalog parts can share a symbol, so a row that names its part is known by the part.
+            Self::Part {
+                source: Some(source),
+                ..
+            } => format!("menu-part-{source}"),
             Self::Part { symbol, .. } => format!("menu-part-{}", symbol.0),
             Self::Submenu { id, .. } => format!("menu-sub-{id}"),
             Self::Separator => String::new(),
@@ -263,6 +270,8 @@ pub struct MenuBar {
     /// The labels row's bounds and each open panel's, recorded at prepaint, for click-outside.
     bar_bounds: Rc<RefCell<Bounds<Pixels>>>,
     panel_bounds: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// The open part list's scroll position; a list taller than the window scrolls.
+    part_scroll: ScrollHandle,
     activations: u64,
     renders: u64,
     _state_subscription: Subscription,
@@ -298,6 +307,7 @@ impl MenuBar {
             router: None,
             bar_bounds: Rc::new(RefCell::new(Bounds::default())),
             panel_bounds: Rc::new(RefCell::new(Vec::new())),
+            part_scroll: ScrollHandle::new(),
             activations: 0,
             renders: 0,
             _state_subscription: subscription,
@@ -507,6 +517,10 @@ impl MenuBar {
             levels.push(None);
         }
         if levels != open.levels {
+            // Another row of the same list keeps its scroll position; another list starts at its top.
+            if levels.len() != open.levels.len() || levels[..level] != open.levels[..level] {
+                self.part_scroll = ScrollHandle::new();
+            }
             open.levels = levels;
             cx.notify();
         }
@@ -535,6 +549,7 @@ impl MenuBar {
             MenuEntry::Submenu { entries, .. } => {
                 let first = step(entries, None, true, &state);
                 open.levels.push(first);
+                self.part_scroll = ScrollHandle::new();
                 cx.notify();
                 return;
             }
@@ -578,6 +593,9 @@ impl MenuBar {
             Nav::Up | Nav::Down | Nav::Next | Nav::Prev => {
                 let forward = matches!(nav, Nav::Down | Nav::Next);
                 open.levels[depth] = step(level_entries, open.levels[depth], forward, &state);
+                if let Some(row) = open.levels[depth] {
+                    self.part_scroll.scroll_to_item(row);
+                }
                 cx.notify();
             }
             Nav::Right => {
@@ -587,6 +605,7 @@ impl MenuBar {
                 if let Some(MenuEntry::Submenu { entries, .. }) = submenu {
                     let first = step(entries, None, true, &state);
                     open.levels.push(first);
+                    self.part_scroll = ScrollHandle::new();
                     cx.notify();
                 } else {
                     let next = (open.menu + 1) % count;
@@ -763,6 +782,7 @@ impl MenuBar {
         let mut panel = Popover::new(SharedString::from(id))
             .role(Role::Menu)
             .aria_label(label)
+            .padding(px(MENU_PANEL_PADDING))
             .min_width(px(MENU_PANEL_MIN_WIDTH))
             .priority(MENU_PANEL_PRIORITY + level)
             .child(
@@ -789,6 +809,12 @@ impl MenuBar {
             .as_ref()
             .filter(|open| open.levels.len() > level + 1)
             .and(highlight);
+        // A part list grows with the document. It opens no submenu, so it can scroll and clip.
+        let scrolls = !entries.is_empty()
+            && entries
+                .iter()
+                .all(|entry| matches!(entry, MenuEntry::Part { .. }));
+        let mut rows = Vec::with_capacity(entries.len());
         for (row, entry) in entries.iter().enumerate() {
             let submenu = match entry {
                 MenuEntry::Submenu { entries, .. } if open_child == Some(row) => Some(self.panel(
@@ -807,9 +833,23 @@ impl MenuBar {
                 highlighted: highlight == Some(row),
                 submenu,
             };
-            panel = panel.child(self.row(entry, slot, &state, window, cx));
+            rows.push(self.row(entry, slot, &state, window, cx));
         }
-        panel
+        if !scrolls {
+            return panel.children(rows);
+        }
+        let list_max = window.viewport_size().height
+            - px(2.0 * (POPOVER_WINDOW_MARGIN + MENU_PANEL_PADDING + 1.0));
+        panel.child(
+            div()
+                .id("menu-part-list")
+                .flex()
+                .flex_col()
+                .max_h(list_max)
+                .overflow_y_scroll()
+                .track_scroll(&self.part_scroll)
+                .children(rows),
+        )
     }
 
     fn row(
@@ -883,6 +923,7 @@ impl MenuBar {
             .items_center()
             .justify_between()
             .gap(px(24.0))
+            .flex_none()
             .h(px(MENU_ROW_HEIGHT))
             .px(px(10.0))
             .rounded(px(6.0))

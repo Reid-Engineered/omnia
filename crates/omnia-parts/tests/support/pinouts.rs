@@ -45,12 +45,8 @@ pub const PINOUTS: &[(&str, &str, &str)] = &[
     ("TO-92 Darlington, C B E", "1:c 2:b 3:e", "bc517"),
     ("TO-18 phototransistor, E B C", "1:e 2:b 3:c", "bpw77nb"),
     // Field-effect transistors
-    ("TO-92, S G D", "1:s 2:g 3:d", "2n7000"),
-    (
-        "TO-92, D G S",
-        "1:d 2:g 3:s",
-        "bs170 bs250 zvp2106a j174 j175 j176 j177 2n3819",
-    ),
+    ("TO-92, S G D", "1:s 2:g 3:d", "2n7000 j174 j175 j176 j177"),
+    ("TO-92, D G S", "1:d 2:g 3:s", "bs170 bs250 zvp2106a 2n3819"),
     (
         "SOT-23, G S D",
         "1:g 2:s 3:d",
@@ -67,9 +63,8 @@ pub const PINOUTS: &[(&str, &str, &str)] = &[
     (
         "TO-92, D S G",
         "1:d 2:s 3:g",
-        "j201 j202 j309 j310 2n5457 2n5458 2n5459 mpf102",
+        "j201 j202 j309 j310 2n5457 2n5458 2n5459 mpf102 bf245a bf245b bf245c",
     ),
-    ("TO-92, G S D", "1:g 2:s 3:d", "bf245a bf245b bf245c"),
     // Thyristors
     ("TO-92, K G A", "1:k 2:g 3:a", "2n5060 2n5064 mcr100-6"),
     (

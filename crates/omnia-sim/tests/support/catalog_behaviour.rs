@@ -177,27 +177,21 @@ fn diodes(c: &mut Vec<Case>) {
             &[V("x", 0.0, 0.5, 1.0)],
         );
     }
-    // The P6KE number is the breakdown voltage at 1 mA, 5 % either way. It stands off 12.8 V.
-    case(
-        c,
-        "TVS breakdown",
-        "p6ke15a",
-        None,
-        "I 0 x 1m\nU a=0 k=x",
-        &[V("x", 0.0, 14.3, 15.8)],
-    );
-    case(
-        c,
-        "TVS stands off",
-        "p6ke15a",
-        None,
-        "V in 0 12.8\nR in x 1k\nU a=0 k=x",
-        &[V("x", 0.0, 12.75, 12.801)],
-    );
-    // A TVS diode stands off its rated voltage and breaks down about 10 to 30 % above it.
-    let tvs = "smbj5.0a=5 smbj6.8a=5.8 smbj12a=12 smbj15a=15 smbj18a=18 smbj24a=24 \
-        smbj33a=33 smbj5.0ca=5 smbj12ca=12 smbj24ca=24";
-    for (id, standoff) in pairs(tvs) {
+    // A TVS diode stands off its rated voltage and breaks down within the range its data sheet
+    // gives at the test current.
+    for (id, standoff, test_current, lo, hi) in [
+        ("smbj5.0a", 5.0, "10m", 6.4, 7.07),
+        ("smbj6.8a", 5.8, "10m", 6.45, 7.14),
+        ("smbj12a", 12.0, "1m", 13.3, 14.7),
+        ("smbj15a", 15.0, "1m", 16.7, 18.5),
+        ("smbj18a", 18.0, "1m", 20.0, 22.1),
+        ("smbj24a", 24.0, "1m", 26.7, 29.5),
+        ("smbj33a", 33.0, "1m", 36.7, 40.6),
+        ("p6ke15a", 12.8, "1m", 14.3, 15.8),
+        ("smbj5.0ca", 5.0, "10m", 6.4, 7.07),
+        ("smbj12ca", 12.0, "1m", 13.3, 14.7),
+        ("smbj24ca", 24.0, "1m", 26.7, 29.5),
+    ] {
         let mut decks = vec!["U a=0 k=x"];
         if id.ends_with("ca") {
             decks.push("U a=x k=0");
@@ -213,11 +207,11 @@ fn diodes(c: &mut Vec<Case>) {
             );
             case(
                 c,
-                "TVS clamps",
+                "TVS breaks down",
                 id,
                 None,
-                &format!("I 0 x 10m\n{u}"),
-                &[V("x", 0.0, standoff * 1.02, standoff * 1.45)],
+                &format!("I 0 x {test_current}\n{u}"),
+                &[V("x", 0.0, lo, hi)],
             );
         }
     }
@@ -425,6 +419,24 @@ fn transistors(c: &mut Vec<Case>) {
         Some(on),
         "V vdd 0 10\nR x 0 100\nP g 0 16 10 1m 1u 1u 5m 10m\nU d=x g=g s=vdd",
         &[I("d", off, -1e-6, 0.0), I("d", on, -60e-3, -1.5e-3)],
+    );
+    // An off JFET blocks both polarities between drain and source, and an on one conducts both:
+    // it has no body diode. The gate is held beyond pinch-off from either end.
+    case(
+        c,
+        "N-channel JFET with drain and source swapped",
+        njfet,
+        Some(on),
+        "V vdd 0 -5\nR vdd x 1k\nP g 0 -12 -5 1m 1u 1u 5m 10m\nU d=x g=g s=0",
+        &[I("d", off, -1e-6, 1e-6), I("d", on, -5e-3, -0.1e-3)],
+    );
+    case(
+        c,
+        "P-channel JFET with drain and source swapped",
+        "j174 j175 j176 j177",
+        Some(on),
+        "V vdd 0 5\nR vdd x 1k\nP g 0 12 5 1m 1u 1u 5m 10m\nU d=x g=g s=0",
+        &[I("d", off, -1e-6, 1e-6), I("d", on, 0.1e-3, 5e-3)],
     );
 }
 
@@ -1371,7 +1383,7 @@ fn passives_and_sources(c: &mut Vec<Case>) {
     }
     let volts = "batt-9v-pp3=9 batt-lipo-2s=7.4 batt-lipo-3s=11.1 batt-sla-12v=12.6 batt-aa-1v5=1.5 \
         batt-aaa-1v5=1.5 batt-cr2025=3 batt-cr2032=3 batt-lifepo4=3.2 batt-18650=3.7 \
-        batt-lipo-1s=3.7 batt-nimh-aa=1.25 solar-5v-100ma=5.5 solar-6v-1w=6.5";
+        batt-lipo-1s=3.7 batt-nimh-aa=1.25 solar-5v-100ma=6.2 solar-6v-1w=7.3";
     for (id, v) in pairs(volts) {
         case(
             c,
@@ -1380,6 +1392,17 @@ fn passives_and_sources(c: &mut Vec<Case>) {
             None,
             "R x 0 100k\nU 1=x 2=0",
             &[V("x", 0.0, v * 0.9, v * 1.15)],
+        );
+    }
+    // In full sun a panel gives its rated power at its rated voltage.
+    for (id, volts, ohms) in [("solar-5v-100ma", 5.0, 50.0), ("solar-6v-1w", 6.0, 36.0)] {
+        case(
+            c,
+            "rated power",
+            id,
+            None,
+            &format!("R x 0 {ohms}\nU 1=x 2=0"),
+            &[V("x", 0.0, volts * 0.97, volts * 1.05)],
         );
     }
 }

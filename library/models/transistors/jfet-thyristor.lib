@@ -2,12 +2,14 @@
 * Original behavioural JFET, SCR and TRIAC macromodels (authored for Omnia).
 * Built from SPICE primitives supported by both ngspice and RIS-C.
 
+* Each JFET is a depletion MOSFET whose bulk is the gate, so that its junctions are the gate's own
+* and an off device blocks both polarities between drain and source.
 .model OM_JFET_GATE_D D(IS=1e-13 N=1.1 RS=5 CJO=3p)
 
 * Low-Idss N-channel JFET approximation (J201 class, Vp ~-0.8 V, Idss ~0.6 mA)
 .model OM_NJFET_LOW_MOD NMOS(LEVEL=1 VTO=-0.8 KP=1.8m LAMBDA=0.01 RD=15 RS=15 CGSO=4p CGDO=2p)
 .subckt OM_NJFET_LOW d g s
-M1 d g s s OM_NJFET_LOW_MOD
+M1 d g s g OM_NJFET_LOW_MOD
 Dgs g s OM_JFET_GATE_D
 Dgd g d OM_JFET_GATE_D
 .ends OM_NJFET_LOW
@@ -15,7 +17,7 @@ Dgd g d OM_JFET_GATE_D
 * General-purpose N-channel JFET approximation (2N5457 / J202 / BF245A class, Vp ~-1.8 V, Idss ~3 mA)
 .model OM_NJFET_GP_MOD NMOS(LEVEL=1 VTO=-1.8 KP=1.8m LAMBDA=0.012 RD=10 RS=10 CGSO=5p CGDO=2.5p)
 .subckt OM_NJFET_GP d g s
-M1 d g s s OM_NJFET_GP_MOD
+M1 d g s g OM_NJFET_GP_MOD
 Dgs g s OM_JFET_GATE_D
 Dgd g d OM_JFET_GATE_D
 .ends OM_NJFET_GP
@@ -23,7 +25,7 @@ Dgd g d OM_JFET_GATE_D
 * High-Idss / RF N-channel JFET approximation (J310 / J309 / 2N5459 / MPF102 / 2N3819 / BF245C class, Vp ~-3.2 V, Idss ~15 mA)
 .model OM_NJFET_HF_MOD NMOS(LEVEL=1 VTO=-3.2 KP=3.0m LAMBDA=0.015 RD=6 RS=6 CGSO=4p CGDO=2p)
 .subckt OM_NJFET_HF d g s
-M1 d g s s OM_NJFET_HF_MOD
+M1 d g s g OM_NJFET_HF_MOD
 Dgs g s OM_JFET_GATE_D
 Dgd g d OM_JFET_GATE_D
 .ends OM_NJFET_HF
@@ -31,7 +33,7 @@ Dgd g d OM_JFET_GATE_D
 * P-channel JFET approximation (J174 / J175 / J176 / J177 / 2N5460 class, Vp ~+2.5 V)
 .model OM_PJFET_GP_MOD PMOS(LEVEL=1 VTO=2.5 KP=2.0m LAMBDA=0.015 RD=12 RS=12 CGSO=6p CGDO=3p)
 .subckt OM_PJFET_GP d g s
-M1 d g s s OM_PJFET_GP_MOD
+M1 d g s g OM_PJFET_GP_MOD
 Dgs s g OM_JFET_GATE_D
 Dgd d g OM_JFET_GATE_D
 .ends OM_PJFET_GP

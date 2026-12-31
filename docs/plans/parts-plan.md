@@ -716,7 +716,7 @@ amended decision:
   and the gain group where needed. Names identify approximate simulation bindings. Device
   metadata and independently authored models are reviewed separately under `PK11`.
 - **Expanded CC0 built-in catalog** (added 2026-12-31, PR #426). `scripts/generate-cc0-catalog.py`
-  writes 494 parts, which bring the built-in catalog to 550 definitions in 24 families over 126
+  writes 494 parts, which bring the built-in catalog to 550 definitions in 24 families over 125
   symbols. Symbols are vendored MIT artwork (`vendor/electronic-symbols/SVG/`) or original Omnia
   artwork (`crates/omnia-symbols/svg/`); models are original `CC0-1.0` SPICE under
   `library/models/`. 26 parts have no model (switching regulators, two bridge drivers, digital and
@@ -729,7 +729,8 @@ amended decision:
     `crates/omnia-parts/tests/pinouts.rs` compares every device of three or more pins with a
     pinout table recorded from data sheets, separately from the generator. Makers order the leads
     of TO-92 transistors differently (`2N3819`, `J201`, `BF245` and `J174` are known cases), so
-    those descriptions name the order used and say that others exist.
+    those descriptions name the order used and say that others exist. The JFET descriptions also
+    name the maker whose data sheet gives that order.
   - *A placed part is placed again as itself.* "In use" rows count and place the catalog part, not
     its symbol's default, because parts that share a package drawing are different devices.
   - *One unit per symbol.* A part with several gates, comparators or amplifiers draws and simulates
@@ -752,8 +753,9 @@ amended decision:
     field), and the selected part's symbol, function and model. It shows only what every definition
     carries, so it has no footprint, manufacturer or link field. Tab cycles the fidelity filter, the
     families, the search field, its Clear button and Place, and never leaves the browser
-    (`UINV12`, `UINV13`). Package-variant symbols are placed from here only; the place strip and
-    the Place menu list each base symbol once.
+    (`UINV12`, `UINV13`). A package-variant symbol is first placed from here; the category lists of the
+    place strip and the Place menu show each base symbol once. After that, both "In use" lists
+    offer the placed part again.
 - Supply-rail part definitions (`rail` primitive, `dc` parameter, symbol class `PowerRail`) are
   added with their rail symbols by `S1.1`, through this library (`XD3`, `XD5`).
 - **Stress sheets stay fixed** (added 2026-11-23, re-review of #85). The `omnia-bench` stress

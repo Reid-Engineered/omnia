@@ -186,7 +186,6 @@ fn builtin_library_has_stable_symbol_ids_and_classes() {
             SymbolClass::Component,
         ),
         ("Transistor-Omnia-JFET-N-Pkg-DGS", SymbolClass::Component),
-        ("Transistor-Omnia-JFET-N-Pkg-GSD", SymbolClass::Component),
         (
             "Transistor-COM-Darlington-NPN-Pkg-EBC",
             SymbolClass::Component,

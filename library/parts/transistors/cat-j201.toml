@@ -3,7 +3,7 @@ schema = 1
 id = "j201"
 name = "J201"
 category = "Transistors"
-description = "40 V low-Idss N-channel audio JFET (TO-92). Package pins d=1, s=2, g=3; other makers may order the leads differently. Behavioural SPICE JFET approximation."
+description = "40 V low-Idss N-channel audio JFET (TO-92). Package pins d=1, s=2, g=3 as numbered by Vishay; other makers may order the leads differently. Behavioural SPICE JFET approximation."
 tags = ["jfet", "fet", "transistor", "behavioural-model", "audio", "guitar", "low-noise"]
 designator_prefix = "J"
 

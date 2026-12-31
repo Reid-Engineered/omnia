@@ -1638,7 +1638,6 @@ mod tests {
             ("Transistor-COM-MOSFET-P-Enhancement-Pkg-GSD", "bss84"),
             ("Transistor-COM-MOSFET-P-Enhancement-Pkg-GDS", "irf9540n"),
             ("Transistor-Omnia-JFET-N-Pkg-DGS", "2n3819"),
-            ("Transistor-Omnia-JFET-N-Pkg-GSD", "bf245a"),
             ("Transistor-COM-Darlington-NPN-Pkg-EBC", "mpsa13"),
             ("Transistor-COM-Darlington-NPN-Pkg-CBE", "bc517"),
             ("Thyristor-Omnia-SCR-Pkg-KAG", "c106d"),

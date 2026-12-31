@@ -3,7 +3,7 @@ schema = 1
 id = "solar-5v-100ma"
 name = "Solar Cell 5V 100mA"
 category = "Batteries & Supplies"
-description = "Small 5 V / 100 mA photovoltaic solar module. Behavioural SPICE source model."
+description = "Small photovoltaic solar module in full sun, 100 mA at 5 V. Behavioural SPICE source model."
 tags = ["source", "power", "behavioural-model", "solar", "pv", "energy"]
 designator_prefix = "BT"
 
