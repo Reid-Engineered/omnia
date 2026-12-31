@@ -590,11 +590,9 @@ pub(crate) fn cmp_pin_number(a_num: Option<&str>, b_num: Option<&str>) -> Orderi
     }
 }
 
-/// Full comparison tuple for a label under CD18 and CK2: kind priority (global before local),
-/// text in byte order, position `(x, y)`, label id.
+/// Full comparison tuple for a label under CD18: text in byte order, position `(x, y)`, label id.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LabelSortKey<'a> {
-    pub(crate) priority: u8,
     pub(crate) text: &'a str,
     pub(crate) at: Pt,
     pub(crate) id: LabelId,
@@ -602,9 +600,9 @@ pub(crate) struct LabelSortKey<'a> {
 
 impl LabelSortKey<'_> {
     pub(crate) fn cmp_cd18(&self, other: &Self) -> Ordering {
-        self.priority
-            .cmp(&other.priority)
-            .then_with(|| self.text.as_bytes().cmp(other.text.as_bytes()))
+        self.text
+            .as_bytes()
+            .cmp(other.text.as_bytes())
             .then_with(|| (self.at.x, self.at.y).cmp(&(other.at.x, other.at.y)))
             .then_with(|| self.id.0.cmp(&other.id.0))
     }

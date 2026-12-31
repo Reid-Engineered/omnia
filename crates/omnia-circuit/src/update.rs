@@ -450,6 +450,7 @@ impl Circuit {
                 self.net_ids.push(net_id);
                 self.net_keys.push(CircuitKey::Wire(WireId(0)));
                 self.net_display_names.push(StrId::PLACEHOLDER);
+                self.net_display_labels.push(None);
                 self.net_kinds.push(crate::graph::NetKind::Signal);
                 self.net_kind_evidence
                     .push(crate::graph::EvidenceTier::Declared);
@@ -1055,6 +1056,7 @@ impl Circuit {
                 self.scratch.renamed.push(net_row);
 
                 self.net_display_names[r] = derived.display_name_id;
+                self.net_display_labels[r] = derived.display_label;
                 self.net_kinds[r] = derived.kind;
                 self.net_kind_evidence[r] = derived.evidence;
                 self.net_flags[r] = derived.flags;
@@ -1070,6 +1072,7 @@ impl Circuit {
                     || self.scratch.candidates.as_slice() != old_cands;
                 let logical_changed = key_changed
                     || names_changed
+                    || derived.display_label != self.net_display_labels[r]
                     || derived.kind != self.net_kinds[r]
                     || derived.evidence != self.net_kind_evidence[r]
                     || derived.flags != self.net_flags[r]
@@ -1105,6 +1108,7 @@ impl Circuit {
                         self.net_display_names[r] = derived.display_name_id;
                     }
 
+                    self.net_display_labels[r] = derived.display_label;
                     self.net_kinds[r] = derived.kind;
                     self.net_kind_evidence[r] = derived.evidence;
                     self.net_flags[r] = derived.flags;

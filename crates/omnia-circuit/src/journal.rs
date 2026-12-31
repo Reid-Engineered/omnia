@@ -1000,12 +1000,18 @@ const NO_KEY: CircuitKey = CircuitKey::Wire(omnia_doc::WireId(0));
 /// The name current state keeps for `row`. A label net is named by its label text, so it shares
 /// the key's `Arc` and the text can leave with the history that named it; every other name is
 /// interned.
-fn net_name_arc(arcs: &mut FactTables, circuit: &Circuit, row: NetRow) -> Arc<str> {
+/// Returns the `Arc<str>` for `row`'s CK2 display name without interning document label texts in
+/// `FactTables` (`CK8`): for labelled nets, clones the winning display label's `Arc<str>` directly
+/// from `doc` (zero copy); for unlabelled nets, interns the generated `N(...)` name in `arcs`.
+fn net_name_arc(arcs: &mut FactTables, circuit: &Circuit, doc: &Doc, row: NetRow) -> Arc<str> {
+    if let Some(lid) = circuit.net_display_label(row)
+        && let Some(label) = doc.label(lid)
+    {
+        return Arc::clone(&label.text);
+    }
     let display = circuit.net_display_name(row);
     match circuit.net_key(row) {
         CircuitKey::Label(text) if text.as_ref() == display => Arc::clone(text),
-        // CK8: never intern document label texts in `FactTables` so evicted label payloads are
-        // reclaimed when they leave the journal window.
         CircuitKey::Label(_) => Arc::from(display),
         CircuitKey::Pin { .. } | CircuitKey::Wire(_) => arcs.intern(display),
     }
@@ -1709,7 +1715,7 @@ impl Journal {
         for net_row in circuit.net_rows() {
             let doc_net_id = circuit.net_doc_id(net_row);
             let key = circuit.net_key(net_row).clone();
-            let name = net_name_arc(&mut self.current.arcs, circuit, net_row);
+            let name = net_name_arc(&mut self.current.arcs, circuit, doc, net_row);
             let kind = circuit.net_kind(net_row);
 
             self.current.net_id_to_key.insert(doc_net_id, key.clone());
@@ -2505,7 +2511,7 @@ impl Journal {
                 let name_str = circuit.net_display_name(row);
                 let name = match old_state.as_ref() {
                     Some((old_name, _)) if old_name.as_ref() == name_str => Arc::clone(old_name),
-                    _ => net_name_arc(&mut self.current.arcs, circuit, row),
+                    _ => net_name_arc(&mut self.current.arcs, circuit, doc, row),
                 };
                 (name, circuit.net_kind(row))
             });

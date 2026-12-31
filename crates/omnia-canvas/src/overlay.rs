@@ -8131,5 +8131,23 @@ mod tests {
                 "N2: editing an existing global label must not overwrite new-label default shape"
             );
         });
+
+        // 6. M5 / R3: inline editor clamp reserves room for the two-row global shape picker near
+        //    the bottom-right corner of the viewport.
+        let vp = Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(800.0), px(600.0)));
+        let cam = Camera::new(Pt::ZERO, 1.0, vp);
+        let bottom_right_world = cam.screen_to_world(point(795.0, 595.0));
+        let (local_x, local_y) = label_editor_offset(&cam, vp, bottom_right_world, false, false);
+        let (global_x, global_y) = label_editor_offset(&cam, vp, bottom_right_world, false, true);
+        assert!(
+            f64::from(global_x) <= 800.0 - GLOBAL_LABEL_EDITOR_CLAMP_WIDTH_PX + 0.01,
+            "global editor x ({global_x:?}) must leave width for shape picker"
+        );
+        assert!(
+            f64::from(global_y) <= 600.0 - GLOBAL_LABEL_EDITOR_CLAMP_HEIGHT_PX + 0.01,
+            "global editor y ({global_y:?}) must leave height for two rows"
+        );
+        assert!(f64::from(global_x) < f64::from(local_x));
+        assert!(f64::from(global_y) < f64::from(local_y));
     }
 }

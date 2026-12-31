@@ -1054,4 +1054,61 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn m4_doc_bounds_and_selection_bounds_include_global_label_flag_footprint() {
+        let mut local_doc = Doc::new();
+        let c_local = local_doc
+            .apply(omnia_doc::Command::AddLabel(omnia_doc::Label {
+                at: Pt::ZERO,
+                text: "LOCAL_NET".into(),
+            }))
+            .unwrap();
+        let local_bounds = doc_bounds(&local_doc).expect("local bounds");
+        assert_eq!(local_bounds.min, Pt::ZERO);
+        assert_eq!(local_bounds.max, Pt::ZERO);
+        assert_eq!(
+            selection_bounds(&local_doc, &[c_local.added[0]]),
+            Some(local_bounds)
+        );
+
+        for (orient, check) in [
+            (
+                omnia_doc::Orient::IDENTITY,
+                (|r: Rect| r.min.x == 0 && r.max.x > 0 && r.min.y < 0 && r.max.y > 0)
+                    as fn(Rect) -> bool,
+            ),
+            (
+                omnia_doc::Orient::ROT_180,
+                (|r: Rect| r.max.x == 0 && r.min.x < 0 && r.min.y < 0 && r.max.y > 0)
+                    as fn(Rect) -> bool,
+            ),
+            (
+                omnia_doc::Orient::ROT_90,
+                (|r: Rect| r.min.y == 0 && r.max.y > 0 && r.min.x < 0 && r.max.x > 0)
+                    as fn(Rect) -> bool,
+            ),
+            (
+                omnia_doc::Orient::ROT_270,
+                (|r: Rect| r.max.y == 0 && r.min.y < 0 && r.min.x < 0 && r.max.x > 0)
+                    as fn(Rect) -> bool,
+            ),
+        ] {
+            let mut gdoc = Doc::new();
+            let added = gdoc
+                .apply(omnia_doc::Command::AddGlobalLabel {
+                    at: Pt::ZERO,
+                    text: "WIDE_GLOBAL_BUS".into(),
+                    shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                    orient,
+                })
+                .unwrap();
+            let bounds = doc_bounds(&gdoc).expect("global bounds");
+            assert!(
+                check(bounds),
+                "orient={orient:?}: unexpected bounds {bounds:?}"
+            );
+            assert_eq!(selection_bounds(&gdoc, &[added.added[0]]), Some(bounds));
+        }
+    }
 }

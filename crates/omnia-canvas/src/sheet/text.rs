@@ -2090,18 +2090,18 @@ impl TextCache {
             let ItemId::Label(id) = item else {
                 continue;
             };
+            let Some(layout) = self.global_label_layout(doc, id, camera) else {
+                continue;
+            };
+            if !layout.contains_screen_point(screen_pos, 2.0) {
+                continue;
+            }
             if self.label_cap_truncated
                 && !self
                     .candidates
                     .iter()
                     .any(|c| c.kind == LabelKind::NetLabel && c.id == id.0)
             {
-                continue;
-            }
-            let Some(layout) = self.global_label_layout(doc, id, camera) else {
-                continue;
-            };
-            if !layout.contains_screen_point(screen_pos, 2.0) {
                 continue;
             }
             let center = layout.center();
@@ -6531,6 +6531,65 @@ mod tests {
             crate::sheet::replace_alloc_counter(prev).unwrap_or(0),
             0,
             "warm global-label hit_test_global_label must not allocate (B10)"
+        );
+
+        // M2 / R3: when the K9 700-label cap drops a global label, hit-testing skips dropped
+        // labels while still hitting labels kept in `self.candidates`.
+        let mut crowded = Doc::new();
+        let total = (MAX_VISIBLE_LABELS + 40) as i32;
+        for i in 0..total {
+            crowded
+                .apply(Command::AddGlobalLabel {
+                    at: Pt {
+                        x: (i % 20) * 6 * GRID_NM,
+                        y: (i / 20) * 3 * GRID_NM,
+                    },
+                    text: format!("G{i}").into(),
+                    shape: omnia_doc::GlobalLabelShape::Input,
+                    orient: Orient::IDENTITY,
+                })
+                .unwrap();
+        }
+        let mut cap_cache = TextCache::new();
+        cap_cache.sync(&crowded);
+        let cap_cam = Camera::new(Pt::ZERO, 1.0, viewport());
+        cap_cache.candidates.clear();
+        let bucket = FontBucket::from_logical(NET_LABEL_PX).expect("100% bucket");
+        for (id, label) in crowded.labels() {
+            cap_cache.candidates.push(Candidate {
+                kind: LabelKind::NetLabel,
+                bucket,
+                world: label.at,
+                id: id.0,
+                extra: 0,
+                symbol: SymbolId(0),
+            });
+        }
+        cap_cache.finish_candidates(0);
+        assert!(cap_cache.label_cap_truncated);
+        assert_eq!(cap_cache.candidates.len(), MAX_VISIBLE_LABELS);
+
+        let kept_id = LabelId(cap_cache.candidates[0].id);
+        let dropped_id = crowded
+            .labels()
+            .map(|(id, _)| id)
+            .find(|id| !cap_cache.candidates.iter().any(|c| c.id == id.0))
+            .expect("at least one global label dropped by cap");
+        let kept_pt = cap_cache
+            .global_label_layout(&crowded, kept_id, &cap_cam)
+            .unwrap()
+            .center();
+        let dropped_pt = cap_cache
+            .global_label_layout(&crowded, dropped_id, &cap_cam)
+            .unwrap()
+            .center();
+        assert_eq!(
+            cap_cache.hit_test_global_label(&crowded, &cap_cam, kept_pt, LayerVisibility::ALL),
+            Some(kept_id)
+        );
+        assert_eq!(
+            cap_cache.hit_test_global_label(&crowded, &cap_cam, dropped_pt, LayerVisibility::ALL),
+            None
         );
     }
 }
