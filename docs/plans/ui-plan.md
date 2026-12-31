@@ -1253,11 +1253,15 @@ agent's edit in it are illustrative.
   added last, else the user's Documents or home folder. Only the project's folder is created, never
   a missing location. Names are refused by the same rules on every system, so a project can be
   copied between them: a dot at either end, `/ \ : * ? " < > |`, control characters and Windows
-  device names. An error is shown in the dialog, which stays open. Cancelling while the folder is
-  being created removes it again if it is empty. Afterwards the new project is shown on Home, also
+  device names. An error is shown in the dialog, which stays open. Cancelling stops a
+  creation that has not started; a folder already made stays on disk, because Omnia never deletes
+  one here. The project is listed as soon as its folder exists; whether it is a saved project under
+  another name is checked afterwards. Afterwards the new project is shown on Home, also
   when the dialog was opened from the workspace, and open designs stay open.
 - **"Started from a project"** means a new design made on Home while a saved project is open there.
   One made in the workspace has no project folder, and a recovered untitled design loses its own.
+  The folder is offered without checking that it still exists, as Save As does for a saved design's
+  own folder; the native picker then opens elsewhere.
 - **Remove from projects**, in the project's view, forgets the path and touches no file.
   A folder that cannot be found keeps its card, marked "Folder not found"; one without permission
   says "Folder can't be read".

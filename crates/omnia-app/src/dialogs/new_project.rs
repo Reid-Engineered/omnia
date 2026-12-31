@@ -17,6 +17,10 @@ use omnia_theme::Theme;
 use std::{
     fs, io,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +118,20 @@ fn project_folder(name: &str, location: &str) -> Result<PathBuf, CreateError> {
     Ok(location.join(name))
 }
 
+/// Never `create_dir_all`: a mistyped location is an error, not more new folders.
+fn create_folder(folder: &Path) -> io::Result<()> {
+    use io::ErrorKind;
+    fs::create_dir(folder).map_err(|err| match err.kind() {
+        // The system refuses a part of the location the same way as the name.
+        ErrorKind::InvalidFilename | ErrorKind::InvalidInput
+            if !folder.parent().is_some_and(Path::is_dir) =>
+        {
+            ErrorKind::NotFound.into()
+        }
+        _ => err,
+    })
+}
+
 fn describe(err: &io::Error) -> CreateError {
     use io::ErrorKind;
     match err.kind() {
@@ -159,6 +177,10 @@ pub struct NewProjectDialog {
     error: Option<CreateError>,
     /// The folder is being created.
     busy: bool,
+    /// The folder picker is open.
+    browsing: bool,
+    /// Tells a creation that has not started yet not to.
+    cancelled: Arc<AtomicBool>,
     /// It was cancelled, or its folder was created.
     closed: bool,
     renders: u64,
@@ -169,8 +191,11 @@ impl EventEmitter<NewProjectDialogEvent> for NewProjectDialog {}
 
 impl NewProjectDialog {
     pub fn new(location: Option<&Path>, window: &Window, cx: &mut Context<Self>) -> Self {
-        // A location that is not Unicode cannot be shown, or stored in `projects.ron`.
-        let location = location.and_then(Path::to_str).unwrap_or_default();
+        // A location that is not Unicode, or not one line, cannot be shown as it is.
+        let location = location
+            .and_then(Path::to_str)
+            .filter(|text| !text.chars().any(char::is_control))
+            .unwrap_or_default();
         Self {
             name: field("Name", "", window, cx),
             location: field("Location", location, window, cx),
@@ -179,6 +204,8 @@ impl NewProjectDialog {
             create: cx.focus_handle(),
             error: None,
             busy: false,
+            browsing: false,
+            cancelled: Arc::default(),
             closed: false,
             renders: 0,
             theme_observer: ThemeObserver::default(),
@@ -200,10 +227,12 @@ impl NewProjectDialog {
         self.renders
     }
 
-    /// Closes the dialog. A folder that is still being created is removed again.
+    /// Closes the dialog, and drops a creation that has not started. A folder made just before that
+    /// stays: by then its path may lead to something else, so nothing is ever deleted.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         if !self.closed {
             self.closed = true;
+            self.cancelled.store(true, Ordering::Relaxed);
             cx.emit(NewProjectDialogEvent::Cancel);
         }
     }
@@ -232,48 +261,43 @@ impl NewProjectDialog {
         };
         self.busy = true;
         self.set_error(None, cx);
+        let cancelled = Arc::clone(&self.cancelled);
         cx.spawn(async move |this, cx| {
             let made = folder.clone();
-            // Never `create_dir_all`: a mistyped location is an error, not more new folders.
             let result = cx
                 .background_executor()
-                .spawn(async move { fs::create_dir(&made) })
+                .spawn(async move {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return Ok(());
+                    }
+                    create_folder(&made)
+                })
                 .await;
-            let created = result.is_ok();
-            let wanted = this.update(cx, |dialog, cx| dialog.finish(&folder, result, cx));
-            if created && !matches!(wanted, Ok(true)) {
-                // Cancelled meanwhile. This removes only an empty folder.
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = fs::remove_dir(&folder);
-                    })
-                    .await;
-            }
+            let _ = this.update(cx, |dialog, cx| dialog.finish(folder, result, cx));
         })
         .detach();
     }
 
-    /// Whether the dialog still wanted the folder.
-    fn finish(&mut self, folder: &Path, result: io::Result<()>, cx: &mut Context<Self>) -> bool {
+    fn finish(&mut self, folder: PathBuf, result: io::Result<()>, cx: &mut Context<Self>) {
         if self.closed {
-            return false;
+            return;
         }
         self.busy = false;
         match result {
             Ok(()) => {
                 self.closed = true;
-                cx.emit(NewProjectDialogEvent::Created(folder.to_path_buf()));
+                cx.emit(NewProjectDialogEvent::Created(folder));
             }
             Err(err) => self.set_error(Some(describe(&err)), cx),
         }
-        true
     }
 
     /// Asks for the location with the native picker (`UG4`).
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || self.browsing {
             return;
         }
+        self.browsing = true;
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -281,11 +305,12 @@ impl NewProjectDialog {
             prompt: Some("Choose".into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(picked) = picked.await else {
-                return;
-            };
+            let picked = picked.await;
             let _ = this.update_in(cx, |dialog, window, cx| {
-                dialog.on_location_picked(picked, window, cx);
+                dialog.browsing = false;
+                if let Ok(picked) = picked {
+                    dialog.on_location_picked(picked, window, cx);
+                }
             });
         })
         .detach();
@@ -306,12 +331,13 @@ impl NewProjectDialog {
                     return;
                 };
                 match folder.to_str() {
-                    Some(text) => {
+                    // The field holds one line. Changing a path to fit would name another folder.
+                    Some(text) if !text.chars().any(char::is_control) => {
                         self.location
                             .update(cx, |field, cx| field.set_text(text, window, cx));
                         return self.set_error(None, cx);
                     }
-                    None => "Omnia can't store the path of this folder. Choose another.",
+                    _ => "Omnia can't store the path of this folder. Choose another.",
                 }
             }
             Err(_) => "No folder picker is available. Type the location instead.",
@@ -670,11 +696,19 @@ mod tests {
             cx.run_until_parked();
             assert!(cx.did_prompt_for_new_path());
             let (expected, chosen) = (expected.clone(), chosen.map(|name| dir.path.join(name)));
+            let saved = chosen.is_some();
             cx.simulate_new_path_selection(move |offered| {
                 assert_eq!(offered, expected);
                 chosen
             });
             cx.run_until_parked();
+            if saved {
+                cx.update(|_, cx| {
+                    let ws = shell.read(cx).workspace_entity().read(cx);
+                    let doc = ws.active_document().expect("a design").read(cx);
+                    assert_eq!(doc.save_folder(), None);
+                });
+            }
         }
     }
 
@@ -743,19 +777,21 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(folder(cx), None);
 
-        // From Home without an opened project, and from one whose folder is gone.
+        // From Home without an opened project.
         keys(cx, "ctrl-shift-h");
         cx.update(|_, cx| home.update(cx, |home, cx| home.set_section(HomeSection::Home, cx)));
         keys(cx, "ctrl-n");
         cx.run_until_parked();
         assert_eq!(folder(cx), None);
+
+        // The last scan does not decide: a folder it missed may be back.
         fs::remove_dir(&seed).expect("remove seed");
         keys(cx, "ctrl-shift-h");
         cx.run_until_parked();
-        cx.update(|_, cx| home.update(cx, |home, cx| home.show_saved_project(seed, cx)));
+        cx.update(|_, cx| home.update(cx, |home, cx| home.show_saved_project(seed.clone(), cx)));
         keys(cx, "ctrl-n");
         cx.run_until_parked();
-        assert_eq!(folder(cx), None);
+        assert_eq!(folder(cx), Some(seed));
     }
 
     #[gpui::test]
@@ -816,6 +852,12 @@ mod tests {
         cx.run_until_parked();
         assert!(error(&shell, cx).contains("no folder at this location"));
         assert!(!missing.exists());
+        // Nor is a location the system refuses blamed on the name.
+        let refused = dir.path.join("x".repeat(300));
+        set_location(&shell, cx, refused.to_str().expect("Unicode"));
+        keys(cx, "enter");
+        cx.run_until_parked();
+        assert!(error(&shell, cx).contains("no folder at this location"));
         assert_eq!(saved(cx), [dir.path.join("seed")]);
     }
 
@@ -909,8 +951,23 @@ mod tests {
             });
         });
         assert!(error(&shell, cx).contains("No folder picker"));
+        // A path the one-line field would change is refused, not turned into another folder.
+        let two_lines = dir.path.join("designs\n2");
+        cx.update(|window, cx| {
+            open.update(cx, |dialog, cx| {
+                dialog.on_location_picked(Ok(Some(vec![two_lines])), window, cx);
+            });
+        });
+        assert!(error(&shell, cx).contains("can't store"));
+        cx.update(|_, cx| {
+            let location = open.read(cx).location.read(cx).text().to_owned();
+            assert_eq!(Path::new(&location), dir.path);
+        });
 
         cx.simulate_input("amp");
+        click_on(cx, "dialog-new-project-browse");
+        cx.run_until_parked();
+        // A second click opens no second picker, whose answer could replace a later one.
         click_on(cx, "dialog-new-project-browse");
         cx.run_until_parked();
         let choice = picked.clone();
@@ -922,11 +979,74 @@ mod tests {
         click_on(cx, "dialog-new-project-create");
         cx.run_until_parked();
         assert!(picked.join("amp").is_dir());
+        assert!(!cx.did_prompt_for_paths());
     }
 
-    /// Cancelled while its folder is being created: neither the folder nor a project is left.
+    /// A second Create while the first is under way does nothing.
     #[gpui::test]
-    fn ud26_cancelling_undoes_a_folder_being_created(cx: &mut TestAppContext) {
+    fn ud26_create_runs_once_at_a_time(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("new-project-twice");
+        let (shell, _, cx) = open_beside_seed(cx, &dir);
+        keys(cx, "ctrl-shift-n");
+        cx.run_until_parked();
+        cx.simulate_input("amp");
+        let open = dialog(&shell, cx).expect("open");
+        cx.update(|window, cx| {
+            open.update(cx, |dialog, cx| {
+                dialog.submit(cx);
+                dialog
+                    .name
+                    .update(cx, |field, cx| field.set_text("psu", window, cx));
+                dialog.submit(cx);
+            });
+        });
+        cx.run_until_parked();
+        assert!(!dir.path.join("psu").exists());
+        assert_eq!(saved(cx), [dir.path.join("seed"), dir.path.join("amp")]);
+    }
+
+    /// Quitting right after Create keeps the project: it is listed before the check for another
+    /// name of the same folder, which a slow drive can hold up.
+    #[gpui::test]
+    fn ud26_a_created_project_is_listed_at_once(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("new-project-at-once");
+        let (shell, _, cx) = open_beside_seed(cx, &dir);
+        keys(cx, "ctrl-shift-n");
+        cx.run_until_parked();
+        let amp = dir.path.join("amp");
+        fs::create_dir(&amp).expect("the created folder");
+        let open = dialog(&shell, cx).expect("open");
+        cx.update(|_, cx| open.update(cx, |dialog, cx| dialog.finish(amp.clone(), Ok(()), cx)));
+        // Nothing in the background has run yet.
+        cx.update(|_, cx| crate::home::project_list::flush_projects(cx));
+        let on_disk = ProjectList::load(&dir.path.join("projects.ron")).expect("saved list");
+        assert!(on_disk.contains(&amp));
+    }
+
+    /// A project that had gone, created again through another name of its location, stays one
+    /// project.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn ud26_a_project_created_under_another_name_is_not_listed_twice(cx: &mut TestAppContext) {
+        let dir = HomeTempDir::new("new-project-alias");
+        let (shell, home, cx) = open_beside_seed(cx, &dir);
+        let seed = dir.path.join("seed");
+        fs::remove_dir(&seed).expect("remove seed");
+        let link = dir.path.join("link");
+        std::os::unix::fs::symlink(&dir.path, &link).expect("symlink");
+        keys(cx, "ctrl-shift-n");
+        cx.run_until_parked();
+        cx.simulate_input("seed");
+        set_location(&shell, cx, link.to_str().expect("Unicode"));
+        keys(cx, "enter");
+        cx.run_until_parked();
+        assert_eq!(saved(cx), std::slice::from_ref(&seed));
+        cx.update(|_, cx| assert_eq!(home.read(cx).selected_project(), Some(seed.as_path())));
+    }
+
+    /// Cancelled before its folder is created: neither the folder nor a project is left.
+    #[gpui::test]
+    fn ud26_cancelling_stops_a_creation(cx: &mut TestAppContext) {
         let dir = HomeTempDir::new("new-project-cancel");
         let (shell, _, cx) = open_beside_seed(cx, &dir);
         keys(cx, "ctrl-shift-n");
@@ -937,8 +1057,6 @@ mod tests {
             open.update(cx, |dialog, cx| {
                 dialog.submit(cx);
                 assert!(dialog.busy);
-                // A second Enter does not start another.
-                dialog.submit(cx);
                 dialog.cancel(cx);
             });
         });

@@ -297,11 +297,11 @@ impl HomeScreen {
         self.saved_projects.iter().find(|p| p.path == *path)
     }
 
-    /// The folder a design started now belongs in: the opened saved project, unless it is gone
-    /// (`UD26`).
+    /// The folder a design started now belongs in: the opened saved project (`UD26`). Its last scan
+    /// is not asked, since a missing folder may be back; the native picker copes with one that is
+    /// not.
     pub(crate) fn new_design_folder(&self) -> Option<PathBuf> {
         self.open_saved_project()
-            .filter(|project| !matches!(project.contents, ProjectContents::Missing))
             .map(|project| project.path.clone())
     }
 

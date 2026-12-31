@@ -650,6 +650,7 @@ impl Document {
         let next_name = Self::name_for_path(&path);
         let renamed = next_name != self.name;
         self.path = Some(path);
+        self.save_folder = None;
         if renamed {
             self.name = next_name;
             cx.emit(DocumentEvent::Renamed);

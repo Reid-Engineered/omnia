@@ -1465,7 +1465,7 @@ impl Shell {
         match picked {
             Ok(folders) => {
                 for folder in folders.into_iter().flatten() {
-                    self.add_project(folder, false, cx);
+                    self.add_project(folder, cx);
                 }
             }
             Err(err) => {
@@ -1476,9 +1476,8 @@ impl Shell {
     }
 
     /// Saves `folder` as a project unless it is one already, perhaps under another name. That is
-    /// decided in the background, since any of the folders may be on a slow drive (`UB1`). `created`
-    /// is for a folder the New project dialog just made, whose view then opens.
-    fn add_project(&mut self, folder: PathBuf, created: bool, cx: &mut Context<Self>) {
+    /// decided in the background, since any of the folders may be on a slow drive (`UB1`).
+    fn add_project(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(list) = this.update(cx, |_, cx| cx.default_global::<ProjectList>().clone())
@@ -1495,7 +1494,7 @@ impl Shell {
                     if *cx.default_global::<ProjectList>() != list {
                         return false;
                     }
-                    shell.finish_adding_project(folder.clone(), saved, created, cx);
+                    shell.finish_adding_project(folder.clone(), saved, cx);
                     true
                 });
                 if !matches!(done, Ok(false)) {
@@ -1510,25 +1509,14 @@ impl Shell {
         &mut self,
         folder: PathBuf,
         saved: Option<PathBuf>,
-        created: bool,
         cx: &mut Context<Self>,
     ) {
-        // A saved project whose folder had gone is that project again.
-        if created && let Some(saved) = saved {
-            return self.show_created_project(saved, cx);
-        }
         let (kind, title, detail) = if let Some(saved) = saved {
             let detail = saved.display().to_string();
             (ToastKind::Info, "Already a project.", detail)
         } else {
-            match cx.default_global::<ProjectList>().add(folder.clone()) {
-                Ok(_) => {
-                    self.projects_changed(cx);
-                    if created {
-                        self.show_created_project(folder, cx);
-                    }
-                    return;
-                }
+            match cx.default_global::<ProjectList>().add(folder) {
+                Ok(_) => return self.projects_changed(cx),
                 Err(err) => (
                     ToastKind::Warning,
                     "Could not add the folder.",
@@ -1538,13 +1526,6 @@ impl Shell {
         };
         self.workspace.update(cx, |ws, cx| {
             ws.push_toast(kind, title, Some(detail.into()), cx);
-        });
-    }
-
-    fn show_created_project(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        self.home.update(cx, |home, cx| {
-            home.refresh(cx);
-            home.show_saved_project(folder, cx);
         });
     }
 
@@ -1599,7 +1580,57 @@ impl Shell {
             .update(cx, |home, cx| home.clear_filters(window, cx));
         // The button that opened the dialog is not on the project's view.
         self.home.focus_handle(cx).focus(window, cx);
-        self.add_project(folder, true, cx);
+        // Listed before anything slow, so that quitting now does not lose it.
+        match cx.default_global::<ProjectList>().add(folder.clone()) {
+            Ok(added) => {
+                self.projects_changed(cx);
+                self.home
+                    .update(cx, |home, cx| home.show_saved_project(folder.clone(), cx));
+                if added {
+                    self.merge_created_project(folder, cx);
+                }
+            }
+            Err(err) => self.workspace.update(cx, |ws, cx| {
+                ws.push_toast(
+                    ToastKind::Warning,
+                    "Could not add the folder.",
+                    Some(err.to_string().into()),
+                    cx,
+                );
+            }),
+        }
+    }
+
+    /// Forgets the created `folder` again if it is a saved project under another name: one whose
+    /// folder had gone, created again. Checked in the background, as in [`Self::add_project`].
+    fn merge_created_project(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let mut others = cx.default_global::<ProjectList>().clone();
+        others.remove(&folder);
+        cx.spawn(async move |this, cx| {
+            let created = folder.clone();
+            let saved = cx
+                .background_executor()
+                .spawn(async move { project_list::find_saved(&others, &created) })
+                .await;
+            let Some(saved) = saved else {
+                return;
+            };
+            let _ = this.update(cx, |shell, cx| {
+                let list = cx.default_global::<ProjectList>();
+                // Either may have been removed meanwhile.
+                if !list.contains(&saved) || !list.remove(&folder) {
+                    return;
+                }
+                let shown = shell.home.read(cx).selected_project() == Some(folder.as_path());
+                shell.projects_changed(cx);
+                if shown {
+                    shell
+                        .home
+                        .update(cx, |home, cx| home.show_saved_project(saved, cx));
+                }
+            });
+        })
+        .detach();
     }
 
     /// Saves the changed [`ProjectList`] and shows it. Home reads it again whenever it is shown.
@@ -1653,7 +1684,7 @@ impl Shell {
             HomeEvent::AddProject(path) => {
                 // The folder's button goes away once it is saved.
                 self.home.focus_handle(cx).focus(window, cx);
-                self.add_project(path.clone(), false, cx);
+                self.add_project(path.clone(), cx);
             }
             HomeEvent::RemoveProject(path) => {
                 self.home.focus_handle(cx).focus(window, cx);
