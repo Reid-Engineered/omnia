@@ -396,14 +396,34 @@ pub(crate) struct PartLabelHit {
     pub(crate) world_origin: Pt,
 }
 
+/// Canonical deterministic sort key for a part designator or value label (`PartId`, then field).
+#[inline]
+pub(crate) fn part_label_sort_key(part: PartId, field: TextField) -> (u32, u8) {
+    let field_order = match field {
+        TextField::Designator => 0,
+        TextField::Value => 1,
+        TextField::Label => 2,
+    };
+    (part.0, field_order)
+}
+
+#[inline]
+fn is_part_label_hidden(hidden: &[(PartId, TextField)], part: PartId, field: TextField) -> bool {
+    let key = part_label_sort_key(part, field);
+    hidden
+        .binary_search_by_key(&key, |&(p, f)| part_label_sort_key(p, f))
+        .is_ok()
+}
+
 /// Per-frame inputs for [`TextCache::paint`].
 pub(super) struct TextFrame<'a> {
     pub(super) doc: &'a Doc,
     pub(super) parts: &'a [ItemId],
     pub(super) labels: &'a [ItemId],
     pub(super) hidden: &'a [ItemId],
-    /// Single part designator or value label hidden on the sheet while dragged in the overlay.
-    pub(super) hidden_part_label: Option<(PartId, TextField)>,
+    /// Canonically sorted part designator or value labels hidden on the sheet while dragged in
+    /// the overlay.
+    pub(super) hidden_part_labels: &'a [(PartId, TextField)],
     pub(super) reserved_follow_labels: usize,
     /// D5 / T8.2: hidden label kinds are dropped before K9's cap and never drawn.
     pub(super) layers: LayerVisibility,
@@ -1268,7 +1288,7 @@ impl TextCache {
             parts: &parts,
             labels: &labels,
             hidden,
-            hidden_part_label: None,
+            hidden_part_labels: &[],
             reserved_follow_labels,
             layers,
             camera: view.0,
@@ -1482,9 +1502,9 @@ impl TextCache {
             |slots| slots.value_text.clone(),
         );
         let has_desig = !part.designator.is_empty()
-            && frame.hidden_part_label != Some((part_id, TextField::Designator));
-        let has_value =
-            !part.value.is_empty() && frame.hidden_part_label != Some((part_id, TextField::Value));
+            && !is_part_label_hidden(frame.hidden_part_labels, part_id, TextField::Designator);
+        let has_value = !part.value.is_empty()
+            && !is_part_label_hidden(frame.hidden_part_labels, part_id, TextField::Value);
         let full_has_both = !part.designator.is_empty() && !part.value.is_empty();
         // D5 / T8.2: a hidden kind is never a candidate, but its metrics still enter the shared
         // block layout below so a visible sibling keeps its position.
@@ -2205,10 +2225,9 @@ impl TextCache {
     }
 
     /// World rect that must be queried to find every part whose designator or value label can
-    /// contain world point `world`: the point expanded by the recorded label overhang (mirrored,
-    /// as in [`Self::expanded_query_area`]) plus a small glyph-width margin. Its size depends only
-    /// on the largest overhang, never on the viewport or the number of visible parts.
-    fn label_pointer_query_area(&self, world: Pt, camera: &Camera, bucket: FontBucket) -> Rect {
+    /// intersect `rect`: `rect` expanded by the recorded label overhang (mirrored, as in
+    /// [`Self::expanded_query_area`]) plus a small glyph-width margin.
+    fn label_rect_query_area(&self, rect: Rect, camera: &Camera, bucket: FontBucket) -> Rect {
         let (ol, or, ot, ob) = self.max_part_overhang_nm;
         let extra_nm = (f64::from(bucket.pixels()) * 2.0 / camera.scale()).ceil() as i32;
         let limit = i64::from(SHEET_LIMIT_NM);
@@ -2216,14 +2235,127 @@ impl TextCache {
         let grow = |overhang: i32| i64::from(overhang) + i64::from(extra_nm);
         Rect {
             min: Pt {
-                x: coord(world.x, -grow(or)),
-                y: coord(world.y, -grow(ob)),
+                x: coord(rect.min.x, -grow(or)),
+                y: coord(rect.min.y, -grow(ob)),
             },
             max: Pt {
-                x: coord(world.x, grow(ol)),
-                y: coord(world.y, grow(ot)),
+                x: coord(rect.max.x, grow(ol)),
+                y: coord(rect.max.y, grow(ot)),
             },
         }
+    }
+
+    /// World rect that must be queried to find every part whose designator or value label can
+    /// contain world point `world`: the point expanded by the recorded label overhang (mirrored,
+    /// as in [`Self::expanded_query_area`]) plus a small glyph-width margin. Its size depends only
+    /// on the largest overhang, never on the viewport or the number of visible parts.
+    fn label_pointer_query_area(&self, world: Pt, camera: &Camera, bucket: FontBucket) -> Rect {
+        self.label_rect_query_area(
+            Rect {
+                min: world,
+                max: world,
+            },
+            camera,
+            bucket,
+        )
+    }
+
+    /// Returns canonically sorted `(PartId, TextField)` labels whose visible screen-space boxes
+    /// match `world_rect` under `mode` (`SelectMode::Intersecting` or `SelectMode::Enclosed`, WD8).
+    /// Excludes fixed power-rail value pills, empty text, hidden layers (`D5`), and zoom levels
+    /// where part labels are hidden by LOD. Allocates nothing once `out` and `self.query_buf` have
+    /// capacity (`B10`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn query_part_labels_in_rect(
+        &mut self,
+        doc: &Doc,
+        camera: &Camera,
+        world_rect: Rect,
+        mode: omnia_doc::prefs::SelectMode,
+        scale_factor: f32,
+        layers: LayerVisibility,
+        out: &mut Vec<(PartId, TextField)>,
+    ) {
+        out.clear();
+        if !layers.designators && !layers.values {
+            return;
+        }
+        self.sync(doc);
+        let Some(bucket) = FontBucket::from_logical(PART_LABEL_PX * camera.zoom()) else {
+            return;
+        };
+        let area = Rect {
+            min: Pt {
+                x: world_rect.min.x.min(world_rect.max.x),
+                y: world_rect.min.y.min(world_rect.max.y),
+            },
+            max: Pt {
+                x: world_rect.min.x.max(world_rect.max.x),
+                y: world_rect.min.y.max(world_rect.max.y),
+            },
+        };
+        let p0 = camera.world_to_screen(area.min);
+        let p1 = camera.world_to_screen(area.max);
+        let band_left = p0.x.min(p1.x);
+        let band_right = p0.x.max(p1.x);
+        let band_top = p0.y.min(p1.y);
+        let band_bottom = p0.y.max(p1.y);
+
+        let query_area = self.label_rect_query_area(area, camera, bucket);
+        doc.query(query_area, &mut self.query_buf);
+
+        for qi in 0..self.query_buf.len() {
+            let ItemId::Part(part_id) = self.query_buf[qi] else {
+                continue;
+            };
+            let Some(part) = doc.part(part_id) else {
+                continue;
+            };
+            if part.symbol.index() >= self.library.len() {
+                continue;
+            }
+            let def = self.library.get(part.symbol);
+            for field in [TextField::Designator, TextField::Value] {
+                if field == TextField::Value && def.class == omnia_symbols::SymbolClass::PowerRail {
+                    continue;
+                }
+                let shown = match field {
+                    TextField::Designator => layers.designators,
+                    _ => layers.values,
+                };
+                if !shown {
+                    continue;
+                }
+                let Some((bounds, _)) =
+                    self.compute_part_label_box(doc, part_id, field, bucket, camera, scale_factor)
+                else {
+                    continue;
+                };
+                let left = f64::from(bounds.left());
+                let right = f64::from(bounds.right());
+                let top = f64::from(bounds.top());
+                let bottom = f64::from(bounds.bottom());
+                let matched = match mode {
+                    omnia_doc::prefs::SelectMode::Intersecting => {
+                        left <= band_right
+                            && right >= band_left
+                            && top <= band_bottom
+                            && bottom >= band_top
+                    }
+                    omnia_doc::prefs::SelectMode::Enclosed => {
+                        left >= band_left
+                            && right <= band_right
+                            && top >= band_top
+                            && bottom <= band_bottom
+                    }
+                };
+                if matched {
+                    out.push((part_id, field));
+                }
+            }
+        }
+        out.sort_unstable_by_key(|&(p, f)| part_label_sort_key(p, f));
+        out.dedup();
     }
 
     /// Hit-tests part designator and value labels at `screen_pos` (logical px).
@@ -2439,6 +2571,21 @@ impl TextCache {
             }),
             ItemId::Label(_) => false,
         })
+    }
+
+    /// Returns the tight visual body bounds of `part_id` in world nm (excluding the empty square
+    /// padding on 2-pin symbols where default designator/value labels sit).
+    pub(crate) fn part_visual_bounds(&self, doc: &Doc, part_id: PartId) -> Option<Rect> {
+        let part = doc.part(part_id)?;
+        if part.symbol.index() >= self.library.len() {
+            return None;
+        }
+        let def = self.library.get(part.symbol);
+        Some(part_visual_body(
+            part,
+            def,
+            self.art_bounds[part.symbol.index()],
+        ))
     }
 
     /// Returns the screen-space bounds and world top-left origin for a part's designator or value
@@ -4584,7 +4731,7 @@ mod tests {
             parts: &items[..parts_end],
             labels: &items[wires_end..],
             hidden: &[],
-            hidden_part_label: None,
+            hidden_part_labels: &[],
             reserved_follow_labels: 0,
             layers: LayerVisibility::ALL,
             camera: &camera,
@@ -4780,7 +4927,7 @@ mod tests {
                 parts: &[],
                 labels: &[],
                 hidden: &[],
-                hidden_part_label: None,
+                hidden_part_labels: &[],
                 reserved_follow_labels: 0,
                 layers: LayerVisibility::ALL,
                 camera: &camera_initial,
@@ -4837,7 +4984,7 @@ mod tests {
                 parts: &[],
                 labels: &[],
                 hidden: &[],
-                hidden_part_label: None,
+                hidden_part_labels: &[],
                 reserved_follow_labels: 0,
                 layers: LayerVisibility::ALL,
                 camera: &camera,
@@ -4883,7 +5030,7 @@ mod tests {
                 parts: &[],
                 labels: &[],
                 hidden: &[],
-                hidden_part_label: None,
+                hidden_part_labels: &[],
                 reserved_follow_labels: 0,
                 layers: LayerVisibility::ALL,
                 camera: &camera,
@@ -4963,7 +5110,7 @@ mod tests {
                     parts: &parts,
                     labels: &labels,
                     hidden: &[],
-                    hidden_part_label: None,
+                    hidden_part_labels: &[],
                     reserved_follow_labels: 0,
                     layers: LayerVisibility::ALL,
                     camera: cam,
@@ -6016,7 +6163,7 @@ mod tests {
             parts: &parts,
             labels: &labels,
             hidden: &[],
-            hidden_part_label: None,
+            hidden_part_labels: &[],
             reserved_follow_labels: 0,
             layers,
             camera,
@@ -6346,7 +6493,7 @@ mod tests {
                 parts: &items[..parts_end],
                 labels: &items[wires_end..],
                 hidden: &[],
-                hidden_part_label: None,
+                hidden_part_labels: &[],
                 reserved_follow_labels: 0,
                 layers,
                 camera: &camera,
@@ -6590,6 +6737,182 @@ mod tests {
         assert_eq!(
             cap_cache.hit_test_global_label(&crowded, &cap_cam, dropped_pt, LayerVisibility::ALL),
             None
+        );
+    }
+
+    #[test]
+    fn query_part_labels_in_rect_handles_modes_directions_layers_and_power_rails() {
+        let library = omnia_symbols::SymbolLibrary::builtin();
+        let res_sym = library.by_name("Resistor-IEEE-Standard").unwrap();
+        let rail_sym = library.by_name("Power-Omnia-RailPos").unwrap();
+        let mut doc = Doc::new();
+        let placed_r = doc
+            .apply(library.place_command(
+                res_sym,
+                Pt::ZERO,
+                Orient::IDENTITY,
+                "R1".into(),
+                "10k".into(),
+            ))
+            .unwrap();
+        let ItemId::Part(r1) = placed_r.added[0] else {
+            panic!("expected resistor");
+        };
+        let placed_rail = doc
+            .apply(library.place_command(
+                rail_sym,
+                Pt {
+                    x: 12 * GRID_NM,
+                    y: 0,
+                },
+                Orient::IDENTITY,
+                "PWR1".into(),
+                "+5V".into(),
+            ))
+            .unwrap();
+        let ItemId::Part(rail) = placed_rail.added[0] else {
+            panic!("expected power rail");
+        };
+
+        let mut cache = TextCache::new();
+        let camera = Camera::new(Pt::ZERO, 1.0, viewport());
+        let (desig_bounds, _) = cache
+            .part_label_screen_bounds(&doc, r1, TextField::Designator, &camera, 1.0)
+            .expect("R1 designator bounds");
+        let (val_bounds, _) = cache
+            .part_label_screen_bounds(&doc, r1, TextField::Value, &camera, 1.0)
+            .expect("R1 value bounds");
+        let (rail_val_bounds, _) = cache
+            .part_label_screen_bounds(&doc, rail, TextField::Value, &camera, 1.0)
+            .expect("rail value bounds");
+
+        // Intersecting box covering just the left half of R1's designator matches R1 designator
+        // in Intersecting mode regardless of corner order, and matches nothing in Enclosed mode.
+        let half_p0 = camera.screen_to_world(screen_pt(
+            f64::from(desig_bounds.left()) - 2.0,
+            f64::from(desig_bounds.top()) - 2.0,
+        ));
+        let half_p1 = camera.screen_to_world(screen_pt(
+            f64::from(desig_bounds.center().x),
+            f64::from(desig_bounds.bottom()) + 2.0,
+        ));
+        let mut out = Vec::new();
+        for (a, b) in [
+            (half_p0, half_p1),
+            (half_p1, half_p0),
+            (
+                Pt {
+                    x: half_p0.x,
+                    y: half_p1.y,
+                },
+                Pt {
+                    x: half_p1.x,
+                    y: half_p0.y,
+                },
+            ),
+            (
+                Pt {
+                    x: half_p1.x,
+                    y: half_p0.y,
+                },
+                Pt {
+                    x: half_p0.x,
+                    y: half_p1.y,
+                },
+            ),
+        ] {
+            cache.query_part_labels_in_rect(
+                &doc,
+                &camera,
+                Rect { min: a, max: b },
+                omnia_doc::prefs::SelectMode::Intersecting,
+                1.0,
+                LayerVisibility::ALL,
+                &mut out,
+            );
+            assert_eq!(out, vec![(r1, TextField::Designator)]);
+        }
+        cache.query_part_labels_in_rect(
+            &doc,
+            &camera,
+            Rect {
+                min: half_p0,
+                max: half_p1,
+            },
+            omnia_doc::prefs::SelectMode::Enclosed,
+            1.0,
+            LayerVisibility::ALL,
+            &mut out,
+        );
+        assert!(out.is_empty(), "half-covered label must not match Enclosed");
+
+        // Box enclosing both R1 designator and value returns both in canonical order, and respects
+        // D5 layer visibility.
+        let both_min = camera.screen_to_world(screen_pt(
+            f64::from(desig_bounds.left().min(val_bounds.left())) - 2.0,
+            f64::from(desig_bounds.top().min(val_bounds.top())) - 2.0,
+        ));
+        let both_max = camera.screen_to_world(screen_pt(
+            f64::from(desig_bounds.right().max(val_bounds.right())) + 2.0,
+            f64::from(desig_bounds.bottom().max(val_bounds.bottom())) + 2.0,
+        ));
+        cache.query_part_labels_in_rect(
+            &doc,
+            &camera,
+            Rect {
+                min: both_min,
+                max: both_max,
+            },
+            omnia_doc::prefs::SelectMode::Enclosed,
+            1.0,
+            LayerVisibility::ALL,
+            &mut out,
+        );
+        assert_eq!(
+            out,
+            vec![(r1, TextField::Designator), (r1, TextField::Value)]
+        );
+        cache.query_part_labels_in_rect(
+            &doc,
+            &camera,
+            Rect {
+                min: both_min,
+                max: both_max,
+            },
+            omnia_doc::prefs::SelectMode::Enclosed,
+            1.0,
+            LayerVisibility {
+                designators: false,
+                ..LayerVisibility::ALL
+            },
+            &mut out,
+        );
+        assert_eq!(out, vec![(r1, TextField::Value)]);
+
+        // Power-rail value pills are fixed and never returned by rubber-band queries.
+        let rail_min = camera.screen_to_world(screen_pt(
+            f64::from(rail_val_bounds.left()) - 2.0,
+            f64::from(rail_val_bounds.top()) - 2.0,
+        ));
+        let rail_max = camera.screen_to_world(screen_pt(
+            f64::from(rail_val_bounds.right()) + 2.0,
+            f64::from(rail_val_bounds.bottom()) + 2.0,
+        ));
+        cache.query_part_labels_in_rect(
+            &doc,
+            &camera,
+            Rect {
+                min: rail_min,
+                max: rail_max,
+            },
+            omnia_doc::prefs::SelectMode::Intersecting,
+            1.0,
+            LayerVisibility::ALL,
+            &mut out,
+        );
+        assert!(
+            !out.contains(&(rail, TextField::Value)),
+            "power-rail value pill must not be selectable via rubber band"
         );
     }
 }

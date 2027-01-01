@@ -180,6 +180,21 @@ impl Selection {
         true
     }
 
+    /// Removes `item` from the selection if present. Returns whether it was removed.
+    pub fn remove(&mut self, item: ItemId) -> bool {
+        let key = item_sort_key(item);
+        match self
+            .items
+            .binary_search_by_key(&key, |&existing| item_sort_key(existing))
+        {
+            Ok(idx) => {
+                self.items.remove(idx);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Toggles `item` in the selection (Shift-click). Always changes the selection.
     pub fn toggle(&mut self, item: ItemId) -> bool {
         let key = item_sort_key(item);
@@ -299,6 +314,17 @@ impl RubberBand {
     /// Whether this band belongs to an active pointer drag that holds pointer capture.
     pub fn is_pointer_drag(&self) -> bool {
         !self.preview
+    }
+
+    /// Resolves the final normalised world rectangle and mode if the band was dragged at
+    /// `screen`/`world`, matching [`SelectionState::mouse_up`].
+    pub fn resolved_at(&self, screen: Point<f64>, world: Pt) -> Option<(Rect, SelectMode)> {
+        let mut band = *self;
+        if screen != band.anchor_screen || world != band.anchor {
+            band.current = world;
+            band.dragged = true;
+        }
+        band.dragged.then(|| (band.world_rect(), band.mode))
     }
 }
 
@@ -455,6 +481,11 @@ impl SelectionState {
 
     pub fn clear_selection(&mut self) -> bool {
         self.selection.clear()
+    }
+
+    /// Removes a single item from the selection without affecting hover or rubber band.
+    pub fn remove_from_selection(&mut self, item: ItemId) -> bool {
+        self.selection.remove(item)
     }
 
     pub fn select_all(&mut self, doc: &Doc) -> bool {
