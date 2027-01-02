@@ -6895,10 +6895,10 @@ mod tests {
                     return None;
                 }
                 let kind = if global {
-                    omnia_doc::LabelKind::Global {
-                        shape: omnia_doc::GlobalLabelShape::ALL[usize::from(shape) % 5],
-                        orient: orient_from_u8(orient),
-                    }
+                    omnia_doc::LabelKind::global(
+                        omnia_doc::GlobalLabelShape::ALL[usize::from(shape) % 5],
+                        orient_from_u8(orient),
+                    )
                 } else {
                     omnia_doc::LabelKind::Local
                 };

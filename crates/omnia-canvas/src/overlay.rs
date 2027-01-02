@@ -3653,18 +3653,26 @@ fn label_highlight_rect_dev(
     clip: (f64, f64, f64, f64),
 ) -> Option<DevRect> {
     let label = doc.label(id)?;
-    if let Some(omnia_doc::LabelKind::Global { shape, orient }) = doc.label_kind(id) {
+    if let Some(omnia_doc::LabelKind::Global {
+        shape,
+        orient,
+        scale,
+    }) = doc.label_kind(id)
+    {
         let layout = text_cache
             .and_then(|tc| tc.borrow().global_label_layout(doc, id, camera))
             .unwrap_or_else(|| {
-                let zoom = camera.zoom();
+                let eff_zoom = camera.zoom() * scale.factor();
                 crate::sheet::global_label::GlobalLabelLayout::compute(
                     label.at,
-                    crate::sheet::global_label::estimate_text_width_px(&label.text, zoom),
-                    crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
-                    crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                    (
+                        crate::sheet::global_label::estimate_text_width_px(&label.text, eff_zoom),
+                        crate::sheet::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                        crate::sheet::global_label::FALLBACK_DESCENT_PX * eff_zoom,
+                    ),
                     shape,
                     orient,
+                    scale,
                     camera,
                 )
             });
@@ -5066,11 +5074,14 @@ fn paint_overlay(
                     let zoom = camera.zoom();
                     let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
                         snap.at(),
-                        crate::sheet::global_label::estimate_text_width_px("GLOBAL", zoom),
-                        crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
-                        crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                        (
+                            crate::sheet::global_label::estimate_text_width_px("GLOBAL", zoom),
+                            crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
+                            crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                        ),
                         gesture.shape,
                         gesture.orient,
+                        omnia_doc::GlobalLabelScale::DEFAULT,
                         camera,
                     );
                     if layout.intersects_viewport(bounds) {
@@ -7701,11 +7712,14 @@ mod tests {
                     conflict: false,
                     valid_ink: gpui_color(omnia_theme::GRAPHITE.stage_ink),
                     invalid_ink: gpui_color(omnia_theme::GRAPHITE.mark_conflict),
+                    valid_outline: gpui_color(omnia_theme::GRAPHITE.stage_select),
+                    invalid_outline: gpui_color(omnia_theme::GRAPHITE.mark_conflict),
                     theme: &omnia_theme::GRAPHITE,
                     camera: v.camera(),
                     viewport: v.viewport(),
                     scale_factor: 1.0,
                     layers: LayerVisibility::ALL,
+                    flag_ctx: None,
                 },
                 window,
                 |work| {
@@ -8271,11 +8285,14 @@ mod tests {
                                         conflict: false,
                                         valid_ink: ink,
                                         invalid_ink: ink,
+                                        valid_outline: ink,
+                                        invalid_outline: ink,
                                         theme: &omnia_theme::GRAPHITE,
                                         camera: &camera,
                                         viewport: bounds,
                                         scale_factor: 1.0,
                                         layers,
+                                        flag_ctx: None,
                                     },
                                     window,
                                     |work| {
@@ -8291,11 +8308,14 @@ mod tests {
                                         orient: Orient::IDENTITY,
                                         valid_ink: ink,
                                         invalid_ink: ink,
+                                        valid_outline: ink,
+                                        invalid_outline: ink,
                                         theme: &omnia_theme::GRAPHITE,
                                         camera: &camera,
                                         viewport: bounds,
                                         scale_factor: 1.0,
                                         layers,
+                                        flag_ctx: None,
                                     },
                                     window,
                                     |work| {
@@ -8857,10 +8877,10 @@ mod tests {
         cx.update(|_, cx| {
             assert_eq!(
                 doc.read(cx).label_kind(LabelId(0)),
-                Some(omnia_doc::LabelKind::Global {
-                    shape: omnia_doc::GlobalLabelShape::TriState,
-                    orient: Orient::IDENTITY,
-                })
+                Some(omnia_doc::LabelKind::global(
+                    omnia_doc::GlobalLabelShape::TriState,
+                    Orient::IDENTITY,
+                ))
             );
             assert_eq!(
                 overlay.read(cx).tools.global_label_shape(),

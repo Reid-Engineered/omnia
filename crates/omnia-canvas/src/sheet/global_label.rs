@@ -9,7 +9,7 @@ use crate::camera::Camera;
 use crate::sheet::SheetPaintScope;
 use crate::sheet::symbols::{Masks, Shape};
 use gpui::{App, Bounds, Hsla, Pixels, Point, Window, fill, point, px, size};
-use omnia_doc::{GlobalLabelShape, Orient, Pt};
+use omnia_doc::{GlobalLabelScale, GlobalLabelShape, Orient, Pt};
 
 /// Logical flag height at 100% zoom.
 pub(crate) const BASE_FLAG_HEIGHT_PX: f64 = 20.0;
@@ -27,6 +27,18 @@ const FALLBACK_CHAR_W_PX: f64 = 7.6;
 pub(crate) const FALLBACK_ASCENT_PX: f64 = 10.5;
 /// Fallback descent at 100% zoom (13 px Inter Medium).
 pub(crate) const FALLBACK_DESCENT_PX: f64 = 3.0;
+
+#[inline]
+fn char_advance_factor(ch: char) -> f64 {
+    match ch {
+        'W' | 'M' | 'm' | '@' | '%' | '#' | '&' => 1.0,
+        'w' => 0.85,
+        'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 0.36,
+        'A'..='Z' => 0.74,
+        c if !c.is_ascii() => 1.1,
+        _ => FALLBACK_CHAR_W_PX / super::text::NET_LABEL_PX,
+    }
+}
 
 /// Cardinal direction in which the global label flag extends away from its connection anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,11 +89,15 @@ const fn shape_caps(shape: GlobalLabelShape) -> (CapStyle, CapStyle) {
     }
 }
 
-/// Conservative unshaped text width estimate in logical px.
+/// Conservative unshaped text width estimate in logical px, accounting for wide glyphs (`W`, `M`,
+/// uppercase runs) so Fit and pre-shape fallbacks do not clip long scaled labels.
 #[inline]
 pub(crate) fn estimate_text_width_px(text: &str, zoom: f64) -> f64 {
-    let chars = text.chars().count().max(1) as f64;
-    (chars * FALLBACK_CHAR_W_PX * zoom).max(BASE_MIN_TEXT_W_PX * zoom)
+    let base_w: f64 = text
+        .chars()
+        .map(|ch| char_advance_factor(ch) * super::text::NET_LABEL_PX)
+        .sum();
+    (base_w * zoom).max(BASE_MIN_TEXT_W_PX * zoom)
 }
 
 /// Computed screen-space geometry of one global label flag (in logical px).
@@ -104,17 +120,16 @@ pub(crate) struct GlobalLabelLayout {
 
 impl GlobalLabelLayout {
     /// Computes screen-space layout from world anchor, text metrics `(width, ascent, descent)`,
-    /// camera zoom, shape, and orientation.
+    /// camera zoom, shape, orientation, and per-label [`GlobalLabelScale`].
     pub(crate) fn compute(
         at: Pt,
-        text_width: f64,
-        text_ascent: f64,
-        text_descent: f64,
+        (text_width, text_ascent, text_descent): (f64, f64, f64),
         shape: GlobalLabelShape,
         orient: Orient,
+        scale: GlobalLabelScale,
         camera: &Camera,
     ) -> Self {
-        let zoom = camera.zoom();
+        let zoom = camera.zoom() * scale.factor();
         let anchor = camera.world_to_screen(at);
         let dir = GlobalLabelDir::from_orient(orient);
         let flag_h = BASE_FLAG_HEIGHT_PX * zoom;
@@ -704,11 +719,10 @@ mod tests {
             for (orient, expected_dir) in orientations {
                 let layout = GlobalLabelLayout::compute(
                     Pt::ZERO,
-                    text_w,
-                    ascent,
-                    descent,
+                    (text_w, ascent, descent),
                     shape,
                     orient,
+                    GlobalLabelScale::DEFAULT,
                     &camera,
                 );
                 assert_eq!(layout.dir, expected_dir);
@@ -761,6 +775,46 @@ mod tests {
                 assert!(layout.contains_screen_point(c, 0.0));
                 assert!(!layout.contains_screen_point(point(c.x + 500.0, c.y + 500.0), 2.0));
             }
+        }
+    }
+
+    #[test]
+    fn layout_scales_proportionally_across_presets() {
+        let viewport = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let camera = Camera::new(Pt::ZERO, 1.0, viewport);
+        let base = GlobalLabelLayout::compute(
+            Pt::ZERO,
+            (64.0, 10.5, 3.0),
+            GlobalLabelShape::Bidirectional,
+            Orient::IDENTITY,
+            GlobalLabelScale::DEFAULT,
+            &camera,
+        );
+        for scale in GlobalLabelScale::PRESETS {
+            let f = scale.factor();
+            let scaled = GlobalLabelLayout::compute(
+                Pt::ZERO,
+                (64.0 * f, 10.5 * f, 3.0 * f),
+                GlobalLabelShape::Bidirectional,
+                Orient::IDENTITY,
+                scale,
+                &camera,
+            );
+            assert!(
+                (scaled.flag_h - base.flag_h * f).abs() < 1e-6,
+                "scale={scale:?}: flag_h {} vs expected {}",
+                scaled.flag_h,
+                base.flag_h * f
+            );
+            let base_w = base.outer.2 - base.outer.0;
+            let scaled_w = scaled.outer.2 - scaled.outer.0;
+            assert!(
+                (scaled_w - base_w * f).abs() < 1e-6,
+                "scale={scale:?}: outer_w {scaled_w} vs expected {}",
+                base_w * f
+            );
+            // Anchor remains fixed regardless of scale.
+            assert!((scaled.outer.0 - base.anchor.x).abs() < 1e-6);
         }
     }
 }

@@ -418,14 +418,19 @@ fn compute_auto_view_box(
                     ay + SECONDARY_LABEL_PX * 0.3,
                 );
             }
-            omnia_doc::LabelKind::Global { shape, orient } => {
-                let geom = global_label_svg_geom(l, shape, orient);
-                // Expand by half the 1.5 px stroke so the outer border stays inside viewBox.
+            omnia_doc::LabelKind::Global {
+                shape,
+                orient,
+                scale,
+            } => {
+                let geom = global_label_svg_geom(l, shape, orient, scale);
+                let stroke_pad = (0.75 * scale.factor()).max(1.0);
+                // Expand by half the scaled stroke so the outer border stays inside viewBox.
                 include_rect_px(
-                    geom.bounds.0 - 1.0,
-                    geom.bounds.1 - 1.0,
-                    geom.bounds.2 + 1.0,
-                    geom.bounds.3 + 1.0,
+                    geom.bounds.0 - stroke_pad,
+                    geom.bounds.1 - stroke_pad,
+                    geom.bounds.2 + stroke_pad,
+                    geom.bounds.3 + stroke_pad,
                 );
             }
         }
@@ -866,6 +871,25 @@ fn est_text_width_px(text: &str, font_px: f64) -> f64 {
     flattened_char_len(text) as f64 * font_px * 0.62
 }
 
+/// Conservative width estimate for framed global labels accounting for wide glyphs (`W`, `M`,
+/// uppercase runs) so long scaled labels do not overflow their polygon or viewBox.
+fn est_global_label_text_width_px(text: &str, font_px: f64) -> f64 {
+    text.chars()
+        .map(|ch| {
+            let factor = match ch {
+                '\n' | '\r' | '\\' => 1.24,
+                'W' | 'M' | 'm' | '@' | '%' | '#' | '&' => 1.0,
+                'w' => 0.85,
+                'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 0.36,
+                'A'..='Z' => 0.74,
+                c if !c.is_ascii() => 1.1,
+                _ => 0.62,
+            };
+            factor * font_px
+        })
+        .sum()
+}
+
 // ---- SVG emitters --------------------------------------------------------------------------
 
 fn write_header(out: &mut String, vb: ViewBox, theme_name: &str, palette: &Palette) {
@@ -1237,8 +1261,12 @@ fn write_labels(
                 push_xml_escaped(out, label.text);
                 out.push_str("</text>");
             }
-            omnia_doc::LabelKind::Global { shape, orient } => {
-                write_global_label_svg(out, label, shape, orient, &sec_font, palette);
+            omnia_doc::LabelKind::Global {
+                shape,
+                orient,
+                scale,
+            } => {
+                write_global_label_svg(out, label, shape, orient, scale, palette);
             }
         }
     }
@@ -1268,13 +1296,16 @@ fn global_label_svg_geom(
     label: &LabelEntry<'_>,
     shape: omnia_doc::GlobalLabelShape,
     orient: omnia_doc::Orient,
+    scale: omnia_doc::GlobalLabelScale,
 ) -> GlobalLabelSvgGeom {
+    let f = scale.factor();
     let ax = nm_to_px(label.at.x);
     let ay = nm_to_px(label.at.y);
-    let h = 20.0_f64;
+    let h = 20.0_f64 * f;
     let half_h = h * 0.5;
-    let pad = 6.0_f64;
-    let text_w = est_text_width_px(label.text, SECONDARY_LABEL_PX).max(16.0);
+    let pad = 6.0_f64 * f;
+    let font_px = SECONDARY_LABEL_PX * f;
+    let text_w = est_global_label_text_width_px(label.text, font_px).max(16.0 * f);
     let body_w = (text_w + 2.0 * pad).max(h);
 
     let (anchor_cap, far_cap) = match shape {
@@ -1432,11 +1463,14 @@ fn write_global_label_svg(
     label: &LabelEntry<'_>,
     shape: omnia_doc::GlobalLabelShape,
     orient: omnia_doc::Orient,
-    sec_font: &str,
+    scale: omnia_doc::GlobalLabelScale,
     palette: &Palette,
 ) {
     use std::fmt::Write as _;
-    let geom = global_label_svg_geom(label, shape, orient);
+    let geom = global_label_svg_geom(label, shape, orient, scale);
+    let f = scale.factor();
+    let stroke_w = format_num((1.5 * f).max(1.0));
+    let font_px = format_num(SECONDARY_LABEL_PX * f);
 
     out.push_str(r#"<polygon points=""#);
     for (i, &(wx, wy)) in geom.points.iter().enumerate() {
@@ -1447,14 +1481,14 @@ fn write_global_label_svg(
     }
     let _ = write!(
         out,
-        r#"" fill="{}" stroke="{}" stroke-width="1.5" stroke-linejoin="round"/>"#,
+        r#"" fill="{}" stroke="{}" stroke-width="{stroke_w}" stroke-linejoin="round"/>"#,
         palette.flag_fill_hex, palette.ink_hex
     );
 
     let (tx, ty) = geom.text_center;
     let _ = write!(
         out,
-        r#"<text x="{}" y="{}" font-size="{sec_font}" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="{}">"#,
+        r#"<text x="{}" y="{}" font-size="{font_px}" font-weight="500" text-anchor="middle" dominant-baseline="central" fill="{}">"#,
         format_num(tx),
         format_num(ty),
         palette.ink_hex
@@ -2109,9 +2143,14 @@ mod tests {
                     id: omnia_doc::LabelId(0),
                     at: Pt::ZERO,
                     text: "SDA_BUS_LONG",
-                    kind: omnia_doc::LabelKind::Global { shape, orient },
+                    kind: omnia_doc::LabelKind::global(shape, orient),
                 };
-                let geom = global_label_svg_geom(&label, shape, orient);
+                let geom = global_label_svg_geom(
+                    &label,
+                    shape,
+                    orient,
+                    omnia_doc::GlobalLabelScale::DEFAULT,
+                );
 
                 // Every polygon vertex must lie inside the computed viewBox without clipping.
                 for &(px, py) in &geom.points {
@@ -2147,6 +2186,148 @@ mod tests {
                 let (tx, ty) = geom.text_center;
                 assert!(tx > bl && tx < br && ty > bt && ty < bb);
             }
+        }
+    }
+
+    #[test]
+    fn global_label_svg_scales_geometry_font_and_viewbox() {
+        let symbols = SymbolLibrary::builtin();
+        let scale = omnia_doc::GlobalLabelScale::from_percent(150).unwrap();
+        let mut doc = Doc::new();
+        let change = doc
+            .apply(omnia_doc::Command::AddGlobalLabel {
+                at: Pt::ZERO,
+                text: "CLK_150".into(),
+                shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                orient: Orient::IDENTITY,
+            })
+            .expect("add global label");
+        let omnia_doc::ItemId::Label(id) = change.added[0] else {
+            panic!("expected label");
+        };
+        doc.apply(omnia_doc::Command::SetLabelKind {
+            label: id,
+            kind: omnia_doc::LabelKind::Global {
+                shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                orient: Orient::IDENTITY,
+                scale,
+            },
+        })
+        .expect("scale global label");
+
+        let rendered = render_svg(
+            &doc,
+            &symbols,
+            &RenderSvgArgs {
+                doc_id: DocId(0),
+                area: None,
+                theme: ThemeName::Gray,
+            },
+        )
+        .expect("render_svg");
+        assert_well_formed_xml_1_0(&rendered.svg);
+        assert!(rendered.svg.contains(r#"font-size="19.5""#));
+        assert!(rendered.svg.contains(r#"stroke-width="2.25""#));
+
+        let label = LabelEntry {
+            id,
+            at: Pt::ZERO,
+            text: "CLK_150",
+            kind: omnia_doc::LabelKind::Global {
+                shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                orient: Orient::IDENTITY,
+                scale,
+            },
+        };
+        let base_geom = global_label_svg_geom(
+            &label,
+            omnia_doc::GlobalLabelShape::Bidirectional,
+            Orient::IDENTITY,
+            omnia_doc::GlobalLabelScale::DEFAULT,
+        );
+        let scaled_geom = global_label_svg_geom(
+            &label,
+            omnia_doc::GlobalLabelShape::Bidirectional,
+            Orient::IDENTITY,
+            scale,
+        );
+        let base_h = base_geom.body_rect.3 - base_geom.body_rect.1;
+        let scaled_h = scaled_geom.body_rect.3 - scaled_geom.body_rect.1;
+        assert!((scaled_h - base_h * 1.5).abs() < 1e-6);
+
+        // Long wide-glyph labels ('W' ~0.96 em, 'm' ~0.888 em, 'Æ' ~1.003 em in Inter Medium) at
+        // 200% scale must fit comfortably inside both their polygon body and emitted SVG viewBox.
+        let wide_scale = omnia_doc::GlobalLabelScale::from_percent(200).unwrap();
+        let font_200 = SECONDARY_LABEL_PX * 2.0;
+        for (ch, actual_em) in [('W', 0.96_f64), ('m', 0.888_f64), ('Æ', 1.003_f64)] {
+            let wide_text = ch.to_string().repeat(50);
+            let mut wide_doc = Doc::new();
+            let wc = wide_doc
+                .apply(omnia_doc::Command::AddGlobalLabel {
+                    at: Pt::ZERO,
+                    text: wide_text.as_str().into(),
+                    shape: omnia_doc::GlobalLabelShape::Passive,
+                    orient: Orient::IDENTITY,
+                })
+                .expect("add wide global label");
+            let omnia_doc::ItemId::Label(wid) = wc.added[0] else {
+                panic!("expected label");
+            };
+            wide_doc
+                .apply(omnia_doc::Command::SetLabelKind {
+                    label: wid,
+                    kind: omnia_doc::LabelKind::Global {
+                        shape: omnia_doc::GlobalLabelShape::Passive,
+                        orient: Orient::IDENTITY,
+                        scale: wide_scale,
+                    },
+                })
+                .expect("scale wide global label");
+            let wide_svg = render_svg(
+                &wide_doc,
+                &symbols,
+                &RenderSvgArgs {
+                    doc_id: DocId(0),
+                    area: None,
+                    theme: ThemeName::Gray,
+                },
+            )
+            .expect("render wide svg");
+            assert_well_formed_xml_1_0(&wide_svg.svg);
+            let vb_start =
+                wide_svg.svg.find("viewBox=\"").expect("viewBox attr") + "viewBox=\"".len();
+            let vb_end = wide_svg.svg[vb_start..].find('"').expect("viewBox end") + vb_start;
+            let vb: Vec<f64> = wide_svg.svg[vb_start..vb_end]
+                .split_whitespace()
+                .map(|s| s.parse::<f64>().expect("viewBox number"))
+                .collect();
+            let wide_entry = LabelEntry {
+                id: wid,
+                at: Pt::ZERO,
+                text: &wide_text,
+                kind: omnia_doc::LabelKind::Global {
+                    shape: omnia_doc::GlobalLabelShape::Passive,
+                    orient: Orient::IDENTITY,
+                    scale: wide_scale,
+                },
+            };
+            let wide_geom = global_label_svg_geom(
+                &wide_entry,
+                omnia_doc::GlobalLabelShape::Passive,
+                Orient::IDENTITY,
+                wide_scale,
+            );
+            let body_w = wide_geom.body_rect.2 - wide_geom.body_rect.0;
+            let actual_advance = 50.0 * actual_em * font_200;
+            assert!(
+                body_w >= actual_advance,
+                "char={ch}: 200% body width {body_w} < actual Inter advance {actual_advance}"
+            );
+            assert!(
+                vb[2] >= actual_advance,
+                "char={ch}: 200% viewBox width {} < actual Inter advance {actual_advance}",
+                vb[2]
+            );
         }
     }
 }

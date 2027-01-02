@@ -489,17 +489,21 @@ pub fn label_commit_command_with_shape(
         LabelEditTarget::Existing { id, original, .. } => {
             let text_changed = raw_text != original.as_ref() && trimmed != original.as_ref();
             let shape_cmd = match (chosen_shape, existing_kind) {
-                (Some(new_shape), Some(LabelKind::Global { shape, orient }))
-                    if new_shape != shape =>
-                {
-                    Some(Command::SetLabelKind {
-                        label: *id,
-                        kind: LabelKind::Global {
-                            shape: new_shape,
-                            orient,
-                        },
-                    })
-                }
+                (
+                    Some(new_shape),
+                    Some(LabelKind::Global {
+                        shape,
+                        orient,
+                        scale,
+                    }),
+                ) if new_shape != shape => Some(Command::SetLabelKind {
+                    label: *id,
+                    kind: LabelKind::Global {
+                        shape: new_shape,
+                        orient,
+                        scale,
+                    },
+                }),
                 _ => None,
             };
             match (text_changed, shape_cmd) {
@@ -1993,10 +1997,10 @@ mod tests {
         assert_eq!(doc.label(id).unwrap().text.as_ref(), "SDA_BUS");
         assert_eq!(
             doc.label_kind(id),
-            Some(LabelKind::Global {
-                shape: GlobalLabelShape::TriState,
-                orient: Orient::ROT_180,
-            })
+            Some(LabelKind::global(
+                GlobalLabelShape::TriState,
+                Orient::ROT_180,
+            ))
         );
 
         // 3. Draw a wire to the standalone global label: snaps within snap_radius and terminates.

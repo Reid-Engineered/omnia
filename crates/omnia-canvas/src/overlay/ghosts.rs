@@ -874,36 +874,54 @@ pub(super) fn paint_drag_items_fg(
             ItemId::Label(id) => {
                 if let Some(mut ghost) = resolve_drag_label(params.doc, id, transform) {
                     ghost.in_bounds &= !conflict;
-                    if let Some(omnia_doc::LabelKind::Global { shape, orient }) =
-                        params.doc.label_kind(id)
+                    if let Some(omnia_doc::LabelKind::Global {
+                        shape,
+                        orient,
+                        scale,
+                    }) = params.doc.label_kind(id)
                         && let Some(label) = params.doc.label(id)
                     {
-                        let turned = orient.then(isometry_orient(transform));
-                        let zoom = params.camera.zoom();
-                        let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
-                            ghost.at,
-                            crate::sheet::global_label::estimate_text_width_px(&label.text, zoom),
-                            crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
-                            crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
-                            shape,
-                            turned,
-                            params.camera,
-                        );
-                        if layout.intersects_viewport(params.bounds) {
-                            crate::sheet::global_label::paint_global_label_flag(
-                                &layout,
-                                crate::sheet::global_label::FlagPaintStyle {
-                                    fill: gpui_color(params.theme.stage_instrument_body)
-                                        .opacity(0.65),
-                                    stroke: palette.outline_for(ghost.in_bounds),
-                                    scale_factor: params.sf,
-                                    draw_anchor_dot: true,
-                                },
-                                params.masks,
-                                window,
-                                cx,
-                                &(),
+                        // When `text_cache` is available, `paint_drag_item_labels` paints both
+                        // the flag and text from the exact same shaped glyph metrics and K9
+                        // visibility bucket so border and text never diverge.
+                        let eff_zoom = params.camera.zoom() * scale.factor();
+                        if params.text_cache.is_none()
+                            && params.layers.net_names
+                            && crate::sheet::text::NET_LABEL_PX * eff_zoom
+                                >= crate::sheet::text::MIN_TEXT_PX
+                        {
+                            let turned = orient.then(isometry_orient(transform));
+                            let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
+                                ghost.at,
+                                (
+                                    crate::sheet::global_label::estimate_text_width_px(
+                                        &label.text,
+                                        eff_zoom,
+                                    ),
+                                    crate::sheet::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                                    crate::sheet::global_label::FALLBACK_DESCENT_PX * eff_zoom,
+                                ),
+                                shape,
+                                turned,
+                                scale,
+                                params.camera,
                             );
+                            if layout.intersects_viewport(params.bounds) {
+                                crate::sheet::global_label::paint_global_label_flag(
+                                    &layout,
+                                    crate::sheet::global_label::FlagPaintStyle {
+                                        fill: gpui_color(params.theme.stage_instrument_body)
+                                            .opacity(0.65),
+                                        stroke: palette.outline_for(ghost.in_bounds),
+                                        scale_factor: params.sf,
+                                        draw_anchor_dot: true,
+                                    },
+                                    params.masks,
+                                    window,
+                                    cx,
+                                    &(),
+                                );
+                            }
                         }
                     } else {
                         paint_ghost_label_fg(
@@ -928,11 +946,14 @@ pub(super) fn paint_drag_items_fg(
                 conflict,
                 valid_ink: palette.ink_for(true),
                 invalid_ink: palette.ink_for(false),
+                valid_outline: palette.outline_for(true),
+                invalid_outline: palette.outline_for(false),
                 theme: params.theme,
                 camera: params.camera,
                 viewport: params.bounds,
                 scale_factor: params.sf,
                 layers: params.layers,
+                flag_ctx: Some((params.masks, cx)),
             },
             window,
             |work| run_gpui(params.scope, work),
@@ -1152,37 +1173,47 @@ pub(super) fn paint_ghosts(
                         if let omnia_doc::LabelKind::Global {
                             shape,
                             orient: l_orient,
+                            scale,
                         } = kind
                         {
-                            let turned = l_orient.then(orient);
-                            let zoom = params.camera.zoom();
-                            let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
-                                ghost.at,
-                                crate::sheet::global_label::estimate_text_width_px(
-                                    &label.text,
-                                    zoom,
-                                ),
-                                crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
-                                crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
-                                shape,
-                                turned,
-                                params.camera,
-                            );
-                            if layout.intersects_viewport(params.bounds) {
-                                crate::sheet::global_label::paint_global_label_flag(
-                                    &layout,
-                                    crate::sheet::global_label::FlagPaintStyle {
-                                        fill: gpui_color(params.theme.stage_instrument_body)
-                                            .opacity(0.65),
-                                        stroke: palette.outline_for(ghost.in_bounds),
-                                        scale_factor: params.sf,
-                                        draw_anchor_dot: true,
-                                    },
-                                    params.masks,
-                                    window,
-                                    cx,
-                                    &(),
+                            let eff_zoom = params.camera.zoom() * scale.factor();
+                            if params.text_cache.is_none()
+                                && params.layers.net_names
+                                && crate::sheet::text::NET_LABEL_PX * eff_zoom
+                                    >= crate::sheet::text::MIN_TEXT_PX
+                            {
+                                let turned = l_orient.then(orient);
+                                let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
+                                    ghost.at,
+                                    (
+                                        crate::sheet::global_label::estimate_text_width_px(
+                                            &label.text,
+                                            eff_zoom,
+                                        ),
+                                        crate::sheet::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                                        crate::sheet::global_label::FALLBACK_DESCENT_PX * eff_zoom,
+                                    ),
+                                    shape,
+                                    turned,
+                                    scale,
+                                    params.camera,
                                 );
+                                if layout.intersects_viewport(params.bounds) {
+                                    crate::sheet::global_label::paint_global_label_flag(
+                                        &layout,
+                                        crate::sheet::global_label::FlagPaintStyle {
+                                            fill: gpui_color(params.theme.stage_instrument_body)
+                                                .opacity(0.65),
+                                            stroke: palette.outline_for(ghost.in_bounds),
+                                            scale_factor: params.sf,
+                                            draw_anchor_dot: true,
+                                        },
+                                        params.masks,
+                                        window,
+                                        cx,
+                                        &(),
+                                    );
+                                }
                             }
                         } else {
                             paint_ghost_label_fg(
@@ -1203,11 +1234,14 @@ pub(super) fn paint_ghosts(
                                 orient,
                                 valid_ink: palette.ink_for(true),
                                 invalid_ink: palette.ink_for(false),
+                                valid_outline: palette.outline_for(true),
+                                invalid_outline: palette.outline_for(false),
                                 theme: params.theme,
                                 camera: params.camera,
                                 viewport: params.bounds,
                                 scale_factor: params.sf,
                                 layers: params.layers,
+                                flag_ctx: Some((params.masks, cx)),
                             },
                             window,
                             |work| run_gpui(params.scope, work),

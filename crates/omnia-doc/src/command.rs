@@ -711,7 +711,7 @@ fn apply_inner(doc: &mut Doc, cmd: Command, acc: &mut ChangeAcc) -> Result<UndoO
         } => apply_add_label_with_kind(
             doc,
             Label { at, text },
-            LabelKind::Global { shape, orient },
+            LabelKind::global(shape, orient),
             acc,
         ),
         Command::SetLabelKind { label, kind } => apply_set_label_kind(doc, label, kind, acc),
