@@ -165,7 +165,7 @@ Initial defects identified at `caa60c11`:
 
 | ID | Scenario |
 | --- | --- |
-| `VTC1` | **Real-shell action sweep:** All 55 entries in `ACTIONS` (plus dynamic `OpenRecent` and `PlacePart`) are exercised against the real `Shell`. Disabled actions change nothing; enabled actions cause their declared effect; `view.fullscreen` and `view.zoom_area` are caught and tracked via `KNOWN_FAILURES`. |
+| `VTC1` | **Real-shell action sweep:** Every entry in `ACTIONS` (currently 63, plus dynamic `OpenRecent` and `PlacePart`) is exercised against the real `Shell`. Disabled actions change nothing; enabled actions cause their declared effect; `view.fullscreen` and `view.zoom_area` are caught and tracked via `KNOWN_FAILURES`. |
 | `VTC2` | **Seeded DC divider journey:** Build/open a seeded resistor divider, run DC OP on `RIS-C` (and `ngspice` when available), verify `ResultsPanel`, `XMM1`, CSV export, and `omnia` CLI match the independent analytic voltage, then double `R2` (sensitivity), rename/move a resistor (invariance), and re-verify. |
 | `VTC3` | **Seeded RC low-pass AC journey:** Generate a seeded RC filter whose `-3 dB` frequency lies inside the supported sweep range, run AC Sweep, verify `ResultsPanel`, `XBP1`, CSV, and CLI match `H(jω)` across frequencies, and verify changing `R` or `C` shifts the `-3 dB` frequency as predicted. |
 | `VTC4` | **Seeded RC transient journey:** Generate a seeded RC step circuit, run Transient, verify `ResultsPanel`, `XSC1`, and CSV match `V0·(1 − exp(−t/RC))`, exercise Pause/Resume/Stop, and verify editing the schematic marks Results stale. |

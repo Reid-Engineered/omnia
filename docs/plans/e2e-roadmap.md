@@ -51,7 +51,7 @@ Define the three-layer E2E architecture, anti-hardcoding oracles, fault-injectio
 
 ## Milestone V1 — Real-shell action completeness
 
-### V1.1 Build the real-Shell action sweep and xfail manifest · todo
+### V1.1 Build the real-Shell action sweep and xfail manifest · done
 
 Exercise every `ActionSpec` in `ACTIONS` (plus dynamic `OpenRecent` and `PlacePart`) against
 the real `Shell` without spy handlers, fake engines, or `SelfTestOverride`.
@@ -121,3 +121,5 @@ Append one entry per finished task. Newest last.
 ```
 
 2026-12-27 V0.1 done — Wrote `docs/plans/e2e-plan.md` and `docs/plans/e2e-roadmap.md` (`VD1`–`VD6`, `VK1`, `VINV1`–`VINV6`, `VTC1`–`VTC8`, `VQ1`–`VQ3`, `HV1`) and registered the `V` prefix in `AGENTS.md`, `ROADMAP.md`, and `.github/wiki/build_wiki.py`. Recorded three initial findings from `caa60c11` (`view.fullscreen`, `view.zoom_area`, and fixed analysis settings in `sim/controller.rs`).
+
+2026-12-27 V1.1 done — Added `crates/omnia-app/tests/e2e_action_sweep.rs` (`VINV1`, `VINV2`, `VINV5`, `VTC1`) exercising all 63 `ACTIONS` entries (60 enabled + 3 intentionally disabled) plus dynamic `PlacePart`, `OpenRecent`, and placed-instrument open on the real `Shell` with no spies, fake engines, or `SelfTestOverride`. Confirmed 58 enabled actions satisfy their production post-conditions and `view.zoom_area` and `view.fullscreen` fail on real `Shell` as tracked in `KNOWN_FAILURES` with an unexpected-pass guard (`VINV5`).
