@@ -213,11 +213,11 @@ impl GlobalLabelScale {
         } else {
             value
         };
-        let rounded = pct_f.round();
-        if rounded < f64::from(Self::MIN_PERCENT) || rounded > f64::from(Self::MAX_PERCENT) {
+        if pct_f < f64::from(Self::MIN_PERCENT) || pct_f > f64::from(Self::MAX_PERCENT) {
             return Err("Scale must be between 50% and 200% (0.5× to 2×).");
         }
-        Self::from_percent(rounded as u16).ok_or("Scale must be between 50% and 200% (0.5× to 2×).")
+        Self::from_percent(pct_f.round() as u16)
+            .ok_or("Scale must be between 50% and 200% (0.5× to 2×).")
     }
 }
 
@@ -2635,8 +2635,8 @@ mod tests {
         }
 
         for bad in [
-            "", "   ", "0", "-1", "49%", "49", "0.49", "201%", "201", "2.01", "1.5%", "100x",
-            "NaN", "inf", "abc",
+            "", "   ", "0", "-1", "49%", "49", "49.9%", "49.9", "0.49", "0.499", "200.4%",
+            "2.004x", "201%", "201", "2.01", "1.5%", "100x", "NaN", "inf", "abc",
         ] {
             assert!(
                 GlobalLabelScale::parse(bad).is_err(),

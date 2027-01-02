@@ -65,6 +65,8 @@ pub(crate) struct FollowLabelPaint<'a> {
     pub(crate) theme: &'static omnia_theme::Theme,
     /// D5 / T8.2: hidden net names paint no follow text and take no cap place.
     pub(crate) layers: LayerVisibility,
+    /// Optional cap masks + app context for painting KiCad-style global label flags (`INV7`).
+    pub(crate) flag_ctx: Option<(&'a super::symbols::Masks, &'a gpui::App)>,
 }
 
 /// Target parameters for [`TextCache::paint_drag_item_labels`] (`T8.1`, `B10`, `INV6`).
@@ -75,12 +77,17 @@ pub(crate) struct DragLabelPaint<'a> {
     pub(crate) conflict: bool,
     pub(crate) valid_ink: Hsla,
     pub(crate) invalid_ink: Hsla,
+    pub(crate) valid_outline: Hsla,
+    pub(crate) invalid_outline: Hsla,
     pub(crate) theme: &'static omnia_theme::Theme,
     pub(crate) camera: &'a Camera,
     pub(crate) viewport: Bounds<Pixels>,
     pub(crate) scale_factor: f32,
     /// D5 / T8.2: hidden label kinds paint no drag text.
     pub(crate) layers: LayerVisibility,
+    /// Optional cap masks + app context for painting global label flags from the exact same
+    /// shaped layout and K9 bucket as their text (`INV7`, `B10`).
+    pub(crate) flag_ctx: Option<(&'a super::symbols::Masks, &'a gpui::App)>,
 }
 
 /// Target parameters for [`TextCache::paint_paste_item_labels`] (`T8.1`, `B10`, `INV6`).
@@ -90,12 +97,17 @@ pub(crate) struct PasteLabelPaint<'a> {
     pub(crate) orient: Orient,
     pub(crate) valid_ink: Hsla,
     pub(crate) invalid_ink: Hsla,
+    pub(crate) valid_outline: Hsla,
+    pub(crate) invalid_outline: Hsla,
     pub(crate) theme: &'static omnia_theme::Theme,
     pub(crate) camera: &'a Camera,
     pub(crate) viewport: Bounds<Pixels>,
     pub(crate) scale_factor: f32,
     /// D5 / T8.2: hidden label kinds paint no paste text.
     pub(crate) layers: LayerVisibility,
+    /// Optional cap masks + app context for painting global label flags from the exact same
+    /// shaped layout and K9 bucket as their text (`INV7`, `B10`).
+    pub(crate) flag_ctx: Option<(&'a super::symbols::Masks, &'a gpui::App)>,
 }
 
 struct FnScope<'a, F: FnMut(&mut dyn FnMut())>(&'a std::cell::RefCell<F>);
@@ -1014,15 +1026,18 @@ impl TextCache {
         if budget == 0 {
             return 0;
         }
-        let net_bucket = FontBucket::from_logical(NET_LABEL_PX * target.camera.zoom())
+        let zoom = target.camera.zoom();
+        let net_bucket =
+            FontBucket::from_logical(NET_LABEL_PX * zoom).filter(|_| target.layers.net_names);
+        let max_global_bucket = self
+            .max_global_bucket(zoom)
             .filter(|_| target.layers.net_names);
-        if net_bucket.is_none() && self.sheet_displaced.is_empty() {
+        if net_bucket.is_none() && max_global_bucket.is_none() && self.sheet_displaced.is_empty() {
             return 0;
         }
 
         let gpui_cell = std::cell::RefCell::new(&mut gpui_call);
         let scope = FnScope(&gpui_cell);
-        let zoom = target.camera.zoom();
         let v_left = f32::from(target.viewport.left());
         let v_right = f32::from(target.viewport.right());
         let v_top = f32::from(target.viewport.top());
@@ -1033,43 +1048,78 @@ impl TextCache {
             self.overlay_candidates.push(OverlayCandidate::Sheet(c));
         }
 
-        if let Some(bucket) = net_bucket {
-            let push_visible = |cache: &mut Self,
-                                id: LabelId,
-                                at: Pt,
-                                color: Hsla,
-                                window: &Window| {
-                cache.ensure_label_slot_shaped(id, color, window, &scope);
-                let Some(line) = cache
-                    .label_lines
-                    .get(id.0 as usize)
-                    .and_then(|s| s.line.as_ref())
-                else {
-                    return;
+        if net_bucket.is_some() || max_global_bucket.is_some() {
+            let push_visible =
+                |cache: &mut Self, id: LabelId, at: Pt, color: Hsla, window: &Window| {
+                    let kind = target
+                        .doc
+                        .label_kind(id)
+                        .unwrap_or(omnia_doc::LabelKind::Local);
+                    let bucket = match kind {
+                        omnia_doc::LabelKind::Local => net_bucket,
+                        omnia_doc::LabelKind::Global { scale, .. } => {
+                            FontBucket::from_logical(NET_LABEL_PX * scale.factor() * zoom)
+                        }
+                    };
+                    let Some(bucket) = bucket else {
+                        return;
+                    };
+                    cache.ensure_label_slot_shaped(id, color, window, &scope);
+                    let Some(line) = cache
+                        .label_lines
+                        .get(id.0 as usize)
+                        .and_then(|s| s.line.as_ref())
+                    else {
+                        return;
+                    };
+                    let visible = match kind {
+                        omnia_doc::LabelKind::Local => {
+                            let anchor = target.camera.world_to_screen(at);
+                            let origin_x =
+                                snap_logical(anchor.x + 2.0 * zoom, target.scale_factor) as f32;
+                            let baseline_y = snap_logical(anchor.y, target.scale_factor) as f32;
+                            let scale = font_scale_f32(line, bucket);
+                            let top_y = baseline_y - f32::from(line.ascent) * scale;
+                            let bottom_y = baseline_y + f32::from(line.descent).max(0.0) * scale;
+                            let right_x = origin_x + f32::from(line.width) * scale;
+                            !(right_x < v_left
+                                || origin_x > v_right
+                                || bottom_y < v_top
+                                || top_y > v_bottom)
+                        }
+                        omnia_doc::LabelKind::Global {
+                            shape,
+                            orient,
+                            scale,
+                        } => {
+                            let m = metrics_from_shaped(line, bucket);
+                            let layout = super::global_label::GlobalLabelLayout::compute(
+                                at,
+                                (m.width, m.ascent, m.descent),
+                                shape,
+                                orient,
+                                scale,
+                                target.camera,
+                            );
+                            layout.intersects_viewport(target.viewport)
+                        }
+                    };
+                    if !visible {
+                        return;
+                    }
+                    if cache.overlay_candidates.len() == MAX_VISIBLE_LABELS * 2 {
+                        cache
+                            .overlay_candidates
+                            .select_nth_unstable_by_key(budget, overlay_priority_key);
+                        cache.overlay_candidates.truncate(budget);
+                    }
+                    cache.overlay_candidates.push(OverlayCandidate::Follow {
+                        id,
+                        at,
+                        color,
+                        bucket,
+                    });
                 };
-                let anchor = target.camera.world_to_screen(at);
-                let origin_x = snap_logical(anchor.x + 2.0 * zoom, target.scale_factor) as f32;
-                let baseline_y = snap_logical(anchor.y, target.scale_factor) as f32;
-                let scale = font_scale_f32(line, bucket);
-                let top_y = baseline_y - f32::from(line.ascent) * scale;
-                let bottom_y = baseline_y + f32::from(line.descent).max(0.0) * scale;
-                let right_x = origin_x + f32::from(line.width) * scale;
-                if right_x < v_left || origin_x > v_right || bottom_y < v_top || top_y > v_bottom {
-                    return;
-                }
-                if cache.overlay_candidates.len() == MAX_VISIBLE_LABELS * 2 {
-                    cache
-                        .overlay_candidates
-                        .select_nth_unstable_by_key(budget, overlay_priority_key);
-                    cache.overlay_candidates.truncate(budget);
-                }
-                cache.overlay_candidates.push(OverlayCandidate::Follow {
-                    id,
-                    at,
-                    color,
-                    bucket,
-                });
-            };
 
             if !target.is_refused {
                 for &(id, moved_at) in target.plan_labels_sorted {
@@ -1117,11 +1167,17 @@ impl TextCache {
             ink_secondary: target.stationary_ink,
             theme: target.theme,
         };
+        let view = GlyphEmitView {
+            camera: target.camera,
+            viewport: target.viewport,
+            scale_factor: target.scale_factor,
+        };
         let mut emitted = 0usize;
         for &candidate in &self.overlay_candidates {
             match candidate {
                 OverlayCandidate::Sheet(c) => {
-                    if self.emit_candidate(c, &emit_ctx, window, &scope) {
+                    if self.emit_candidate_with_flags(c, &emit_ctx, target.flag_ctx, window, &scope)
+                    {
                         emitted += 1;
                     }
                 }
@@ -1138,19 +1194,66 @@ impl TextCache {
                     else {
                         continue;
                     };
-                    emit_shaped_net_label(
-                        line,
-                        NetLabelStyle {
+                    if let Some(omnia_doc::LabelKind::Global {
+                        shape,
+                        orient,
+                        scale,
+                    }) = target.doc.label_kind(id)
+                    {
+                        let m = metrics_from_shaped(line, bucket);
+                        let layout = super::global_label::GlobalLabelLayout::compute(
                             at,
-                            color,
+                            (m.width, m.ascent, m.descent),
+                            shape,
+                            orient,
+                            scale,
+                            target.camera,
+                        );
+                        if !layout.intersects_viewport(target.viewport) {
+                            continue;
+                        }
+                        if let Some((masks, cx)) = target.flag_ctx {
+                            super::global_label::paint_global_label_flag(
+                                &layout,
+                                super::global_label::FlagPaintStyle {
+                                    fill: super::gpui_color(target.theme.stage_instrument_body)
+                                        .opacity(0.65),
+                                    stroke: color,
+                                    scale_factor: target.scale_factor,
+                                    draw_anchor_dot: true,
+                                },
+                                masks,
+                                window,
+                                cx,
+                                &scope,
+                            );
+                        }
+                        if emit_glyph_line(
+                            line,
                             bucket,
-                            camera: target.camera,
-                            scale_factor: target.scale_factor,
-                        },
-                        window,
-                        &scope,
-                    );
-                    emitted += 1;
+                            layout.text_origin,
+                            (color, None),
+                            view,
+                            window,
+                            &scope,
+                        ) {
+                            emitted += 1;
+                        }
+                    } else {
+                        emit_shaped_net_label(
+                            line,
+                            NetLabelStyle {
+                                at,
+                                color,
+                                bucket,
+                                camera: target.camera,
+                                scale_factor: target.scale_factor,
+                            },
+                            window,
+                            &scope,
+                        );
+                        emitted += 1;
+                    }
                 }
             }
         }
@@ -1962,16 +2065,6 @@ impl TextCache {
             }
         }
         emitted
-    }
-
-    fn emit_candidate(
-        &self,
-        c: Candidate,
-        ctx: &EmitCtx<'_>,
-        window: &mut Window,
-        scope: &impl SheetPaintScope,
-    ) -> bool {
-        self.emit_candidate_with_flags(c, ctx, None, window, scope)
     }
 
     fn emit_candidate_with_flags(
@@ -2814,6 +2907,11 @@ impl TextCache {
                     } else {
                         paint.invalid_ink
                     };
+                    let outline = if valid {
+                        paint.valid_outline
+                    } else {
+                        paint.invalid_outline
+                    };
                     self.ensure_label_slot_shaped(label_id, ink, window, &scope);
                     let Some(line) = self
                         .label_lines
@@ -2841,6 +2939,25 @@ impl TextCache {
                                 scale,
                                 paint.camera,
                             );
+                            if !layout.intersects_viewport(paint.viewport) {
+                                continue;
+                            }
+                            if let Some((masks, cx)) = paint.flag_ctx {
+                                super::global_label::paint_global_label_flag(
+                                    &layout,
+                                    super::global_label::FlagPaintStyle {
+                                        fill: super::gpui_color(paint.theme.stage_instrument_body)
+                                            .opacity(0.65),
+                                        stroke: outline,
+                                        scale_factor: paint.scale_factor,
+                                        draw_anchor_dot: true,
+                                    },
+                                    masks,
+                                    window,
+                                    cx,
+                                    &scope,
+                                );
+                            }
                             layout.text_origin
                         }
                     };
@@ -2988,6 +3105,11 @@ impl TextCache {
                 } else {
                     paint.invalid_ink
                 };
+                let outline = if in_bounds {
+                    paint.valid_outline
+                } else {
+                    paint.invalid_outline
+                };
                 let slot = &mut self.paste_net_lines[idx];
                 slot.sync_text(&label.text);
                 if shape_slot_if_missing(
@@ -3025,6 +3147,25 @@ impl TextCache {
                             scale,
                             paint.camera,
                         );
+                        if !layout.intersects_viewport(paint.viewport) {
+                            continue;
+                        }
+                        if let Some((masks, cx)) = paint.flag_ctx {
+                            super::global_label::paint_global_label_flag(
+                                &layout,
+                                super::global_label::FlagPaintStyle {
+                                    fill: super::gpui_color(paint.theme.stage_instrument_body)
+                                        .opacity(0.65),
+                                    stroke: outline,
+                                    scale_factor: paint.scale_factor,
+                                    draw_anchor_dot: true,
+                                },
+                                masks,
+                                window,
+                                cx,
+                                &scope,
+                            );
+                        }
                         layout.text_origin
                     }
                 };

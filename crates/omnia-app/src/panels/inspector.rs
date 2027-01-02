@@ -188,6 +188,15 @@ struct LabelPanel {
     scale_focus: [FocusHandle; 6],
 }
 
+#[derive(Clone, Copy)]
+enum LabelKindUpdate {
+    ToLocal,
+    ToGlobal,
+    Shape(GlobalLabelShape),
+    Orient(Orient),
+    Scale(GlobalLabelScale),
+}
+
 enum Snapshot {
     Empty,
     Summary(usize),
@@ -1274,11 +1283,86 @@ impl PartInspector {
         cx.notify();
     }
 
-    fn set_label_kind(&mut self, panel_id: u64, kind: LabelKind, cx: &mut Context<Self>) {
+    fn apply_label_kind_update(
+        &mut self,
+        panel_id: u64,
+        update: LabelKindUpdate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(lp) = self.label_panel.as_ref().filter(|lp| lp.id == panel_id) else {
             return;
         };
-        if lp.kind == kind {
+        let cur_kind = lp.kind;
+        let cur_shape = cur_kind.shape().unwrap_or_default();
+        let cur_orient = cur_kind.orient().unwrap_or(Orient::IDENTITY);
+        let cur_scale = cur_kind.scale().unwrap_or_default();
+        let pending_valid_scale = if cur_kind.is_global() {
+            let raw = lp.scale.field.read(cx).text();
+            (raw != lp.scale.displayed.as_ref())
+                .then(|| GlobalLabelScale::parse(raw).ok())
+                .flatten()
+        } else {
+            None
+        };
+        let (kind, sync_scale_field) = match update {
+            LabelKindUpdate::ToLocal => (LabelKind::Local, true),
+            LabelKindUpdate::ToGlobal => (
+                LabelKind::Global {
+                    shape: cur_shape,
+                    orient: cur_orient,
+                    scale: cur_scale,
+                },
+                true,
+            ),
+            LabelKindUpdate::Shape(shape) => (
+                LabelKind::Global {
+                    shape,
+                    orient: cur_orient,
+                    scale: pending_valid_scale.unwrap_or(cur_scale),
+                },
+                pending_valid_scale.is_some(),
+            ),
+            LabelKindUpdate::Orient(orient) => (
+                LabelKind::Global {
+                    shape: cur_shape,
+                    orient,
+                    scale: pending_valid_scale.unwrap_or(cur_scale),
+                },
+                pending_valid_scale.is_some(),
+            ),
+            LabelKindUpdate::Scale(scale) => (
+                LabelKind::Global {
+                    shape: cur_shape,
+                    orient: cur_orient,
+                    scale,
+                },
+                true,
+            ),
+        };
+        let global_had_focus = cur_kind.is_global()
+            && !kind.is_global()
+            && (lp.shape_focus.iter().any(|f| f.is_focused(window))
+                || lp.orient_focus.iter().any(|f| f.is_focused(window))
+                || lp.scale.field.read(cx).focus_handle(cx).is_focused(window)
+                || lp.scale_focus.iter().any(|f| f.is_focused(window)));
+        if cur_kind == kind {
+            if sync_scale_field
+                && let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id)
+            {
+                let canonical: SharedString =
+                    format!("{}%", kind.scale().unwrap_or_default().percent()).into();
+                lp.scale.committed = canonical.clone();
+                lp.scale.displayed = canonical.clone();
+                lp.scale.error = None;
+                lp.scale.field.update(cx, |f, cx| {
+                    if f.text() != canonical.as_ref() {
+                        f.set_text(&canonical, window, cx);
+                    }
+                    f.set_invalid(false, cx);
+                });
+                cx.notify();
+            }
             return;
         }
         let document = lp.document.clone();
@@ -1295,17 +1379,24 @@ impl PartInspector {
             && let Some(lp) = self.label_panel.as_mut().filter(|lp| lp.id == panel_id)
         {
             lp.kind = kind;
-            let canonical: SharedString =
-                format!("{}%", kind.scale().unwrap_or_default().percent()).into();
-            lp.scale.committed = canonical.clone();
-            lp.scale.displayed = canonical.clone();
-            lp.scale.error = None;
-            lp.scale.field.update(cx, |f, cx| {
-                if f.text() != canonical.as_ref() {
-                    f.set_text_in(&canonical, None, cx);
-                }
-                f.set_invalid(false, cx);
-            });
+            if sync_scale_field {
+                let canonical: SharedString =
+                    format!("{}%", kind.scale().unwrap_or_default().percent()).into();
+                lp.scale.committed = canonical.clone();
+                lp.scale.displayed = canonical.clone();
+                lp.scale.error = None;
+                lp.scale.field.update(cx, |f, cx| {
+                    if f.text() != canonical.as_ref() {
+                        f.set_text(&canonical, window, cx);
+                    }
+                    f.set_invalid(false, cx);
+                });
+            }
+            // UD22 Hidden focus / UINV12: converting Global -> Local unmounts global-only
+            // controls immediately, so hand focus back to the sheet if one held it.
+            if global_had_focus {
+                KeyTargetRouter::focus_sheet(window, cx);
+            }
             cx.notify();
         }
     }
@@ -1375,17 +1466,9 @@ impl PartInspector {
             cx,
         );
 
-        let kind_options: [(&str, LabelKind, &FocusHandle); 2] = [
-            ("Local", LabelKind::Local, &lp.kind_focus[0]),
-            (
-                "Global",
-                LabelKind::Global {
-                    shape: cur_shape,
-                    orient: cur_orient,
-                    scale: cur_scale,
-                },
-                &lp.kind_focus[1],
-            ),
+        let kind_options: [(&str, bool, LabelKindUpdate, &FocusHandle); 2] = [
+            ("Local", false, LabelKindUpdate::ToLocal, &lp.kind_focus[0]),
+            ("Global", true, LabelKindUpdate::ToGlobal, &lp.kind_focus[1]),
         ];
         let mut kind_pills = div()
             .id("inspector-label-kind")
@@ -1399,8 +1482,8 @@ impl PartInspector {
             .p(px(2.0))
             .rounded(px(6.0))
             .bg(theme::color(active.bg_inset));
-        for (i, (title, target_kind, focus)) in kind_options.into_iter().enumerate() {
-            let selected = target_kind.is_global() == is_global;
+        for (i, (title, target_is_global, update, focus)) in kind_options.into_iter().enumerate() {
+            let selected = target_is_global == is_global;
             let kind_selector = format!("inspector-label-kind-{}", title.to_ascii_lowercase());
             let pill = div()
                 .id(("inspector-label-kind-opt", i))
@@ -1427,16 +1510,16 @@ impl PartInspector {
                 .when(!selected, |p| p.border_color(transparent_black()))
                 .focus_visible(|s| s.border_color(theme::color(active.focus_ring)))
                 .child(title)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.set_label_kind(panel_id, target_kind, cx);
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.apply_label_kind_update(panel_id, update, window, cx);
                 }))
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                     if !event.is_held
                         && !event.keystroke.modifiers.modified()
                         && matches!(event.keystroke.key.as_str(), "enter" | "space")
                     {
                         cx.stop_propagation();
-                        this.set_label_kind(panel_id, target_kind, cx);
+                        this.apply_label_kind_update(panel_id, update, window, cx);
                     }
                 }));
             kind_pills = kind_pills.child(no_pointer_focus(pill));
@@ -1465,11 +1548,7 @@ impl PartInspector {
                 .gap(px(4.0));
             for (i, shape) in GlobalLabelShape::ALL.into_iter().enumerate() {
                 let selected = shape == cur_shape;
-                let target_kind = LabelKind::Global {
-                    shape,
-                    orient: cur_orient,
-                    scale: cur_scale,
-                };
+                let update = LabelKindUpdate::Shape(shape);
                 let shape_selector = format!(
                     "inspector-global-shape-{}",
                     shape.display_name().to_ascii_lowercase()
@@ -1492,23 +1571,24 @@ impl PartInspector {
                     .when(selected, |p| {
                         p.font_weight(FontWeight::SEMIBOLD)
                             .bg(theme::color(active.bg_raised))
-                            .border_color(theme::color(active.focus_ring))
+                            .border_color(theme::color(active.rule))
                     })
                     .when(!selected, |p| {
                         p.bg(theme::color(active.bg_inset))
                             .border_color(theme::color(active.rule))
                     })
+                    .focus_visible(|s| s.border_color(theme::color(active.focus_ring)))
                     .child(shape.display_name())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_label_kind(panel_id, target_kind, cx);
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.apply_label_kind_update(panel_id, update, window, cx);
                     }))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         if !event.is_held
                             && !event.keystroke.modifiers.modified()
                             && matches!(event.keystroke.key.as_str(), "enter" | "space")
                         {
                             cx.stop_propagation();
-                            this.set_label_kind(panel_id, target_kind, cx);
+                            this.apply_label_kind_update(panel_id, update, window, cx);
                         }
                     }));
                 shape_list = shape_list.child(no_pointer_focus(pill));
@@ -1544,11 +1624,7 @@ impl PartInspector {
                 .bg(theme::color(active.bg_inset));
             for (i, (title, orient)) in dirs.into_iter().enumerate() {
                 let selected = i == cur_dir_idx;
-                let target_kind = LabelKind::Global {
-                    shape: cur_shape,
-                    orient,
-                    scale: cur_scale,
-                };
+                let update = LabelKindUpdate::Orient(orient);
                 let orient_selector =
                     format!("inspector-global-orient-{}", title.to_ascii_lowercase());
                 let pill = div()
@@ -1576,16 +1652,16 @@ impl PartInspector {
                     .when(!selected, |p| p.border_color(transparent_black()))
                     .focus_visible(|s| s.border_color(theme::color(active.focus_ring)))
                     .child(title)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_label_kind(panel_id, target_kind, cx);
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.apply_label_kind_update(panel_id, update, window, cx);
                     }))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         if !event.is_held
                             && !event.keystroke.modifiers.modified()
                             && matches!(event.keystroke.key.as_str(), "enter" | "space")
                         {
                             cx.stop_propagation();
-                            this.set_label_kind(panel_id, target_kind, cx);
+                            this.apply_label_kind_update(panel_id, update, window, cx);
                         }
                     }));
                 dir_pills = dir_pills.child(no_pointer_focus(pill));
@@ -1602,11 +1678,7 @@ impl PartInspector {
             for (i, preset) in GlobalLabelScale::PRESETS.into_iter().enumerate() {
                 let selected = preset == cur_scale;
                 let title = preset.preset_label().unwrap_or("1×");
-                let target_kind = LabelKind::Global {
-                    shape: cur_shape,
-                    orient: cur_orient,
-                    scale: preset,
-                };
+                let update = LabelKindUpdate::Scale(preset);
                 let scale_selector = format!("inspector-global-scale-{}", preset.percent());
                 let pill = div()
                     .id(("inspector-global-scale-opt", i))
@@ -1626,23 +1698,24 @@ impl PartInspector {
                     .when(selected, |p| {
                         p.font_weight(FontWeight::SEMIBOLD)
                             .bg(theme::color(active.bg_raised))
-                            .border_color(theme::color(active.focus_ring))
+                            .border_color(theme::color(active.rule))
                     })
                     .when(!selected, |p| {
                         p.bg(theme::color(active.bg_inset))
                             .border_color(theme::color(active.rule))
                     })
+                    .focus_visible(|s| s.border_color(theme::color(active.focus_ring)))
                     .child(title)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.set_label_kind(panel_id, target_kind, cx);
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.apply_label_kind_update(panel_id, update, window, cx);
                     }))
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
                         if !event.is_held
                             && !event.keystroke.modifiers.modified()
                             && matches!(event.keystroke.key.as_str(), "enter" | "space")
                         {
                             cx.stop_propagation();
-                            this.set_label_kind(panel_id, target_kind, cx);
+                            this.apply_label_kind_update(panel_id, update, window, cx);
                         }
                     }));
                 scale_presets = scale_presets.child(no_pointer_focus(pill));
@@ -5782,12 +5855,34 @@ mod workspace_tests {
         assert_eq!(text(&scale_field, cx), "75%");
         assert!(cx.debug_bounds("inspector-global-scale-error").is_none());
 
-        // Focus Name field to scroll back to the top, then convert to Local.
+        // Typing a valid Scale draft without pressing Enter, then clicking Shape or Direction,
+        // commits the Scale draft atomically instead of discarding it.
+        type_draft(&scale_field, "135%", cx);
+        click_on(cx, "inspector-global-shape-output");
+        assert_eq!(
+            cx.update(|_, cx| fx.doc.read(cx).label_kind(label_id)),
+            Some(LabelKind::Global {
+                shape: GlobalLabelShape::Output,
+                orient: Orient::ROT_180,
+                scale: GlobalLabelScale::from_percent(135).unwrap(),
+            })
+        );
+        assert_eq!(text(&scale_field, cx), "135%");
+        // Restore Tri-State + 75% before testing Global -> Local focus handoff.
+        click_on(cx, "inspector-global-shape-tri-state");
+        type_and(&scale_field, "75%", "enter", cx);
+        cx.run_until_parked();
+
+        // UD22 Hidden focus / UINV12: clicking Local while Scale holds keyboard focus must not
+        // leave focus on the unmounted Scale field; focus hands off to the sheet.
         cx.update(|window, cx| {
-            let handle = name_field.read(cx).focus_handle(cx);
+            let handle = scale_field.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         });
         cx.run_until_parked();
+        assert!(
+            cx.update(|window, cx| { scale_field.read(cx).focus_handle(cx).is_focused(window) })
+        );
         click_on(cx, "inspector-label-kind-local");
         assert_eq!(
             cx.update(|_, cx| fx.doc.read(cx).label_kind(label_id)),
@@ -5796,6 +5891,13 @@ mod workspace_tests {
         assert!(cx.debug_bounds("inspector-global-shape-input").is_none());
         assert!(cx.debug_bounds("inspector-global-orient-left").is_none());
         assert!(cx.debug_bounds("inspector-global-scale-150").is_none());
+        assert!(
+            cx.update(|window, cx| {
+                !scale_field.read(cx).focus_handle(cx).is_focused(window)
+                    && !insp.read(cx).holds_focus(window, cx)
+            }),
+            "UD22/UINV12: Global -> Local while Scale was focused must hand off focus to sheet"
+        );
 
         // Undo restores the Global Tri-State Left 75% label and its inspector controls.
         cx.update(|_, cx| {

@@ -28,6 +28,16 @@ pub(crate) const FALLBACK_ASCENT_PX: f64 = 10.5;
 /// Fallback descent at 100% zoom (13 px Inter Medium).
 pub(crate) const FALLBACK_DESCENT_PX: f64 = 3.0;
 
+#[inline]
+fn char_advance_factor(ch: char) -> f64 {
+    match ch {
+        'W' | 'M' | '@' | '%' | '#' | '&' => 1.0,
+        'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 0.36,
+        'A'..='Z' | 'm' | 'w' => 0.74,
+        _ => FALLBACK_CHAR_W_PX / super::text::NET_LABEL_PX,
+    }
+}
+
 /// Cardinal direction in which the global label flag extends away from its connection anchor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GlobalLabelDir {
@@ -77,11 +87,15 @@ const fn shape_caps(shape: GlobalLabelShape) -> (CapStyle, CapStyle) {
     }
 }
 
-/// Conservative unshaped text width estimate in logical px.
+/// Conservative unshaped text width estimate in logical px, accounting for wide glyphs (`W`, `M`,
+/// uppercase runs) so Fit and pre-shape fallbacks do not clip long scaled labels.
 #[inline]
 pub(crate) fn estimate_text_width_px(text: &str, zoom: f64) -> f64 {
-    let chars = text.chars().count().max(1) as f64;
-    (chars * FALLBACK_CHAR_W_PX * zoom).max(BASE_MIN_TEXT_W_PX * zoom)
+    let base_w: f64 = text
+        .chars()
+        .map(|ch| char_advance_factor(ch) * super::text::NET_LABEL_PX)
+        .sum();
+    (base_w * zoom).max(BASE_MIN_TEXT_W_PX * zoom)
 }
 
 /// Computed screen-space geometry of one global label flag (in logical px).
