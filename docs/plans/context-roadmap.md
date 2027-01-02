@@ -371,7 +371,8 @@ journal and the views, so that sim S1.2 can start.
 
 ### C5.1 Snapshots · done
 - Lane: circuit · Depends: C1.8, and A3.1 or A4.1 · Read: section 11.3
-- Owns: `crates/omnia-circuit/src/snapshot.rs`
+- Owns: `crates/omnia-circuit/src/snapshot.rs`, `crates/omnia-circuit/src/lib.rs` (exports),
+  and `crates/omnia-circuit/tests/alloc_snapshot.rs`
 - Do: chunked copy-on-write publication on first read after a revision change.
 - Done when: CINV6 still holds for `apply`; a reader on another thread sees one consistent
   revision.
@@ -1695,3 +1696,15 @@ the snapshot's revision. Verified locally on macOS (pinned `rustc 1.98.1`, certi
 `python3 -m unittest discover -s .github/wiki` (`35/35`), and `git diff --check`. Full workspace
 test suite left to CI. Zero new dependencies, zero `#[allow]`/`#[expect]`, zero `HashMap`/`HashSet`
 (`CINV1`, `CINV10`), Rule-1 scan clean.
+Review follow-up (2027-01-02, reviewer `gpt-6.2-sol` on PR #435): removed `SnapshotStore::update_preview`
+so preview-fork lineage preservation cannot pass `check_fresh` against a live document; made
+`with_circuit` test-only so public callers cannot re-enter `SnapshotStore` locks, and propagated
+lock poison instead of `into_inner()`; changed `ChunkedColumn::slice` bounds check to a release
+`assert!` with `#[should_panic]` tests; added per-test negative control and paired
+`Doc::apply + SnapshotStore::update == Doc::apply + Circuit::update` zero-overhead check in
+`alloc_snapshot.rs`; strengthened `CINV2` (every intermediate revision + `Move`/`SetValue` + lazy
+skips) and `CINV3` (shuffled-insertion proptest over remapped keys, CD18 member order, ground
+evidence, and finding handles); updated `context-plan.md` §11.3/§12 (`SnapshotPublisher::reset`
+contract) and `C5.1`'s `Owns` line. Re-verified locally with `9/9` `snapshot` tests, `2/2`
+`alloc_snapshot` tests, `4/4` doc-tests, `fmt`, both `clippy` commands, `cargo deny check`, wiki
+`35/35`, and `git diff --check`.

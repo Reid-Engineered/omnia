@@ -1146,7 +1146,8 @@ ranges that may straddle a chunk boundary), `SnapshotPublisher` publishes lazily
 by pointer-sharing every clean chunk and replacing only dirty chunks, and `SnapshotStore` /
 `SnapshotReader` pair a live `Circuit` on the writer side with `Send + Sync` readers on other
 threads so `SnapshotStore::update` never publishes and keeps its `CINV6` zero-allocation proof
-while readers always observe one consistent revision.
+while readers always observe one consistent committed revision (never `update_preview` forks;
+poisoned locks panic rather than publishing torn state).
 
 ### 11.4 Transport
 
@@ -1427,24 +1428,22 @@ impl CircuitSnapshot {
     pub fn net_by_key(&self, key: &CircuitKey) -> Option<NetRef>;                // echoes snapshot revision
     /* plus part_*, pin_*, net_*, label_net_row, tier0_findings, tier1_findings, all_findings, finding_tier_counts */
 }
-pub struct SnapshotPublisher { /* single-writer lazy publisher over &Circuit */ }
+pub struct SnapshotPublisher { /* single-writer lazy publisher over one live &Circuit; call reset() before switching to a different or diverged Circuit clone (even at a higher revision) */ }
 impl SnapshotPublisher {
     pub const fn new() -> Self;
     pub fn publish(&mut self, circuit: &Circuit) -> CircuitSnapshot;             // O(1) zero-alloc when revision unchanged
     pub fn latest(&self) -> Option<CircuitSnapshot>;
     pub fn is_stale(&self, circuit: &Circuit) -> bool;
     pub const fn last_stats(&self) -> PublishStats;
-    pub fn reset(&mut self);
+    pub fn reset(&mut self);                                                     // required before switching to a diverged Circuit clone
 }
-pub struct SnapshotStore { /* Send + Sync live Circuit owner; update() never publishes (CINV6) */ }
+pub struct SnapshotStore { /* Send + Sync live Circuit owner; update() never publishes (CINV6); tracks live same-lineage Circuit::update transitions only (no update_preview); propagates lock poison */ }
 impl SnapshotStore {
     pub fn new(circuit: Circuit) -> Self;
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Self;
     pub fn reader(&self) -> SnapshotReader;
     pub fn update(&self, doc: &Doc, symbols: &SymbolLibrary, change: &Change);
-    pub fn update_preview(&self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool;
     pub fn replace(&self, circuit: Circuit);
-    pub fn with_circuit<R>(&self, f: impl FnOnce(&Circuit) -> R) -> R;
     pub fn snapshot(&self) -> CircuitSnapshot;
     pub fn latest(&self) -> Option<CircuitSnapshot>;
     pub fn last_stats(&self) -> PublishStats;

@@ -14,7 +14,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use omnia_circuit::{CircuitSnapshot, SNAPSHOT_CHUNK_ROWS, SnapshotStore};
+use omnia_circuit::{Circuit, CircuitSnapshot, SNAPSHOT_CHUNK_ROWS, SnapshotStore};
 use omnia_doc::prefs::FollowPolicy;
 use omnia_doc::{
     Command, Doc, ItemId, Label, Orient, Params, Part, PartId, PlaceDef, Pt, Rect, TextField, Wire,
@@ -364,6 +364,18 @@ fn cinv6_snapshot_store_update_and_cached_reads_zero_allocs() {
 #[test]
 fn cinv6_large_sheet_update_zero_alloc_and_lazy_cow_replaces_only_dirty_chunks() {
     let guard = lock_allocator();
+
+    // Per-test negative control (CINV6): counting allocator must observe real heap allocations.
+    let (_neg, neg_counts) = measure(&guard, || {
+        let mut v = Vec::with_capacity(32);
+        v.push(42u64);
+        v
+    });
+    assert!(
+        neg_counts.alloc > 0 && neg_counts.bytes >= 32 * std::mem::size_of::<u64>(),
+        "CINV6 negative control must observe heap allocation, got {neg_counts:?}"
+    );
+
     let symbols = SymbolLibrary::builtin();
     let mut doc = Doc::new();
 
@@ -393,21 +405,70 @@ fn cinv6_large_sheet_update_zero_alloc_and_lazy_cow_replaces_only_dirty_chunks()
     let p0_2 = doc.pins(PartId(0)).unwrap()[1];
     let p1_1 = doc.pins(PartId(1)).unwrap()[0];
 
+    // Pair an identical forked doc + bare `Circuit` beside `SnapshotStore` to prove that the full
+    // `Doc::apply` + `SnapshotStore::update` path adds zero allocations over `Doc::apply` +
+    // `Circuit::update`, while warm `SnapshotStore::update` itself allocates zero bytes.
+    let mut bare_doc = doc.fork();
+    let mut bare_circuit = Circuit::build(&bare_doc, &symbols);
+
     let store = SnapshotStore::build(&doc, &symbols);
     let reader = store.reader();
 
-    // Warm pass: publish + add/undo wire once.
+    // Warm pass: publish + add/undo wire on both pairs.
     let _ = reader.snapshot();
-    let warm_add = doc
-        .apply(Command::AddWires(vec![Wire { a: p0_2, b: p1_1 }]))
-        .unwrap();
-    store.update(&doc, &symbols, &warm_add);
-    let warm_undo = doc.undo().unwrap();
-    store.update(&doc, &symbols, &warm_undo);
+    let _ = bare_circuit.tier0_findings();
+    let _ = bare_circuit.tier1_findings();
+    let _ = bare_circuit.all_findings();
+    for _ in 0..2 {
+        let warm_add = doc
+            .apply(Command::AddWires(vec![Wire { a: p0_2, b: p1_1 }]))
+            .unwrap();
+        store.update(&doc, &symbols, &warm_add);
+        let warm_undo = doc.undo().unwrap();
+        store.update(&doc, &symbols, &warm_undo);
+
+        let bare_warm_add = bare_doc
+            .apply(Command::AddWires(vec![Wire { a: p0_2, b: p1_1 }]))
+            .unwrap();
+        bare_circuit.update(&bare_doc, &symbols, &bare_warm_add);
+        let bare_warm_undo = bare_doc.undo().unwrap();
+        bare_circuit.update(&bare_doc, &symbols, &bare_warm_undo);
+    }
 
     let snap_before = reader.snapshot();
 
-    // Measured edit: zero allocations in `SnapshotStore::update`.
+    // 1. Measure `Doc::apply` + `SnapshotStore::update` together against `Doc::apply` + bare
+    //    `Circuit::update`: snapshot support adds zero allocations to the `apply` path.
+    let (_, store_apply_and_update) = measure(&guard, || {
+        let add = doc
+            .apply(Command::AddWires(vec![Wire { a: p0_2, b: p1_1 }]))
+            .unwrap();
+        store.update(&doc, &symbols, &add);
+    });
+    let (_, bare_apply_and_update) = measure(&guard, || {
+        let add = bare_doc
+            .apply(Command::AddWires(vec![Wire { a: p0_2, b: p1_1 }]))
+            .unwrap();
+        bare_circuit.update(&bare_doc, &symbols, &add);
+    });
+    assert_eq!(
+        store_apply_and_update, bare_apply_and_update,
+        "SnapshotStore added allocations to Doc::apply + update: store={store_apply_and_update:?} bare={bare_apply_and_update:?}"
+    );
+    assert!(
+        reader.latest().unwrap().ptr_eq(&snap_before),
+        "apply + update must never publish eagerly"
+    );
+
+    // 2. Measure `SnapshotStore::update` directly (matching `alloc_circuit.rs`'s `CINV6` boundary):
+    //    zero heap allocations on warm undo and warm add.
+    let undo_change = doc.undo().unwrap();
+    let (_, undo_update_counts) = measure(&guard, || store.update(&doc, &symbols, &undo_change));
+    assert_eq!(
+        undo_update_counts.total_calls(),
+        0,
+        "large-sheet SnapshotStore::update (undo) allocated: {undo_update_counts:?}"
+    );
     let add = doc
         .apply(Command::AddWires(vec![Wire { a: p0_2, b: p1_1 }]))
         .unwrap();

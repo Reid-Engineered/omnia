@@ -126,9 +126,17 @@ impl<T> ChunkedColumn<T> {
     }
 
     /// Returns a borrowed range view over `start..start + len`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `start + len` overflows or exceeds `self.len()`.
     #[inline]
     pub fn slice(&self, start: usize, len: usize) -> ChunkedSlice<'_, T> {
-        debug_assert!(start.saturating_add(len) <= self.len);
+        assert!(
+            start.checked_add(len).is_some_and(|end| end <= self.len),
+            "ChunkedColumn::slice range {start}..+{len} out of bounds for len {}",
+            self.len
+        );
         ChunkedSlice {
             col: self,
             start,
@@ -1188,9 +1196,12 @@ fn publish_inner(
     let (tier1_findings, _) = publish_col!(tier1_findings, circuit.tier1_findings());
     let (all_findings, _) = publish_col!(all_findings, circuit.all_findings());
 
-    // `Interner` is strictly append-only across forward incremental updates on the same
-    // `(lineage, build_id)`. Rebuilds assign a fresh `build_id`; requiring strictly advancing
-    // revision guards against mispaired clones with the same `build_id`.
+    // `Interner` is strictly append-only across forward incremental `Circuit::update` transitions
+    // on a single `Circuit` (same `(lineage, build_id)`). Rebuilds assign a fresh `build_id`.
+    // Callers using `SnapshotPublisher` directly must pair one publisher with one `Circuit` (and
+    // call `reset()` before switching to a diverged `Circuit::clone`, even at a higher revision);
+    // `SnapshotStore` enforces this by construction because it owns the live `Circuit` and bumps
+    // `replace_epoch` on `replace()`.
     let can_reuse_interner = prev_inner.is_some_and(|p| {
         p.lineage == circuit.lineage
             && p.build_id == circuit.build_id
@@ -1314,9 +1325,11 @@ fn publish_inner(
 /// Single-writer lazy publisher that turns a [`Circuit`] into chunked copy-on-write
 /// [`CircuitSnapshot`]s on first read after a revision change (section 11.3, `C5.1`).
 ///
-/// Pair one [`SnapshotPublisher`] with one [`Circuit`] (following `Circuit::update` transitions of
-/// a single document; do not alternate two diverged `Circuit::clone`s into one publisher without
-/// calling [`SnapshotPublisher::reset`]).
+/// Pair one [`SnapshotPublisher`] with one live [`Circuit`] following `Circuit::update`
+/// transitions of a single document (never `Circuit::update_preview` forks or alternating
+/// diverged `Circuit::clone`s). Call [`SnapshotPublisher::reset`] before reusing a publisher with
+/// a different or diverged `Circuit` instance — even if its revision is higher — so interner and
+/// index caches are never shared across diverged clones.
 #[derive(Debug, Default)]
 pub struct SnapshotPublisher {
     latest: Option<CircuitSnapshot>,
@@ -1471,12 +1484,16 @@ impl SnapshotStore {
     /// Publishing happens lazily on the next [`SnapshotReader::snapshot`] or
     /// [`SnapshotStore::snapshot`] call. Validated no-op updates leave the generation unchanged so
     /// already-published snapshots remain hot on the fast path.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal circuit lock was poisoned by an earlier writer panic.
     pub fn update(&self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) {
         let mut circuit = self
             .state
             .live
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot store circuit lock poisoned");
         let before = (circuit.lineage, circuit.revision, circuit.build_id);
         circuit.update(doc, symbols, change);
         let after = (circuit.lineage, circuit.revision, circuit.build_id);
@@ -1485,41 +1502,33 @@ impl SnapshotStore {
         }
     }
 
-    /// Updates the live [`Circuit`] across a preview fork transition without publishing (`CD14`).
-    pub fn update_preview(&self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool {
-        let mut circuit = self
-            .state
-            .live
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let before = (circuit.lineage, circuit.revision, circuit.build_id);
-        let ok = circuit.update_preview(doc, symbols, change);
-        let after = (circuit.lineage, circuit.revision, circuit.build_id);
-        if ok || before != after {
-            self.state.live_gen.fetch_add(1, Ordering::Release);
-        }
-        ok
-    }
-
     /// Replaces the live [`Circuit`] wholesale without publishing until the next read.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal circuit lock was poisoned by an earlier writer panic.
     pub fn replace(&self, circuit: Circuit) {
         let mut guard = self
             .state
             .live
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot store circuit lock poisoned");
         *guard = circuit;
         self.state.replace_epoch.fetch_add(1, Ordering::Release);
         self.state.live_gen.fetch_add(1, Ordering::Release);
     }
 
-    /// Borrows the live [`Circuit`] read-only on the calling thread without publishing.
-    pub fn with_circuit<R>(&self, f: impl FnOnce(&Circuit) -> R) -> R {
+    /// Borrows the live [`Circuit`] read-only in unit tests without publishing.
+    ///
+    /// Kept test-only so callers cannot re-enter `SnapshotStore` (e.g. calling `replace` or
+    /// `snapshot`) while holding `live.read()`.
+    #[cfg(test)]
+    fn with_circuit<R>(&self, f: impl FnOnce(&Circuit) -> R) -> R {
         let guard = self
             .state
             .live
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot store circuit lock poisoned");
         f(&guard)
     }
 
@@ -1541,7 +1550,7 @@ impl SnapshotStore {
             .state
             .publisher
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot publisher lock poisoned");
         pub_state.publisher.last_stats()
     }
 }
@@ -1553,13 +1562,18 @@ impl SnapshotReader {
     ///   without touching the live `Circuit` lock and with zero allocations.
     /// - On the first read after a revision change, acquires a read lock on the live `Circuit`,
     ///   publishes only dirty `4,096`-row chunks, caches the new snapshot, and returns it.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal circuit or publisher lock was poisoned (never publishes a
+    /// potentially torn `Circuit` after a writer panic).
     pub fn snapshot(&self) -> CircuitSnapshot {
         let target_gen = self.state.live_gen.load(Ordering::Acquire);
         let mut pub_state = self
             .state
             .publisher
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot publisher lock poisoned");
 
         if pub_state.published_gen >= target_gen
             && let Some(snap) = pub_state.publisher.latest()
@@ -1581,7 +1595,7 @@ impl SnapshotReader {
             .state
             .live
             .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot store circuit lock poisoned");
         let cur_gen = self.state.live_gen.load(Ordering::Acquire);
         let cur_epoch = self.state.replace_epoch.load(Ordering::Acquire);
 
@@ -1617,7 +1631,7 @@ impl SnapshotReader {
             .state
             .publisher
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot publisher lock poisoned");
         pub_state.publisher.latest()
     }
 
@@ -1627,7 +1641,7 @@ impl SnapshotReader {
             .state
             .publisher
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .expect("snapshot publisher lock poisoned");
         pub_state.publisher.last_stats()
     }
 }
@@ -2409,12 +2423,28 @@ mod tests {
         assert_eq!(snap_b.part_value(snap_b.part_row(r1).unwrap()), "BETA_VAL");
     }
 
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn chunked_column_slice_panics_out_of_bounds() {
+        let col = ChunkedColumn::<u8>::empty();
+        let _ = col.slice(0, 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "out of bounds")]
+    fn chunked_column_slice_panics_on_overflow() {
+        let (col, _) = ChunkedColumn::publish(None, &[1u8, 2, 3]);
+        let _ = col.slice(usize::MAX, 1);
+    }
+
     #[derive(Debug, Clone)]
     enum RandOp {
         Place { gx: i8, gy: i8, des: u8, val: u8 },
         Wire { a: usize, b: usize },
         Label { at_part: usize, pin: bool, text: u8 },
         Rename { target: usize, des: u8 },
+        SetValue { target: usize, val: u8 },
+        MovePart { target: usize, dy: i8 },
         DeletePart { target: usize },
         Undo,
         Redo,
@@ -2427,6 +2457,8 @@ mod tests {
             3 => (0usize..16, 0usize..16).prop_map(|(a, b)| RandOp::Wire { a, b }),
             2 => (0usize..16, any::<bool>(), 0u8..5).prop_map(|(at_part, pin, text)| RandOp::Label { at_part, pin, text }),
             2 => (0usize..16, 0u8..8).prop_map(|(target, des)| RandOp::Rename { target, des }),
+            2 => (0usize..16, 0u8..5).prop_map(|(target, val)| RandOp::SetValue { target, val }),
+            2 => (0usize..16, -2i8..=2).prop_map(|(target, dy)| RandOp::MovePart { target, dy }),
             1 => (0usize..16).prop_map(|target| RandOp::DeletePart { target }),
             2 => Just(RandOp::Undo),
             1 => Just(RandOp::Redo),
@@ -2434,22 +2466,134 @@ mod tests {
         ]
     }
 
+    fn remap_handle(
+        handle: &str,
+        part_map: &BTreeMap<PartId, PartId>,
+        label_map: &BTreeMap<LabelId, LabelId>,
+        wire_map: &BTreeMap<WireId, WireId>,
+    ) -> String {
+        if let Some(rest) = handle.strip_prefix("part:") {
+            if let Some((pid_s, pin_s)) = rest.split_once('#')
+                && let Ok(raw) = pid_s.parse::<u32>()
+            {
+                let mapped = part_map.get(&PartId(raw)).copied().unwrap_or(PartId(raw));
+                return format!("part:{}#{pin_s}", mapped.0);
+            }
+            if let Some((pid_s, pin_s)) = rest.split_once('.')
+                && let Ok(raw) = pid_s.parse::<u32>()
+            {
+                let mapped = part_map.get(&PartId(raw)).copied().unwrap_or(PartId(raw));
+                return format!("part:{}.{pin_s}", mapped.0);
+            }
+            if let Ok(raw) = rest.parse::<u32>() {
+                let mapped = part_map.get(&PartId(raw)).copied().unwrap_or(PartId(raw));
+                return format!("part:{}", mapped.0);
+            }
+        } else if let Some(rest) = handle.strip_prefix("label:")
+            && let Ok(raw) = rest.parse::<u32>()
+        {
+            let mapped = label_map
+                .get(&LabelId(raw))
+                .copied()
+                .unwrap_or(LabelId(raw));
+            return format!("label:{}", mapped.0);
+        } else if let Some(rest) = handle.strip_prefix("net:pin:")
+            && let Some((pid_s, pin_s)) = rest.split_once('.')
+            && let Ok(raw) = pid_s.parse::<u32>()
+        {
+            let mapped = part_map.get(&PartId(raw)).copied().unwrap_or(PartId(raw));
+            return format!("net:pin:{}.{pin_s}", mapped.0);
+        } else if let Some(rest) = handle.strip_prefix("net:wire:")
+            && let Ok(raw) = rest.parse::<u32>()
+        {
+            let mapped = wire_map.get(&WireId(raw)).copied().unwrap_or(WireId(raw));
+            return format!("net:wire:{}", mapped.0);
+        }
+        handle.to_owned()
+    }
+
+    fn remap_key(
+        key: &CircuitKey,
+        part_map: &BTreeMap<PartId, PartId>,
+        wire_map: &BTreeMap<WireId, WireId>,
+    ) -> CircuitKey {
+        match key {
+            CircuitKey::Label(s) => CircuitKey::Label(Arc::clone(s)),
+            CircuitKey::Pin { part, pin } => CircuitKey::Pin {
+                part: part_map.get(part).copied().unwrap_or(*part),
+                pin: *pin,
+            },
+            CircuitKey::Wire(w) => CircuitKey::Wire(wire_map.get(w).copied().unwrap_or(*w)),
+        }
+    }
+
+    fn remap_display_name(name: &str, wire_map: &BTreeMap<WireId, WireId>) -> String {
+        if let Some(rest) = name.strip_prefix("N(wire:")
+            && let Some(id_s) = rest.strip_suffix(')')
+            && let Ok(raw) = id_s.parse::<u32>()
+        {
+            let mapped = wire_map.get(&WireId(raw)).copied().unwrap_or(WireId(raw));
+            return format!("N(wire:{})", mapped.0);
+        }
+        name.to_owned()
+    }
+
+    fn remap_ground(
+        ev: GroundEvidence,
+        part_map: &BTreeMap<PartId, PartId>,
+        label_map: &BTreeMap<LabelId, LabelId>,
+    ) -> GroundEvidence {
+        match ev {
+            GroundEvidence::GroundSymbol(p) => {
+                GroundEvidence::GroundSymbol(part_map.get(&p).copied().unwrap_or(p))
+            }
+            GroundEvidence::ZeroLabel(l) => {
+                GroundEvidence::ZeroLabel(label_map.get(&l).copied().unwrap_or(l))
+            }
+        }
+    }
+
+    fn remap_findings(
+        findings: ChunkedSlice<'_, FindingItem>,
+        part_map: &BTreeMap<PartId, PartId>,
+        label_map: &BTreeMap<LabelId, LabelId>,
+        wire_map: &BTreeMap<WireId, WireId>,
+    ) -> Vec<FindingItem> {
+        findings
+            .iter()
+            .map(|f| FindingItem {
+                id: f.id.clone(),
+                tier: f.tier,
+                severity: f.severity,
+                evidence: f.evidence,
+                handles: f
+                    .handles
+                    .iter()
+                    .map(|h| remap_handle(h, part_map, label_map, wire_map))
+                    .collect(),
+            })
+            .collect()
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(32))]
 
-        /// CINV2: across random edit/undo/redo sequences with lazy snapshot reads interspersed,
-        /// every published `CircuitSnapshot` equals both the incrementally updated `Circuit` and
-        /// a fresh `Circuit::build` on the same document.
+        /// CINV2: across random edit/undo/redo sequences, EVERY intermediate revision published
+        /// by `SnapshotStore` (and every lazy multi-edit publication) equals both the
+        /// incrementally updated `Circuit` and a fresh `Circuit::build` on the same document.
         #[test]
         fn cinv2_lazy_snapshots_match_incremental_and_rebuild(
             ops in prop::collection::vec(rand_op_strategy(), 1..40),
         ) {
             let symbols = SymbolLibrary::builtin();
             let mut doc = Doc::new();
-            let store = SnapshotStore::build(&doc, &symbols);
-            let reader = store.reader();
+            let step_store = SnapshotStore::build(&doc, &symbols);
+            let step_reader = step_store.reader();
+            let lazy_store = SnapshotStore::build(&doc, &symbols);
+            let lazy_reader = lazy_store.reader();
+            let follow = omnia_doc::prefs::FollowPolicy::new(false, 10, false).unwrap();
             let labels = ["VCC", "GND", "SIG", "0", "CLK"];
-            let vals = ["1k", "10k", "4.7k", "100n", "220"];
+            let vals = ["1k", "10k", "4.7k", "100n", "not_a_val"];
             let desigs = ["R1", "R2", "R3", "R3", "R10", "R20", "", "r1"];
 
             for op in ops {
@@ -2505,6 +2649,22 @@ mod tests {
                             text: Arc::from(desigs[des as usize % desigs.len()]),
                         }).ok()
                     }
+                    RandOp::SetValue { target, val } if !parts.is_empty() => {
+                        let p = parts[target % parts.len()];
+                        doc.apply(Command::SetText {
+                            item: ItemId::Part(p),
+                            field: TextField::Value,
+                            text: Arc::from(vals[val as usize % vals.len()]),
+                        }).ok()
+                    }
+                    RandOp::MovePart { target, dy } if !parts.is_empty() && dy != 0 => {
+                        let p = parts[target % parts.len()];
+                        doc.apply(Command::Move {
+                            follow,
+                            items: vec![ItemId::Part(p)],
+                            delta: pt(0, i32::from(dy)),
+                        }).ok()
+                    }
                     RandOp::DeletePart { target } if !parts.is_empty() => {
                         let p = parts[target % parts.len()];
                         doc.apply(Command::Delete {
@@ -2516,99 +2676,310 @@ mod tests {
                     RandOp::Undo => doc.undo(),
                     RandOp::Redo => doc.redo(),
                     RandOp::ReadSnapshot => {
-                        let snap = reader.snapshot();
+                        let lazy_snap = lazy_reader.snapshot();
                         let fresh = Circuit::build(&doc, &symbols);
-                        store.with_circuit(|c| assert_snapshot_equals_circuit(&snap, c));
-                        assert_snapshot_semantically_equals_rebuild(&snap, &fresh);
-                        assert_snapshot_self_consistent(&snap);
+                        lazy_store.with_circuit(|c| assert_snapshot_equals_circuit(&lazy_snap, c));
+                        assert_snapshot_semantically_equals_rebuild(&lazy_snap, &fresh);
+                        assert_snapshot_self_consistent(&lazy_snap);
                         None
                     }
                     _ => None,
                 };
                 if let Some(change) = maybe_change {
-                    store.update(&doc, &symbols, &change);
+                    step_store.update(&doc, &symbols, &change);
+                    lazy_store.update(&doc, &symbols, &change);
+
+                    // Verify EVERY intermediate revision (CINV2) on `step_store`.
+                    let step_snap = step_reader.snapshot();
+                    let fresh = Circuit::build(&doc, &symbols);
+                    step_store.with_circuit(|c| assert_snapshot_equals_circuit(&step_snap, c));
+                    assert_snapshot_semantically_equals_rebuild(&step_snap, &fresh);
+                    assert_snapshot_self_consistent(&step_snap);
                 }
             }
 
-            let final_snap = reader.snapshot();
+            let final_lazy = lazy_reader.snapshot();
             let fresh = Circuit::build(&doc, &symbols);
-            store.with_circuit(|c| assert_snapshot_equals_circuit(&final_snap, c));
-            assert_snapshot_semantically_equals_rebuild(&final_snap, &fresh);
-            assert_snapshot_self_consistent(&final_snap);
+            lazy_store.with_circuit(|c| assert_snapshot_equals_circuit(&final_lazy, c));
+            assert_snapshot_semantically_equals_rebuild(&final_lazy, &fresh);
+            assert_snapshot_self_consistent(&final_lazy);
         }
-    }
 
-    #[test]
-    fn cinv3_snapshot_order_invariance_under_reversed_insertion() {
-        let symbols = SymbolLibrary::builtin();
-        let specs = [
-            ("R1", "1k", pt(0, 0)),
-            ("R2", "2k", pt(10, 0)),
-            ("R3", "10k", pt(20, 0)),
-            ("R10", "4.7k", pt(30, 0)),
-        ];
+        /// CINV3: rebuilding a random multi-part/wire/label/ground/island circuit in arbitrary
+        /// shuffled insertion orders yields identical snapshots (remapped keys, CD18 net/pin/label/
+        /// ground member order, and remapped finding handles).
+        #[test]
+        fn cinv3_snapshot_order_invariance_under_shuffled_insertion(
+            part_specs in prop::collection::vec((0u8..7, 0u8..5, any::<bool>()), 3..10),
+            wire_pairs in prop::collection::vec((0usize..10, 0usize..10), 1..8),
+            label_specs in prop::collection::vec((0usize..10, any::<bool>(), 0u8..6), 1..7),
+            shuffle_seed in any::<u64>(),
+        ) {
+            let symbols = SymbolLibrary::builtin();
+            let desigs = ["R1", "R2", "R3", "R3", "R10", "", "r1"];
+            let vals = ["1k", "2k", "10k", "4.7k", "bad_val"];
+            let label_texts = ["VCC", "V3V3", "GND", "0", "SIG", "vcc"];
 
-        let build_in_order = |indices: &[usize]| -> (CircuitSnapshot, BTreeMap<usize, PartId>) {
-            let mut doc = Doc::new();
-            let mut ids = BTreeMap::new();
-            for &i in indices {
-                let (d, v, p) = specs[i];
-                let pid = place_resistor(&mut doc, &symbols, p, d, v);
-                ids.insert(i, pid);
+            // Build `doc_a`, then rebuild `doc_b` from `doc_a`'s exact normalized items inserted
+            // in shuffled order (`CINV3`).
+            let n = part_specs.len();
+            let mut edge_specs: Vec<(Pt, Pt)> = Vec::new();
+            for &(a_idx, b_idx) in &wire_pairs {
+                let ia = a_idx % n;
+                let ib = b_idx % n;
+                if ia == ib {
+                    continue;
+                }
+                let ax = (ia as i32) * 10 + 2;
+                let ay = (ia as i32) * 6;
+                let bx = (ib as i32) * 10 - 2;
+                let by = (ib as i32) * 6;
+                let p1 = pt(ax, ay);
+                let p2 = pt(bx, by);
+                if p1.x == p2.x || p1.y == p2.y {
+                    edge_specs.push((p1, p2));
+                } else {
+                    let elbow = Pt { x: p2.x, y: p1.y };
+                    edge_specs.push((p1, elbow));
+                    edge_specs.push((elbow, p2));
+                }
             }
-            // Join R1.2 -> R2.1 and label R3.1 = VCC.
-            let p1 = doc.pins(ids[&0]).unwrap()[1];
-            let p2 = doc.pins(ids[&1]).unwrap()[0];
-            add_wire(&mut doc, p1, p2);
-            let p3 = doc.pins(ids[&2]).unwrap()[0];
-            add_label(&mut doc, p3, "VCC");
-            let store = SnapshotStore::build(&doc, &symbols);
-            (store.snapshot(), ids)
-        };
+            let island_origin = pt(-20, -20);
+            edge_specs.push((island_origin, pt(-20, -16)));
+            edge_specs.push((island_origin, pt(-16, -20)));
 
-        let (snap_fwd, ids_fwd) = build_in_order(&[0, 1, 2, 3]);
-        let (snap_rev, ids_rev) = build_in_order(&[3, 2, 1, 0]);
+            let mut label_items: Vec<(Pt, &'static str)> = Vec::new();
+            for &(p_idx, is_pin1, text_idx) in &label_specs {
+                let i = p_idx % n;
+                let is_gnd = part_specs[i].2;
+                let px = if is_gnd {
+                    (i as i32) * 10
+                } else if is_pin1 {
+                    (i as i32) * 10 + 2
+                } else {
+                    (i as i32) * 10 - 2
+                };
+                let py = (i as i32) * 6;
+                label_items.push((pt(px, py), label_texts[text_idx as usize % label_texts.len()]));
+            }
 
-        assert_eq!(snap_fwd.part_count(), snap_rev.part_count());
-        assert_eq!(snap_fwd.pin_count(), snap_rev.pin_count());
-        assert_eq!(snap_fwd.net_count(), snap_rev.net_count());
-        assert_eq!(
-            snap_fwd.finding_tier_counts(),
-            snap_rev.finding_tier_counts()
-        );
+            let mut doc_a = Doc::new();
+            for (i, &(des_i, val_i, is_gnd)) in part_specs.iter().enumerate() {
+                let pos = pt((i as i32) * 10, (i as i32) * 6);
+                if is_gnd {
+                    place_part(&mut doc_a, &symbols, "Ground-COM-General", pos, "", "");
+                } else {
+                    place_resistor(
+                        &mut doc_a,
+                        &symbols,
+                        pos,
+                        desigs[des_i as usize % desigs.len()],
+                        vals[val_i as usize % vals.len()],
+                    );
+                }
+            }
+            for &(a, b) in &edge_specs {
+                if a != b {
+                    let _ = doc_a.apply(Command::AddWires(vec![Wire { a, b }]));
+                }
+            }
+            for &(at, text) in &label_items {
+                let _ = doc_a.apply(Command::AddLabel(Label {
+                    at,
+                    text: Arc::from(text),
+                }));
+            }
 
-        // Net display names, kinds, flags and pin counts in CD18 net order are identical.
-        let net_summary = |snap: &CircuitSnapshot| -> Vec<(String, NetKind, NetFlags, usize)> {
-            snap.net_rows()
+            let mut rng = shuffle_seed ^ 0x9e37_79b9_7f4a_7c15;
+            let mut next_rand = || -> usize {
+                rng ^= rng << 13;
+                rng ^= rng >> 7;
+                rng ^= rng << 17;
+                rng as usize
+            };
+            let mut shuf_parts: Vec<PartId> = doc_a.parts().map(|(id, _)| id).collect();
+            for i in (1..shuf_parts.len()).rev() {
+                let j = next_rand() % (i + 1);
+                shuf_parts.swap(i, j);
+            }
+            let mut shuf_wires: Vec<Wire> = doc_a.wires().map(|(_, &w)| w).collect();
+            for i in (1..shuf_wires.len()).rev() {
+                let j = next_rand() % (i + 1);
+                shuf_wires.swap(i, j);
+            }
+            let mut shuf_labels: Vec<Label> = doc_a.labels().map(|(_, l)| l.clone()).collect();
+            for i in (1..shuf_labels.len()).rev() {
+                let j = next_rand() % (i + 1);
+                shuf_labels.swap(i, j);
+            }
+
+            let mut doc_b = Doc::new();
+            for pid in shuf_parts {
+                let p = doc_a.part(pid).unwrap().clone();
+                let local_pins: Vec<Pt> = doc_a
+                    .pins(pid)
+                    .unwrap()
+                    .iter()
+                    .map(|pin| Pt {
+                        x: pin.x - p.at.x,
+                        y: pin.y - p.at.y,
+                    })
+                    .collect();
+                let body = doc_a.part_body(pid).unwrap();
+                let local_bounds = Rect::new(
+                    Pt {
+                        x: body.min.x - p.at.x,
+                        y: body.min.y - p.at.y,
+                    },
+                    Pt {
+                        x: body.max.x - p.at.x,
+                        y: body.max.y - p.at.y,
+                    },
+                )
+                .unwrap();
+                doc_b
+                    .apply(Command::PlacePart {
+                        part: p,
+                        local_pins,
+                        local_bounds,
+                        def: PlaceDef::Unmodelled,
+                        params: Params::new(),
+                    })
+                    .unwrap();
+            }
+            for w in shuf_wires {
+                doc_b.apply(Command::AddWires(vec![w])).unwrap();
+            }
+            for l in shuf_labels {
+                doc_b.apply(Command::AddLabel(l)).unwrap();
+            }
+
+            let snap_a = SnapshotStore::build(&doc_a, &symbols).snapshot();
+            let snap_b = SnapshotStore::build(&doc_b, &symbols).snapshot();
+
+            // Build deterministic CINV3 id mappings (ascending id within indistinguishable groups).
+            let mut parts_a: Vec<((i32, i32, String, String), PartId)> = doc_a
+                .parts()
+                .map(|(id, p)| ((p.at.x, p.at.y, p.designator.to_string(), p.value.to_string()), id))
+                .collect();
+            let mut parts_b: Vec<((i32, i32, String, String), PartId)> = doc_b
+                .parts()
+                .map(|(id, p)| ((p.at.x, p.at.y, p.designator.to_string(), p.value.to_string()), id))
+                .collect();
+            parts_a.sort();
+            parts_b.sort();
+            let part_map: BTreeMap<PartId, PartId> = parts_b
+                .iter()
+                .zip(parts_a.iter())
+                .map(|((_, id_b), (_, id_a))| (*id_b, *id_a))
+                .collect();
+
+            let mut lbls_a: Vec<((i32, i32, String), LabelId)> = doc_a
+                .labels()
+                .map(|(id, l)| ((l.at.x, l.at.y, l.text.to_string()), id))
+                .collect();
+            let mut lbls_b: Vec<((i32, i32, String), LabelId)> = doc_b
+                .labels()
+                .map(|(id, l)| ((l.at.x, l.at.y, l.text.to_string()), id))
+                .collect();
+            lbls_a.sort();
+            lbls_b.sort();
+            let label_map: BTreeMap<LabelId, LabelId> = lbls_b
+                .iter()
+                .zip(lbls_a.iter())
+                .map(|((_, id_b), (_, id_a))| (*id_b, *id_a))
+                .collect();
+
+            let norm_wire = |w: Wire| -> ((i32, i32), (i32, i32)) {
+                let a = (w.a.x, w.a.y);
+                let b = (w.b.x, w.b.y);
+                if a <= b { (a, b) } else { (b, a) }
+            };
+            let mut wires_a: Vec<_> =
+                doc_a.wires().map(|(id, &w)| (norm_wire(w), id)).collect();
+            let mut wires_b: Vec<_> =
+                doc_b.wires().map(|(id, &w)| (norm_wire(w), id)).collect();
+            wires_a.sort();
+            wires_b.sort();
+            let wire_map: BTreeMap<WireId, WireId> = wires_b
+                .iter()
+                .zip(wires_a.iter())
+                .map(|((_, id_b), (_, id_a))| (*id_b, *id_a))
+                .collect();
+
+            assert_eq!(snap_a.part_count(), snap_b.part_count());
+            assert_eq!(snap_a.pin_count(), snap_b.pin_count());
+            assert_eq!(snap_a.net_count(), snap_b.net_count());
+            assert_eq!(snap_a.finding_tier_counts(), snap_b.finding_tier_counts());
+
+            // Compare nets in exact CD18 net order: remapped key, display name, candidates, kind,
+            // evidence, flags, remapped member pins in CD18 pin order, remapped labels in CD18
+            // label order, and remapped declared ground evidence.
+            let nets_a: Vec<_> = snap_a
+                .net_rows()
                 .map(|r| {
                     (
-                        snap.net_display_name(r).to_owned(),
-                        snap.net_kind(r),
-                        snap.net_flags(r),
-                        snap.net_pin_rows(r).len(),
+                        snap_a.net_key(r).clone(),
+                        snap_a.net_display_name(r).to_owned(),
+                        snap_a
+                            .net_candidate_names(r)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>(),
+                        snap_a.net_kind(r),
+                        snap_a.net_kind_evidence(r),
+                        snap_a.net_flags(r),
+                        snap_a.net_pins(r).to_vec(),
+                        snap_a.net_labels(r).to_vec(),
+                        snap_a.net_ground_evidence(r).to_vec(),
                     )
                 })
-                .collect()
-        };
-        assert_eq!(net_summary(&snap_fwd), net_summary(&snap_rev));
+                .collect();
+            let nets_b: Vec<_> = snap_b
+                .net_rows()
+                .map(|r| {
+                    (
+                        remap_key(snap_b.net_key(r), &part_map, &wire_map),
+                        remap_display_name(snap_b.net_display_name(r), &wire_map),
+                        snap_b
+                            .net_candidate_names(r)
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>(),
+                        snap_b.net_kind(r),
+                        snap_b.net_kind_evidence(r),
+                        snap_b.net_flags(r),
+                        snap_b
+                            .net_pins(r)
+                            .iter()
+                            .map(|&(p, idx)| (part_map[&p], idx))
+                            .collect::<Vec<_>>(),
+                        snap_b
+                            .net_labels(r)
+                            .iter()
+                            .map(|l| label_map[l])
+                            .collect::<Vec<_>>(),
+                        snap_b
+                            .net_ground_evidence(r)
+                            .iter()
+                            .map(|&g| remap_ground(g, &part_map, &label_map))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect();
+            assert_eq!(nets_a, nets_b);
 
-        // Each logical part's designator, value, and net names match across insertion orders.
-        for i in 0..specs.len() {
-            let pr_f = snap_fwd.part_row(ids_fwd[&i]).unwrap();
-            let pr_r = snap_rev.part_row(ids_rev[&i]).unwrap();
+            // Compare all findings (Tier 0, Tier 1, All) with remapped id-bearing handles.
             assert_eq!(
-                snap_fwd.part_designator(pr_f),
-                snap_rev.part_designator(pr_r)
+                snap_a.tier0_findings().to_vec(),
+                remap_findings(snap_b.tier0_findings(), &part_map, &label_map, &wire_map)
             );
-            assert_eq!(snap_fwd.part_value(pr_f), snap_rev.part_value(pr_r));
-            for pin_idx in 0..2u32 {
-                let nr_f = snap_fwd.net_of_pin(ids_fwd[&i], pin_idx).unwrap().row();
-                let nr_r = snap_rev.net_of_pin(ids_rev[&i], pin_idx).unwrap().row();
-                assert_eq!(
-                    snap_fwd.net_display_name(nr_f),
-                    snap_rev.net_display_name(nr_r)
-                );
-            }
+            assert_eq!(
+                snap_a.tier1_findings().to_vec(),
+                remap_findings(snap_b.tier1_findings(), &part_map, &label_map, &wire_map)
+            );
+            assert_eq!(
+                snap_a.all_findings().to_vec(),
+                remap_findings(snap_b.all_findings(), &part_map, &label_map, &wire_map)
+            );
         }
     }
 
