@@ -1140,6 +1140,14 @@ and app mode (A4) read a snapshot: the circuit's columns are held in chunks of 4
 moves, by replacing only dirty chunks. Publishing never happens inside `apply`, so the edit
 path keeps its allocation proof. Every response echoes the snapshot's revision (C5.1).
 
+Implemented in `crates/omnia-circuit/src/snapshot.rs` (`C5.1`): `ChunkedColumn<T>` stores each
+column in fixed `SNAPSHOT_CHUNK_ROWS = 4_096`-row `Arc<[T]>` slices (with `ChunkedSlice` for
+ranges that may straddle a chunk boundary), `SnapshotPublisher` publishes lazily from `&Circuit`
+by pointer-sharing every clean chunk and replacing only dirty chunks, and `SnapshotStore` /
+`SnapshotReader` pair a live `Circuit` on the writer side with `Send + Sync` readers on other
+threads so `SnapshotStore::update` never publishes and keeps its `CINV6` zero-allocation proof
+while readers always observe one consistent revision.
+
 ### 11.4 Transport
 
 One locked stdout, one `write_all` per newline-terminated message, one flush, logs on stderr
@@ -1399,6 +1407,54 @@ impl DerivedName { pub const fn as_str(self) -> &'static str; }
 // The pattern tables (`Pattern`, `Edge`, `NetRule`, `PinClass`, `Check`, `Formula`, `PATTERNS`) are crate-private.
 pub struct Derived { pub name: DerivedName, pub value: f64, pub evidence: EvidenceTier }
 pub enum Format { Lines, Json }
+
+// Chunked copy-on-write snapshots for background jobs and app mode (C5.1, section 11.3, CINV6).
+pub const SNAPSHOT_CHUNK_ROWS: usize = 4_096;
+pub struct ChunkedColumn<T> { /* 4,096-row Arc<[T]> chunks */ }
+pub struct ChunkedSlice<'a, T> { /* borrowed logical range, handles boundary-straddling CSR slices */ }
+pub struct ChunkedSliceIter<'a, T> { /* ExactSizeIterator + DoubleEndedIterator + FusedIterator */ }
+pub struct PublishStats { pub published: bool, pub total_chunks: usize, pub reused_chunks: usize, pub replaced_chunks: usize, pub reused_interner: bool }
+pub struct ChunkSharing { pub shared_chunks: usize, pub total_chunks: usize }
+pub struct CircuitSnapshot { /* Arc<SnapshotInner>, Send + Sync, O(1) Clone; exposes read-only part/pin/net/finding accessors echoing revision() */ }
+impl CircuitSnapshot {
+    pub fn from_circuit(circuit: &Circuit) -> Self;
+    pub fn ptr_eq(&self, other: &Self) -> bool;
+    pub fn chunk_sharing_with(&self, other: &Self) -> ChunkSharing;
+    pub fn lineage(&self) -> DocLineage;
+    pub fn revision(&self) -> u64;
+    pub fn check_fresh(&self, doc: &Doc) -> Result<(), Stale>;
+    pub fn net_of_pin(&self, part: PartId, pin_index: u32) -> Option<NetRef>;    // echoes snapshot revision
+    pub fn net_by_key(&self, key: &CircuitKey) -> Option<NetRef>;                // echoes snapshot revision
+    /* plus part_*, pin_*, net_*, label_net_row, tier0_findings, tier1_findings, all_findings, finding_tier_counts */
+}
+pub struct SnapshotPublisher { /* single-writer lazy publisher over &Circuit */ }
+impl SnapshotPublisher {
+    pub const fn new() -> Self;
+    pub fn publish(&mut self, circuit: &Circuit) -> CircuitSnapshot;             // O(1) zero-alloc when revision unchanged
+    pub fn latest(&self) -> Option<CircuitSnapshot>;
+    pub fn is_stale(&self, circuit: &Circuit) -> bool;
+    pub const fn last_stats(&self) -> PublishStats;
+    pub fn reset(&mut self);
+}
+pub struct SnapshotStore { /* Send + Sync live Circuit owner; update() never publishes (CINV6) */ }
+impl SnapshotStore {
+    pub fn new(circuit: Circuit) -> Self;
+    pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Self;
+    pub fn reader(&self) -> SnapshotReader;
+    pub fn update(&self, doc: &Doc, symbols: &SymbolLibrary, change: &Change);
+    pub fn update_preview(&self, doc: &Doc, symbols: &SymbolLibrary, change: &Change) -> bool;
+    pub fn replace(&self, circuit: Circuit);
+    pub fn with_circuit<R>(&self, f: impl FnOnce(&Circuit) -> R) -> R;
+    pub fn snapshot(&self) -> CircuitSnapshot;
+    pub fn latest(&self) -> Option<CircuitSnapshot>;
+    pub fn last_stats(&self) -> PublishStats;
+}
+pub struct SnapshotReader { /* Clone + Send + Sync cross-thread reader handle */ }
+impl SnapshotReader {
+    pub fn snapshot(&self) -> CircuitSnapshot;                                   // lazy CoW publish on first read after revision move
+    pub fn latest(&self) -> Option<CircuitSnapshot>;
+    pub fn last_stats(&self) -> PublishStats;
+}
 
 // ---- omnia-doc (C1.9) ----
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

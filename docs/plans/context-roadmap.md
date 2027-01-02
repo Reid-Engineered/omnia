@@ -369,7 +369,7 @@ journal and the views, so that sim S1.2 can start.
 
 ## Milestone C5: as needed
 
-### C5.1 Snapshots · todo
+### C5.1 Snapshots · done
 - Lane: circuit · Depends: C1.8, and A3.1 or A4.1 · Read: section 11.3
 - Owns: `crates/omnia-circuit/src/snapshot.rs`
 - Do: chunked copy-on-write publication on first read after a revision change.
@@ -1672,3 +1672,26 @@ failed at random in CI (seen on PR #403). `Label` and `Move` now do nothing on a
 `DeleteLabel` already did with no labels. Ranges, case count and assertions are unchanged. Added
 `cinv2_edits_after_undo_empties_the_sheet`, which panics without the guard. Test only; nothing
 measured.
+
+2027-01-02 C5.1 done — implemented chunked copy-on-write circuit snapshots in
+`crates/omnia-circuit/src/snapshot.rs` (exported from `crates/omnia-circuit/src/lib.rs`) per
+`context-plan.md` section 11.3, with the `CINV6` allocation proof in
+`crates/omnia-circuit/tests/alloc_snapshot.rs` and updated `context-plan.md` sections 11.3 and 12.
+Every circuit column (parts, pins, labels, nets, CSR slices, Tier 0/1 findings) is held in fixed
+`SNAPSHOT_CHUNK_ROWS = 4_096`-row `Arc<[T]>` chunks (`ChunkedColumn<T>`, with `ChunkedSlice` for
+ranges straddling chunk boundaries). `SnapshotPublisher` publishes lazily from `&Circuit` on the
+first read after `(lineage, revision, build_id)` moves, pointer-sharing clean chunks via
+`Arc::clone` and replacing only dirty chunks; `SnapshotStore` and `SnapshotReader` pair a live
+`Circuit` on the writer side with `Send + Sync` readers on other threads under strict lock order
+(`publisher -> live.read()` on slow path only, writer acquires only `live.write()`). Publication
+never happens inside `Doc::apply` or `SnapshotStore::update`, so `CINV6` warm zero-allocation
+holds for updates, same-revision `snapshot()`, and `latest()`. Every handle-returning query echoes
+the snapshot's revision. Verified locally on macOS (pinned `rustc 1.98.1`, certifies nothing):
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings`,
+`cargo test -p omnia-circuit` (`224` passed / `1` existing ignored, including `7` unit/concurrency/
+`CINV2`/`CINV3` tests in `snapshot.rs`, `2/2` `CINV6` tests in `alloc_snapshot.rs`, and `6/6` in
+`alloc_circuit.rs`), `cargo test -p omnia-circuit --doc` (`4/4`), `cargo deny check`,
+`python3 -m unittest discover -s .github/wiki` (`35/35`), and `git diff --check`. Full workspace
+test suite left to CI. Zero new dependencies, zero `#[allow]`/`#[expect]`, zero `HashMap`/`HashSet`
+(`CINV1`, `CINV10`), Rule-1 scan clean.
