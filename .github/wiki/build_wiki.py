@@ -35,6 +35,7 @@ ROADMAPS = (
     ("docs/plans/plugin-roadmap.md", "Plugin-roadmap", "Plugins"),
     ("docs/plans/mcu-roadmap.md", "MCU-roadmap", "MCU support"),
     ("docs/plans/accuracy-roadmap.md", "Electrical-accuracy-roadmap", "Electrical accuracy"),
+    ("docs/plans/e2e-roadmap.md", "End-to-end-verification-roadmap", "End-to-end verification"),
 )
 
 PLANS = (
@@ -48,6 +49,7 @@ PLANS = (
     ("docs/plans/plugin-plan.md", "Plugins"),
     ("docs/plans/mcu-plan.md", "MCU support"),
     ("docs/plans/accuracy-plan.md", "Electrical accuracy"),
+    ("docs/plans/e2e-plan.md", "End-to-end verification"),
 )
 
 STATUSES = ("todo", "doing", "done", "blocked", "needs-human")

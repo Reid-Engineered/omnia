@@ -70,6 +70,8 @@ Choose supported platforms, package the app and simulation dependencies, validat
 
 **Release plan:** the [release plan](docs/release-plan.md) holds the checklist (`RC1`–`RC12`), the platform matrix, the package layouts (`.msi`, `.dmg`, `.zip`, `.tar.gz`), the release workflow, the reference circuits, clean-install verification, known limitations, LGPLv2.1 §6 replacement and issue reporting. All owner decisions (`RQ1`–`RQ6`) were answered on 2026-12-09 (`0.1.0`; Windows 10/11 x86_64 `.msi`+`.zip`, Linux x86_64 Wayland+Vulkan `.tar.gz`, macOS 13.0+ Apple silicon & Intel `.dmg`+`.tar.gz`; `THIRD_PARTY-RUST.txt` generated from `Cargo.lock`). Stage 5 remains open until the remaining checklist items (`RC3`–`RC12`) close with evidence.
 
+The [end-to-end verification plan](docs/plans/e2e-plan.md) and [implementation roadmap](docs/plans/e2e-roadmap.md) add real-shell action completeness sweeps, seeded anti-hardcoding user journeys, fault-injection proofs, and hardened Windows packaged E2E checks across the assembled application.
+
 ## 6. Grow from a reliable baseline
 
 Use feedback from the first complete workflow to prioritize broader component/model coverage, additional analyses, instruments, and productivity improvements. These are candidates, not committed scope. Give each selected addition its own outcome and acceptance criteria.
