@@ -13,10 +13,10 @@ use super::{
 };
 use crate::theme;
 use gpui::{
-    AccessibleAction, AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, KeyboardButton, KeyboardClickEvent, MouseButton, MouseClickEvent,
-    MouseDownEvent, ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, Toggled,
-    Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement,
+    KeyDownEvent, KeyboardButton, KeyboardClickEvent, MouseButton, MouseClickEvent, MouseDownEvent,
+    ParentElement, Pixels, RenderOnce, Role, SharedString, Stateful, Toggled, Window, div,
+    prelude::*, px,
 };
 use std::rc::Rc;
 
@@ -58,8 +58,7 @@ pub fn no_pointer_focus<E: InteractiveElement>(element: E) -> E {
 
 /// Wires pointer and keyboard activation onto a chrome button without `on_click` (UG16) and
 /// without mouse-down focus (UG15): the press is recorded on mouse-down, the click fires on a
-/// mouse-up over the button, and Enter or Space on the focused button fire it too, and so does
-/// assistive technology, for which GPUI offers a press only on elements with `on_click`. The pressed
+/// mouse-up over the button, and Enter or Space on the focused button fire it too. The pressed
 /// state lives in element state keyed by `id`, which notifies no view.
 pub(crate) fn activation(
     base: Stateful<Div>,
@@ -79,16 +78,8 @@ pub(crate) fn activation(
     let up = pressed.clone();
     let out = pressed;
     let on_up = handler.clone();
-    let on_press = handler.clone();
     let on_key = handler;
-    base.on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-        let click = ClickEvent::Keyboard(KeyboardClickEvent {
-            button: KeyboardButton::Enter,
-            bounds: Bounds::default(),
-        });
-        on_press(&click, window, cx);
-    })
-    .on_mouse_down(MouseButton::Left, move |event, _, cx| {
+    base.on_mouse_down(MouseButton::Left, move |event, _, cx| {
         down.update(cx, |pressed, _| *pressed = Some(event.clone()));
     })
     .on_mouse_up(MouseButton::Left, move |event, window, cx| {

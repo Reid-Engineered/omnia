@@ -1215,9 +1215,10 @@ Built by U8.5, except the request card and the approval headings' icon (A6.3).
   button. The command shows the full path of the `omnia` beside the running app, quoted for the
   platform's shell. That names the `omnia` shipped with this app, and works where no package put
   one on the PATH (the Windows installer does). The mockup's short `omnia mcp --attach` is only
-  right when `omnia` is on the PATH. It is an entry for the client's settings or an argument to
-  its own "add server" command, which reads the same in `cmd` and PowerShell; run by itself,
-  PowerShell would need `&` before a quoted path.
+  right when `omnia` is on the PATH. It is for the client's settings or as the argument of
+  its own "add server" command, not to run by itself: PowerShell would need `&` before a quoted
+  path. A client with separate fields takes the path and `mcp --attach` apart, without the quotes.
+  In PowerShell a path that holds a `$` needs single quotes instead.
 - **Attached.** One block per session with its name, state and Disconnect; the session's
   "Approve undoable edits for this session" checkbox, always visible; the request card; then
   Activity, newest first.
@@ -1237,8 +1238,9 @@ Built by U8.5, except the request card and the approval headings' icon (A6.3).
   first shows the design's tab, then checks the entry again; if it is no longer the last change, a
   toast says nothing was undone. The second press of a double-click on Disconnect or Undo does
   nothing, so it cannot act on the row that moved under the pointer. The state line has the status
-  role, but the pinned GPUI cannot mark a live region, so a screen reader may not read a new
-  request out by itself.
+  role but is not a live region, which GPUI's stock elements cannot set, so a screen reader may
+  not read a new request out by itself. No chrome button offers a press to assistive technology
+  yet; that needs its own task (see the U8.5 re-check in the log).
 
 ### UD26 Saved project folders on Home. DECIDED (owner, 2026-12-27)
 

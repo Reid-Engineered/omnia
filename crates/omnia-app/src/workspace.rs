@@ -4012,7 +4012,11 @@ impl Workspace {
         });
         if panel == Panel::Agent && docks.agent {
             sheet.agent_panel.update(cx, |panel, cx| panel.opened(cx));
+            self.refresh_agent_panel(cx);
         }
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
         if panel == Panel::Toolbox {
             if !docks.toolbox {
                 sheet.inspector.update(cx, |inspector, cx| {

@@ -156,8 +156,9 @@ pub struct AgentPanel {
     copy_focus: FocusHandle,
     session_focus: BTreeMap<SessionId, SessionFocus>,
     undo_focus: BTreeMap<u64, FocusHandle>,
-    /// Stops that left since the last frame. If one had focus, the close button takes it.
-    gone: Vec<FocusHandle>,
+    /// The dock's stop that last had focus. If it is gone when focus is on it, at once or when a
+    /// dialog that covered it gives focus back, the close button takes over.
+    last_focus: Option<FocusHandle>,
     reveal: Reveal<FocusHandle>,
     /// The laid-out height of everything above the Activity rows.
     rows_top: Rc<Cell<f32>>,
@@ -180,7 +181,7 @@ impl AgentPanel {
             copy_focus: body_stop(cx),
             session_focus: BTreeMap::new(),
             undo_focus: BTreeMap::new(),
-            gone: Vec::new(),
+            last_focus: None,
             reveal: Reveal::new(),
             rows_top: Rc::new(Cell::new(0.0)),
             rows_built: 0,
@@ -194,7 +195,7 @@ impl AgentPanel {
         self.host = Some(host);
     }
 
-    /// The dock was just opened: looks for the `omnia` command again and refreshes.
+    /// The dock was just opened: looks for the `omnia` command again.
     pub(crate) fn opened(&mut self, cx: &mut Context<Self>) {
         self.command = self
             .app_exe
@@ -203,7 +204,6 @@ impl AgentPanel {
             .map(SharedString::from);
         self.copied = false;
         cx.notify();
-        self.refresh(cx);
     }
 
     /// Reads the host again once the current update is over, because reading it also reads the
@@ -229,14 +229,8 @@ impl AgentPanel {
             return;
         }
         let sessions = &shown.sessions;
-        let old = std::mem::take(&mut self.session_focus);
-        for (session, focus) in old {
-            if sessions.iter().any(|view| view.session == session) {
-                self.session_focus.insert(session, focus);
-            } else {
-                self.gone.extend([focus.disconnect, focus.auto_approve]);
-            }
-        }
+        self.session_focus
+            .retain(|session, _| sessions.iter().any(|view| view.session == *session));
         for view in sessions {
             self.session_focus
                 .entry(view.session)
@@ -246,7 +240,6 @@ impl AgentPanel {
                 });
         }
         if self.shown.sessions.is_empty() && !sessions.is_empty() {
-            self.gone.push(self.copy_focus.clone());
             self.copied = false;
         }
         let mut old = std::mem::take(&mut self.undo_focus);
@@ -254,7 +247,6 @@ impl AgentPanel {
             let focus = old.remove(&row.id).unwrap_or_else(|| body_stop(cx));
             self.undo_focus.insert(row.id, focus);
         }
-        self.gone.extend(old.into_values());
         self.shown = shown;
         cx.notify();
     }
@@ -287,16 +279,22 @@ impl AgentPanel {
 
     /// Whether GPUI focus is anywhere in the dock.
     pub fn holds_focus(&self, window: &Window) -> bool {
-        [&self.close_focus, &self.copy_focus]
-            .into_iter()
+        self.stops()
+            .chain(&self.last_focus)
+            .any(|focus| focus.is_focused(window))
+    }
+
+    /// The stops now in the dock.
+    fn stops(&self) -> impl Iterator<Item = &FocusHandle> {
+        let copy = self.shown.sessions.is_empty() && self.command.is_some();
+        std::iter::once(&self.close_focus)
+            .chain(copy.then_some(&self.copy_focus))
             .chain(
                 self.session_focus
                     .values()
                     .flat_map(|focus| [&focus.disconnect, &focus.auto_approve]),
             )
             .chain(self.undo_focus.values())
-            .chain(&self.gone)
-            .any(|focus| focus.is_focused(window))
     }
 
     /// A handler that runs `f` on the host after the event, when the window can be updated again:
@@ -486,8 +484,8 @@ impl AgentPanel {
                 div()
                     .id(ElementId::Name(format!("agent-state-{n}").into()))
                     .debug_selector(move || format!("agent-state-{n}"))
-                    // Says what the session waits for without taking focus (UD25). The pinned GPUI
-                    // cannot mark it as a live region, so the role is all a reader has to go by.
+                    // Says what the session waits for without taking focus (UD25). GPUI's elements
+                    // have no live-region setter, so a reader may not announce a change.
                     .role(Role::Status)
                     .aria_label(state.clone())
                     .truncate()
@@ -847,11 +845,19 @@ impl Render for AgentPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.renders += 1;
         let active = self.theme_observer.theme(cx);
-        // A control that left with its session or edit must not take the keyboard with it.
-        if self.gone.drain(..).any(|focus| focus.is_focused(window)) {
-            // Moved while this frame is built: `Window::focus` outside a frame redraws every view,
-            // the sheet included (UINV19).
+        // A control that left with its session or edit must not take the keyboard with it. Focus
+        // moves while this frame is built: `Window::focus` outside a frame redraws every view, the
+        // sheet included (UINV19).
+        let left = self
+            .last_focus
+            .take_if(|last| last.is_focused(window))
+            .filter(|last| self.stops().all(|stop| stop != last));
+        if left.is_some() {
             window.focus(&self.close_focus, cx);
+        }
+        let focused = self.stops().find(|stop| stop.is_focused(window)).cloned();
+        if focused.is_some() {
+            self.last_focus = focused;
         }
         if !self.holds_focus(window) || self.close_focus.is_focused(window) {
             self.reveal.reset();
@@ -1277,6 +1283,31 @@ mod tests {
         // The keyboard works from there.
         keys(cx, "enter");
         assert!(!drawn(cx, "dock-agent"));
+    }
+
+    /// UINV12: a dialog that covered a focused button gives focus back to a dock without it.
+    #[gpui::test]
+    fn uinv12_a_button_that_left_under_a_dialog_hands_focus_on(cx: &mut TestAppContext) {
+        let (f, cx) = fixture(app(), cx);
+        let session = f.attach(cx);
+        let focus = f.panel.read_with(cx, |panel, _| {
+            panel.session_focus[&session.id].disconnect.clone()
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        let modal =
+            f.h.shell
+                .read_with(cx, |shell, _| shell.modal_layer().clone());
+        cx.dispatch_action(crate::actions::About);
+        cx.run_until_parked();
+        assert!(modal.read_with(cx, |modal, _| modal.is_open()));
+        f.host
+            .update(cx, |host, cx| host.detach_session(session.id, cx));
+        cx.run_until_parked();
+        keys(cx, "escape");
+        assert!(!modal.read_with(cx, |modal, _| modal.is_open()));
+        let close = f.panel.read_with(cx, |panel, _| panel.close_focus.clone());
+        assert!(f.focused(&close, cx));
     }
 
     /// UB5: an open dock that is not on screen reads nothing, and catches up when it returns.
