@@ -2354,18 +2354,35 @@ mod tests {
             Orient::ROT_180,
             Orient::ROT_270,
         ];
+        let scales = omnia_doc::GlobalLabelScale::PRESETS;
         for (si, shape) in omnia_doc::GlobalLabelShape::ALL.into_iter().enumerate() {
             for (oi, orient) in orientations.into_iter().enumerate() {
-                doc.apply(Command::AddGlobalLabel {
-                    at: Pt {
-                        x: (oi as i32 - 1) * 10 * GRID_NM,
-                        y: (si as i32 - 2) * 6 * GRID_NM,
-                    },
-                    text: format!("GL_{si}_{oi}").into(),
-                    shape,
-                    orient,
-                })
-                .unwrap();
+                let change = doc
+                    .apply(Command::AddGlobalLabel {
+                        at: Pt {
+                            x: (oi as i32 - 1) * 10 * GRID_NM,
+                            y: (si as i32 - 2) * 6 * GRID_NM,
+                        },
+                        text: format!("GL_{si}_{oi}").into(),
+                        shape,
+                        orient,
+                    })
+                    .unwrap();
+                let ItemId::Label(id) = change.added[0] else {
+                    panic!("expected global label");
+                };
+                let scale = scales[(si * orientations.len() + oi) % scales.len()];
+                if !scale.is_default() {
+                    doc.apply(Command::SetLabelKind {
+                        label: id,
+                        kind: omnia_doc::LabelKind::Global {
+                            shape,
+                            orient,
+                            scale,
+                        },
+                    })
+                    .unwrap();
+                }
             }
         }
 

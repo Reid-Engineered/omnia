@@ -469,7 +469,8 @@ pub(crate) struct TextCache {
     query_buf: Vec<ItemId>,
     rail_pills: Vec<Rect>,
     max_net_chars: usize,
-    has_global_labels: bool,
+    /// Largest live global-label scale factor (`0.0` when the document has no global labels).
+    max_global_label_scale: f64,
     /// Max world-space overhang `(left, right, top, bottom)` of any placed part label beyond the
     /// part's visual body, computed once per revision so edge-crossing labels are never missed.
     max_part_overhang_nm: (i32, i32, i32, i32),
@@ -528,7 +529,7 @@ impl TextCache {
             query_buf: Vec::new(),
             rail_pills: Vec::new(),
             max_net_chars: 0,
-            has_global_labels: false,
+            max_global_label_scale: 0.0,
             max_part_overhang_nm: (0, 0, 0, 0),
             doc_lineage: None,
             doc_revision: None,
@@ -614,7 +615,7 @@ impl TextCache {
                 self.label_lines.resize_with(max_label, CachedLine::default);
             }
             let mut max_net_chars = 0usize;
-            let mut has_global_labels = false;
+            let mut max_global_label_scale = 0.0_f64;
             for (idx, slot) in self.label_lines.iter_mut().enumerate() {
                 let lid = LabelId(idx as u32);
                 match doc.label(lid) {
@@ -622,17 +623,16 @@ impl TextCache {
                     Some(label) => {
                         slot.sync_text(&label.text);
                         max_net_chars = max_net_chars.max(slot.display.chars().count());
-                        if doc
-                            .label_kind(lid)
-                            .is_some_and(omnia_doc::LabelKind::is_global)
+                        if let Some(scale) =
+                            doc.label_kind(lid).and_then(omnia_doc::LabelKind::scale)
                         {
-                            has_global_labels = true;
+                            max_global_label_scale = max_global_label_scale.max(scale.factor());
                         }
                     }
                 }
             }
             self.max_net_chars = max_net_chars;
-            self.has_global_labels = has_global_labels;
+            self.max_global_label_scale = max_global_label_scale;
 
             self.place_part_labels(doc);
         }
@@ -888,12 +888,17 @@ impl TextCache {
                 bottom_nm = bottom_nm.max(ot.saturating_add(extra_nm));
             }
         }
-        if let Some(net_bucket) = buckets.net
+        let max_net_bucket = buckets
+            .net
+            .into_iter()
+            .chain(self.max_global_bucket(zoom))
+            .max();
+        if let Some(net_bucket) = max_net_bucket
             && self.max_net_chars > 0
         {
             let font_px = f64::from(net_bucket.pixels());
-            let flag_extra = if self.has_global_labels {
-                3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * zoom
+            let flag_extra = if self.max_global_label_scale > 0.0 {
+                3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * zoom * self.max_global_label_scale
             } else {
                 0.0
             };
@@ -902,7 +907,7 @@ impl TextCache {
             let net_bottom_nm = ((font_px * 1.3 + flag_extra) / scale).ceil() as i32;
             let net_top_nm = ((font_px * 0.5 + flag_extra) / scale).ceil() as i32;
             left_nm = left_nm.max(net_left_nm);
-            if self.has_global_labels {
+            if self.max_global_label_scale > 0.0 {
                 right_nm = right_nm.max(net_left_nm);
             }
             bottom_nm = bottom_nm.max(net_bottom_nm);
@@ -954,7 +959,11 @@ impl TextCache {
             net: FontBucket::from_logical(NET_LABEL_PX * frame.camera.zoom()),
             pin: pin_number_bucket(frame.camera),
         };
-        if buckets.part.is_none() && buckets.net.is_none() && buckets.pin.is_none() {
+        if buckets.part.is_none()
+            && buckets.net.is_none()
+            && self.max_global_bucket(frame.camera.zoom()).is_none()
+            && buckets.pin.is_none()
+        {
             return;
         }
 
@@ -1298,6 +1307,13 @@ impl TextCache {
         (follow, sheet_net)
     }
 
+    #[inline]
+    fn max_global_bucket(&self, zoom: f64) -> Option<FontBucket> {
+        (self.max_global_label_scale > 0.0)
+            .then(|| FontBucket::from_logical(NET_LABEL_PX * self.max_global_label_scale * zoom))
+            .flatten()
+    }
+
     fn collect_from_query_buf(
         &mut self,
         frame: &TextFrame<'_>,
@@ -1306,6 +1322,8 @@ impl TextCache {
         scope: &impl SheetPaintScope,
     ) {
         self.candidates.clear();
+        let any_net_visible =
+            buckets.net.is_some() || self.max_global_bucket(frame.camera.zoom()).is_some();
         let len = self.query_buf.len();
         for qi in 0..len {
             let item = self.query_buf[qi];
@@ -1316,15 +1334,13 @@ impl TextCache {
                 ItemId::Part(part_id) if buckets.part.is_some() || buckets.pin.is_some() => {
                     self.collect_part_item(part_id, frame, buckets, Some(window), scope);
                 }
-                ItemId::Label(label_id) => {
-                    if let Some(net_bucket) = buckets.net {
-                        self.collect_label_item(label_id, net_bucket, frame, Some(window), scope);
-                    }
+                ItemId::Label(label_id) if any_net_visible => {
+                    self.collect_label_item(label_id, buckets.net, frame, Some(window), scope);
                 }
                 _ => {}
             }
         }
-        let reserved = if buckets.net.is_some() {
+        let reserved = if any_net_visible {
             frame.reserved_follow_labels
         } else {
             0
@@ -1353,7 +1369,9 @@ impl TextCache {
             }
         }
 
-        if let Some(bucket) = buckets.net {
+        let any_net_visible =
+            buckets.net.is_some() || self.max_global_bucket(frame.camera.zoom()).is_some();
+        if any_net_visible {
             for &item in frame.labels {
                 if crate::sheet::is_hidden(frame.hidden, item) {
                     continue;
@@ -1361,11 +1379,11 @@ impl TextCache {
                 let ItemId::Label(label_id) = item else {
                     continue;
                 };
-                self.collect_label_item(label_id, bucket, frame, window, scope);
+                self.collect_label_item(label_id, buckets.net, frame, window, scope);
             }
         }
 
-        let reserved = if buckets.net.is_some() {
+        let reserved = if any_net_visible {
             frame.reserved_follow_labels
         } else {
             0
@@ -1761,7 +1779,7 @@ impl TextCache {
     fn collect_label_item(
         &mut self,
         label_id: LabelId,
-        bucket: FontBucket,
+        net_bucket: Option<FontBucket>,
         frame: &TextFrame<'_>,
         window: Option<&Window>,
         scope: &impl SheetPaintScope,
@@ -1775,8 +1793,17 @@ impl TextCache {
         if label.text.is_empty() {
             return;
         }
-        if let Some(omnia_doc::LabelKind::Global { shape, orient }) = frame.doc.label_kind(label_id)
+        if let Some(omnia_doc::LabelKind::Global {
+            shape,
+            orient,
+            scale,
+        }) = frame.doc.label_kind(label_id)
         {
+            let Some(bucket) =
+                FontBucket::from_logical(NET_LABEL_PX * scale.factor() * frame.camera.zoom())
+            else {
+                return;
+            };
             let m = line_metrics(
                 self.label_lines.get(label_id.0 as usize),
                 &label.text,
@@ -1784,11 +1811,10 @@ impl TextCache {
             );
             let layout = super::global_label::GlobalLabelLayout::compute(
                 label.at,
-                m.width,
-                m.ascent,
-                m.descent,
+                (m.width, m.ascent, m.descent),
                 shape,
                 orient,
+                scale,
                 frame.camera,
             );
             if !layout.intersects_viewport(frame.viewport) {
@@ -1807,6 +1833,9 @@ impl TextCache {
             );
             return;
         }
+        let Some(bucket) = net_bucket else {
+            return;
+        };
         let anchor = frame.camera.world_to_screen(label.at);
         let left_x = anchor.x + 2.0 * frame.camera.zoom();
         let baseline_y = anchor.y;
@@ -1959,8 +1988,11 @@ impl TextCache {
             scale_factor: ctx.scale_factor,
         };
         if c.kind == LabelKind::NetLabel
-            && let Some(omnia_doc::LabelKind::Global { shape, orient }) =
-                ctx.doc.label_kind(LabelId(c.id))
+            && let Some(omnia_doc::LabelKind::Global {
+                shape,
+                orient,
+                scale,
+            }) = ctx.doc.label_kind(LabelId(c.id))
             && let Some(label) = ctx.doc.label(LabelId(c.id))
             && let Some(line) = self
                 .label_lines
@@ -1969,7 +2001,12 @@ impl TextCache {
         {
             let m = metrics_from_shaped(line, c.bucket);
             let layout = super::global_label::GlobalLabelLayout::compute(
-                label.at, m.width, m.ascent, m.descent, shape, orient, ctx.camera,
+                label.at,
+                (m.width, m.ascent, m.descent),
+                shape,
+                orient,
+                scale,
+                ctx.camera,
             );
             if !layout.intersects_viewport(ctx.viewport) {
                 return false;
@@ -2025,12 +2062,17 @@ impl TextCache {
         camera: &Camera,
     ) -> Option<super::global_label::GlobalLabelLayout> {
         let label = doc.label(id)?;
-        let omnia_doc::LabelKind::Global { shape, orient } = doc.label_kind(id)? else {
+        let omnia_doc::LabelKind::Global {
+            shape,
+            orient,
+            scale,
+        } = doc.label_kind(id)?
+        else {
             return None;
         };
-        let zoom = camera.zoom();
-        let bucket = FontBucket::from_logical(NET_LABEL_PX * zoom)?;
-        let (w, ascent, descent) = if let Some(line) = self
+        let eff_zoom = camera.zoom() * scale.factor();
+        let bucket = FontBucket::from_logical(NET_LABEL_PX * eff_zoom)?;
+        let metrics = if let Some(line) = self
             .label_lines
             .get(id.0 as usize)
             .and_then(|s| s.line.as_ref())
@@ -2039,19 +2081,19 @@ impl TextCache {
             (m.width, m.ascent, m.descent)
         } else {
             (
-                super::global_label::estimate_text_width_px(&label.text, zoom),
-                super::global_label::FALLBACK_ASCENT_PX * zoom,
-                super::global_label::FALLBACK_DESCENT_PX * zoom,
+                super::global_label::estimate_text_width_px(&label.text, eff_zoom),
+                super::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                super::global_label::FALLBACK_DESCENT_PX * eff_zoom,
             )
         };
         Some(super::global_label::GlobalLabelLayout::compute(
-            label.at, w, ascent, descent, shape, orient, camera,
+            label.at, metrics, shape, orient, scale, camera,
         ))
     }
 
     /// Hit-tests visible global labels at `screen_pos` (logical px), checking their full flag
-    /// outline box. Skips labels that are invisible at the current zoom (`< 50%`) or dropped by
-    /// the K9 visible-label cap. Reuses `query_buf` so warm calls allocate nothing (`B10`, `D5`).
+    /// outline box. Skips labels that are invisible at the current zoom or dropped by the K9
+    /// visible-label cap. Reuses `query_buf` so warm calls allocate nothing (`B10`, `D5`).
     pub(crate) fn hit_test_global_label(
         &mut self,
         doc: &Doc,
@@ -2062,13 +2104,15 @@ impl TextCache {
         if !layers.net_names || !doc.has_global_labels() {
             return None;
         }
+        self.sync(doc);
         let zoom = camera.zoom();
-        // Below 50% zoom (`FontBucket::from_logical` is `None`), flags are not drawn.
-        FontBucket::from_logical(NET_LABEL_PX * zoom)?;
+        let max_scale = self.max_global_label_scale.max(1.0);
+        // Below K9's minimum font bucket even for the largest global label, no flag is drawn.
+        FontBucket::from_logical(NET_LABEL_PX * max_scale * zoom)?;
         let world = camera.screen_to_world(screen_pos);
         let max_chars = self.max_net_chars.max(16) as f64;
-        let reach_px = max_chars * NET_LABEL_PX * zoom * 1.25
-            + 3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * zoom;
+        let reach_px = max_chars * NET_LABEL_PX * max_scale * zoom * 1.25
+            + 3.0 * super::global_label::BASE_FLAG_HEIGHT_PX * max_scale * zoom;
         let reach_nm = (reach_px / camera.scale()).ceil() as i32;
         let limit = i64::from(SHEET_LIMIT_NM);
         let coord = |v: i32, delta: i64| (i64::from(v) + delta).clamp(-limit, limit) as i32;
@@ -2667,7 +2711,8 @@ impl TextCache {
         self.sync(paint.doc);
         let part_bucket = FontBucket::from_logical(PART_LABEL_PX * paint.camera.zoom());
         let net_bucket = FontBucket::from_logical(NET_LABEL_PX * paint.camera.zoom());
-        if part_bucket.is_none() && net_bucket.is_none() {
+        let max_global_bucket = self.max_global_bucket(paint.camera.zoom());
+        if part_bucket.is_none() && net_bucket.is_none() && max_global_bucket.is_none() {
             return;
         }
         let gpui_cell = std::cell::RefCell::new(&mut gpui_call);
@@ -2743,10 +2788,23 @@ impl TextCache {
                     );
                 }
                 ItemId::Label(label_id) => {
-                    let Some(bucket) = net_bucket.filter(|_| paint.layers.net_names) else {
+                    if !paint.layers.net_names {
+                        continue;
+                    }
+                    let Some(label) = paint.doc.label(label_id) else {
                         continue;
                     };
-                    let Some(label) = paint.doc.label(label_id) else {
+                    let kind = paint
+                        .doc
+                        .label_kind(label_id)
+                        .unwrap_or(omnia_doc::LabelKind::Local);
+                    let bucket = match kind {
+                        omnia_doc::LabelKind::Local => net_bucket,
+                        omnia_doc::LabelKind::Global { scale, .. } => {
+                            FontBucket::from_logical(NET_LABEL_PX * scale.factor() * zoom)
+                        }
+                    };
+                    let Some(bucket) = bucket else {
                         continue;
                     };
                     let (moved_at, in_bounds) = transform_pt_clamped(paint.transform, label.at);
@@ -2764,16 +2822,29 @@ impl TextCache {
                     else {
                         continue;
                     };
-                    let anchor = paint.camera.world_to_screen(moved_at);
-                    emit_glyph_line(
-                        line,
-                        bucket,
-                        (anchor.x + 2.0 * zoom, anchor.y),
-                        (ink, None),
-                        view,
-                        window,
-                        &scope,
-                    );
+                    let origin = match kind {
+                        omnia_doc::LabelKind::Local => {
+                            let anchor = paint.camera.world_to_screen(moved_at);
+                            (anchor.x + 2.0 * zoom, anchor.y)
+                        }
+                        omnia_doc::LabelKind::Global {
+                            shape,
+                            orient,
+                            scale,
+                        } => {
+                            let m = metrics_from_shaped(line, bucket);
+                            let layout = super::global_label::GlobalLabelLayout::compute(
+                                moved_at,
+                                (m.width, m.ascent, m.descent),
+                                shape,
+                                orient.then(by),
+                                scale,
+                                paint.camera,
+                            );
+                            layout.text_origin
+                        }
+                    };
+                    emit_glyph_line(line, bucket, origin, (ink, None), view, window, &scope);
                 }
                 ItemId::Wire(_) => {}
             }
@@ -2790,7 +2861,20 @@ impl TextCache {
     ) {
         let part_bucket = FontBucket::from_logical(PART_LABEL_PX * paint.camera.zoom());
         let net_bucket = FontBucket::from_logical(NET_LABEL_PX * paint.camera.zoom());
-        if part_bucket.is_none() && net_bucket.is_none() {
+        let max_paste_global_scale = paint
+            .clip
+            .label_kinds()
+            .iter()
+            .filter_map(|k| k.scale().map(omnia_doc::GlobalLabelScale::factor))
+            .fold(0.0_f64, f64::max);
+        let any_paste_net = paint.layers.net_names
+            && (net_bucket.is_some()
+                || (max_paste_global_scale > 0.0
+                    && FontBucket::from_logical(
+                        NET_LABEL_PX * max_paste_global_scale * paint.camera.zoom(),
+                    )
+                    .is_some()));
+        if part_bucket.is_none() && !any_paste_net {
             return;
         }
         let gpui_cell = std::cell::RefCell::new(&mut gpui_call);
@@ -2876,13 +2960,28 @@ impl TextCache {
             }
         }
 
-        if let Some(bucket) = net_bucket.filter(|_| paint.layers.net_names) {
+        if any_paste_net {
             let needed = paint.clip.labels().len();
             if self.paste_net_lines.len() < needed {
                 self.paste_net_lines
                     .resize_with(needed, CachedLine::default);
             }
             for (idx, label) in paint.clip.labels().iter().enumerate() {
+                let kind = paint
+                    .clip
+                    .label_kinds()
+                    .get(idx)
+                    .copied()
+                    .unwrap_or(omnia_doc::LabelKind::Local);
+                let bucket = match kind {
+                    omnia_doc::LabelKind::Local => net_bucket,
+                    omnia_doc::LabelKind::Global { scale, .. } => {
+                        FontBucket::from_logical(NET_LABEL_PX * scale.factor() * zoom)
+                    }
+                };
+                let Some(bucket) = bucket else {
+                    continue;
+                };
                 let (moved_at, in_bounds) = offset_pt_clamped(paint.at, paint.orient, label.at);
                 let ink = if in_bounds {
                     paint.valid_ink
@@ -2907,16 +3006,29 @@ impl TextCache {
                 let Some(line) = slot.line.as_ref() else {
                     continue;
                 };
-                let anchor = paint.camera.world_to_screen(moved_at);
-                emit_glyph_line(
-                    line,
-                    bucket,
-                    (anchor.x + 2.0 * zoom, anchor.y),
-                    (ink, None),
-                    view,
-                    window,
-                    &scope,
-                );
+                let origin = match kind {
+                    omnia_doc::LabelKind::Local => {
+                        let anchor = paint.camera.world_to_screen(moved_at);
+                        (anchor.x + 2.0 * zoom, anchor.y)
+                    }
+                    omnia_doc::LabelKind::Global {
+                        shape,
+                        orient,
+                        scale,
+                    } => {
+                        let m = metrics_from_shaped(line, bucket);
+                        let layout = super::global_label::GlobalLabelLayout::compute(
+                            moved_at,
+                            (m.width, m.ascent, m.descent),
+                            shape,
+                            orient.then(paint.orient),
+                            scale,
+                            paint.camera,
+                        );
+                        layout.text_origin
+                    }
+                };
+                emit_glyph_line(line, bucket, origin, (ink, None), view, window, &scope);
             }
         }
     }
@@ -6590,6 +6702,88 @@ mod tests {
         assert_eq!(
             cap_cache.hit_test_global_label(&crowded, &cap_cam, dropped_pt, LayerVisibility::ALL),
             None
+        );
+    }
+
+    #[test]
+    fn scaled_global_label_layout_visibility_and_hit_testing() {
+        let mut doc = Doc::new();
+        let small = omnia_doc::GlobalLabelScale::from_percent(50).unwrap();
+        let large = omnia_doc::GlobalLabelScale::from_percent(200).unwrap();
+
+        let add = |doc: &mut Doc, y: i32, text: &str, scale: omnia_doc::GlobalLabelScale| {
+            let change = doc
+                .apply(omnia_doc::Command::AddGlobalLabel {
+                    at: Pt { x: 0, y },
+                    text: text.into(),
+                    shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                    orient: Orient::IDENTITY,
+                })
+                .unwrap();
+            let ItemId::Label(id) = change.added[0] else {
+                panic!("expected label");
+            };
+            if !scale.is_default() {
+                doc.apply(omnia_doc::Command::SetLabelKind {
+                    label: id,
+                    kind: omnia_doc::LabelKind::Global {
+                        shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                        orient: Orient::IDENTITY,
+                        scale,
+                    },
+                })
+                .unwrap();
+            }
+            id
+        };
+
+        let small_id = add(&mut doc, -4 * GRID_NM, "SMALL_50", small);
+        let default_id = add(
+            &mut doc,
+            0,
+            "DEFAULT_100",
+            omnia_doc::GlobalLabelScale::DEFAULT,
+        );
+        let large_id = add(&mut doc, 4 * GRID_NM, "LARGE_200", large);
+
+        let vp = Bounds::new(point(px(0.0), px(0.0)), size(px(1000.0), px(800.0)));
+        let cam_100 = Camera::new(Pt::ZERO, 1.0, vp);
+        let mut cache = TextCache::new();
+        cache.sync(&doc);
+
+        let small_layout = cache.global_label_layout(&doc, small_id, &cam_100).unwrap();
+        let default_layout = cache
+            .global_label_layout(&doc, default_id, &cam_100)
+            .unwrap();
+        let large_layout = cache.global_label_layout(&doc, large_id, &cam_100).unwrap();
+        assert!((small_layout.flag_h - default_layout.flag_h * 0.5).abs() < 1e-6);
+        assert!((large_layout.flag_h - default_layout.flag_h * 2.0).abs() < 1e-6);
+
+        // Hit-testing succeeds on the enlarged 200% flag body beyond the default 100% width.
+        let large_far = gpui::Point {
+            x: large_layout.outer.2 - 4.0,
+            y: large_layout.center().y,
+        };
+        assert_eq!(
+            cache.hit_test_global_label(&doc, &cam_100, large_far, LayerVisibility::ALL),
+            Some(large_id)
+        );
+
+        // At 40% zoom: 50% (2.6 px) and 100% (5.2 px) hide below K9 MIN_TEXT_PX (6.5 px),
+        // while 200% (10.4 px) stays visible and hit-testable.
+        let cam_40 = Camera::new(Pt::ZERO, 0.4, vp);
+        assert!(cache.global_label_layout(&doc, small_id, &cam_40).is_none());
+        assert!(
+            cache
+                .global_label_layout(&doc, default_id, &cam_40)
+                .is_none()
+        );
+        let large_40 = cache
+            .global_label_layout(&doc, large_id, &cam_40)
+            .expect("200% global label remains visible at 40% zoom");
+        assert_eq!(
+            cache.hit_test_global_label(&doc, &cam_40, large_40.center(), LayerVisibility::ALL),
+            Some(large_id)
         );
     }
 }

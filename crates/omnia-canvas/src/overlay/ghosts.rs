@@ -874,19 +874,28 @@ pub(super) fn paint_drag_items_fg(
             ItemId::Label(id) => {
                 if let Some(mut ghost) = resolve_drag_label(params.doc, id, transform) {
                     ghost.in_bounds &= !conflict;
-                    if let Some(omnia_doc::LabelKind::Global { shape, orient }) =
-                        params.doc.label_kind(id)
+                    if let Some(omnia_doc::LabelKind::Global {
+                        shape,
+                        orient,
+                        scale,
+                    }) = params.doc.label_kind(id)
                         && let Some(label) = params.doc.label(id)
                     {
                         let turned = orient.then(isometry_orient(transform));
-                        let zoom = params.camera.zoom();
+                        let eff_zoom = params.camera.zoom() * scale.factor();
                         let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
                             ghost.at,
-                            crate::sheet::global_label::estimate_text_width_px(&label.text, zoom),
-                            crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
-                            crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
+                            (
+                                crate::sheet::global_label::estimate_text_width_px(
+                                    &label.text,
+                                    eff_zoom,
+                                ),
+                                crate::sheet::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                                crate::sheet::global_label::FALLBACK_DESCENT_PX * eff_zoom,
+                            ),
                             shape,
                             turned,
+                            scale,
                             params.camera,
                         );
                         if layout.intersects_viewport(params.bounds) {
@@ -1152,20 +1161,24 @@ pub(super) fn paint_ghosts(
                         if let omnia_doc::LabelKind::Global {
                             shape,
                             orient: l_orient,
+                            scale,
                         } = kind
                         {
                             let turned = l_orient.then(orient);
-                            let zoom = params.camera.zoom();
+                            let eff_zoom = params.camera.zoom() * scale.factor();
                             let layout = crate::sheet::global_label::GlobalLabelLayout::compute(
                                 ghost.at,
-                                crate::sheet::global_label::estimate_text_width_px(
-                                    &label.text,
-                                    zoom,
+                                (
+                                    crate::sheet::global_label::estimate_text_width_px(
+                                        &label.text,
+                                        eff_zoom,
+                                    ),
+                                    crate::sheet::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                                    crate::sheet::global_label::FALLBACK_DESCENT_PX * eff_zoom,
                                 ),
-                                crate::sheet::global_label::FALLBACK_ASCENT_PX * zoom,
-                                crate::sheet::global_label::FALLBACK_DESCENT_PX * zoom,
                                 shape,
                                 turned,
+                                scale,
                                 params.camera,
                             );
                             if layout.intersects_viewport(params.bounds) {
