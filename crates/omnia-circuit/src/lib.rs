@@ -17,6 +17,7 @@ mod patterns;
 pub mod rails;
 pub mod recognise;
 pub mod render;
+pub mod snapshot;
 mod splice;
 mod stream;
 pub mod update;
@@ -42,6 +43,10 @@ pub use recognise::{Recognition, RematchOutcome, Structure, TruncatedAnchor};
 pub use render::{
     ElidedInfo, ParseLineError, ParsedField, ParsedLine, ParsedPinNet, ParsedPinRef, RenderScratch,
     RenderedDocument, RenderedView, TextSliceRowJson, ViewCountsJson, ViewRowJson, parse_lines,
+};
+pub use snapshot::{
+    ChunkSharing, ChunkedColumn, ChunkedSlice, ChunkedSliceIter, CircuitSnapshot, PublishStats,
+    SNAPSHOT_CHUNK_ROWS, SnapshotPublisher, SnapshotReader, SnapshotStore,
 };
 pub use view::{
     CheckQuery, CursorEntity, CursorPayload, CursorTarget, DEFAULT_BUDGET_BYTES, Entity,

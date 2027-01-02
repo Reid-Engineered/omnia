@@ -369,9 +369,11 @@ journal and the views, so that sim S1.2 can start.
 
 ## Milestone C5: as needed
 
-### C5.1 Snapshots · todo
+### C5.1 Snapshots · done
 - Lane: circuit · Depends: C1.8, and A3.1 or A4.1 · Read: section 11.3
-- Owns: `crates/omnia-circuit/src/snapshot.rs`
+- Owns: `crates/omnia-circuit/src/snapshot.rs`, `crates/omnia-circuit/src/lib.rs` (exports),
+  `crates/omnia-circuit/src/{graph.rs,update.rs}` (`source_lineage` field), and
+  `crates/omnia-circuit/tests/alloc_snapshot.rs`
 - Do: chunked copy-on-write publication on first read after a revision change.
 - Done when: CINV6 still holds for `apply`; a reader on another thread sees one consistent
   revision.
@@ -1672,3 +1674,57 @@ failed at random in CI (seen on PR #403). `Label` and `Move` now do nothing on a
 `DeleteLabel` already did with no labels. Ranges, case count and assertions are unchanged. Added
 `cinv2_edits_after_undo_empties_the_sheet`, which panics without the guard. Test only; nothing
 measured.
+
+2027-01-02 C5.1 done — implemented chunked copy-on-write circuit snapshots in
+`crates/omnia-circuit/src/snapshot.rs` (exported from `crates/omnia-circuit/src/lib.rs`) per
+`context-plan.md` section 11.3, with the `CINV6` allocation proof in
+`crates/omnia-circuit/tests/alloc_snapshot.rs` and updated `context-plan.md` sections 11.3 and 12.
+Every circuit column (parts, pins, labels, nets, CSR slices, Tier 0/1 findings) is held in fixed
+`SNAPSHOT_CHUNK_ROWS = 4_096`-row `Arc<[T]>` chunks (`ChunkedColumn<T>`, with `ChunkedSlice` for
+ranges straddling chunk boundaries). `SnapshotPublisher` publishes lazily from `&Circuit` on the
+first read after `(lineage, revision, build_id)` moves, pointer-sharing clean chunks via
+`Arc::clone` and replacing only dirty chunks; `SnapshotStore` and `SnapshotReader` pair a live
+`Circuit` on the writer side with `Send + Sync` readers on other threads under strict lock order
+(`publisher -> live.read()` on slow path only, writer acquires only `live.write()`). Publication
+never happens inside `Doc::apply` or `SnapshotStore::update`, so `CINV6` warm zero-allocation
+holds for updates, same-revision `snapshot()`, and `latest()`. Every handle-returning query echoes
+the snapshot's revision. Verified locally on macOS (pinned `rustc 1.98.1`, certifies nothing):
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+`cargo clippy -p omnia-bench --all-targets --features scene-counts,readback -- -D warnings`,
+`cargo test -p omnia-circuit` (`224` passed / `1` existing ignored, including `7` unit/concurrency/
+`CINV2`/`CINV3` tests in `snapshot.rs`, `2/2` `CINV6` tests in `alloc_snapshot.rs`, and `6/6` in
+`alloc_circuit.rs`), `cargo test -p omnia-circuit --doc` (`4/4`), `cargo deny check`,
+`python3 -m unittest discover -s .github/wiki` (`35/35`), and `git diff --check`. Full workspace
+test suite left to CI. Zero new dependencies, zero `#[allow]`/`#[expect]`, zero `HashMap`/`HashSet`
+(`CINV1`, `CINV10`), Rule-1 scan clean.
+Review follow-up (2027-01-02, reviewer `gpt-6.2-sol` on PR #435): removed `SnapshotStore::update_preview`
+so preview-fork lineage preservation cannot pass `check_fresh` against a live document; made
+`with_circuit` test-only so public callers cannot re-enter `SnapshotStore` locks, and propagated
+lock poison instead of `into_inner()`; changed `ChunkedColumn::slice` bounds check to a release
+`assert!` with `#[should_panic]` tests; added per-test negative control and paired
+`Doc::apply + SnapshotStore::update == Doc::apply + Circuit::update` zero-overhead check in
+`alloc_snapshot.rs`; strengthened `CINV2` (every intermediate revision + `Move`/`SetValue` + lazy
+skips) and `CINV3` (shuffled-insertion proptest over remapped keys, CD18 member order, ground
+evidence, and finding handles); updated `context-plan.md` §11.3/§12 (`SnapshotPublisher::reset`
+contract) and `C5.1`'s `Owns` line. Re-verified locally with `9/9` `snapshot` tests, `2/2`
+`alloc_snapshot` tests, `4/4` doc-tests, `fmt`, both `clippy` commands, `cargo deny check`, wiki
+`35/35`, and `git diff --check`.
+Round-2 review follow-up (2027-01-02, reviewer `gpt-6.2-sol` on PR #435): added `pub(crate)
+source_lineage: DocLineage` on `Circuit` (`graph.rs`, `update.rs`) so snapshots published through
+any entry point (`from_circuit`, `SnapshotPublisher::publish`, `SnapshotStore::new`/`replace`)
+carry the actual lineage of the `Doc` that produced the state (rejecting `live` and matching
+`fork` for preview-derived circuits under `CD18`); added `part_body` to `CINV2`/`CINV3` and
+ordered `nets_by_name` to `CINV3`; split `latest` into a leaf `RwLock` + `published_gen` atomic
+so `latest()` never blocks behind a writer or slow-path `snapshot()`, and tightened `snapshot()`
+poison docs. Added regression tests `preview_derived_circuit_snapshot_rejects_live_doc_and_matches_fork`
+and `latest_never_blocks_while_slow_snapshot_waits_for_writer`. Re-verified locally with `11/11`
+`snapshot` tests, `2/2` `alloc_snapshot` tests, `6/6` `alloc_circuit` tests, `4/4` doc-tests,
+`fmt`, both `clippy` commands, `cargo deny check`, wiki `35/35`, and `git diff --check`.
+Round-3 review follow-up (2027-01-02, reviewer `gpt-6.2-sol` on PR #435): added candidate-name
+`nets_by_name` assertions to `CINV2` (`assert_snapshot_equals_circuit` and
+`assert_snapshot_semantically_equals_rebuild`), expanded `CINV3` `nets_by_name` checks to cover
+both sides' display and candidate names including remapped `N(wire:<id>)` wire-island names, and
+moved the `latest()` non-blocking probe onto its own thread with `recv_timeout` releasing
+`write_guard` before asserting. Re-verified locally with `11/11` `snapshot` tests, `2/2`
+`alloc_snapshot`, `fmt`, workspace `clippy`, `omnia-bench` `clippy`, wiki `35/35`, and
+`git diff --check`.

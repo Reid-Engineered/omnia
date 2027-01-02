@@ -88,7 +88,11 @@ impl Circuit {
 
         // CD18: any lineage mismatch between circuit, change, and document triggers a full rebuild,
         // even on a validated no-op or equal-revision cross-fork change.
-        if !preview_fork && (self.lineage != doc_lineage || change.lineage != doc_lineage) {
+        if !preview_fork
+            && (self.lineage != doc_lineage
+                || self.source_lineage != doc_lineage
+                || change.lineage != doc_lineage)
+        {
             *self = Self::build(doc, symbols);
             return UpdateOutcome::Rebuilt;
         }
@@ -170,6 +174,7 @@ impl Circuit {
 
         self.clear_displaced_findings();
         self.tier0_reconcile(doc, symbols, change.dirty);
+        self.source_lineage = doc_lineage;
         self.revision = doc_revision;
         self.derived_revision = Some(doc_revision);
         UpdateOutcome::Incremental
