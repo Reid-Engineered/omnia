@@ -16,9 +16,9 @@ writeFileSync(OUT + "omnia-mark-white.svg", svg("12 12 126 126", markEl(MARK, 7,
 // 1.2 px when the globe is 567.46 px wide
 writeFileSync(OUT + "omnia-globe-line.svg", svg("12 12 126 126", markEl(MARK, 1.184, "currentColor"), "Omnia"));
 writeFileSync(OUT + "omnia-globe-hairline.svg", svg("12 12 126 126", markEl(MARK, 0.237, "currentColor"), "Omnia"));
-// 2. app icon: rounded square, mark at the menu-bar proportions (stroke 1.15 at 22 px)
-const iconMark = transformD(MARK, { x: 112, y: 112, size: 800 }); // globe spans ~58% of the tile
-const icon = (bg, fg) => svg("0 0 1024 1024", `<rect width="1024" height="1024" rx="280" fill="${bg}"/>\n${markEl(iconMark, 44, fg)}`, "Omnia");
+// 2. app icon: rounded square, globe fills ~80% of the tile
+const iconMark = transformD(MARK, { x: 0, y: 0, size: 1024 }); // ~75% path span, ~80% outer with stroke
+const icon = (bg, fg) => svg("0 0 1024 1024", `<rect width="1024" height="1024" rx="280" fill="${bg}"/>\n${markEl(iconMark, 52, fg)}`, "Omnia");
 writeFileSync(OUT + "omnia-app-icon.svg", icon("#F2F2F2", "#111112"));
 writeFileSync(OUT + "omnia-app-icon-dark.svg", icon("#111112", "#F2F2F2"));
 // 3. wordmark: Asimovian with the globe as the O (style C, −0.03 em spacing, +0.015 em drop)
