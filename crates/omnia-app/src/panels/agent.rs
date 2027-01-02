@@ -486,7 +486,8 @@ impl AgentPanel {
                 div()
                     .id(ElementId::Name(format!("agent-state-{n}").into()))
                     .debug_selector(move || format!("agent-state-{n}"))
-                    // A new request is read out without taking focus (UD25).
+                    // Says what the session waits for without taking focus (UD25). The pinned GPUI
+                    // cannot mark it as a live region, so the role is all a reader has to go by.
                     .role(Role::Status)
                     .aria_label(state.clone())
                     .truncate()
@@ -781,8 +782,8 @@ impl SmallButton<'_> {
 }
 
 /// Undoes log entry `id` as the person's own Undo (mcp-plan.md 11.6.7). It shows the design's tab
-/// first, which can commit an Inspector draft, so the entry is checked again before anything is
-/// undone. If the design moved on, it only says so.
+/// first and then checks the entry again, so nothing done by showing the tab can make this undo
+/// another edit. If the design moved on, it only says so.
 fn undo_entry(
     host: &Entity<AgentHost>,
     workspace: &Entity<Workspace>,
@@ -815,7 +816,8 @@ fn undo_entry(
 }
 
 /// The command that runs the `omnia` beside `app_exe` as an MCP server attached to this app, or
-/// `None` if there is none. The packages do not put `omnia` on the PATH (UD25).
+/// `None` if there is none. The full path names the `omnia` shipped with this app, and works where
+/// no package put one on the PATH (UD25).
 fn setup_command(app_exe: &Path) -> Option<String> {
     let program = app_exe.with_file_name(format!("omnia{}", std::env::consts::EXE_SUFFIX));
     if !program.is_file() {
@@ -847,8 +849,9 @@ impl Render for AgentPanel {
         let active = self.theme_observer.theme(cx);
         // A control that left with its session or edit must not take the keyboard with it.
         if self.gone.drain(..).any(|focus| focus.is_focused(window)) {
-            let close = self.close_focus.clone();
-            window.defer(cx, move |window, cx| window.focus(&close, cx));
+            // Moved while this frame is built: `Window::focus` outside a frame redraws every view,
+            // the sheet included (UINV19).
+            window.focus(&self.close_focus, cx);
         }
         if !self.holds_focus(window) || self.close_focus.is_focused(window) {
             self.reveal.reset();
@@ -1256,6 +1259,66 @@ mod tests {
         cx.run_until_parked();
         assert!(drawn(cx, "agent-setup"));
         assert_eq!(f.h.sheet_paints(cx), before, "0 sheet paints");
+
+        // A session that leaves while its button has focus hands focus on without a repaint.
+        let session = f.attach(cx);
+        let focus = f.panel.read_with(cx, |panel, _| {
+            panel.session_focus[&session.id].disconnect.clone()
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        let before = f.h.sheet_paints(cx);
+        f.host
+            .update(cx, |host, cx| host.detach_session(session.id, cx));
+        cx.run_until_parked();
+        let close = f.panel.read_with(cx, |panel, _| panel.close_focus.clone());
+        assert!(f.focused(&close, cx));
+        assert_eq!(f.h.sheet_paints(cx), before, "0 sheet paints");
+        // The keyboard works from there.
+        keys(cx, "enter");
+        assert!(!drawn(cx, "dock-agent"));
+    }
+
+    /// UB5: an open dock that is not on screen reads nothing, and catches up when it returns.
+    /// The badge follows all along.
+    #[gpui::test]
+    fn ub5_a_dock_off_screen_waits_until_it_returns(cx: &mut TestAppContext) {
+        use gpui::WindowVisibility;
+        let (f, cx) = fixture(app(), cx);
+        let session = f.attach(cx);
+        let window = cx.update(|window, _| window.window_handle());
+        let log = |cx: &mut VisualTestContext| {
+            f.host.update(cx, |host, cx| logged(host, session.id, cx));
+            cx.run_until_parked();
+        };
+        let newest = |cx: &mut VisualTestContext| {
+            let shown = f.panel.read_with(cx, |panel, _| panel.shown.rows[0].id);
+            let host = f
+                .host
+                .read_with(cx, |host, _| host.activity().next().unwrap().id);
+            shown == host
+        };
+        log(cx);
+        assert!(newest(cx));
+
+        cx.simulate_resize(size(px(960.0), px(600.0)));
+        keys(cx, "ctrl-1");
+        assert!(!drawn(cx, "dock-agent"));
+        log(cx);
+        assert!(!newest(cx), "gave way: reads nothing");
+        let _request = f.start(&session, apply(&session, 0, place("R1", 0)), None, cx);
+        assert!(drawn(cx, "toolbar-view.agent-badge"));
+        cx.simulate_resize(size(px(1440.0), px(900.0)));
+        cx.run_until_parked();
+        assert!(drawn(cx, "dock-agent") && newest(cx));
+
+        cx.simulate_window_visibility_change(window, WindowVisibility::Hidden);
+        cx.run_until_parked();
+        log(cx);
+        assert!(!newest(cx), "hidden window: reads nothing");
+        cx.simulate_window_visibility_change(window, WindowVisibility::Visible);
+        cx.run_until_parked();
+        assert!(newest(cx));
     }
 
     /// Scrolling to the end shows the oldest entries, with no gap where rows were not built.

@@ -365,6 +365,8 @@ struct Sheet {
     /// The Agent dock's content (UD25) and the host it shows, once the shell hands one over.
     agent_panel: Entity<AgentPanel>,
     agent_host: Option<WeakEntity<AgentHost>>,
+    /// The open Agent dock missed a change while it was off screen.
+    agent_stale: bool,
     _agent_host_subscription: Option<Subscription>,
     status_bar: Entity<StatusBar>,
     /// Live simulation controller, ERC indicator (S3.1), and Results dock panel (S3.5).
@@ -715,6 +717,7 @@ impl Workspace {
             panels,
             agent_panel,
             agent_host: None,
+            agent_stale: false,
             _agent_host_subscription: None,
             status_bar,
             sim_controller,
@@ -953,8 +956,8 @@ impl Workspace {
                     sheet.window_visible = unseen || visibility.is_visible();
                     if !sheet.window_visible {
                         sheet.tree_left_screen();
-                    } else if sheet.tree_stale {
-                        // The next frame feeds the tree what it missed.
+                    } else if sheet.tree_stale || sheet.agent_stale {
+                        // The next frame feeds the tree and the Agent dock what they missed.
                         cx.notify();
                     }
                 });
@@ -4065,11 +4068,17 @@ impl Workspace {
         }
     }
 
-    /// Lets an open Agent dock read its host again; a closed one reads nothing.
-    fn refresh_agent_panel(&self, cx: &mut Context<Self>) {
-        if let Some(sheet) = &self.sheet
-            && sheet.docks.agent
-        {
+    /// Lets the Agent dock read its host again. Off screen it reads nothing (UB5), and catches up
+    /// when it returns.
+    fn refresh_agent_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let on_screen = sheet.window_visible
+            && sheet.state.read(cx).screen == ScreenKind::Workspace
+            && sheet.docks.resolve(sheet.area).agent;
+        sheet.agent_stale = !on_screen;
+        if on_screen {
             sheet.agent_panel.update(cx, |panel, cx| panel.refresh(cx));
         }
     }
@@ -5540,6 +5549,10 @@ impl Render for Workspace {
             self.feed_tree(cx);
         }
         let sheet = self.sheet.as_mut().expect("checked above");
+        if sheet.agent_stale && sheet.window_visible && agent {
+            sheet.agent_stale = false;
+            sheet.agent_panel.update(cx, |panel, cx| panel.refresh(cx));
+        }
         if toolbox.is_none() {
             sheet.tree_left_screen();
         }

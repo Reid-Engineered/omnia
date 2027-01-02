@@ -1212,9 +1212,12 @@ Built by U8.5, except the request card and the approval headings' icon (A6.3).
   18 px. It is used on the toggle and replaces `cpu` on Tier 1 approval headings, where `cpu`
   resembles the MCU category button.
 - **No agent.** The panel shows how to connect: the command to add to an MCP client, with a copy
-  button. The packages do not put `omnia` on the PATH, so the command shows the full path of
-  the `omnia` beside the running app, quoted for the platform's shell. The mockup's short
-  `omnia mcp --attach` is only right when `omnia` is on the PATH.
+  button. The command shows the full path of the `omnia` beside the running app, quoted for the
+  platform's shell. That names the `omnia` shipped with this app, and works where no package put
+  one on the PATH (the Windows installer does). The mockup's short `omnia mcp --attach` is only
+  right when `omnia` is on the PATH. It is an entry for the client's settings or an argument to
+  its own "add server" command, which reads the same in `cmd` and PowerShell; run by itself,
+  PowerShell would need `&` before a quoted path.
 - **Attached.** One block per session with its name, state and Disconnect; the session's
   "Approve undoable edits for this session" checkbox, always visible; the request card; then
   Activity, newest first.
@@ -1233,7 +1236,9 @@ Built by U8.5, except the request card and the approval headings' icon (A6.3).
   approval, without saying where. An entry that names no design shows the client instead. Undo
   first shows the design's tab, then checks the entry again; if it is no longer the last change, a
   toast says nothing was undone. The second press of a double-click on Disconnect or Undo does
-  nothing, so it cannot act on the row that moved under the pointer.
+  nothing, so it cannot act on the row that moved under the pointer. The state line has the status
+  role, but the pinned GPUI cannot mark a live region, so a screen reader may not read a new
+  request out by itself.
 
 ### UD26 Saved project folders on Home. DECIDED (owner, 2026-12-27)
 
