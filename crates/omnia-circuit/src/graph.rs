@@ -570,6 +570,11 @@ impl Clone for UpdateScratch {
 #[derive(Debug, Clone)]
 pub struct Circuit {
     pub(crate) lineage: DocLineage,
+    /// Actual lineage of the `Doc` whose content produced this circuit state (`CD18`, `C5.1`).
+    /// Equals `lineage` after `build` and `update`; after `update_preview` on a fork, `lineage`
+    /// keeps the pre-edit base lineage for `CD14` delta identity while `source_lineage` tracks
+    /// the fork's lineage so snapshots never treat a preview circuit as fresh for the live doc.
+    pub(crate) source_lineage: DocLineage,
     pub(crate) revision: u64,
     pub(crate) interner: Interner,
 
@@ -1280,6 +1285,7 @@ impl Circuit {
 
         let mut circuit = Self {
             lineage,
+            source_lineage: lineage,
             revision,
             interner,
             part_id_to_row,

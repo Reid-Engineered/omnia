@@ -1203,7 +1203,7 @@ fn publish_inner(
     // `SnapshotStore` enforces this by construction because it owns the live `Circuit` and bumps
     // `replace_epoch` on `replace()`.
     let can_reuse_interner = prev_inner.is_some_and(|p| {
-        p.lineage == circuit.lineage
+        p.lineage == circuit.source_lineage
             && p.build_id == circuit.build_id
             && p.revision < circuit.revision
             && p.interner.len() == circuit.interner.len()
@@ -1218,7 +1218,7 @@ fn publish_inner(
     };
 
     let net_id_to_row = if let Some(p) = prev_inner
-        && p.lineage == circuit.lineage
+        && p.lineage == circuit.source_lineage
         && p.build_id == circuit.build_id
         && p.revision < circuit.revision
         && net_ids_stats.unchanged
@@ -1231,7 +1231,7 @@ fn publish_inner(
     };
 
     let key_to_net = if let Some(p) = prev_inner
-        && p.lineage == circuit.lineage
+        && p.lineage == circuit.source_lineage
         && p.build_id == circuit.build_id
         && p.revision < circuit.revision
         && net_keys_stats.unchanged
@@ -1262,7 +1262,7 @@ fn publish_inner(
 
     let snap = CircuitSnapshot {
         inner: Arc::new(SnapshotInner {
-            lineage: circuit.lineage,
+            lineage: circuit.source_lineage,
             revision: circuit.revision,
             build_id: circuit.build_id,
             interner,
@@ -1359,7 +1359,7 @@ impl SnapshotPublisher {
     /// `Arc`-backed [`CircuitSnapshot`].
     pub fn publish(&mut self, circuit: &Circuit) -> CircuitSnapshot {
         if let Some(existing) = self.latest.as_ref()
-            && existing.lineage() == circuit.lineage
+            && existing.lineage() == circuit.source_lineage
             && existing.revision() == circuit.revision
             && existing.build_id() == circuit.build_id
         {
@@ -1391,7 +1391,7 @@ impl SnapshotPublisher {
     #[inline]
     pub fn is_stale(&self, circuit: &Circuit) -> bool {
         self.latest.as_ref().is_none_or(|snap| {
-            snap.lineage() != circuit.lineage
+            snap.lineage() != circuit.source_lineage
                 || snap.revision() != circuit.revision
                 || snap.build_id() != circuit.build_id
         })
@@ -1412,20 +1412,30 @@ impl SnapshotPublisher {
 }
 
 struct PublishedState {
-    published_gen: u64,
     replace_epoch: u64,
     publisher: SnapshotPublisher,
 }
 
 struct StoreState {
-    /// Writer acquires only `live.write()` (never `publisher`); readers acquire `publisher` then
-    /// `live.read()` only on the slow path after a revision change. Strict lock order prevents
-    /// deadlock by construction.
+    /// Strict lock hierarchy (acyclic by construction):
+    /// - Writer acquires only `live.write()`.
+    /// - `latest()` acquires only the leaf lock `latest.read()` (never blocks on `live` or
+    ///   `publisher`).
+    /// - `last_stats()` acquires only the leaf lock `last_stats.lock()`.
+    /// - `snapshot()` fast path checks `published_gen`, then acquires `latest.read()` and
+    ///   `last_stats.lock()` separately without touching `live` or `publisher`.
+    /// - `snapshot()` slow path acquires `publisher`, then `live.read()` (released before taking
+    ///   leaf locks), then `latest.write()` and `last_stats.lock()`.
     live: RwLock<Circuit>,
     publisher: Mutex<PublishedState>,
+    latest: RwLock<Option<CircuitSnapshot>>,
+    last_stats: Mutex<PublishStats>,
     /// Monotonic generation bumped by the writer whenever `live` changes. Starts at 1 while
     /// `published_gen` starts at 0 so the first read triggers lazy publication.
     live_gen: AtomicU64,
+    /// Generation of the snapshot stored in `latest`, updated with `Release` after `latest` is
+    /// written so any reader seeing `published_gen >= target_gen` sees that snapshot in `latest`.
+    published_gen: AtomicU64,
     /// Bumped on [`SnapshotStore::replace`] so a replaced circuit never reuses chunks or an
     /// interner from a diverged clone that happened to share `(lineage, build_id)`.
     replace_epoch: AtomicU64,
@@ -1456,11 +1466,13 @@ impl SnapshotStore {
             state: Arc::new(StoreState {
                 live: RwLock::new(circuit),
                 publisher: Mutex::new(PublishedState {
-                    published_gen: 0,
                     replace_epoch: 0,
                     publisher: SnapshotPublisher::new(),
                 }),
+                latest: RwLock::new(None),
+                last_stats: Mutex::new(PublishStats::default()),
                 live_gen: AtomicU64::new(1),
+                published_gen: AtomicU64::new(0),
                 replace_epoch: AtomicU64::new(0),
             }),
         }
@@ -1494,9 +1506,9 @@ impl SnapshotStore {
             .live
             .write()
             .expect("snapshot store circuit lock poisoned");
-        let before = (circuit.lineage, circuit.revision, circuit.build_id);
+        let before = (circuit.source_lineage, circuit.revision, circuit.build_id);
         circuit.update(doc, symbols, change);
-        let after = (circuit.lineage, circuit.revision, circuit.build_id);
+        let after = (circuit.source_lineage, circuit.revision, circuit.build_id);
         if before != after {
             self.state.live_gen.fetch_add(1, Ordering::Release);
         }
@@ -1538,20 +1550,16 @@ impl SnapshotStore {
         self.reader().snapshot()
     }
 
-    /// Returns the last already-published snapshot without triggering publication.
+    /// Returns the last already-published snapshot without blocking on the writer or triggering
+    /// publication.
     #[inline]
     pub fn latest(&self) -> Option<CircuitSnapshot> {
         self.reader().latest()
     }
 
-    /// Statistics from the most recent lazy publication.
+    /// Statistics from the most recent publication attempt.
     pub fn last_stats(&self) -> PublishStats {
-        let pub_state = self
-            .state
-            .publisher
-            .lock()
-            .expect("snapshot publisher lock poisoned");
-        pub_state.publisher.last_stats()
+        self.reader().last_stats()
     }
 }
 
@@ -1559,27 +1567,66 @@ impl SnapshotReader {
     /// Returns a consistent [`CircuitSnapshot`] for the current circuit revision.
     ///
     /// - If the circuit has not moved since the last publication, returns a cached `Arc` clone
-    ///   without touching the live `Circuit` lock and with zero allocations.
+    ///   without touching the live `Circuit` lock or the publisher mutex, and with zero
+    ///   allocations.
     /// - On the first read after a revision change, acquires a read lock on the live `Circuit`,
-    ///   publishes only dirty `4,096`-row chunks, caches the new snapshot, and returns it.
+    ///   publishes only dirty `4,096`-row chunks, updates the cached snapshot, and returns it.
     ///
     /// # Panics
     ///
-    /// Panics if the internal circuit or publisher lock was poisoned (never publishes a
-    /// potentially torn `Circuit` after a writer panic).
+    /// Panics if a slow-path publication encounters a poisoned circuit lock (never publishes a
+    /// potentially torn `Circuit` after a writer panic) or a poisoned internal lock. A cached
+    /// fast-path read returns the previously published intact snapshot without acquiring the
+    /// live lock.
     pub fn snapshot(&self) -> CircuitSnapshot {
         let target_gen = self.state.live_gen.load(Ordering::Acquire);
+
+        // Lock-light fast path: never touches `publisher` or `live`.
+        if self.state.published_gen.load(Ordering::Acquire) >= target_gen
+            && let Some(snap) = self
+                .state
+                .latest
+                .read()
+                .expect("snapshot latest lock poisoned")
+                .clone()
+        {
+            let total = snap.inner.total_chunks();
+            *self
+                .state
+                .last_stats
+                .lock()
+                .expect("snapshot stats lock poisoned") = PublishStats {
+                published: false,
+                total_chunks: total,
+                reused_chunks: total,
+                replaced_chunks: 0,
+                reused_interner: true,
+            };
+            return snap;
+        }
+
         let mut pub_state = self
             .state
             .publisher
             .lock()
             .expect("snapshot publisher lock poisoned");
 
-        if pub_state.published_gen >= target_gen
-            && let Some(snap) = pub_state.publisher.latest()
+        // Re-check after winning the publisher mutex: another reader may have published while we
+        // waited.
+        if self.state.published_gen.load(Ordering::Acquire) >= target_gen
+            && let Some(snap) = self
+                .state
+                .latest
+                .read()
+                .expect("snapshot latest lock poisoned")
+                .clone()
         {
             let total = snap.inner.total_chunks();
-            pub_state.publisher.last_stats = PublishStats {
+            *self
+                .state
+                .last_stats
+                .lock()
+                .expect("snapshot stats lock poisoned") = PublishStats {
                 published: false,
                 total_chunks: total,
                 reused_chunks: total,
@@ -1604,45 +1651,60 @@ impl SnapshotReader {
             pub_state.replace_epoch = cur_epoch;
         }
 
-        let snap = if pub_state.published_gen >= cur_gen
+        let (snap, stats) = if self.state.published_gen.load(Ordering::Acquire) >= cur_gen
             && let Some(existing) = pub_state.publisher.latest()
         {
             let total = existing.inner.total_chunks();
-            pub_state.publisher.last_stats = PublishStats {
-                published: false,
-                total_chunks: total,
-                reused_chunks: total,
-                replaced_chunks: 0,
-                reused_interner: true,
-            };
-            existing
+            (
+                existing,
+                PublishStats {
+                    published: false,
+                    total_chunks: total,
+                    reused_chunks: total,
+                    replaced_chunks: 0,
+                    reused_interner: true,
+                },
+            )
         } else {
             let published = pub_state.publisher.publish(&circuit);
-            pub_state.published_gen = cur_gen;
-            published
+            let stats = pub_state.publisher.last_stats();
+            (published, stats)
         };
         drop(circuit);
+
+        // Publish into the leaf `latest` slot BEFORE releasing `published_gen` so any reader
+        // observing `published_gen >= cur_gen` is guaranteed to find this snapshot in `latest`.
+        *self
+            .state
+            .latest
+            .write()
+            .expect("snapshot latest lock poisoned") = Some(snap.clone());
+        *self
+            .state
+            .last_stats
+            .lock()
+            .expect("snapshot stats lock poisoned") = stats;
+        self.state.published_gen.store(cur_gen, Ordering::Release);
         snap
     }
 
-    /// Returns the most recently published snapshot without blocking on the writer or publishing.
+    /// Returns the most recently published snapshot without triggering publication and without
+    /// waiting on `live` or the slow-path publisher mutex.
     pub fn latest(&self) -> Option<CircuitSnapshot> {
-        let pub_state = self
-            .state
-            .publisher
-            .lock()
-            .expect("snapshot publisher lock poisoned");
-        pub_state.publisher.latest()
+        self.state
+            .latest
+            .read()
+            .expect("snapshot latest lock poisoned")
+            .clone()
     }
 
     /// Statistics from the most recent publication attempt.
     pub fn last_stats(&self) -> PublishStats {
-        let pub_state = self
+        *self
             .state
-            .publisher
+            .last_stats
             .lock()
-            .expect("snapshot publisher lock poisoned");
-        pub_state.publisher.last_stats()
+            .expect("snapshot stats lock poisoned")
     }
 }
 
@@ -1776,6 +1838,7 @@ mod tests {
             assert_eq!(snap.part_value(row), circuit.part_value(row));
             assert_eq!(snap.part_symbol(row), circuit.part_symbol(row));
             assert_eq!(snap.part_symbol_class(row), circuit.part_symbol_class(row));
+            assert_eq!(snap.part_body(row), circuit.part_bodies[row.index()]);
 
             let snap_pins: Vec<PinRow> = snap.part_pin_rows(row).collect();
             let circ_pins: Vec<PinRow> = circuit.part_pin_rows(row).collect();
@@ -1856,6 +1919,7 @@ mod tests {
             assert_eq!(snap.part_value(sr), rebuilt.part_value(rr));
             assert_eq!(snap.part_symbol(sr), rebuilt.part_symbol(rr));
             assert_eq!(snap.part_symbol_class(sr), rebuilt.part_symbol_class(rr));
+            assert_eq!(snap.part_body(sr), rebuilt.part_bodies[rr.index()]);
 
             let s_pins: Vec<PinRow> = snap.part_pin_rows(sr).collect();
             let r_pins: Vec<PinRow> = rebuilt.part_pin_rows(rr).collect();
@@ -2967,6 +3031,89 @@ mod tests {
                 .collect();
             assert_eq!(nets_a, nets_b);
 
+            // Compare part metadata and `part_body` across mapped parts.
+            let mut part_summary_a: BTreeMap<PartId, _> = BTreeMap::new();
+            for row in snap_a.part_rows() {
+                let pid = snap_a.part_id(row);
+                let pins: Vec<_> = snap_a
+                    .part_pin_rows(row)
+                    .map(|pr| {
+                        (
+                            snap_a.pin_index(pr),
+                            snap_a.pin_position(pr),
+                            snap_a.net_key(snap_a.pin_net_row(pr)).clone(),
+                        )
+                    })
+                    .collect();
+                part_summary_a.insert(
+                    pid,
+                    (
+                        snap_a.part_designator(row).to_owned(),
+                        snap_a.part_value(row).to_owned(),
+                        snap_a.part_symbol(row),
+                        snap_a.part_symbol_class(row),
+                        snap_a.part_body(row),
+                        pins,
+                    ),
+                );
+            }
+            let mut part_summary_b: BTreeMap<PartId, _> = BTreeMap::new();
+            for row in snap_b.part_rows() {
+                let mapped_pid = part_map[&snap_b.part_id(row)];
+                let pins: Vec<_> = snap_b
+                    .part_pin_rows(row)
+                    .map(|pr| {
+                        (
+                            snap_b.pin_index(pr),
+                            snap_b.pin_position(pr),
+                            remap_key(
+                                snap_b.net_key(snap_b.pin_net_row(pr)),
+                                &part_map,
+                                &wire_map,
+                            ),
+                        )
+                    })
+                    .collect();
+                part_summary_b.insert(
+                    mapped_pid,
+                    (
+                        snap_b.part_designator(row).to_owned(),
+                        snap_b.part_value(row).to_owned(),
+                        snap_b.part_symbol(row),
+                        snap_b.part_symbol_class(row),
+                        snap_b.part_body(row),
+                        pins,
+                    ),
+                );
+            }
+            assert_eq!(part_summary_a, part_summary_b);
+
+            // Compare ordered `nets_by_name` lookups for every display name and candidate name.
+            let mut names_to_check: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            for r in snap_a.net_rows() {
+                let disp = snap_a.net_display_name(r);
+                if !disp.starts_with("N(wire:") {
+                    names_to_check.insert(disp.to_owned());
+                }
+                for cand in snap_a.net_candidate_names(r) {
+                    names_to_check.insert(cand.to_owned());
+                }
+            }
+            for name in &names_to_check {
+                let by_name_a: Vec<CircuitKey> = snap_a
+                    .nets_by_name(name)
+                    .iter()
+                    .map(|&r| snap_a.net_key(r).clone())
+                    .collect();
+                let by_name_b: Vec<CircuitKey> = snap_b
+                    .nets_by_name(name)
+                    .iter()
+                    .map(|&r| remap_key(snap_b.net_key(r), &part_map, &wire_map))
+                    .collect();
+                assert_eq!(by_name_a, by_name_b, "nets_by_name mismatch for {name:?}");
+            }
+
             // Compare all findings (Tier 0, Tier 1, All) with remapped id-bearing handles.
             assert_eq!(
                 snap_a.tier0_findings().to_vec(),
@@ -3134,5 +3281,119 @@ mod tests {
         assert!(publisher.is_stale(&circuit));
         let standalone = CircuitSnapshot::from_circuit(&circuit);
         assert_snapshot_equals_circuit(&standalone, &circuit);
+    }
+
+    #[test]
+    fn preview_derived_circuit_snapshot_rejects_live_doc_and_matches_fork() {
+        let symbols = SymbolLibrary::builtin();
+        let mut live = Doc::new();
+        let r1 = place_resistor(&mut live, &symbols, pt(0, 0), "R1", "1k");
+        let base_circuit = Circuit::build(&live, &symbols);
+
+        // Fork `live`, apply `PREVIEW` on the fork via `update_preview`, and independently apply
+        // `LIVE` on `live` at the exact same next revision.
+        let mut fork = live.fork();
+        let c_preview = fork
+            .apply(Command::SetText {
+                item: ItemId::Part(r1),
+                field: TextField::Value,
+                text: Arc::from("PREVIEW"),
+            })
+            .unwrap();
+        let mut preview_circuit = base_circuit;
+        assert!(preview_circuit.update_preview(&fork, &symbols, &c_preview));
+
+        live.apply(Command::SetText {
+            item: ItemId::Part(r1),
+            field: TextField::Value,
+            text: Arc::from("LIVE"),
+        })
+        .unwrap();
+        assert_eq!(live.revision(), fork.revision());
+        assert_ne!(live.lineage(), fork.lineage());
+
+        // Every snapshot entry point must record the fork's actual lineage (rejecting `live` and
+        // matching `fork` under CD18).
+        let snap_from = CircuitSnapshot::from_circuit(&preview_circuit);
+        assert_eq!(
+            snap_from.part_value(snap_from.part_row(r1).unwrap()),
+            "PREVIEW"
+        );
+        assert!(snap_from.check_fresh(&live).is_err());
+        assert!(snap_from.check_fresh(&fork).is_ok());
+
+        let mut pub_direct = SnapshotPublisher::new();
+        let snap_pub = pub_direct.publish(&preview_circuit);
+        assert!(snap_pub.check_fresh(&live).is_err());
+        assert!(snap_pub.check_fresh(&fork).is_ok());
+
+        let store_new = SnapshotStore::new(preview_circuit.clone());
+        let snap_new = store_new.snapshot();
+        assert!(snap_new.check_fresh(&live).is_err());
+        assert!(snap_new.check_fresh(&fork).is_ok());
+
+        let store_rep = SnapshotStore::build(&live, &symbols);
+        let snap_live = store_rep.snapshot();
+        assert!(snap_live.check_fresh(&live).is_ok());
+        store_rep.replace(preview_circuit);
+        let snap_rep = store_rep.snapshot();
+        assert_eq!(
+            snap_rep.part_value(snap_rep.part_row(r1).unwrap()),
+            "PREVIEW"
+        );
+        assert!(snap_rep.check_fresh(&live).is_err());
+        assert!(snap_rep.check_fresh(&fork).is_ok());
+    }
+
+    #[test]
+    fn latest_never_blocks_while_slow_snapshot_waits_for_writer() {
+        let symbols = SymbolLibrary::builtin();
+        let mut doc = Doc::new();
+        let r1 = place_resistor(&mut doc, &symbols, pt(0, 0), "R1", "1k");
+        let store = SnapshotStore::build(&doc, &symbols);
+        let reader = store.reader();
+
+        // Publish initial snapshot into `latest`.
+        let snap1 = reader.snapshot();
+        assert_eq!(snap1.revision(), doc.revision());
+
+        // Hold the writer lock (`live.write()`) and bump `live_gen` so a slow-path `snapshot()`
+        // thread acquires `publisher` and blocks waiting for `live.read()`.
+        let write_guard = store.state.live.write().expect("live write lock");
+        store.state.live_gen.fetch_add(1, Ordering::Release);
+
+        let slow_entered = Arc::new(Barrier::new(2));
+        let slow_entered_c = Arc::clone(&slow_entered);
+        let slow_reader = store.reader();
+        let slow_handle = thread::spawn(move || {
+            slow_entered_c.wait();
+            slow_reader.snapshot()
+        });
+        slow_entered.wait();
+
+        // Spin briefly until the slow thread holds `publisher` (so `try_lock` fails), proving
+        // the slow thread is blocked inside `snapshot()` waiting on `write_guard`.
+        for _ in 0..10_000 {
+            if store.state.publisher.try_lock().is_err() {
+                break;
+            }
+            thread::yield_now();
+        }
+        assert!(
+            store.state.publisher.try_lock().is_err(),
+            "expected slow-path reader to hold publisher mutex while waiting on writer"
+        );
+
+        // `latest()` MUST return immediately without touching `live` or `publisher`!
+        let latest_while_blocked = reader.latest().expect("previously published snapshot");
+        assert!(latest_while_blocked.ptr_eq(&snap1));
+        assert_eq!(
+            latest_while_blocked.part_value(latest_while_blocked.part_row(r1).unwrap()),
+            "1k"
+        );
+
+        drop(write_guard);
+        let snap2 = slow_handle.join().expect("slow reader completes");
+        assert_eq!(snap2.revision(), doc.revision());
     }
 }

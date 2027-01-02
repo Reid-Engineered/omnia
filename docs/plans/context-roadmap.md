@@ -372,7 +372,8 @@ journal and the views, so that sim S1.2 can start.
 ### C5.1 Snapshots · done
 - Lane: circuit · Depends: C1.8, and A3.1 or A4.1 · Read: section 11.3
 - Owns: `crates/omnia-circuit/src/snapshot.rs`, `crates/omnia-circuit/src/lib.rs` (exports),
-  and `crates/omnia-circuit/tests/alloc_snapshot.rs`
+  `crates/omnia-circuit/src/{graph.rs,update.rs}` (`source_lineage` field), and
+  `crates/omnia-circuit/tests/alloc_snapshot.rs`
 - Do: chunked copy-on-write publication on first read after a revision change.
 - Done when: CINV6 still holds for `apply`; a reader on another thread sees one consistent
   revision.
@@ -1708,3 +1709,14 @@ evidence, and finding handles); updated `context-plan.md` §11.3/§12 (`Snapshot
 contract) and `C5.1`'s `Owns` line. Re-verified locally with `9/9` `snapshot` tests, `2/2`
 `alloc_snapshot` tests, `4/4` doc-tests, `fmt`, both `clippy` commands, `cargo deny check`, wiki
 `35/35`, and `git diff --check`.
+Round-2 review follow-up (2027-01-02, reviewer `gpt-6.2-sol` on PR #435): added `pub(crate)
+source_lineage: DocLineage` on `Circuit` (`graph.rs`, `update.rs`) so snapshots published through
+any entry point (`from_circuit`, `SnapshotPublisher::publish`, `SnapshotStore::new`/`replace`)
+carry the actual lineage of the `Doc` that produced the state (rejecting `live` and matching
+`fork` for preview-derived circuits under `CD18`); added `part_body` to `CINV2`/`CINV3` and
+ordered `nets_by_name` to `CINV3`; split `latest` into a leaf `RwLock` + `published_gen` atomic
+so `latest()` never blocks behind a writer or slow-path `snapshot()`, and tightened `snapshot()`
+poison docs. Added regression tests `preview_derived_circuit_snapshot_rejects_live_doc_and_matches_fork`
+and `latest_never_blocks_while_slow_snapshot_waits_for_writer`. Re-verified locally with `11/11`
+`snapshot` tests, `2/2` `alloc_snapshot` tests, `6/6` `alloc_circuit` tests, `4/4` doc-tests,
+`fmt`, both `clippy` commands, `cargo deny check`, wiki `35/35`, and `git diff --check`.

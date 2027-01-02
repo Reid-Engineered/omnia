@@ -1146,8 +1146,12 @@ ranges that may straddle a chunk boundary), `SnapshotPublisher` publishes lazily
 by pointer-sharing every clean chunk and replacing only dirty chunks, and `SnapshotStore` /
 `SnapshotReader` pair a live `Circuit` on the writer side with `Send + Sync` readers on other
 threads so `SnapshotStore::update` never publishes and keeps its `CINV6` zero-allocation proof
-while readers always observe one consistent committed revision (never `update_preview` forks;
-poisoned locks panic rather than publishing torn state).
+while readers always observe one consistent revision. `Circuit` records `pub(crate)
+source_lineage: DocLineage` (`graph.rs`, `update.rs`) so snapshots published from any entry point
+always carry the actual lineage of the `Doc` that supplied the content (never accepting a live
+document as fresh for a preview-fork circuit under `CD18`). `SnapshotReader::latest()` reads a
+separate leaf `RwLock` so it never blocks behind a writer or slow-path publication; slow-path
+publication propagates a poisoned circuit lock rather than publishing torn state.
 
 ### 11.4 Transport
 
@@ -1437,7 +1441,7 @@ impl SnapshotPublisher {
     pub const fn last_stats(&self) -> PublishStats;
     pub fn reset(&mut self);                                                     // required before switching to a diverged Circuit clone
 }
-pub struct SnapshotStore { /* Send + Sync live Circuit owner; update() never publishes (CINV6); tracks live same-lineage Circuit::update transitions only (no update_preview); propagates lock poison */ }
+pub struct SnapshotStore { /* Send + Sync live Circuit owner; update() never publishes (CINV6); slow-path publish propagates lock poison */ }
 impl SnapshotStore {
     pub fn new(circuit: Circuit) -> Self;
     pub fn build(doc: &Doc, symbols: &SymbolLibrary) -> Self;
@@ -1450,8 +1454,8 @@ impl SnapshotStore {
 }
 pub struct SnapshotReader { /* Clone + Send + Sync cross-thread reader handle */ }
 impl SnapshotReader {
-    pub fn snapshot(&self) -> CircuitSnapshot;                                   // lazy CoW publish on first read after revision move
-    pub fn latest(&self) -> Option<CircuitSnapshot>;
+    pub fn snapshot(&self) -> CircuitSnapshot;                                   // lazy CoW publish on first read after revision move; fast path returns cached intact snapshot without live lock
+    pub fn latest(&self) -> Option<CircuitSnapshot>;                             // leaf lock only; never blocks behind writer or slow-path publish
     pub fn last_stats(&self) -> PublishStats;
 }
 
