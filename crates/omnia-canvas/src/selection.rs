@@ -180,6 +180,21 @@ impl Selection {
         true
     }
 
+    /// Removes `item` from the selection if present. Returns whether it was removed.
+    pub fn remove(&mut self, item: ItemId) -> bool {
+        let key = item_sort_key(item);
+        match self
+            .items
+            .binary_search_by_key(&key, |&existing| item_sort_key(existing))
+        {
+            Ok(idx) => {
+                self.items.remove(idx);
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
     /// Toggles `item` in the selection (Shift-click). Always changes the selection.
     pub fn toggle(&mut self, item: ItemId) -> bool {
         let key = item_sort_key(item);
@@ -299,6 +314,17 @@ impl RubberBand {
     /// Whether this band belongs to an active pointer drag that holds pointer capture.
     pub fn is_pointer_drag(&self) -> bool {
         !self.preview
+    }
+
+    /// Resolves the final normalised world rectangle and mode if the band was dragged at
+    /// `screen`/`world`, matching [`SelectionState::mouse_up`].
+    pub fn resolved_at(&self, screen: Point<f64>, world: Pt) -> Option<(Rect, SelectMode)> {
+        let mut band = *self;
+        if screen != band.anchor_screen || world != band.anchor {
+            band.current = world;
+            band.dragged = true;
+        }
+        band.dragged.then(|| (band.world_rect(), band.mode))
     }
 }
 
@@ -455,6 +481,11 @@ impl SelectionState {
 
     pub fn clear_selection(&mut self) -> bool {
         self.selection.clear()
+    }
+
+    /// Removes a single item from the selection without affecting hover or rubber band.
+    pub fn remove_from_selection(&mut self, item: ItemId) -> bool {
+        self.selection.remove(item)
     }
 
     pub fn select_all(&mut self, doc: &Doc) -> bool {
@@ -638,29 +669,21 @@ impl SelectionState {
         if !self.is_rubber_banding() {
             return SelectionUpdate::default();
         }
-        let Some(mut band) = self.rubber_band.take() else {
+        let Some(band) = self.rubber_band.take() else {
             return SelectionUpdate::default();
         };
         let screen = to_f64(event.position);
         let world = camera.screen_to_world(screen);
-        if screen != band.anchor_screen || world != band.anchor {
-            band.current = world;
-            band.dragged = true;
-        }
+        let resolved = band.resolved_at(screen, world);
         let additive = event.modifiers.shift;
         let mut update = SelectionUpdate {
-            visual_changed: band.is_visible(),
+            visual_changed: band.is_visible() || resolved.is_some(),
             ended_drag: true,
             ..Default::default()
         };
 
-        if !band.dragged {
-            if !additive && self.selection.clear() {
-                update.selection_changed = true;
-                update.visual_changed = true;
-            }
-        } else {
-            query_rubber_band(doc, band.world_rect(), band.mode, &mut self.scratch);
+        if let Some((world_rect, mode)) = resolved {
+            query_rubber_band(doc, world_rect, mode, &mut self.scratch);
             if self.net_labels_hidden {
                 self.scratch
                     .retain(|item| !matches!(item, ItemId::Label(_)));
@@ -674,6 +697,9 @@ impl SelectionState {
                 update.selection_changed = true;
                 update.visual_changed = true;
             }
+        } else if !additive && self.selection.clear() {
+            update.selection_changed = true;
+            update.visual_changed = true;
         }
 
         // Refresh hover under the release position so the cursor immediately reflects what is beneath it.
