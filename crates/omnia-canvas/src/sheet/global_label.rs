@@ -35,6 +35,7 @@ fn char_advance_factor(ch: char) -> f64 {
         'w' => 0.85,
         'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 0.36,
         'A'..='Z' => 0.74,
+        c if !c.is_ascii() => 1.1,
         _ => FALLBACK_CHAR_W_PX / super::text::NET_LABEL_PX,
     }
 }

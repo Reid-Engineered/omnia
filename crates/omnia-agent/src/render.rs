@@ -882,6 +882,7 @@ fn est_global_label_text_width_px(text: &str, font_px: f64) -> f64 {
                 'w' => 0.85,
                 'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 0.36,
                 'A'..='Z' => 0.74,
+                c if !c.is_ascii() => 1.1,
                 _ => 0.62,
             };
             factor * font_px
@@ -2254,11 +2255,11 @@ mod tests {
         let scaled_h = scaled_geom.body_rect.3 - scaled_geom.body_rect.1;
         assert!((scaled_h - base_h * 1.5).abs() < 1e-6);
 
-        // Long wide-glyph labels ('W' ~0.96 em, 'm' ~0.888 em in Inter Medium) at 200% scale must
-        // fit comfortably inside both their polygon body and emitted SVG viewBox.
+        // Long wide-glyph labels ('W' ~0.96 em, 'm' ~0.888 em, 'Æ' ~1.003 em in Inter Medium) at
+        // 200% scale must fit comfortably inside both their polygon body and emitted SVG viewBox.
         let wide_scale = omnia_doc::GlobalLabelScale::from_percent(200).unwrap();
         let font_200 = SECONDARY_LABEL_PX * 2.0;
-        for (ch, actual_em) in [('W', 0.96_f64), ('m', 0.888_f64)] {
+        for (ch, actual_em) in [('W', 0.96_f64), ('m', 0.888_f64), ('Æ', 1.003_f64)] {
             let wide_text = ch.to_string().repeat(50);
             let mut wide_doc = Doc::new();
             let wc = wide_doc

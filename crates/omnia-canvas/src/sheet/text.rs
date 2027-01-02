@@ -6964,82 +6964,154 @@ mod tests {
     }
 
     /// Wide 200% global label extending into the viewport from off-screen left at 40% zoom must
-    /// not be culled on a cold cache before shaping.
-    #[test]
-    fn cold_cache_wide_scaled_global_label_extending_into_viewport_is_not_culled() {
+    /// be pre-shaped and kept (not culled on a cold cache) through the real windowed path.
+    #[gpui::test]
+    fn cold_cache_wide_scaled_global_label_extending_into_viewport_is_not_culled(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::{Context, IntoElement, Render};
+
         let mut doc = Doc::new();
         let wide_text = "W".repeat(50);
         let vp = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
         let cam_40 = Camera::new(Pt::ZERO, 0.4, vp);
-        // Place anchor 400 logical px left of the viewport's left edge.
-        let anchor_world = cam_40.screen_to_world(point(-400.0, 300.0));
-        let change = doc
-            .apply(omnia_doc::Command::AddGlobalLabel {
-                at: anchor_world,
-                text: wide_text.into(),
-                shape: omnia_doc::GlobalLabelShape::Passive,
-                orient: Orient::IDENTITY,
+        // Place one anchor 250 logical px left of the viewport so its shaped 200% flag extends
+        // into the viewport (under both Inter Medium and GPUI's TestTextSystem), and a second
+        // far off-screen so conservative culling skips it without shaping.
+        let near_anchor = cam_40.screen_to_world(point(-250.0, 300.0));
+        let far_anchor = cam_40.screen_to_world(point(-2000.0, 300.0));
+        let add_scaled = |doc: &mut Doc, at: Pt| {
+            let change = doc
+                .apply(omnia_doc::Command::AddGlobalLabel {
+                    at,
+                    text: wide_text.as_str().into(),
+                    shape: omnia_doc::GlobalLabelShape::Passive,
+                    orient: Orient::IDENTITY,
+                })
+                .unwrap();
+            let ItemId::Label(id) = change.added[0] else {
+                panic!("expected label");
+            };
+            doc.apply(omnia_doc::Command::SetLabelKind {
+                label: id,
+                kind: omnia_doc::LabelKind::Global {
+                    shape: omnia_doc::GlobalLabelShape::Passive,
+                    orient: Orient::IDENTITY,
+                    scale: omnia_doc::GlobalLabelScale::from_percent(200).unwrap(),
+                },
             })
             .unwrap();
-        let ItemId::Label(id) = change.added[0] else {
-            panic!("expected label");
+            id
         };
-        doc.apply(omnia_doc::Command::SetLabelKind {
-            label: id,
-            kind: omnia_doc::LabelKind::Global {
-                shape: omnia_doc::GlobalLabelShape::Passive,
-                orient: Orient::IDENTITY,
-                scale: omnia_doc::GlobalLabelScale::from_percent(200).unwrap(),
-            },
-        })
-        .unwrap();
+        let near_id = add_scaled(&mut doc, near_anchor);
+        let far_id = add_scaled(&mut doc, far_anchor);
 
-        let mut cache = TextCache::new();
-        cache.sync(&doc);
-        let labels = [ItemId::Label(id)];
-        let ink = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink);
-        let ink2 = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink_secondary);
-        let frame = TextFrame {
-            doc: &doc,
-            parts: &[],
-            labels: &labels,
-            hidden: &[],
-            hidden_part_label: None,
-            reserved_follow_labels: 0,
-            layers: LayerVisibility::ALL,
-            camera: &cam_40,
-            viewport: vp,
-            scale_factor: 1.0,
-            ink,
-            ink_secondary: ink2,
-            theme: &omnia_theme::GRAPHITE,
-        };
-        let buckets = Buckets {
-            part: FontBucket::from_logical(PART_LABEL_PX * cam_40.zoom()),
-            net: FontBucket::from_logical(NET_LABEL_PX * cam_40.zoom()),
-            pin: pin_number_bucket(&cam_40),
-        };
-        assert!(
-            buckets.net.is_none(),
-            "local net labels hide at 40% zoom (5.2 px < 6.5 px)"
-        );
-        // Expanded query area must reach 400 px left of the viewport to find the anchor.
-        let query_area = cache
-            .expanded_query_area(&cam_40, buckets)
-            .expect("200% global label expands query area at 40% zoom");
-        assert!(
-            query_area.min.x <= anchor_world.x,
-            "query min.x {} must include off-left anchor {}",
-            query_area.min.x,
-            anchor_world.x
-        );
-        cache.collect_candidates(&frame, buckets, None, &());
-        assert!(
-            cache
-                .candidates
-                .iter()
-                .any(|c| c.kind == LabelKind::NetLabel && c.id == id.0),
-            "wide 200% global label extending into viewport must survive cold-cache culling"
-        );
+        let doc = std::rc::Rc::new(doc);
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ran_paint = ran.clone();
+
+        let (_, cx) = cx.add_window_view(|_, _| {
+            struct Host {
+                doc: std::rc::Rc<Doc>,
+                cam_40: Camera,
+                vp: Bounds<Pixels>,
+                near_anchor: Pt,
+                near_id: LabelId,
+                far_id: LabelId,
+                ran: std::rc::Rc<std::cell::Cell<bool>>,
+            }
+            impl Render for Host {
+                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                    let doc = self.doc.clone();
+                    let cam_40 = self.cam_40.clone();
+                    let vp = self.vp;
+                    let near_anchor = self.near_anchor;
+                    let near_id = self.near_id;
+                    let far_id = self.far_id;
+                    let ran = self.ran.clone();
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let mut cache = TextCache::new();
+                            cache.sync(&doc);
+                            let labels = [ItemId::Label(near_id), ItemId::Label(far_id)];
+                            let ink = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink);
+                            let ink2 =
+                                crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink_secondary);
+                            let frame = TextFrame {
+                                doc: &doc,
+                                parts: &[],
+                                labels: &labels,
+                                hidden: &[],
+                                hidden_part_label: None,
+                                reserved_follow_labels: 0,
+                                layers: LayerVisibility::ALL,
+                                camera: &cam_40,
+                                viewport: vp,
+                                scale_factor: 1.0,
+                                ink,
+                                ink_secondary: ink2,
+                                theme: &omnia_theme::GRAPHITE,
+                            };
+                            let buckets = Buckets {
+                                part: FontBucket::from_logical(PART_LABEL_PX * cam_40.zoom()),
+                                net: FontBucket::from_logical(NET_LABEL_PX * cam_40.zoom()),
+                                pin: pin_number_bucket(&cam_40),
+                            };
+                            assert!(
+                                buckets.net.is_none(),
+                                "local net labels hide at 40% zoom (5.2 px < 6.5 px)"
+                            );
+                            let query_area = cache
+                                .expanded_query_area(&cam_40, buckets)
+                                .expect("200% global label expands query area at 40% zoom");
+                            assert!(
+                                query_area.min.x <= near_anchor.x,
+                                "query min.x {} must include off-left anchor {}",
+                                query_area.min.x,
+                                near_anchor.x
+                            );
+                            assert!(cache.label_lines[near_id.0 as usize].line.is_none());
+                            assert!(cache.label_lines[far_id.0 as usize].line.is_none());
+                            cache.collect_candidates(&frame, buckets, Some(window), &());
+                            assert!(
+                                cache.label_lines[near_id.0 as usize].line.is_some(),
+                                "windowed cold-cache collection must pre-shape the straddling wide global label"
+                            );
+                            assert!(
+                                cache.label_lines[far_id.0 as usize].line.is_none(),
+                                "far off-screen global label must be culled before shaping"
+                            );
+                            assert!(
+                                cache
+                                    .candidates
+                                    .iter()
+                                    .any(|c| c.kind == LabelKind::NetLabel && c.id == near_id.0),
+                                "wide 200% global label extending into viewport must survive cold-cache culling"
+                            );
+                            assert!(
+                                !cache
+                                    .candidates
+                                    .iter()
+                                    .any(|c| c.kind == LabelKind::NetLabel && c.id == far_id.0),
+                                "far off-screen global label must not enter candidates"
+                            );
+                            ran.set(true);
+                        },
+                    )
+                }
+            }
+            Host {
+                doc,
+                cam_40,
+                vp,
+                near_anchor,
+                near_id,
+                far_id,
+                ran: ran_paint,
+            }
+        });
+        cx.run_until_parked();
+        assert!(ran.get(), "windowed paint callback must execute");
     }
 }
