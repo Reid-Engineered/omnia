@@ -31,9 +31,10 @@ pub(crate) const FALLBACK_DESCENT_PX: f64 = 3.0;
 #[inline]
 fn char_advance_factor(ch: char) -> f64 {
     match ch {
-        'W' | 'M' | '@' | '%' | '#' | '&' => 1.0,
+        'W' | 'M' | 'm' | '@' | '%' | '#' | '&' => 1.0,
+        'w' => 0.85,
         'i' | 'l' | 'I' | '1' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 0.36,
-        'A'..='Z' | 'm' | 'w' => 0.74,
+        'A'..='Z' => 0.74,
         _ => FALLBACK_CHAR_W_PX / super::text::NET_LABEL_PX,
     }
 }

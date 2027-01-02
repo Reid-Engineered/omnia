@@ -1907,14 +1907,49 @@ impl TextCache {
             else {
                 return;
             };
-            let m = line_metrics(
-                self.label_lines.get(label_id.0 as usize),
-                &label.text,
-                bucket,
-            );
+            let cached = self
+                .label_lines
+                .get(label_id.0 as usize)
+                .is_some_and(|s| s.line.is_some());
+            if let Some(window) = window
+                && !cached
+            {
+                let cm = conservative_metrics(
+                    self.label_lines.get(label_id.0 as usize),
+                    &label.text,
+                    bucket,
+                );
+                let conservative_layout = super::global_label::GlobalLabelLayout::compute(
+                    label.at,
+                    (cm.width, cm.ascent, cm.descent),
+                    shape,
+                    orient,
+                    scale,
+                    frame.camera,
+                );
+                if !conservative_layout.intersects_viewport(frame.viewport) {
+                    return;
+                }
+                self.ensure_label_slot_shaped(label_id, frame.ink, window, scope);
+            }
+            let metrics = if let Some(line) = self
+                .label_lines
+                .get(label_id.0 as usize)
+                .and_then(|s| s.line.as_ref())
+            {
+                let m = metrics_from_shaped(line, bucket);
+                (m.width, m.ascent, m.descent)
+            } else {
+                let eff_zoom = frame.camera.zoom() * scale.factor();
+                (
+                    super::global_label::estimate_text_width_px(&label.text, eff_zoom),
+                    super::global_label::FALLBACK_ASCENT_PX * eff_zoom,
+                    super::global_label::FALLBACK_DESCENT_PX * eff_zoom,
+                )
+            };
             let layout = super::global_label::GlobalLabelLayout::compute(
                 label.at,
-                (m.width, m.ascent, m.descent),
+                metrics,
                 shape,
                 orient,
                 scale,
@@ -6925,6 +6960,86 @@ mod tests {
         assert_eq!(
             cache.hit_test_global_label(&doc, &cam_40, large_40.center(), LayerVisibility::ALL),
             Some(large_id)
+        );
+    }
+
+    /// Wide 200% global label extending into the viewport from off-screen left at 40% zoom must
+    /// not be culled on a cold cache before shaping.
+    #[test]
+    fn cold_cache_wide_scaled_global_label_extending_into_viewport_is_not_culled() {
+        let mut doc = Doc::new();
+        let wide_text = "W".repeat(50);
+        let vp = Bounds::new(point(px(0.0), px(0.0)), size(px(800.0), px(600.0)));
+        let cam_40 = Camera::new(Pt::ZERO, 0.4, vp);
+        // Place anchor 400 logical px left of the viewport's left edge.
+        let anchor_world = cam_40.screen_to_world(point(-400.0, 300.0));
+        let change = doc
+            .apply(omnia_doc::Command::AddGlobalLabel {
+                at: anchor_world,
+                text: wide_text.into(),
+                shape: omnia_doc::GlobalLabelShape::Passive,
+                orient: Orient::IDENTITY,
+            })
+            .unwrap();
+        let ItemId::Label(id) = change.added[0] else {
+            panic!("expected label");
+        };
+        doc.apply(omnia_doc::Command::SetLabelKind {
+            label: id,
+            kind: omnia_doc::LabelKind::Global {
+                shape: omnia_doc::GlobalLabelShape::Passive,
+                orient: Orient::IDENTITY,
+                scale: omnia_doc::GlobalLabelScale::from_percent(200).unwrap(),
+            },
+        })
+        .unwrap();
+
+        let mut cache = TextCache::new();
+        cache.sync(&doc);
+        let labels = [ItemId::Label(id)];
+        let ink = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink);
+        let ink2 = crate::sheet::gpui_color(omnia_theme::GRAPHITE.stage_ink_secondary);
+        let frame = TextFrame {
+            doc: &doc,
+            parts: &[],
+            labels: &labels,
+            hidden: &[],
+            hidden_part_label: None,
+            reserved_follow_labels: 0,
+            layers: LayerVisibility::ALL,
+            camera: &cam_40,
+            viewport: vp,
+            scale_factor: 1.0,
+            ink,
+            ink_secondary: ink2,
+            theme: &omnia_theme::GRAPHITE,
+        };
+        let buckets = Buckets {
+            part: FontBucket::from_logical(PART_LABEL_PX * cam_40.zoom()),
+            net: FontBucket::from_logical(NET_LABEL_PX * cam_40.zoom()),
+            pin: pin_number_bucket(&cam_40),
+        };
+        assert!(
+            buckets.net.is_none(),
+            "local net labels hide at 40% zoom (5.2 px < 6.5 px)"
+        );
+        // Expanded query area must reach 400 px left of the viewport to find the anchor.
+        let query_area = cache
+            .expanded_query_area(&cam_40, buckets)
+            .expect("200% global label expands query area at 40% zoom");
+        assert!(
+            query_area.min.x <= anchor_world.x,
+            "query min.x {} must include off-left anchor {}",
+            query_area.min.x,
+            anchor_world.x
+        );
+        cache.collect_candidates(&frame, buckets, None, &());
+        assert!(
+            cache
+                .candidates
+                .iter()
+                .any(|c| c.kind == LabelKind::NetLabel && c.id == id.0),
+            "wide 200% global label extending into viewport must survive cold-cache culling"
         );
     }
 }
