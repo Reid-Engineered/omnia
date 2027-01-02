@@ -222,10 +222,10 @@ fn perform(doc: &mut Doc, symbols: &SymbolLibrary, op: &Op) -> Option<Change> {
             orient,
         } => {
             let kind = if *global {
-                omnia_doc::LabelKind::Global {
-                    shape: omnia_doc::GlobalLabelShape::ALL[*shape],
-                    orient: Orient::ALL[*orient],
-                }
+                omnia_doc::LabelKind::global(
+                    omnia_doc::GlobalLabelShape::ALL[*shape],
+                    Orient::ALL[*orient],
+                )
             } else {
                 omnia_doc::LabelKind::Local
             };

@@ -296,7 +296,15 @@ pub(super) fn paint_follow_preview(
             }
             paint_junction_dots(data.preview_junctions, full_ink, params, window, cx);
             if !is_refused {
-                for &(_, moved_at) in data.plan_labels_sorted {
+                for &(id, moved_at) in data.plan_labels_sorted {
+                    if params.text_cache.is_some()
+                        && params
+                            .doc
+                            .label_kind(id)
+                            .is_some_and(omnia_doc::LabelKind::is_global)
+                    {
+                        continue;
+                    }
                     paint_ghost_label_fg(
                         GhostLabel {
                             at: moved_at,
@@ -316,6 +324,11 @@ pub(super) fn paint_follow_preview(
                         .plan_labels_sorted
                         .binary_search_by_key(&id.0, |(lid, _)| lid.0)
                         .is_err())
+                    && !(params.text_cache.is_some()
+                        && params
+                            .doc
+                            .label_kind(id)
+                            .is_some_and(omnia_doc::LabelKind::is_global))
                     && let Some(label) = params.doc.label(id)
                     && params.visible_padded.contains(label.at)
                 {
@@ -346,6 +359,7 @@ pub(super) fn paint_follow_preview(
                         stationary_ink: ink_secondary,
                         theme: params.theme,
                         layers: params.layers,
+                        flag_ctx: Some((params.masks, cx)),
                     },
                     window,
                     |work| run_gpui(params.scope, work),
@@ -990,6 +1004,7 @@ mod tests {
                                     stationary_ink: ink,
                                     theme,
                                     layers: crate::LayerVisibility::ALL,
+                                    flag_ctx: None,
                                 },
                                 window,
                                 |work| work(),
@@ -1030,6 +1045,7 @@ mod tests {
                                     stationary_ink: ink,
                                     theme,
                                     layers: crate::LayerVisibility::ALL,
+                                    flag_ctx: None,
                                 },
                                 window,
                                 |work| work(),
@@ -1059,6 +1075,7 @@ mod tests {
                                     stationary_ink: ink,
                                     theme,
                                     layers: crate::LayerVisibility::ALL,
+                                    flag_ctx: None,
                                 },
                                 window,
                                 |work| work(),
@@ -1102,6 +1119,7 @@ mod tests {
                                         stationary_ink: ink,
                                         theme,
                                         layers: hidden,
+                                        flag_ctx: None,
                                     },
                                     window,
                                     |work| work(),
@@ -1123,6 +1141,129 @@ mod tests {
                 edge_lbl,
                 follow_lbl,
                 last_sheet_lbl,
+                ran: ran_paint,
+            }
+        });
+        cx.run_until_parked();
+        assert!(ran.get(), "paint callback must execute");
+    }
+
+    /// Follow drag preserves scaled global label flags and visibility at zooms where local
+    /// net labels are hidden (`< 50%` zoom) and ranks them by their scaled font bucket under K9.
+    #[gpui::test]
+    fn follow_drag_renders_scaled_global_label_at_40_percent_zoom(cx: &mut TestAppContext) {
+        use crate::overlay::gpui_color;
+        use crate::sheet::text::{FollowLabelPaint, TextCache};
+        use gpui::{Hsla, Pixels};
+        use omnia_doc::LabelId;
+
+        let mut doc = Doc::new();
+        let change = doc
+            .apply(omnia_doc::Command::AddGlobalLabel {
+                at: pt(0, 0),
+                text: "WIDE_200".into(),
+                shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                orient: omnia_doc::Orient::IDENTITY,
+            })
+            .unwrap();
+        let ItemId::Label(global_id) = change.added[0] else {
+            panic!("expected global label");
+        };
+        doc.apply(omnia_doc::Command::SetLabelKind {
+            label: global_id,
+            kind: omnia_doc::LabelKind::Global {
+                shape: omnia_doc::GlobalLabelShape::Bidirectional,
+                orient: omnia_doc::Orient::IDENTITY,
+                scale: omnia_doc::GlobalLabelScale::from_percent(200).unwrap(),
+            },
+        })
+        .unwrap();
+
+        let viewport = Bounds::new(point(px(0.0), px(0.0)), gpui::size(px(800.0), px(600.0)));
+        // At 40% zoom, local net labels (5.2 px) hide below K9's 6.5 px floor, while a 200%
+        // global label (10.4 px) remains visible during follow drags.
+        let camera_40 = Camera::new(Pt::ZERO, 0.4, viewport);
+        let theme = &omnia_theme::GRAPHITE;
+        let sheet_ink = gpui_color(theme.stage_ink);
+        let ink = gpui_color(theme.stage_ink_secondary);
+        let masks = crate::sheet::symbols::Masks::shared();
+        let doc = std::rc::Rc::new(doc);
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let ran_paint = ran.clone();
+
+        let (_, cx) = cx.add_window_view(|_, _| {
+            struct Host {
+                doc: std::rc::Rc<Doc>,
+                camera: Camera,
+                viewport: Bounds<Pixels>,
+                sheet_ink: Hsla,
+                ink: Hsla,
+                theme: &'static omnia_theme::Theme,
+                masks: std::sync::Arc<crate::sheet::symbols::Masks>,
+                global_id: LabelId,
+                ran: std::rc::Rc<std::cell::Cell<bool>>,
+            }
+            impl Render for Host {
+                fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                    let doc = self.doc.clone();
+                    let camera = self.camera.clone();
+                    let viewport = self.viewport;
+                    let sheet_ink = self.sheet_ink;
+                    let ink = self.ink;
+                    let theme = self.theme;
+                    let masks = self.masks.clone();
+                    let global_id = self.global_id;
+                    let ran = self.ran.clone();
+                    gpui::canvas(
+                        |_, _, _| {},
+                        move |_, _, window, cx| {
+                            let mut cache = TextCache::new();
+                            let mut gpui_calls = 0usize;
+                            let emitted = cache.paint_follow_net_labels(
+                                FollowLabelPaint {
+                                    doc: &doc,
+                                    camera: &camera,
+                                    viewport,
+                                    scale_factor: 1.0,
+                                    affected_labels: &[global_id],
+                                    plan_labels_sorted: &[(global_id, pt(2, 0))],
+                                    is_refused: false,
+                                    moved_ink: sheet_ink,
+                                    invalid_ink: ink,
+                                    sheet_ink,
+                                    stationary_ink: ink,
+                                    theme,
+                                    layers: crate::LayerVisibility::ALL,
+                                    flag_ctx: Some((&masks, cx)),
+                                },
+                                window,
+                                |work| {
+                                    gpui_calls += 1;
+                                    work();
+                                },
+                            );
+                            assert_eq!(
+                                emitted, 1,
+                                "200% global label must stay visible in follow overlay at 40% zoom"
+                            );
+                            assert!(
+                                gpui_calls > 1,
+                                "follow overlay must paint flag geometry + glyphs for global label"
+                            );
+                            ran.set(true);
+                        },
+                    )
+                }
+            }
+            Host {
+                doc,
+                camera: camera_40,
+                viewport,
+                sheet_ink,
+                ink,
+                theme,
+                masks,
+                global_id,
                 ran: ran_paint,
             }
         });

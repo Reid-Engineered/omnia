@@ -1238,10 +1238,10 @@ fn ck2_global_label_beats_local_label_and_updates_incrementally() {
     let change2 = doc
         .apply(Command::SetLabelKind {
             label: local_id,
-            kind: omnia_doc::LabelKind::Global {
-                shape: omnia_doc::GlobalLabelShape::Output,
-                orient: Orient::ROT_180,
-            },
+            kind: omnia_doc::LabelKind::global(
+                omnia_doc::GlobalLabelShape::Output,
+                Orient::ROT_180,
+            ),
         })
         .unwrap();
     circuit.update(&doc, &symbols, &change2);

@@ -37,8 +37,11 @@ fn union_pt(acc: Option<Rect>, p: Pt) -> Option<Rect> {
 
 fn label_bounds(doc: &Doc, id: omnia_doc::LabelId) -> Option<Rect> {
     let label = doc.label(id)?;
-    let omnia_doc::LabelKind::Global { shape, orient } =
-        doc.label_kind(id).unwrap_or(omnia_doc::LabelKind::Local)
+    let omnia_doc::LabelKind::Global {
+        shape,
+        orient,
+        scale,
+    } = doc.label_kind(id).unwrap_or(omnia_doc::LabelKind::Local)
     else {
         return Some(Rect {
             min: label.at,
@@ -47,10 +50,11 @@ fn label_bounds(doc: &Doc, id: omnia_doc::LabelId) -> Option<Rect> {
     };
     // Approximate 100%-zoom flag footprint in world nm so Fit / Zoom-to-Selection keep edge flags
     // inside the viewport without depending on the current camera zoom.
-    let h_px = crate::sheet::global_label::BASE_FLAG_HEIGHT_PX;
+    let f = scale.factor();
+    let h_px = crate::sheet::global_label::BASE_FLAG_HEIGHT_PX * f;
     let half_h_px = h_px * 0.5;
-    let text_w_px = crate::sheet::global_label::estimate_text_width_px(&label.text, 1.0);
-    let body_w_px = (text_w_px + 2.0 * crate::sheet::global_label::BASE_PAD_X_PX).max(h_px);
+    let text_w_px = crate::sheet::global_label::estimate_text_width_px(&label.text, f);
+    let body_w_px = (text_w_px + 2.0 * crate::sheet::global_label::BASE_PAD_X_PX * f).max(h_px);
     let anchor_d_px = match shape {
         omnia_doc::GlobalLabelShape::Input
         | omnia_doc::GlobalLabelShape::Bidirectional

@@ -171,9 +171,14 @@ impl Clip {
             .iter()
             .map(|&kind| match kind {
                 LabelKind::Local => LabelKind::Local,
-                LabelKind::Global { shape, orient } => LabelKind::Global {
+                LabelKind::Global {
+                    shape,
+                    orient,
+                    scale,
+                } => LabelKind::Global {
                     shape,
                     orient: orient.then(by),
+                    scale,
                 },
             })
             .collect();

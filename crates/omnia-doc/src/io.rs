@@ -129,6 +129,14 @@ impl From<GlobalLabelShapeRecord> for GlobalLabelShape {
     }
 }
 
+fn default_scale_pct() -> u16 {
+    GlobalLabelScale::DEFAULT_PERCENT
+}
+
+fn is_default_scale_pct(scale: &u16) -> bool {
+    *scale == GlobalLabelScale::DEFAULT_PERCENT
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum LabelKindRecord {
@@ -137,6 +145,11 @@ enum LabelKindRecord {
     Global {
         shape: GlobalLabelShapeRecord,
         orient: u8,
+        #[serde(
+            default = "default_scale_pct",
+            skip_serializing_if = "is_default_scale_pct"
+        )]
+        scale: u16,
     },
 }
 
@@ -1418,9 +1431,14 @@ impl Serialize for LabelsV5Seq<'_> {
             let entry = slot.as_ref().map(|s| {
                 let kind = match s.kind {
                     LabelKind::Local => LabelKindRecord::Local,
-                    LabelKind::Global { shape, orient } => LabelKindRecord::Global {
+                    LabelKind::Global {
+                        shape,
+                        orient,
+                        scale,
+                    } => LabelKindRecord::Global {
                         shape: shape.into(),
                         orient: orient.to_raw(),
+                        scale: scale.percent(),
                     },
                 };
                 LabelRecordV5Ref {
@@ -1972,12 +1990,19 @@ impl Doc {
             };
             let kind = match rec.kind {
                 LabelKindRecord::Local => LabelKind::Local,
-                LabelKindRecord::Global { shape, orient } => {
+                LabelKindRecord::Global {
+                    shape,
+                    orient,
+                    scale,
+                } => {
                     let orient = Orient::from_raw(orient)
                         .ok_or_else(|| invalid(format!("invalid global label orient: {orient}")))?;
+                    let scale = GlobalLabelScale::from_percent(scale)
+                        .ok_or_else(|| invalid(format!("invalid global label scale: {scale}")))?;
                     LabelKind::Global {
                         shape: shape.into(),
                         orient,
+                        scale,
                     }
                 }
             };
@@ -4374,10 +4399,7 @@ mod tests {
 
         assert!(doc.has_global_labels());
         for &(id, shape, orient) in &ids {
-            assert_eq!(
-                doc.label_kind(id),
-                Some(LabelKind::Global { shape, orient })
-            );
+            assert_eq!(doc.label_kind(id), Some(LabelKind::global(shape, orient)));
         }
         assert_eq!(doc.label_kind(local_id), Some(LabelKind::Local));
 
@@ -4388,10 +4410,14 @@ mod tests {
             text.contains("version: 5"),
             "expected v5 header, got:\n{text}"
         );
+        assert!(
+            !text.contains("scale:"),
+            "default 100% scale must be omitted in v5 RON:\n{text}"
+        );
         let loaded = Doc::load(bytes.as_slice()).unwrap();
         assert_eq!(loaded, doc);
 
-        // SetLabelKind, Reorient, Copy/Paste, and Undo/Redo preserve kind/shape/orient.
+        // SetLabelKind, Reorient, Copy/Paste, and Undo/Redo preserve kind/shape/orient/scale.
         let (first_id, _, first_orient) = ids[0];
         let c = doc
             .apply(Command::Reorient {
@@ -4404,28 +4430,27 @@ mod tests {
         assert_eq!(c.modified_labels, vec![first_id]);
         assert_eq!(
             doc.label_kind(first_id),
-            Some(LabelKind::Global {
-                shape: GlobalLabelShape::Input,
-                orient: first_orient.then(Orient::ROT_90),
-            })
+            Some(LabelKind::global(
+                GlobalLabelShape::Input,
+                first_orient.then(Orient::ROT_90),
+            ))
         );
         doc.undo().unwrap();
         assert_eq!(
             doc.label_kind(first_id),
-            Some(LabelKind::Global {
-                shape: GlobalLabelShape::Input,
-                orient: first_orient,
-            })
+            Some(LabelKind::global(GlobalLabelShape::Input, first_orient))
         );
         doc.redo().unwrap();
 
-        // SetLabelKind toggles shape and local <-> global.
+        // SetLabelKind toggles shape, scale, and local <-> global.
+        let scaled = GlobalLabelScale::from_percent(150).unwrap();
         let set_c = doc
             .apply(Command::SetLabelKind {
                 label: local_id,
                 kind: LabelKind::Global {
                     shape: GlobalLabelShape::TriState,
                     orient: Orient::ROT_180,
+                    scale: scaled,
                 },
             })
             .unwrap();
@@ -4435,10 +4460,21 @@ mod tests {
             Some(LabelKind::Global {
                 shape: GlobalLabelShape::TriState,
                 orient: Orient::ROT_180,
+                scale: scaled,
             })
         );
 
-        // Copy & Paste preserves global label kind and rotates orientation on Clip::reoriented.
+        // Non-default scale persists in v5 RON and round-trips losslessly.
+        let scaled_bytes = doc.save_to_bytes().unwrap();
+        let scaled_text = String::from_utf8(scaled_bytes.clone()).unwrap();
+        assert!(
+            scaled_text.contains("scale: 150"),
+            "expected non-default scale in v5 RON:\n{scaled_text}"
+        );
+        let reloaded_scaled = Doc::load(scaled_bytes.as_slice()).unwrap();
+        assert_eq!(reloaded_scaled, doc);
+
+        // Copy & Paste preserves global label scale and rotates orientation on Clip::reoriented.
         let clip = doc.copy(&[ItemId::Label(local_id)]);
         let rotated_clip = clip.reoriented(Orient::ROT_90);
         let paste_c = doc
@@ -4458,15 +4494,34 @@ mod tests {
             Some(LabelKind::Global {
                 shape: GlobalLabelShape::TriState,
                 orient: Orient::ROT_180.then(Orient::ROT_90),
+                scale: scaled,
             })
         );
 
-        // Invalid orient >= 8 in v5 is refused.
+        // Legacy v5 without `scale` loads as 100% default scale.
+        let legacy_v5 = r#"(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[Some((at:(0,0),text:"X",kind:Global(shape:input,orient:0)))])"#;
+        let legacy_doc = Doc::load(legacy_v5.as_bytes()).unwrap();
+        assert_eq!(
+            legacy_doc.label_kind(LabelId(0)),
+            Some(LabelKind::global(GlobalLabelShape::Input, Orient::IDENTITY))
+        );
+
+        // Invalid orient >= 8 or out-of-range scale in v5 is refused.
         let bad_v5 = r#"(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[Some((at:(0,0),text:"X",kind:Global(shape:input,orient:8)))])"#;
         assert_eq!(
             Doc::load(bad_v5.as_bytes()).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+        for bad_scale in [0, 49, 201, 1000] {
+            let bad = format!(
+                r#"(version:5,revision:0,part_defs:[],parts:[],wires:[],labels:[Some((at:(0,0),text:"X",kind:Global(shape:input,orient:0,scale:{bad_scale})))])"#
+            );
+            assert_eq!(
+                Doc::load(bad.as_bytes()).unwrap_err().kind(),
+                io::ErrorKind::InvalidData,
+                "expected invalid scale {bad_scale} to be refused"
+            );
+        }
 
         // Combined v5 + plugin ext data round-trips losslessly, and deleting global labels while
         // ext data remains drops the save version to v4 (EQ3).

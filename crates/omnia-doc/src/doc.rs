@@ -115,20 +115,145 @@ impl GlobalLabelShape {
     }
 }
 
+/// Visual scale factor for a KiCad-style global label, stored as an exact integer percentage
+/// in [`Self::MIN_PERCENT`]..=[`Self::MAX_PERCENT`] (`50%` = `0.5×` through `200%` = `2.0×`,
+/// default `100%`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GlobalLabelScale(u16);
+
+impl GlobalLabelScale {
+    /// Minimum allowed scale percentage (`50%` = `0.5×`).
+    pub const MIN_PERCENT: u16 = 50;
+    /// Default scale percentage (`100%` = `1.0×`).
+    pub const DEFAULT_PERCENT: u16 = 100;
+    /// Maximum allowed scale percentage (`200%` = `2.0×`).
+    pub const MAX_PERCENT: u16 = 200;
+    /// Default (`100%` = `1.0×`) scale.
+    pub const DEFAULT: Self = Self(Self::DEFAULT_PERCENT);
+    /// Canonical UI scale presets in ascending order.
+    pub const PRESETS: [Self; 6] = [
+        Self(50),
+        Self(75),
+        Self(100),
+        Self(125),
+        Self(150),
+        Self(200),
+    ];
+
+    /// Constructs a validated scale from an integer percentage in `50..=200`.
+    #[inline]
+    pub const fn from_percent(percent: u16) -> Option<Self> {
+        if percent >= Self::MIN_PERCENT && percent <= Self::MAX_PERCENT {
+            Some(Self(percent))
+        } else {
+            None
+        }
+    }
+
+    /// Returns the exact integer percentage (`50..=200`).
+    #[inline]
+    pub const fn percent(self) -> u16 {
+        self.0
+    }
+
+    /// Returns the floating-point scale multiplier (`0.5..=2.0`).
+    #[inline]
+    pub const fn factor(self) -> f64 {
+        self.0 as f64 / 100.0
+    }
+
+    /// Returns `true` when this scale is the default `100%` (`1.0×`).
+    #[inline]
+    pub const fn is_default(self) -> bool {
+        self.0 == Self::DEFAULT_PERCENT
+    }
+
+    /// Short multiplier label for canonical presets (`"0.5×"` .. `"2×"`).
+    pub const fn preset_label(self) -> Option<&'static str> {
+        match self.0 {
+            50 => Some("0.5×"),
+            75 => Some("0.75×"),
+            100 => Some("1×"),
+            125 => Some("1.25×"),
+            150 => Some("1.5×"),
+            200 => Some("2×"),
+            _ => None,
+        }
+    }
+
+    /// Parses a user-entered scale as either a percentage (`"50%"`–`"200%"`, `"75"`) or a
+    /// multiplier (`"0.5"`–`"2.0"`, `"1.25x"`, `"1.5×"`), validating that the rounded integer
+    /// percentage lies within `50..=200`.
+    pub fn parse(raw: &str) -> Result<Self, &'static str> {
+        let s = raw.trim();
+        if s.is_empty() {
+            return Err("Scale cannot be empty.");
+        }
+        let (num_str, explicit_pct, explicit_mul) = if let Some(rest) = s.strip_suffix('%') {
+            (rest.trim(), true, false)
+        } else if let Some(rest) = s
+            .strip_suffix('x')
+            .or_else(|| s.strip_suffix('X'))
+            .or_else(|| s.strip_suffix('×'))
+        {
+            (rest.trim(), false, true)
+        } else {
+            (s, false, false)
+        };
+        let value: f64 = num_str
+            .parse()
+            .map_err(|_| "Enter a scale between 50% and 200% (or 0.5× to 2×).")?;
+        if !value.is_finite() || value <= 0.0 {
+            return Err("Scale must be between 50% and 200% (0.5× to 2×).");
+        }
+        let pct_f = if explicit_pct {
+            value
+        } else if explicit_mul || value <= 2.0 || num_str.contains('.') {
+            value * 100.0
+        } else {
+            value
+        };
+        if pct_f < f64::from(Self::MIN_PERCENT) || pct_f > f64::from(Self::MAX_PERCENT) {
+            return Err("Scale must be between 50% and 200% (0.5× to 2×).");
+        }
+        Self::from_percent(pct_f.round() as u16)
+            .ok_or("Scale must be between 50% and 200% (0.5× to 2×).")
+    }
+}
+
+impl Default for GlobalLabelScale {
+    #[inline]
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Schematic label kind: plain local net label or rotatable KiCad-style global label (`CK2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LabelKind {
     /// Plain net label attached to a wire/pin (`T7.2`).
     #[default]
     Local,
-    /// Framed global label flag (`GlobalLabelShape`, `Orient`), placeable standalone or attached.
+    /// Framed global label flag (`GlobalLabelShape`, `Orient`, `GlobalLabelScale`), placeable
+    /// standalone or attached.
     Global {
         shape: GlobalLabelShape,
         orient: Orient,
+        scale: GlobalLabelScale,
     },
 }
 
 impl LabelKind {
+    /// Constructs a global label kind with the default (`100%`) scale.
+    #[inline]
+    pub const fn global(shape: GlobalLabelShape, orient: Orient) -> Self {
+        Self::Global {
+            shape,
+            orient,
+            scale: GlobalLabelScale::DEFAULT,
+        }
+    }
+
     /// Returns `true` when this label is a global label.
     #[inline]
     pub const fn is_global(self) -> bool {
@@ -150,6 +275,15 @@ impl LabelKind {
         match self {
             Self::Local => None,
             Self::Global { orient, .. } => Some(orient),
+        }
+    }
+
+    /// Returns the global label scale, or `None` for local labels.
+    #[inline]
+    pub const fn scale(self) -> Option<GlobalLabelScale> {
+        match self {
+            Self::Local => None,
+            Self::Global { scale, .. } => Some(scale),
         }
     }
 }
@@ -2456,5 +2590,58 @@ mod tests {
             all_lineages.len(),
             "every Doc constructor (new, Default, from_items, fork, load) must yield a unique lineage"
         );
+    }
+
+    #[test]
+    fn global_label_scale_validation_and_parse() {
+        assert_eq!(GlobalLabelScale::DEFAULT.percent(), 100);
+        assert_eq!(GlobalLabelScale::DEFAULT.factor(), 1.0);
+        assert!(GlobalLabelScale::DEFAULT.is_default());
+        assert!(GlobalLabelScale::from_percent(49).is_none());
+        assert!(GlobalLabelScale::from_percent(201).is_none());
+        assert_eq!(
+            GlobalLabelScale::from_percent(50).map(GlobalLabelScale::factor),
+            Some(0.5)
+        );
+        assert_eq!(
+            GlobalLabelScale::from_percent(200).map(GlobalLabelScale::factor),
+            Some(2.0)
+        );
+
+        for (raw, expected) in [
+            ("50%", 50),
+            ("50", 50),
+            ("0.5", 50),
+            ("0.5x", 50),
+            ("0.5X", 50),
+            ("0.5×", 50),
+            ("75%", 75),
+            ("0.75", 75),
+            ("100%", 100),
+            ("1", 100),
+            ("1x", 100),
+            ("1.25×", 125),
+            ("135%", 135),
+            ("1.35", 135),
+            ("2", 200),
+            ("2x", 200),
+            ("200%", 200),
+        ] {
+            assert_eq!(
+                GlobalLabelScale::parse(raw).map(GlobalLabelScale::percent),
+                Ok(expected),
+                "expected {raw:?} -> {expected}%"
+            );
+        }
+
+        for bad in [
+            "", "   ", "0", "-1", "49%", "49", "49.9%", "49.9", "0.49", "0.499", "200.4%",
+            "2.004x", "201%", "201", "2.01", "1.5%", "100x", "NaN", "inf", "abc",
+        ] {
+            assert!(
+                GlobalLabelScale::parse(bad).is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
     }
 }
