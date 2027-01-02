@@ -1720,3 +1720,11 @@ poison docs. Added regression tests `preview_derived_circuit_snapshot_rejects_li
 and `latest_never_blocks_while_slow_snapshot_waits_for_writer`. Re-verified locally with `11/11`
 `snapshot` tests, `2/2` `alloc_snapshot` tests, `6/6` `alloc_circuit` tests, `4/4` doc-tests,
 `fmt`, both `clippy` commands, `cargo deny check`, wiki `35/35`, and `git diff --check`.
+Round-3 review follow-up (2027-01-02, reviewer `gpt-6.2-sol` on PR #435): added candidate-name
+`nets_by_name` assertions to `CINV2` (`assert_snapshot_equals_circuit` and
+`assert_snapshot_semantically_equals_rebuild`), expanded `CINV3` `nets_by_name` checks to cover
+both sides' display and candidate names including remapped `N(wire:<id>)` wire-island names, and
+moved the `latest()` non-blocking probe onto its own thread with `recv_timeout` releasing
+`write_guard` before asserting. Re-verified locally with `11/11` `snapshot` tests, `2/2`
+`alloc_snapshot`, `fmt`, workspace `clippy`, `omnia-bench` `clippy`, wiki `35/35`, and
+`git diff --check`.

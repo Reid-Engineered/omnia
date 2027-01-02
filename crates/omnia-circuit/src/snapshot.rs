@@ -1875,6 +1875,9 @@ mod tests {
             let snap_cands: Vec<&str> = snap.net_candidate_names(row).collect();
             let circ_cands: Vec<&str> = circuit.net_candidate_names(row).collect();
             assert_eq!(snap_cands, circ_cands);
+            for cand in &snap_cands {
+                assert_eq!(snap.nets_by_name(cand), circuit.nets_by_name(cand));
+            }
             assert_eq!(snap.net_kind(row), circuit.net_kind(row));
             assert_eq!(snap.net_kind_evidence(row), circuit.net_kind_evidence(row));
             assert_eq!(snap.net_flags(row), circuit.net_flags(row));
@@ -1941,10 +1944,35 @@ mod tests {
         for (sn, rn) in snap.net_rows().zip(rebuilt.net_rows()) {
             assert_eq!(snap.net_doc_id(sn), rebuilt.net_doc_id(rn));
             assert_eq!(snap.net_key(sn), rebuilt.net_key(rn));
-            assert_eq!(snap.net_display_name(sn), rebuilt.net_display_name(rn));
+            let disp = rebuilt.net_display_name(rn);
+            assert_eq!(snap.net_display_name(sn), disp);
+            let s_by_disp: Vec<&CircuitKey> = snap
+                .nets_by_name(disp)
+                .iter()
+                .map(|&r| snap.net_key(r))
+                .collect();
+            let r_by_disp: Vec<&CircuitKey> = rebuilt
+                .nets_by_name(disp)
+                .iter()
+                .map(|&r| rebuilt.net_key(r))
+                .collect();
+            assert_eq!(s_by_disp, r_by_disp);
             let s_cands: Vec<&str> = snap.net_candidate_names(sn).collect();
             let r_cands: Vec<&str> = rebuilt.net_candidate_names(rn).collect();
             assert_eq!(s_cands, r_cands);
+            for cand in &s_cands {
+                let s_by_cand: Vec<&CircuitKey> = snap
+                    .nets_by_name(cand)
+                    .iter()
+                    .map(|&r| snap.net_key(r))
+                    .collect();
+                let r_by_cand: Vec<&CircuitKey> = rebuilt
+                    .nets_by_name(cand)
+                    .iter()
+                    .map(|&r| rebuilt.net_key(r))
+                    .collect();
+                assert_eq!(s_by_cand, r_by_cand);
+            }
             assert_eq!(snap.net_kind(sn), rebuilt.net_kind(rn));
             assert_eq!(snap.net_kind_evidence(sn), rebuilt.net_kind_evidence(rn));
             assert_eq!(snap.net_flags(sn), rebuilt.net_flags(rn));
@@ -3088,30 +3116,40 @@ mod tests {
             }
             assert_eq!(part_summary_a, part_summary_b);
 
-            // Compare ordered `nets_by_name` lookups for every display name and candidate name.
-            let mut names_to_check: std::collections::BTreeSet<String> =
+            // Compare ordered `nets_by_name` lookups for every display and candidate name from
+            // BOTH sides, including remapped `N(wire:<id>)` wire-island display names.
+            let wire_map_a_to_b: BTreeMap<WireId, WireId> =
+                wire_map.iter().map(|(&id_b, &id_a)| (id_a, id_b)).collect();
+            let mut canonical_names: std::collections::BTreeSet<String> =
                 std::collections::BTreeSet::new();
             for r in snap_a.net_rows() {
-                let disp = snap_a.net_display_name(r);
-                if !disp.starts_with("N(wire:") {
-                    names_to_check.insert(disp.to_owned());
-                }
+                canonical_names.insert(snap_a.net_display_name(r).to_owned());
                 for cand in snap_a.net_candidate_names(r) {
-                    names_to_check.insert(cand.to_owned());
+                    canonical_names.insert(cand.to_owned());
                 }
             }
-            for name in &names_to_check {
+            for r in snap_b.net_rows() {
+                canonical_names.insert(remap_display_name(snap_b.net_display_name(r), &wire_map));
+                for cand in snap_b.net_candidate_names(r) {
+                    canonical_names.insert(cand.to_owned());
+                }
+            }
+            for name_a in &canonical_names {
+                let name_b = remap_display_name(name_a, &wire_map_a_to_b);
                 let by_name_a: Vec<CircuitKey> = snap_a
-                    .nets_by_name(name)
+                    .nets_by_name(name_a)
                     .iter()
                     .map(|&r| snap_a.net_key(r).clone())
                     .collect();
                 let by_name_b: Vec<CircuitKey> = snap_b
-                    .nets_by_name(name)
+                    .nets_by_name(&name_b)
                     .iter()
                     .map(|&r| remap_key(snap_b.net_key(r), &part_map, &wire_map))
                     .collect();
-                assert_eq!(by_name_a, by_name_b, "nets_by_name mismatch for {name:?}");
+                assert_eq!(
+                    by_name_a, by_name_b,
+                    "nets_by_name mismatch for {name_a:?} / {name_b:?}"
+                );
             }
 
             // Compare all findings (Tier 0, Tier 1, All) with remapped id-bearing handles.
@@ -3384,16 +3422,29 @@ mod tests {
             "expected slow-path reader to hold publisher mutex while waiting on writer"
         );
 
-        // `latest()` MUST return immediately without touching `live` or `publisher`!
-        let latest_while_blocked = reader.latest().expect("previously published snapshot");
+        // Probe `latest()` from a separate thread with a bounded receive so a regression that
+        // makes `latest()` block on `publisher` fails cleanly after releasing `write_guard`
+        // rather than deadlocking the test.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let probe_reader = store.reader();
+        let probe_handle = thread::spawn(move || {
+            let _ = tx.send(probe_reader.latest());
+        });
+        let probe_result = rx.recv_timeout(std::time::Duration::from_secs(2));
+
+        // Always release `write_guard` before asserting so all threads exit cleanly.
+        drop(write_guard);
+        let snap2 = slow_handle.join().expect("slow reader completes");
+        probe_handle.join().expect("latest probe thread completes");
+
+        let latest_while_blocked = probe_result
+            .expect("latest() blocked behind writer / slow-path snapshot()")
+            .expect("previously published snapshot");
         assert!(latest_while_blocked.ptr_eq(&snap1));
         assert_eq!(
             latest_while_blocked.part_value(latest_while_blocked.part_row(r1).unwrap()),
             "1k"
         );
-
-        drop(write_guard);
-        let snap2 = slow_handle.join().expect("slow reader completes");
         assert_eq!(snap2.revision(), doc.revision());
     }
 }
