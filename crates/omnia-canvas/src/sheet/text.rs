@@ -396,6 +396,16 @@ pub(crate) struct PartLabelHit {
     pub(crate) world_origin: Pt,
 }
 
+/// Inputs for [`TextCache::query_part_labels_in_rect`] (`WD8`, `D5`, `B10`).
+pub(crate) struct PartLabelQuery<'a> {
+    pub(crate) doc: &'a Doc,
+    pub(crate) camera: &'a Camera,
+    pub(crate) world_rect: Rect,
+    pub(crate) mode: omnia_doc::prefs::SelectMode,
+    pub(crate) scale_factor: f32,
+    pub(crate) layers: LayerVisibility,
+}
+
 /// Canonical deterministic sort key for a part designator or value label (`PartId`, then field).
 #[inline]
 pub(crate) fn part_label_sort_key(part: PartId, field: TextField) -> (u32, u8) {
@@ -2261,21 +2271,23 @@ impl TextCache {
     }
 
     /// Returns canonically sorted `(PartId, TextField)` labels whose visible screen-space boxes
-    /// match `world_rect` under `mode` (`SelectMode::Intersecting` or `SelectMode::Enclosed`, WD8).
-    /// Excludes fixed power-rail value pills, empty text, hidden layers (`D5`), and zoom levels
-    /// where part labels are hidden by LOD. Allocates nothing once `out` and `self.query_buf` have
-    /// capacity (`B10`).
-    #[allow(clippy::too_many_arguments)]
+    /// match `query.world_rect` under `query.mode` (`SelectMode::Intersecting` or
+    /// `SelectMode::Enclosed`, WD8). Excludes fixed power-rail value pills, empty text, hidden
+    /// layers (`D5`), and zoom levels where part labels are hidden by LOD. Allocates nothing once
+    /// `out` and `self.query_buf` have capacity (`B10`).
     pub(crate) fn query_part_labels_in_rect(
         &mut self,
-        doc: &Doc,
-        camera: &Camera,
-        world_rect: Rect,
-        mode: omnia_doc::prefs::SelectMode,
-        scale_factor: f32,
-        layers: LayerVisibility,
+        query: &PartLabelQuery<'_>,
         out: &mut Vec<(PartId, TextField)>,
     ) {
+        let PartLabelQuery {
+            doc,
+            camera,
+            world_rect,
+            mode,
+            scale_factor,
+            layers,
+        } = *query;
         out.clear();
         if !layers.designators && !layers.values {
             return;
@@ -2573,19 +2585,31 @@ impl TextCache {
         })
     }
 
-    /// Returns the tight visual body bounds of `part_id` in world nm (excluding the empty square
-    /// padding on 2-pin symbols where default designator/value labels sit).
-    pub(crate) fn part_visual_bounds(&self, doc: &Doc, part_id: PartId) -> Option<Rect> {
+    /// Returns the tight visible artwork bounds of `part_id` in world nm (from the symbol's
+    /// stroked/filled SVG artwork bounds including half-stroke margin, falling back to `def.bounds`
+    /// for instruments or symbols without SVG artwork).
+    pub(crate) fn part_artwork_bounds(&self, doc: &Doc, part_id: PartId) -> Option<Rect> {
         let part = doc.part(part_id)?;
         if part.symbol.index() >= self.library.len() {
             return None;
         }
         let def = self.library.get(part.symbol);
-        Some(part_visual_body(
-            part,
-            def,
-            self.art_bounds[part.symbol.index()],
-        ))
+        let local = if def.class == omnia_symbols::SymbolClass::Instrument {
+            def.bounds
+        } else {
+            self.art_bounds[part.symbol.index()]
+        };
+        let (min_x, max_x, min_y, max_y) = oriented_rect_nm(part, local);
+        Some(Rect {
+            min: Pt {
+                x: part.at.x.saturating_add(min_x),
+                y: part.at.y.saturating_add(min_y),
+            },
+            max: Pt {
+                x: part.at.x.saturating_add(max_x),
+                y: part.at.y.saturating_add(max_y),
+            },
+        })
     }
 
     /// Returns the screen-space bounds and world top-left origin for a part's designator or value
@@ -6822,26 +6846,30 @@ mod tests {
             ),
         ] {
             cache.query_part_labels_in_rect(
-                &doc,
-                &camera,
-                Rect { min: a, max: b },
-                omnia_doc::prefs::SelectMode::Intersecting,
-                1.0,
-                LayerVisibility::ALL,
+                &PartLabelQuery {
+                    doc: &doc,
+                    camera: &camera,
+                    world_rect: Rect { min: a, max: b },
+                    mode: omnia_doc::prefs::SelectMode::Intersecting,
+                    scale_factor: 1.0,
+                    layers: LayerVisibility::ALL,
+                },
                 &mut out,
             );
             assert_eq!(out, vec![(r1, TextField::Designator)]);
         }
         cache.query_part_labels_in_rect(
-            &doc,
-            &camera,
-            Rect {
-                min: half_p0,
-                max: half_p1,
+            &PartLabelQuery {
+                doc: &doc,
+                camera: &camera,
+                world_rect: Rect {
+                    min: half_p0,
+                    max: half_p1,
+                },
+                mode: omnia_doc::prefs::SelectMode::Enclosed,
+                scale_factor: 1.0,
+                layers: LayerVisibility::ALL,
             },
-            omnia_doc::prefs::SelectMode::Enclosed,
-            1.0,
-            LayerVisibility::ALL,
             &mut out,
         );
         assert!(out.is_empty(), "half-covered label must not match Enclosed");
@@ -6857,15 +6885,17 @@ mod tests {
             f64::from(desig_bounds.bottom().max(val_bounds.bottom())) + 2.0,
         ));
         cache.query_part_labels_in_rect(
-            &doc,
-            &camera,
-            Rect {
-                min: both_min,
-                max: both_max,
+            &PartLabelQuery {
+                doc: &doc,
+                camera: &camera,
+                world_rect: Rect {
+                    min: both_min,
+                    max: both_max,
+                },
+                mode: omnia_doc::prefs::SelectMode::Enclosed,
+                scale_factor: 1.0,
+                layers: LayerVisibility::ALL,
             },
-            omnia_doc::prefs::SelectMode::Enclosed,
-            1.0,
-            LayerVisibility::ALL,
             &mut out,
         );
         assert_eq!(
@@ -6873,17 +6903,19 @@ mod tests {
             vec![(r1, TextField::Designator), (r1, TextField::Value)]
         );
         cache.query_part_labels_in_rect(
-            &doc,
-            &camera,
-            Rect {
-                min: both_min,
-                max: both_max,
-            },
-            omnia_doc::prefs::SelectMode::Enclosed,
-            1.0,
-            LayerVisibility {
-                designators: false,
-                ..LayerVisibility::ALL
+            &PartLabelQuery {
+                doc: &doc,
+                camera: &camera,
+                world_rect: Rect {
+                    min: both_min,
+                    max: both_max,
+                },
+                mode: omnia_doc::prefs::SelectMode::Enclosed,
+                scale_factor: 1.0,
+                layers: LayerVisibility {
+                    designators: false,
+                    ..LayerVisibility::ALL
+                },
             },
             &mut out,
         );
@@ -6899,15 +6931,17 @@ mod tests {
             f64::from(rail_val_bounds.bottom()) + 2.0,
         ));
         cache.query_part_labels_in_rect(
-            &doc,
-            &camera,
-            Rect {
-                min: rail_min,
-                max: rail_max,
+            &PartLabelQuery {
+                doc: &doc,
+                camera: &camera,
+                world_rect: Rect {
+                    min: rail_min,
+                    max: rail_max,
+                },
+                mode: omnia_doc::prefs::SelectMode::Intersecting,
+                scale_factor: 1.0,
+                layers: LayerVisibility::ALL,
             },
-            omnia_doc::prefs::SelectMode::Intersecting,
-            1.0,
-            LayerVisibility::ALL,
             &mut out,
         );
         assert!(

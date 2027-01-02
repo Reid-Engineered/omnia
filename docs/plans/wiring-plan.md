@@ -371,14 +371,25 @@ label is never merged away.
   then removed and the merge rule applies.
 - One `Command::DragSegment`, one undo step. Undo restores the original wires and ids.
 
-### WD8 Rubber-band selection. DECIDED (WQ3 answered 2026-11-16: Intersecting)
+### WD8 Rubber-band selection. DECIDED (WQ3 answered 2026-11-16: Intersecting; amended 2027-01-01)
 
 - The box is normalised: drag direction never changes the result (M14).
 - Two modes, a preference: **Enclosed** selects items wholly inside the box; **Intersecting**
   selects items the box touches. Both are built; WQ3 picks the default.
 - Shift adds the result to the selection; without Shift it replaces it.
-- A part counts by its symbol bounds, a wire by its segment, a label by its anchor point.
-  Label text extents are not part of the test.
+- In `omnia-doc` (`Doc::query_within`, `Doc::query_touching`), a part counts by its symbol
+  bounds, a wire by its segment, and a net label by its anchor point (net-label text extents
+  are not part of the `Doc` query).
+- **Part designators and values (owner decision, 2027-01-01):** in `omnia-canvas`, a rubber
+  band also queries visible part designator and value labels by their screen-space text boxes
+  (honouring `Intersecting` vs `Enclosed`, `D5` layer visibility, LOD zoom visibility, and
+  excluding fixed power-rail value pills), selecting them independently in
+  `OverlayView::selected_part_labels`. In `Intersecting` mode only, when a rubber band matches
+  a part's designator or value label without intersecting that part's tight visible symbol
+  artwork (`art_bounds`, falling back to `part_body` for instruments), the newly matched part
+  is dropped from item selection so a loose box over default labels does not accidentally
+  capture the component through empty `part_body` padding; any label whose owning part stays
+  selected in the same box is excluded from `selected_part_labels`.
 
 ### WD9 Labels on wires. DECIDED (refines T6.1 and T7.2)
 

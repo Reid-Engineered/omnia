@@ -669,29 +669,21 @@ impl SelectionState {
         if !self.is_rubber_banding() {
             return SelectionUpdate::default();
         }
-        let Some(mut band) = self.rubber_band.take() else {
+        let Some(band) = self.rubber_band.take() else {
             return SelectionUpdate::default();
         };
         let screen = to_f64(event.position);
         let world = camera.screen_to_world(screen);
-        if screen != band.anchor_screen || world != band.anchor {
-            band.current = world;
-            band.dragged = true;
-        }
+        let resolved = band.resolved_at(screen, world);
         let additive = event.modifiers.shift;
         let mut update = SelectionUpdate {
-            visual_changed: band.is_visible(),
+            visual_changed: band.is_visible() || resolved.is_some(),
             ended_drag: true,
             ..Default::default()
         };
 
-        if !band.dragged {
-            if !additive && self.selection.clear() {
-                update.selection_changed = true;
-                update.visual_changed = true;
-            }
-        } else {
-            query_rubber_band(doc, band.world_rect(), band.mode, &mut self.scratch);
+        if let Some((world_rect, mode)) = resolved {
+            query_rubber_band(doc, world_rect, mode, &mut self.scratch);
             if self.net_labels_hidden {
                 self.scratch
                     .retain(|item| !matches!(item, ItemId::Label(_)));
@@ -705,6 +697,9 @@ impl SelectionState {
                 update.selection_changed = true;
                 update.visual_changed = true;
             }
+        } else if !additive && self.selection.clear() {
+            update.selection_changed = true;
+            update.visual_changed = true;
         }
 
         // Refresh hover under the release position so the cursor immediately reflects what is beneath it.
