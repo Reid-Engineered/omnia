@@ -568,8 +568,9 @@ pub struct SheetView {
     document: Option<SheetDocument>,
     /// T5.3: canonically sorted items currently hidden during an active drag (D7, B10).
     hidden: Option<Rc<[ItemId]>>,
-    /// Single part designator or value label hidden on the sheet while dragged in the overlay.
-    hidden_part_label: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
+    /// Canonically sorted part designator or value labels hidden on the sheet while dragged in
+    /// the overlay.
+    hidden_part_labels: Option<Rc<[(omnia_doc::PartId, omnia_doc::TextField)]>>,
     /// W3.6 / K9: count of hidden follow labels that will compete in the overlay under the shared
     /// 700-label per-frame cap so high-priority follow labels can displace lower-priority sheet
     /// labels without repainting `SheetView` during pointer motion (`INV11`).
@@ -590,7 +591,7 @@ impl SheetView {
             theme,
             document: None,
             hidden: None,
-            hidden_part_label: None,
+            hidden_part_labels: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
             wire_hops: false,
@@ -605,7 +606,7 @@ impl SheetView {
             theme,
             document: Some(document),
             hidden: None,
-            hidden_part_label: None,
+            hidden_part_labels: None,
             reserved_follow_labels: 0,
             always_draw_sprites: false,
             wire_hops: false,
@@ -641,12 +642,22 @@ impl SheetView {
         self
     }
 
-    /// Hides one part designator or value label while dragged independently in the overlay.
-    pub(crate) fn with_hidden_part_label(
+    /// Hides canonically sorted part designator or value labels while dragged independently in
+    /// the overlay.
+    pub(crate) fn with_hidden_part_labels(
         mut self,
-        hidden: Option<(omnia_doc::PartId, omnia_doc::TextField)>,
+        hidden: Option<Rc<[(omnia_doc::PartId, omnia_doc::TextField)]>>,
     ) -> Self {
-        self.hidden_part_label = hidden;
+        debug_assert!(
+            hidden.as_deref().is_none_or(|items| {
+                items.windows(2).all(|w| {
+                    text::part_label_sort_key(w[0].0, w[0].1)
+                        < text::part_label_sort_key(w[1].0, w[1].1)
+                })
+            }),
+            "SheetView::with_hidden_part_labels requires canonically sorted labels"
+        );
+        self.hidden_part_labels = hidden;
         self
     }
 
@@ -755,7 +766,7 @@ impl SheetView {
                             parts: &scratch.items[..scratch.parts_end],
                             labels: &scratch.items[scratch.wires_end..],
                             hidden,
-                            hidden_part_label: self.hidden_part_label,
+                            hidden_part_labels: self.hidden_part_labels.as_deref().unwrap_or(&[]),
                             reserved_follow_labels: self.reserved_follow_labels,
                             layers: self.layers,
                             camera: &camera,
