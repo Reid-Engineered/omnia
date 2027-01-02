@@ -1,6 +1,7 @@
 //! Headless keyboard-reach, tab-order, focus-restoration, and accessibility tests (`U4.5`: `UINV12`,
 //! `UINV3`, `UQ14`, `UD20`, `UG8`, `UG9`, `UQ6`; `U7.1`: the Toolbox tabs and pane, `UD22`,
-//! `UINV15`; `U7.2`: the Visibility checkboxes; `U7.3`: the Project rows).
+//! `UINV15`; `U7.2`: the Visibility checkboxes; `U7.3`: the Project rows; `U8.5`: the Agent dock,
+//! `UD25`).
 
 use gpui::{
     Action, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable as _, IntoElement,
@@ -17,9 +18,9 @@ use omnia_app::{
         PlaceGlobalLabel, PlaceGround, PlaceNetLabel, PlacePart, PlaceWire, Preferences,
         PreviousTab, Print, Quit, Redo, ReportsUnavailable, Rotate, RunSimulation, Save, SaveAs,
         ScreenKind, SelectAll, SelectTool, SetTheme, ShowHome, ShowShortcuts, SimState,
-        StopSimulation, ToggleFullScreen, ToggleInstrument, ToggleResults, ToggleSpreadsheet,
-        ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea, ZoomFit, ZoomIn,
-        ZoomOut, action_spec, toolbar_actions,
+        StopSimulation, ToggleAgent, ToggleFullScreen, ToggleInstrument, ToggleResults,
+        ToggleSpreadsheet, ToggleToolbox, ToolbarGroup, TopMenu, TransientAnalysis, Undo, ZoomArea,
+        ZoomFit, ZoomIn, ZoomOut, action_spec, toolbar_actions,
     },
     chrome::{
         menu_bar::{MenuBar, MenuBarMode},
@@ -879,6 +880,7 @@ impl Render for SpyRoot {
         root = on_spy::<ToggleToolbox>(root, &self.executed);
         root = on_spy::<ToggleSpreadsheet>(root, &self.executed);
         root = on_spy::<ToggleResults>(root, &self.executed);
+        root = on_spy::<ToggleAgent>(root, &self.executed);
         root = on_spy::<PlaceWire>(root, &self.executed);
         root = on_spy::<SelectTool>(root, &self.executed);
         root = on_spy::<PlaceNetLabel>(root, &self.executed);
@@ -2103,4 +2105,81 @@ fn uinv12_visibility_checkboxes_are_stops(cx: &mut TestAppContext) {
         );
     }
     assert_eq!(cx.update(|_, cx| pane.read(cx).render_count()), renders);
+}
+
+/// `UINV12`, `UD25` (U8.5): with no agent the dock's stops are its close and copy buttons, after
+/// the floating frames and before the strip. Closing it, or giving way to the Toolbox, hands the
+/// focus it held to the sheet; so does a Toolbox that gives way to it.
+#[gpui::test]
+fn uinv12_agent_dock_stops_between_frames_and_strip(cx: &mut TestAppContext) {
+    let (h, cx) = open_shell(cx);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let program = format!("omnia{}", std::env::consts::EXE_SUFFIX);
+    std::fs::write(dir.path().join(program), b"").expect("program");
+    let agent = cx.update(|window, cx| {
+        let ws = h.workspace.read(cx);
+        let agent = ws.agent_panel().expect("agent").clone();
+        let layer = ws.instrument_layer().expect("layer").clone();
+        agent.update(cx, |agent, _| {
+            agent.set_app_exe(dir.path().join("omnia-app"))
+        });
+        layer.update(cx, |layer, cx| {
+            layer.open(InstrumentKind::Oscilloscope, window, cx)
+        });
+        agent
+    });
+    press(cx, "ctrl-4");
+    let (frame_close, close, copy, strip) = cx.update(|_, cx| {
+        let ws = h.workspace.read(cx);
+        let (first, _, _) = omnia_app::workspace::SHEET_INSTRUMENTS[0];
+        (
+            ws.instrument_layer()
+                .unwrap()
+                .read(cx)
+                .close_button_focus(InstrumentKind::Oscilloscope, cx)
+                .expect("frame close"),
+            agent.read(cx).close_focus().clone(),
+            agent.read(cx).copy_focus().clone(),
+            ws.instrument_strip()
+                .unwrap()
+                .read(cx)
+                .item_focus(first)
+                .expect("strip item")
+                .clone(),
+        )
+    });
+    cx.update(|window, cx| window.focus(&frame_close, cx));
+    cx.run_until_parked();
+    for (name, stop) in [("close", &close), ("copy", &copy), ("strip", &strip)] {
+        press(cx, "tab");
+        assert!(h.focused(stop, cx), "Tab reaches {name}");
+    }
+    for (name, stop) in [("copy", &copy), ("close", &close), ("frame", &frame_close)] {
+        press(cx, "shift-tab");
+        assert!(h.focused(stop, cx), "Shift+Tab reaches {name}");
+    }
+
+    // The close button closes the dock and the keyboard stays alive.
+    press(cx, "tab enter");
+    assert!(cx.debug_bounds("dock-agent").is_none());
+    assert!(h.sheet_focused(cx), "closing hands focus to the sheet");
+
+    // At the minimum window the docks take turns, and so does the focus they hold.
+    cx.simulate_resize(size(px(960.0), px(600.0)));
+    press(cx, "ctrl-4");
+    cx.update(|window, cx| window.focus(&copy, cx));
+    press(cx, "ctrl-1");
+    assert!(cx.debug_bounds("dock-agent").is_none());
+    assert!(h.sheet_focused(cx), "the Agent dock gave way");
+    let tab = cx.update(|window, cx| {
+        let toolbox = h.workspace.read(cx).toolbox().unwrap().read(cx);
+        let tab = toolbox.tab_focus(ToolboxTab::Project).clone();
+        window.focus(&tab, cx);
+        tab
+    });
+    cx.run_until_parked();
+    assert!(h.focused(&tab, cx));
+    press(cx, "ctrl-4");
+    assert!(cx.debug_bounds("dock-toolbox").is_none());
+    assert!(h.sheet_focused(cx), "the Toolbox gave way");
 }

@@ -1,18 +1,22 @@
-//! The Toolbox and bottom docks (UD12, UK11): layout arithmetic and the stub panels.
+//! The Toolbox, bottom and Agent docks (UD12, UK11, UD25, UK18): layout arithmetic and the stub
+//! panels.
 //!
 //! The Toolbox dock sits left of the sheet; Spreadsheet and Results share the bottom dock, side
-//! by side when both are open. [`DockLayout`] holds what the user chose (which docks are open
+//! by side when both are open; the Agent dock sits right of them all at a fixed width. [`DockLayout`] holds what the user chose (which docks are open
 //! and their sizes) and [`DockLayout::resolve`] turns it into what is drawn for a given body:
 //! sizes are clamped to the UK11 limits, a dock shrinks toward its minimum before the sheet goes
 //! below [`SHEET_MIN_WIDTH`] x [`SHEET_MIN_HEIGHT`], and a dock that would still push it below
-//! collapses. Giving way never changes what the user chose, so a larger window shows it again.
+//! collapses. Beside the Agent dock the sheet keeps [`AGENT_SHEET_MIN_WIDTH`]; when the Toolbox
+//! does not fit next to both, only the one opened last is drawn. Giving way never changes what the user chose, so a larger window shows it again.
 //! Splitter drags change the chosen size through [`DockLayout::drag_toolbox`] and
 //! [`DockLayout::drag_bottom`], clamped the same way.
 //!
 //! The panels are stubs until their owning tasks fill them: each is its own cached view (UD4).
 //! The Toolbox holds [`toolbox::ToolboxPanel`] (UD24), which draws its own two panels, the lower
-//! one [`inspector::PartInspector`]; Results holds the simulation results panel.
+//! one [`inspector::PartInspector`]; Results holds the simulation results panel, and Agent holds
+//! [`agent::AgentPanel`] (UD25).
 
+pub mod agent;
 pub mod hierarchy;
 pub mod inspector;
 pub mod project;
@@ -44,6 +48,12 @@ pub const BOTTOM_MIN_HEIGHT: f32 = 120.0;
 pub const BOTTOM_MAX_FRACTION: f32 = 0.6;
 /// The sheet area never goes below this width (UK11).
 pub const SHEET_MIN_WIDTH: f32 = 320.0;
+/// Agent dock width (UK18); it has no splitter.
+pub const AGENT_WIDTH: f32 = 300.0;
+/// Gap between the sheet and the Agent dock (UK18).
+pub const AGENT_GAP: f32 = 6.0;
+/// The sheet area never goes below this width beside the Agent dock (UK18).
+pub const AGENT_SHEET_MIN_WIDTH: f32 = 480.0;
 /// The sheet area never goes below this height (UK11).
 pub const SHEET_MIN_HEIGHT: f32 = 240.0;
 /// Gap between Spreadsheet and Results when both are open (chosen: the 6 px of UK4's gaps).
@@ -64,22 +74,24 @@ pub const INSPECTOR_COLLAPSE_BELOW: f32 = 480.0;
 /// Panel corner radius (chosen: the sheet's radius, UK4).
 pub const PANEL_RADIUS: f32 = 10.0;
 
-/// One of the three dockable panels (UD12).
+/// One of the dockable panels (UD12, UD25).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Panel {
     Toolbox,
     Spreadsheet,
     Results,
+    Agent,
 }
 
 impl Panel {
-    pub const ALL: [Self; 3] = [Self::Toolbox, Self::Spreadsheet, Self::Results];
+    pub const ALL: [Self; 4] = [Self::Toolbox, Self::Spreadsheet, Self::Results, Self::Agent];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Toolbox => "Toolbox",
             Self::Spreadsheet => "Spreadsheet",
             Self::Results => "Results",
+            Self::Agent => "Agent",
         }
     }
 
@@ -89,15 +101,17 @@ impl Panel {
             Self::Toolbox => "dock-toolbox",
             Self::Spreadsheet => "dock-spreadsheet",
             Self::Results => "dock-results",
+            Self::Agent => "dock-agent",
         }
     }
 
-    /// The registry id of the action that toggles it (Ctrl+1, 2, 3).
+    /// The registry id of the action that toggles it (Ctrl+1 to 4).
     pub const fn action_id(self) -> &'static str {
         match self {
             Self::Toolbox => "view.toolbox",
             Self::Spreadsheet => "view.spreadsheet",
             Self::Results => "view.results",
+            Self::Agent => "view.agent",
         }
     }
 }
@@ -108,6 +122,10 @@ pub struct DockLayout {
     pub toolbox: bool,
     pub spreadsheet: bool,
     pub results: bool,
+    pub agent: bool,
+    /// The Agent dock was opened after the Toolbox, so it is the one drawn when only one fits
+    /// (UD25).
+    pub agent_last: bool,
     pub toolbox_width: f32,
     pub bottom_height: f32,
 }
@@ -119,31 +137,54 @@ impl Default for DockLayout {
             toolbox: false,
             spreadsheet: false,
             results: false,
+            agent: false,
+            agent_last: false,
             toolbox_width: TOOLBOX_DEFAULT_WIDTH,
             bottom_height: BOTTOM_DEFAULT_HEIGHT,
         }
     }
 }
 
-/// What is drawn: the Toolbox width and the bottom dock height, `None` when closed or collapsed.
+/// What is drawn: the Toolbox width and the bottom dock height, `None` when closed or collapsed,
+/// and whether the Agent dock is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ResolvedDocks {
     pub toolbox: Option<f32>,
     pub bottom: Option<f32>,
+    pub agent: bool,
 }
 
 impl ResolvedDocks {
     /// The sheet area left inside `area` (the docks' region) by these docks.
     pub fn sheet_size(&self, area: (f32, f32)) -> (f32, f32) {
-        let width = area.0 - self.toolbox.map_or(0.0, |w| w + SPLITTER_HIT_SIZE);
+        let agent = if self.agent { AGENT_TAKES } else { 0.0 };
+        let width = area.0 - agent - self.toolbox.map_or(0.0, |w| w + SPLITTER_HIT_SIZE);
         let height = area.1 - self.bottom.map_or(0.0, |h| h + SPLITTER_HIT_SIZE);
         (width, height)
     }
+
+    /// Whether `panel`'s dock is drawn.
+    fn shows(&self, panel: Panel) -> bool {
+        match panel {
+            Panel::Toolbox => self.toolbox.is_some(),
+            Panel::Spreadsheet | Panel::Results => self.bottom.is_some(),
+            Panel::Agent => self.agent,
+        }
+    }
 }
+
+/// The width the Agent dock takes from the sheet, with its gap.
+const AGENT_TAKES: f32 = AGENT_WIDTH + AGENT_GAP;
 
 /// The largest Toolbox width that keeps the sheet at least [`SHEET_MIN_WIDTH`] wide.
 fn toolbox_room(area_width: f32) -> f32 {
     (area_width - SPLITTER_HIT_SIZE - SHEET_MIN_WIDTH).min(TOOLBOX_MAX_WIDTH)
+}
+
+/// The largest Toolbox width that leaves the sheet [`AGENT_SHEET_MIN_WIDTH`] with the Agent dock
+/// drawn too.
+fn toolbox_room_beside_agent(area_width: f32) -> f32 {
+    (area_width - AGENT_TAKES - SPLITTER_HIT_SIZE - AGENT_SHEET_MIN_WIDTH).min(TOOLBOX_MAX_WIDTH)
 }
 
 /// The largest bottom dock height within UK11's 60% that keeps the sheet [`SHEET_MIN_HEIGHT`].
@@ -157,17 +198,41 @@ impl DockLayout {
             Panel::Toolbox => self.toolbox,
             Panel::Spreadsheet => self.spreadsheet,
             Panel::Results => self.results,
+            Panel::Agent => self.agent,
         }
     }
 
-    /// Opens a closed panel or closes an open one (Ctrl+1, 2, 3; instant, UK12).
-    pub fn toggle(&mut self, panel: Panel) {
+    /// Opens a closed panel or closes an open one (Ctrl+1 to 4; instant, UK12). The Toolbox or
+    /// the Agent dock, open but giving way to the other in `area`, is shown instead (UD25).
+    pub fn toggle(&mut self, panel: Panel, area: (f32, f32)) {
+        let forward = Self {
+            agent_last: match panel {
+                Panel::Toolbox => false,
+                Panel::Agent => true,
+                Panel::Spreadsheet | Panel::Results => self.agent_last,
+            },
+            ..*self
+        };
+        let gives_way = self.is_open(panel)
+            && !self.resolve(area).shows(panel)
+            && forward.resolve(area).shows(panel);
+        *self = forward;
+        if gives_way {
+            return;
+        }
         let open = match panel {
             Panel::Toolbox => &mut self.toolbox,
             Panel::Spreadsheet => &mut self.spreadsheet,
             Panel::Results => &mut self.results,
+            Panel::Agent => &mut self.agent,
         };
         *open = !*open;
+    }
+
+    /// Whether an open Toolbox is not drawn because the Agent dock is (UD25).
+    pub fn toolbox_gives_way(&self, area: (f32, f32)) -> bool {
+        let drawn = self.resolve(area);
+        self.toolbox && drawn.toolbox.is_none() && drawn.agent
     }
 
     pub fn bottom_open(&self) -> bool {
@@ -176,7 +241,8 @@ impl DockLayout {
 
     /// The docks drawn in `area` (`width`, `height`: the region the docks and the sheet share).
     /// A dock gives way to its minimum before the sheet goes below 320x240, and collapses when
-    /// even its minimum would (UD12, UK11).
+    /// even its minimum would (UD12, UK11). Next to the Agent dock the Toolbox keeps its chosen
+    /// width or is not drawn at all, as UD25 takes turns rather than squeezing it.
     pub fn resolve(&self, area: (f32, f32)) -> ResolvedDocks {
         let toolbox = self.toolbox.then(|| {
             let room = toolbox_room(area.0);
@@ -186,6 +252,21 @@ impl DockLayout {
                     .min(room)
             })
         });
+        let toolbox = toolbox.flatten();
+        let agent = self.agent && area.0 - AGENT_TAKES >= AGENT_SHEET_MIN_WIDTH;
+        let both_fit = || {
+            let chosen = self
+                .toolbox_width
+                .clamp(TOOLBOX_MIN_WIDTH, TOOLBOX_MAX_WIDTH);
+            chosen <= toolbox_room_beside_agent(area.0)
+        };
+        let (toolbox, agent) = if toolbox.is_none() || !agent || both_fit() {
+            (toolbox, agent)
+        } else if self.agent_last {
+            (None, true)
+        } else {
+            (toolbox, false)
+        };
         let bottom = self.bottom_open().then(|| {
             let room = bottom_room(area.1);
             (room >= BOTTOM_MIN_HEIGHT).then(|| {
@@ -195,8 +276,9 @@ impl DockLayout {
             })
         });
         ResolvedDocks {
-            toolbox: toolbox.flatten(),
+            toolbox,
             bottom: bottom.flatten(),
+            agent,
         }
     }
 
@@ -204,10 +286,15 @@ impl DockLayout {
     /// UK11 and the sheet's minimum. Returns whether the width changed; a drag that cannot
     /// move the splitter leaves the chosen width alone.
     pub fn drag_toolbox(&mut self, delta: f32, area: (f32, f32)) -> bool {
-        let Some(drawn) = self.resolve(area).toolbox else {
+        let resolved = self.resolve(area);
+        let Some(drawn) = resolved.toolbox else {
             return false;
         };
-        let room = toolbox_room(area.0);
+        let room = if resolved.agent {
+            toolbox_room_beside_agent(area.0)
+        } else {
+            toolbox_room(area.0)
+        };
         let width = (drawn + delta).clamp(TOOLBOX_MIN_WIDTH, room.max(TOOLBOX_MIN_WIDTH));
         let changed = width != drawn;
         if changed {
@@ -333,7 +420,8 @@ mod tests {
             resolved,
             ResolvedDocks {
                 toolbox: None,
-                bottom: None
+                bottom: None,
+                agent: false,
             }
         );
         assert_eq!(resolved.sheet_size(AREA), AREA);
@@ -383,6 +471,7 @@ mod tests {
             results: true,
             toolbox_width: TOOLBOX_MAX_WIDTH,
             bottom_height: 400.0,
+            ..DockLayout::default()
         };
         // Wide and tall enough: the chosen sizes, clamped to UK11.
         for width in (200..=1600).step_by(7) {
@@ -474,13 +563,96 @@ mod tests {
     fn toggles_flip_one_panel() {
         let mut layout = DockLayout::default();
         for panel in Panel::ALL {
-            layout.toggle(panel);
+            layout.toggle(panel, AREA);
             assert!(layout.is_open(panel));
         }
         assert!(layout.bottom_open());
-        layout.toggle(Panel::Spreadsheet);
+        layout.toggle(Panel::Spreadsheet, AREA);
         assert!(layout.bottom_open(), "Results keeps the bottom dock open");
-        layout.toggle(Panel::Results);
+        layout.toggle(Panel::Results, AREA);
         assert!(!layout.bottom_open());
+    }
+
+    /// UD25: with the Toolbox at 260 both docks fit from a window 1126 wide, and the sheet keeps
+    /// 480 beside the Agent dock at every width.
+    #[test]
+    fn ud25_toolbox_and_agent_share_the_width_or_take_turns() {
+        let fits = |width: f32| {
+            let mut layout = DockLayout::default();
+            let area = crate::workspace::dock_area((width, 800.0));
+            layout.toggle(Panel::Toolbox, area);
+            layout.toggle(Panel::Agent, area);
+            let drawn = layout.resolve(area);
+            assert!(drawn.agent, "{width}: the one opened last is drawn");
+            drawn.toolbox.is_some()
+        };
+        assert!(!fits(1125.0));
+        assert!(fits(1126.0));
+
+        for toolbox_width in [TOOLBOX_MIN_WIDTH, 333.0, TOOLBOX_MAX_WIDTH] {
+            for width in (200..=1800).step_by(3) {
+                for agent_last in [false, true] {
+                    let layout = DockLayout {
+                        toolbox: true,
+                        agent: true,
+                        agent_last,
+                        toolbox_width,
+                        ..DockLayout::default()
+                    };
+                    let area = (width as f32, 718.0);
+                    let drawn = layout.resolve(area);
+                    let sheet = drawn.sheet_size(area).0;
+                    if drawn.agent {
+                        assert!(sheet >= AGENT_SHEET_MIN_WIDTH, "{area:?}: {sheet}");
+                        assert!(drawn.toolbox.is_none_or(|w| w == toolbox_width));
+                    }
+                    if area.0 >= AGENT_TAKES + AGENT_SHEET_MIN_WIDTH {
+                        assert!(if agent_last {
+                            drawn.agent
+                        } else {
+                            drawn.toolbox.is_some()
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// UD25: toggling the dock that gave way shows it; toggling the one on screen closes it.
+    #[test]
+    fn ud25_toggling_a_dock_that_gave_way_brings_it_back() {
+        let small = crate::workspace::dock_area((960.0, 600.0));
+        let mut layout = DockLayout::default();
+        let drawn = |layout: &DockLayout| {
+            let drawn = layout.resolve(small);
+            (drawn.toolbox.is_some(), drawn.agent)
+        };
+        layout.toggle(Panel::Toolbox, small);
+        layout.toggle(Panel::Agent, small);
+        assert_eq!(drawn(&layout), (false, true));
+        layout.toggle(Panel::Toolbox, small);
+        assert_eq!(drawn(&layout), (true, false));
+        layout.toggle(Panel::Agent, small);
+        assert_eq!(drawn(&layout), (false, true));
+        assert!(layout.toolbox && layout.agent, "neither choice changed");
+        layout.toggle(Panel::Agent, small);
+        assert_eq!(drawn(&layout), (true, false), "the other returns");
+        assert!(!layout.agent);
+    }
+
+    /// UK18: beside the Agent dock a Toolbox drag stops where the sheet is 480 wide.
+    #[test]
+    fn uk18_a_toolbox_drag_keeps_the_sheet_480_beside_the_agent_dock() {
+        let mut layout = DockLayout {
+            toolbox: true,
+            agent: true,
+            ..DockLayout::default()
+        };
+        let area = (1150.0, 718.0);
+        assert!(layout.drag_toolbox(1000.0, area));
+        let drawn = layout.resolve(area);
+        assert!(drawn.agent && drawn.toolbox.is_some());
+        assert_eq!(drawn.sheet_size(area).0, AGENT_SHEET_MIN_WIDTH);
+        assert!(!layout.drag_toolbox(1.0, area));
     }
 }

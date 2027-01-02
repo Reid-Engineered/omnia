@@ -50,6 +50,7 @@ use gpui::{
     canvas, div, point, prelude::*, px,
 };
 use omnia_symbols::SymbolLibrary;
+use omnia_theme::Theme;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -108,6 +109,22 @@ pub const PICKER_HEIGHT: f32 = 28.0;
 pub const PICKER_RADIUS: f32 = 7.0;
 /// Toolbar inset from the window's left and right edges (UK16).
 pub const TOOLBAR_PADDING_X: f32 = 10.0;
+
+/// Height and least width of the Agent toggle's badge (UK18).
+pub const BADGE_HEIGHT: f32 = 14.0;
+/// Width of the panel-coloured ring that lifts the badge off the icon (chosen: the mockup's).
+const BADGE_RING: f32 = 1.5;
+/// Counts above this show as "9+", so the badge stays over its own button (UINV17).
+const BADGE_MAX: usize = 9;
+
+/// The Agent toggle's label, which reads out what its badge shows (UD25).
+fn agent_toggle_label(waiting: usize) -> SharedString {
+    match waiting {
+        0 => "Agent".into(),
+        1 => "Agent, 1 request waiting".into(),
+        n => format!("Agent, {n} requests waiting").into(),
+    }
+}
 
 /// Tooltip for every simulation control while simulation is unavailable (UD19).
 pub const SIM_UNAVAILABLE_TOOLTIP: &str = "Simulation is not available in this build";
@@ -275,6 +292,8 @@ struct ShownState {
     engine: crate::actions::EngineChoice,
     /// Live sim time for the pill, in milliseconds (S3.1).
     sim_time_ms: Option<u64>,
+    /// Requests waiting, on the Agent toggle's badge (UD25).
+    agent_waiting: usize,
 }
 
 impl ShownState {
@@ -294,6 +313,7 @@ impl ShownState {
             analysis: state.analysis,
             engine: state.engine,
             sim_time_ms: state.sim_time_ms,
+            agent_waiting: state.agent_waiting,
         }
     }
 }
@@ -644,6 +664,7 @@ pub(crate) struct ToolbarButton {
     toggled: Option<bool>,
     expanded: Option<bool>,
     disabled: bool,
+    badge: usize,
     focus: FocusHandle,
     on_click: Option<button::ClickHandler>,
 }
@@ -667,6 +688,7 @@ impl ToolbarButton {
             toggled: None,
             expanded: None,
             disabled: false,
+            badge: 0,
             focus: focus.clone(),
             on_click: None,
         }
@@ -692,6 +714,12 @@ impl ToolbarButton {
     /// Exposes a pressed state, and draws the active fill while `toggled` (UD20).
     pub(crate) fn toggled(mut self, toggled: Option<bool>) -> Self {
         self.toggled = toggled;
+        self
+    }
+
+    /// Draws a count over the button's top right corner, or nothing for 0 (UK18).
+    pub(crate) fn badge(mut self, count: usize) -> Self {
+        self.badge = count;
         self
     }
 
@@ -730,6 +758,7 @@ impl RenderOnce for ToolbarButton {
         let group = self.id.clone();
         let selector = self.id.clone();
         let fill_selector = format!("{}-fill", self.id);
+        let badge_selector = format!("{}-badge", self.id);
         // Absolute children are placed inside the 2 px focus-ring border.
         let fill = div()
             .debug_selector(move || fill_selector)
@@ -783,7 +812,45 @@ impl RenderOnce for ToolbarButton {
         button::activation(base, &id, handler, window, cx)
             .child(fill)
             .child(Icon::new(self.icon).size(px(self.icon_size)).color(ink))
+            .when(self.badge > 0, |this| {
+                this.child(count_badge(badge_selector, self.badge, active))
+            })
     }
+}
+
+/// A count over a button's top right corner (UK18), ringed in the toolbar's own colour.
+fn count_badge(selector: String, count: usize, active: &'static Theme) -> Div {
+    let text = if count > BADGE_MAX {
+        format!("{BADGE_MAX}+")
+    } else {
+        count.to_string()
+    };
+    let edge = button::FOCUS_RING_WIDTH + BADGE_RING;
+    div()
+        .absolute()
+        .top(px(-edge))
+        .right(px(-5.0 - edge))
+        .p(px(BADGE_RING))
+        .rounded(px(BADGE_HEIGHT))
+        .bg(theme::color(active.bg_panel))
+        .child(
+            div()
+                .debug_selector(move || selector)
+                .h(px(BADGE_HEIGHT))
+                .min_w(px(BADGE_HEIGHT))
+                .px(px(3.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(BADGE_HEIGHT / 2.0))
+                .bg(theme::color(active.button_primary))
+                .font_family("Inter")
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(9.5))
+                .line_height(px(BADGE_HEIGHT))
+                .text_color(theme::color(active.button_on_primary))
+                .child(text),
+        )
 }
 
 /// The hairline between two groups (UK16).
@@ -844,12 +911,19 @@ impl Toolbar {
         } else {
             (spec.label, shortcut_for(spec).map(SharedString::from))
         };
+        let (badge, label) = if spec.id == "view.agent" {
+            let waiting = state.agent_waiting;
+            (waiting, agent_toggle_label(waiting))
+        } else {
+            (0, spec.label.into())
+        };
         ToolbarButton::new(
             action_selector(spec.id),
             spec.icon.unwrap_or_default(),
-            spec.label,
+            label,
             &self.action_focus[spec.id],
         )
+        .badge(badge)
         .tooltip(tooltip, shortcut)
         .toggled(toggled)
         .disabled(!(spec.enabled)(state))
@@ -1759,7 +1833,7 @@ mod tests {
     }
 
     /// UK16: both rows, their groups and their controls are where the plan puts them; row 1's
-    /// left controls end at 485 (Agent's 30 px come with U8.5) and row 2 is 779 wide.
+    /// left controls are 515 wide with the Agent toggle (U8.5) and row 2 is 779 wide.
     #[gpui::test]
     fn uk16_toolbar_debug_bounds_match_plan(cx: &mut TestAppContext) {
         let (_h, cx) = harness(cx, ready_state());
@@ -1784,7 +1858,7 @@ mod tests {
             ("toolbar-divider", (137.0, 8.0, 1.0, 20.0)),
             ("toolbar-group-edit", (145.0, 3.0, 150.0, 30.0)),
             ("toolbar-group-zoom", (310.0, 3.0, 150.0, 30.0)),
-            ("toolbar-group-panels", (475.0, 3.0, 90.0, 30.0)),
+            ("toolbar-group-panels", (475.0, 3.0, 120.0, 30.0)),
             ("toolbar-analysis", (1098.0, 4.0, 118.0, 28.0)),
             ("toolbar-simulate.run", (1224.0, 4.0, 60.0, 28.0)),
             ("toolbar-simulate.pause", (1288.0, 3.0, 30.0, 30.0)),
@@ -2325,6 +2399,7 @@ mod utc_small {
             "dock-toolbox",
             "dock-spreadsheet",
             "dock-results",
+            "dock-agent",
             "splitter-toolbox",
             "splitter-bottom",
             chevron_selector(false),
@@ -2403,14 +2478,15 @@ mod utc_small {
     }
 
     /// UTC-small: at 960x600, at 1.0 and 1.5, with every dock open and the tabs overflowing,
-    /// both toolbar rows are whole, the tabs scroll and nothing overlaps.
+    /// both toolbar rows are whole, the tabs scroll and nothing overlaps. The Toolbox and the
+    /// Agent dock take turns (UD25), so both turns are checked.
     #[gpui::test]
     fn utc_small_960x600_nothing_overlaps(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);
         for _ in 0..11 {
             keys(cx, "ctrl-n");
         }
-        keys(cx, "ctrl-1 ctrl-2 ctrl-3");
+        keys(cx, "ctrl-1 ctrl-2 ctrl-3 ctrl-4");
         for scale in SCALES {
             // From the mockup's size, so each pass really resizes at this scale.
             resize(cx, 1440.0, 900.0);
@@ -2437,17 +2513,27 @@ mod utc_small {
                     && sheet.size.height >= px(SHEET_MIN_HEIGHT),
                 "{scale}: sheet {sheet:?}"
             );
-            for panel in Panel::ALL {
-                assert!(drawn(cx, panel.selector()).is_some(), "{scale}: {panel:?}");
+            for (key, hidden) in [("ctrl-4", Panel::Toolbox), ("ctrl-1", Panel::Agent)] {
+                if drawn(cx, hidden.selector()).is_some() {
+                    keys(cx, key);
+                }
+                for panel in Panel::ALL {
+                    assert_eq!(
+                        drawn(cx, panel.selector()).is_some(),
+                        panel != hidden,
+                        "{scale}: {panel:?} with {hidden:?} giving way"
+                    );
+                }
+                let boxes = chrome_boxes(&h, cx, (960.0, 600.0));
+                assert_disjoint(&boxes, (960.0, 600.0), &format!("scale {scale}"));
             }
-            let boxes = chrome_boxes(&h, cx, (960.0, 600.0));
-            assert_disjoint(&boxes, (960.0, 600.0), &format!("scale {scale}"));
         }
     }
 
     /// UTC-bars-fit, UINV17, UD23: from 1440x900 to 960x600 and at a laid-out width of 948
     /// (960 less a client-decoration inset), at 1.0 and 1.5, both rows draw every control, no
-    /// overflow button exists, nothing overlaps and row 1 still has room for the Agent toggle.
+    /// overflow button exists, nothing overlaps and row 1 keeps its group gap after the Agent
+    /// toggle, badge included.
     #[gpui::test]
     fn utc_bars_fit_every_control_at_every_size(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);
@@ -2481,8 +2567,8 @@ mod utc_small {
                 let free = bounds(cx, "toolbar-analysis").left()
                     - bounds(cx, "toolbar-group-panels").right();
                 assert!(
-                    free >= px(ICON_BUTTON_SIZE + TOOLBAR_GROUP_GAP),
-                    "{context}: {free:?} left for Agent and its 8 px"
+                    free >= px(TOOLBAR_GROUP_GAP),
+                    "{context}: {free:?} left after the Agent toggle"
                 );
                 let boxes = chrome_boxes(&h, cx, (width, height));
                 assert_disjoint(&boxes, (width, height), &context);

@@ -594,6 +594,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.agent_host = Some(host.downgrade());
+        self.workspace
+            .update(cx, |ws, cx| ws.attach_agent_host(host, cx));
         self._agent_host_subscription = Some(cx.observe(host, |shell, host, cx| {
             let on = host.read(cx).any_tier1_auto_approve();
             shell.sync_agent_auto_approve(on, cx);

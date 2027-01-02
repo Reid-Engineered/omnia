@@ -1567,6 +1567,7 @@ pub fn default_builtin_bindings() -> Vec<KeyBindingSpec> {
         ("ctrl-1", "view.toolbox", KeyContextName::Workspace),
         ("ctrl-2", "view.spreadsheet", KeyContextName::Workspace),
         ("ctrl-3", "view.results", KeyContextName::Workspace),
+        ("ctrl-4", "view.agent", KeyContextName::Workspace),
         ("w", "place.wire", KeyContextName::Sheet),
         ("ctrl-tab", "window.next_tab", KeyContextName::Workspace),
         (
