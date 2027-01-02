@@ -44,6 +44,9 @@ pub mod tab_order {
     pub const SHEET: isize = 3_000;
     /// Base `tab_index` for floating instrument frames (`UINV12` stop 4).
     pub const INSTRUMENT_FRAME_BASE: isize = 4_000;
+    /// The open Agent dock's tab group (`UINV12`, `UD25`): after every floating frame (ten
+    /// stops each) and before the strip, its place on screen.
+    pub const AGENT_BASE: isize = 4_800;
     /// Base `tab_index` for docked instrument strip icons (`UINV12` stop 5).
     pub const INSTRUMENT_STRIP_BASE: isize = 5_000;
     /// Base `tab_index` for sheet tabs (`UINV12` stop 6).

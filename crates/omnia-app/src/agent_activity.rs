@@ -1302,7 +1302,7 @@ mod tests {
     }
 
     /// Done-when: Undo is offered only for the edit the document's cursor rests on. The check
-    /// reads the live document, so an Inspector draft committed by showing the tab is caught.
+    /// reads the live document, so an edit made since the entry was drawn is caught.
     #[gpui::test]
     fn undo_is_offered_only_for_the_edit_the_cursor_rests_on(cx: &mut TestAppContext) {
         let (h, cx) = open(cx);

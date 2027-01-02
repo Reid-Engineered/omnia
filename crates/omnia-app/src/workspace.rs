@@ -8,12 +8,13 @@
 //! switch). A dock change resizes the sheet, which repaints it at most once per frame (UB3).
 
 use crate::{
+    AgentHost,
     actions::{
         self, AcSweepAnalysis, AnalysisChoice, CanvasEdits, CloseTab, CommandState, Cut,
         CycleSimEngine, DcOpAnalysis, DcSweepAnalysis, Delete, EngineChoice, InstrumentKind,
         NewDocument, NextTab, Open, OpenRecent, Paste, PauseSimulation, PlaceGlobalLabel,
         PlaceGround, PlaceNetLabel, PlacePart, PreviousTab, Redo, RunSimulation, Save, SaveAs,
-        ScreenKind, SelectAll, SelectTool, ShowHome, StopSimulation, ToggleInstrument,
+        ScreenKind, SelectAll, SelectTool, ShowHome, StopSimulation, ToggleAgent, ToggleInstrument,
         ToggleResults, ToggleSpreadsheet, ToggleToolbox, TransientAnalysis, Undo, ZoomFit, ZoomIn,
         ZoomOut, place_part_enabled,
     },
@@ -36,7 +37,8 @@ use crate::{
     },
     key_target::KeyTargetRouter,
     panels::{
-        BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel,
+        AGENT_WIDTH, BOTTOM_PANEL_GAP, DockLayout, Panel, ResolvedDocks, StubPanel,
+        agent::AgentPanel,
         hierarchy::{DesignLine, HierarchyEvent, HierarchyView},
         inspector::PartInspector,
         project::{DesignEntry, ProjectEvent, ProjectView},
@@ -59,8 +61,8 @@ use crate::{
 use gpui::{
     App, Bounds, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths, FocusHandle,
     FontWeight, Global, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions,
-    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Task, Window, div, point,
-    prelude::*, px,
+    PinchEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Task, WeakEntity, Window,
+    div, point, prelude::*, px,
 };
 use omnia_canvas::{
     Camera, CanvasClipboard, LayerVisibility, PreparedTextCache, SheetCanvas,
@@ -359,7 +361,13 @@ struct Sheet {
     strip: Entity<InstrumentStrip>,
     instruments: Entity<InstrumentLayer>,
     tab_strip: Entity<TabStrip>,
-    panels: [Entity<StubPanel>; 3],
+    panels: [Entity<StubPanel>; 4],
+    /// The Agent dock's content (UD25) and the host it shows, once the shell hands one over.
+    agent_panel: Entity<AgentPanel>,
+    agent_host: Option<WeakEntity<AgentHost>>,
+    /// The open Agent dock missed a change while it was off screen.
+    agent_stale: bool,
+    _agent_host_subscription: Option<Subscription>,
     status_bar: Entity<StatusBar>,
     /// Live simulation controller, ERC indicator (S3.1), and Results dock panel (S3.5).
     sim_controller: Entity<SimController>,
@@ -402,6 +410,8 @@ struct Sheet {
     readouts: Entity<Readouts>,
     toast_layer: Entity<ToastLayer>,
     docks: DockLayout,
+    /// Whether the last render drew the Toolbox and the Agent dock.
+    drawn: (bool, bool),
     /// The dock area at the last render, for splitter drags between renders.
     area: (f32, f32),
     /// A dock splitter drag is under way (mcp-plan.md 11.6.2 `WorkspaceDrag`, A4.2).
@@ -564,6 +574,13 @@ impl Workspace {
         panels[Panel::Toolbox as usize].update(cx, |panel, cx| {
             panel.set_content(toolbox.clone(), cx);
         });
+        let agent_panel = cx.new({
+            let workspace = cx.weak_entity();
+            |cx| AgentPanel::new(workspace, cx)
+        });
+        panels[Panel::Agent as usize].update(cx, |panel, cx| {
+            panel.set_content(agent_panel.clone(), cx);
+        });
         let toolbox_subscription =
             cx.subscribe(&toolbox, |this, _toolbox, event: &ToolboxEvent, cx| {
                 match *event {
@@ -698,6 +715,10 @@ impl Workspace {
             instruments,
             tab_strip,
             panels,
+            agent_panel,
+            agent_host: None,
+            agent_stale: false,
+            _agent_host_subscription: None,
             status_bar,
             sim_controller,
             last_pref_engine: default_engine,
@@ -723,6 +744,7 @@ impl Workspace {
             readouts,
             toast_layer,
             docks: DockLayout::default(),
+            drawn: (false, false),
             area: (0.0, 0.0),
             active_counts: counts,
             focus_handle: cx.focus_handle(),
@@ -934,8 +956,8 @@ impl Workspace {
                     sheet.window_visible = unseen || visibility.is_visible();
                     if !sheet.window_visible {
                         sheet.tree_left_screen();
-                    } else if sheet.tree_stale {
-                        // The next frame feeds the tree what it missed.
+                    } else if sheet.tree_stale || sheet.agent_stale {
+                        // The next frame feeds the tree and the Agent dock what they missed.
                         cx.notify();
                     }
                 });
@@ -1956,6 +1978,7 @@ impl Workspace {
             self.sync_active_ui(Some(window), cx);
             cx.notify();
         }
+        self.refresh_agent_panel(cx);
         if self
             .sheet
             .as_ref()
@@ -2668,6 +2691,8 @@ impl Workspace {
         ) {
             self.sync_project(cx);
         }
+        // A person's edit, its undo, or a load can add or remove an Activity entry's Undo.
+        self.refresh_agent_panel(cx);
         if !is_active {
             return;
         }
@@ -2973,8 +2998,12 @@ impl Workspace {
         toolbox.update(cx, |toolbox, cx| {
             toolbox.set_inspector_expanded(true, Some(window), cx);
         });
-        let open = self.sheet.as_ref().is_some_and(|sheet| sheet.docks.toolbox);
-        if !open {
+        // Open but giving way to the Agent dock also needs the toggle, which brings it back.
+        let shown = self
+            .sheet
+            .as_ref()
+            .is_some_and(|sheet| sheet.docks.toolbox && !sheet.docks.toolbox_gives_way(sheet.area));
+        if !shown {
             self.toggle_panel(Panel::Toolbox, cx);
         } else {
             self.apply_inspector_feed(cx);
@@ -3951,7 +3980,7 @@ impl Workspace {
         let Some(sheet) = &mut self.sheet else {
             return;
         };
-        sheet.docks.toggle(panel);
+        sheet.docks.toggle(panel, sheet.area);
         if panel == Panel::Toolbox && sheet.docks.toolbox {
             // UK17: a short dock opens with the Inspector collapsed. Decided before the feed
             // below, so the opening frame is already right.
@@ -3978,8 +4007,16 @@ impl Workspace {
             state.toolbox = docks.toolbox;
             state.spreadsheet = docks.spreadsheet;
             state.results = docks.results;
+            state.agent = docks.agent;
             cx.notify();
         });
+        if panel == Panel::Agent && docks.agent {
+            sheet.agent_panel.update(cx, |panel, cx| panel.opened(cx));
+            self.refresh_agent_panel(cx);
+        }
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
         if panel == Panel::Toolbox {
             if !docks.toolbox {
                 sheet.inspector.update(cx, |inspector, cx| {
@@ -3993,6 +4030,91 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows `host` in the Agent dock and on its toggle's badge (UD25). The host may be
+    /// mid-update here, so it is first read afterwards.
+    pub(crate) fn attach_agent_host(&mut self, host: &Entity<AgentHost>, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        sheet.agent_host = Some(host.downgrade());
+        sheet._agent_host_subscription = Some(cx.observe(host, |this, _, cx| {
+            this.sync_agent_badge(cx);
+            this.refresh_agent_panel(cx);
+        }));
+        let weak = host.downgrade();
+        sheet
+            .agent_panel
+            .update(cx, |panel, _| panel.set_host(weak));
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |this, cx| {
+                this.sync_agent_badge(cx);
+                this.refresh_agent_panel(cx);
+            });
+        });
+    }
+
+    /// Feeds `CommandState::agent_waiting`, notifying only when it changes (UINV5, UINV19).
+    fn sync_agent_badge(&self, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let host = sheet.agent_host.as_ref().and_then(WeakEntity::upgrade);
+        let waiting = host.map_or(0, |host| {
+            let sessions = host.read(cx).session_views();
+            sessions.iter().map(|view| view.waiting).sum()
+        });
+        if sheet.state.read(cx).agent_waiting != waiting {
+            sheet.state.update(cx, |state, cx| {
+                state.agent_waiting = waiting;
+                cx.notify();
+            });
+        }
+    }
+
+    /// Lets the Agent dock read its host again. Off screen it reads nothing (UB5), and catches up
+    /// when it returns.
+    fn refresh_agent_panel(&mut self, cx: &mut Context<Self>) {
+        let Some(sheet) = &mut self.sheet else {
+            return;
+        };
+        let on_screen = sheet.window_visible
+            && sheet.state.read(cx).screen == ScreenKind::Workspace
+            && sheet.docks.resolve(sheet.area).agent;
+        sheet.agent_stale = !on_screen;
+        if on_screen {
+            sheet.agent_panel.update(cx, |panel, cx| panel.refresh(cx));
+        }
+    }
+
+    /// The Agent dock's content (UD25).
+    pub fn agent_panel(&self) -> Option<&Entity<AgentPanel>> {
+        self.sheet.as_ref().map(|sheet| &sheet.agent_panel)
+    }
+
+    /// The Toolbox or the Agent dock left the screen, closed or giving way to the other (UD25).
+    /// Focus it held goes back to the sheet (UINV12). A Toolbox that gave way keeps no draft the
+    /// user cannot see, as when it closes (UD12).
+    fn side_dock_left(&mut self, toolbox: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(sheet) = &self.sheet else {
+            return;
+        };
+        let held = if toolbox {
+            sheet.toolbox.read(cx).holds_focus(window, cx)
+        } else {
+            sheet.agent_panel.read(cx).holds_focus(window)
+        };
+        if toolbox && sheet.docks.toolbox {
+            let inspector = sheet.inspector.clone();
+            inspector.update(cx, |inspector, cx| {
+                inspector.flush_and_discard_invalid_drafts(Some(window), cx)
+            });
+        }
+        if held {
+            let _ = KeyTargetRouter::focus_sheet(window, cx);
+        }
+    }
+
     fn drag_splitter(&mut self, panel: Panel, delta: f32, cx: &mut Context<Self>) {
         let Some(sheet) = &mut self.sheet else {
             return;
@@ -4000,6 +4122,7 @@ impl Workspace {
         let changed = match panel {
             Panel::Toolbox => sheet.docks.drag_toolbox(delta, sheet.area),
             Panel::Spreadsheet | Panel::Results => sheet.docks.drag_bottom(delta, sheet.area),
+            Panel::Agent => false,
         };
         if changed {
             cx.notify();
@@ -5287,22 +5410,20 @@ fn register_mouse_input_capture<E: gpui::MouseEvent>(
     });
 }
 
+/// The Toolbox's splitter, or the bottom dock's for any other panel (the Agent dock has none).
 fn splitter(panel: Panel, cx: &mut Context<Workspace>) -> Splitter {
-    let (id, label, dragged) = match panel {
-        Panel::Toolbox => (
-            "splitter-toolbox",
+    let (splitter, label, dragged) = if panel == Panel::Toolbox {
+        (
+            Splitter::vertical("splitter-toolbox"),
             "Toolbox splitter",
             DraggedSplitter::Toolbox,
-        ),
-        Panel::Spreadsheet | Panel::Results => (
-            "splitter-bottom",
+        )
+    } else {
+        (
+            Splitter::horizontal("splitter-bottom"),
             "Bottom dock splitter",
             DraggedSplitter::Bottom,
-        ),
-    };
-    let splitter = match panel {
-        Panel::Toolbox => Splitter::vertical(id),
-        Panel::Spreadsheet | Panel::Results => Splitter::horizontal(id),
+        )
     };
     splitter
         .aria_label(label)
@@ -5414,12 +5535,28 @@ impl Render for Workspace {
             f32::from(viewport.width) - inset,
             f32::from(viewport.height) - inset,
         ));
-        let ResolvedDocks { toolbox, bottom } = sheet.docks.resolve(sheet.area);
+        let ResolvedDocks {
+            toolbox,
+            bottom,
+            agent,
+        } = sheet.docks.resolve(sheet.area);
+        let was = std::mem::replace(&mut sheet.drawn, (toolbox.is_some(), agent));
+        for (left, is_toolbox) in [(was.0 && toolbox.is_none(), true), (was.1 && !agent, false)] {
+            if left {
+                cx.defer_in(window, move |this, window, cx| {
+                    this.side_dock_left(is_toolbox, window, cx)
+                });
+            }
+        }
         // The dock is back on screen: its tree catches up before it is drawn.
         if sheet.tree_stale && sheet.window_visible && toolbox.is_some() {
             self.feed_tree(cx);
         }
         let sheet = self.sheet.as_mut().expect("checked above");
+        if sheet.agent_stale && sheet.window_visible && agent {
+            sheet.agent_stale = false;
+            sheet.agent_panel.update(cx, |panel, cx| panel.refresh(cx));
+        }
         if toolbox.is_none() {
             sheet.tree_left_screen();
         }
@@ -5579,6 +5716,16 @@ impl Render for Workspace {
             .px(px(EDGE_INSET))
             .gap(px(STRIP_GAP))
             .child(left)
+            // Its gap is the row's (UK18).
+            .when(agent, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .w(px(AGENT_WIDTH))
+                        .h_full()
+                        .child(cached_panel(&sheet.panels[Panel::Agent as usize])),
+                )
+            })
             .child(
                 sheet.strip.clone().cached(
                     StyleRefinement::default()
@@ -5726,6 +5873,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &ToggleResults, _, cx| {
                 this.toggle_panel(Panel::Results, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleAgent, _, cx| {
+                this.toggle_panel(Panel::Agent, cx);
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom(1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom(-1, window, cx)))

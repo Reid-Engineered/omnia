@@ -146,6 +146,8 @@ pub const UI_CHIP_WIZARD: &str = "ui/chip-wizard.svg";
 
 /// Toolbar wire tool glyph (UK3, Study A `Tool · Wire (W)`), 20 px grid.
 pub const UI_WIRE_TOOL: &str = "ui/wire-tool.svg";
+/// Agent dock toggle glyph (UD17, UD25), 24 px grid: 1.35 px at 18 px.
+pub const UI_AGENT: &str = "ui/agent.svg";
 /// Toolbar global label tool glyph (KiCad-style directional flag), 20 px grid.
 pub const UI_GLOBAL_LABEL: &str = "ui/global-label.svg";
 
@@ -212,6 +214,10 @@ const NAMED_SVGS: &[NamedSvg] = &[
     NamedSvg {
         path: UI_WIRE_TOOL,
         bytes: include_bytes!("../assets/ui/wire-tool.svg"),
+    },
+    NamedSvg {
+        path: UI_AGENT,
+        bytes: include_bytes!("../assets/ui/agent.svg"),
     },
     NamedSvg {
         path: UI_GLOBAL_LABEL,
@@ -547,6 +553,7 @@ mod tests {
                 UI_WIRE_TOOL,
                 Some("crates/omnia-app/assets/ui/wire-tool.svg"),
             ),
+            (UI_AGENT, Some("crates/omnia-app/assets/ui/agent.svg")),
             (
                 UI_PLACE_SOURCES,
                 Some("crates/omnia-app/assets/ui/place-sources.svg"),
@@ -632,6 +639,7 @@ mod tests {
                 UI_BODE_PLOTTER,
                 UI_CHIP_WIZARD,
                 UI_WIRE_TOOL,
+                UI_AGENT,
                 UI_GLOBAL_LABEL,
                 UI_PLACE_SOURCES,
                 UI_PLACE_BASIC,

@@ -1490,7 +1490,7 @@ automatically, rejected, sheet changed, cancelled, or the error code).
   a replayed response, and an agent's undo or redo never get one: they leave or revisit a cursor
   that another edit made. It shows while the document's lineage matches and its `history_cursor`
   equals the cursor that commit issued, so it can only undo that edit. Pressing it shows the
-  design's tab, checks both again (showing the tab can commit an Inspector draft) and does nothing
+  design's tab, checks both again and does nothing
   but say so if they no longer match; otherwise it runs the person's ordinary Undo through `SheetCanvas` (ui-plan.md UINV14); it needs no
   approval. An undone entry says so.
 - Times are clock times, not "2 minutes ago", so an idle panel needs no timer (ui-plan.md UINV9).

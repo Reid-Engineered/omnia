@@ -37,6 +37,7 @@ gpui::actions!(
         ToggleToolbox,
         ToggleSpreadsheet,
         ToggleResults,
+        ToggleAgent,
         PlaceNetLabel,
         PlaceGlobalLabel,
         PlaceGround,
@@ -371,6 +372,10 @@ pub struct CommandState {
     pub toolbox: bool,
     pub spreadsheet: bool,
     pub results: bool,
+    /// Whether the Agent dock is open (UD25).
+    pub agent: bool,
+    /// Agent requests waiting for the person, the toggle's badge (UD25).
+    pub agent_waiting: usize,
     pub full_screen: bool,
     pub sim: SimState,
     /// Analysis shown in the toolbar picker (S3.1); driven by `SimController`.
@@ -957,6 +962,24 @@ pub static ACTIONS: &[ActionSpec] = &[
         action: ToggleResults,
         enabled: in_workspace,
         checked: |s| s.results,
+    },
+    action_spec! {
+        id: "view.agent",
+        label: "Agent",
+        icon: Some(crate::assets::UI_AGENT),
+        menu: MenuPlace::At {
+            menu: TopMenu::View,
+            group: 1,
+            order: 3,
+        },
+        toolbar: ToolbarPlace::At {
+            group: ToolbarGroup::Panels,
+            order: 3,
+        },
+        bindings: &[b("ctrl-4", KeyContext::Workspace)],
+        action: ToggleAgent,
+        enabled: in_workspace,
+        checked: |s| s.agent,
     },
     action_spec! {
         id: "view.theme.graphite",
@@ -2121,6 +2144,10 @@ mod tests {
             ),
             (
                 "view.results",
+                [false, false, true, true, true, true, true, true, true],
+            ),
+            (
+                "view.agent",
                 [false, false, true, true, true, true, true, true, true],
             ),
             (

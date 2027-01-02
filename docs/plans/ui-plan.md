@@ -148,7 +148,7 @@ the task that builds them, which also edits the constants they replace (roadmap 
 | --- | --- | --- |
 | UK16 | Stacked toolbars (UD23) | Built by U8.1. Row 1 is 36 high; row 2 is 37 with its 1 px `rule` on top: 73 in total, on `bg/panel`. The sheet starts at y = 115. Rows inset 10 from both edges. Buttons take clicks over 30x30 (32x30 for the placement icons) with no dead space between them, but their hover and active fill is drawn 26x28 (28x28), so neighbouring fills are 4 apart (UINV20); hover `bg/inset`; active `bg/raised` with a 1 px `rule` border. Icons 18 px at 1.35 px; the twelve placement icons keep 22 px at 1.45 px. No group fills: groups are separated by a 1x20 hairline (`text/muted` at 45% opacity) with 7 on each side. Row 1 is 937 wide with its insets, row 2 is 779. The analysis picker, Run, Pause, Stop, time pill and "In use" picker keep UK3's widths; the pickers are 28 high. |
 | UK17 | Design Toolbox stack (UD24) | Built by U8.2. Replaces UK15's header and tab bar. Two `bg/panel` panels, radius 10, 6 apart, in the UK11 Toolbox dock. Headers are 34 high: Chakra Petch SemiBold 14, a 1 px `rule` below, 24x24 icon buttons. Top panel: "Design Toolbox" header with a close button; a search field 28 high, inset 10; tree rows 24 high with a 22 high fill, so a hovered row stays 2 clear of the selected one, 16 indent per level with guide lines, Inter 12.5, counts and values Source Code Pro 10.5; a bottom tab bar 30 high on `bg/inset`, tabs 26 high, 4 apart, with 7 px side padding, Inter 12, SemiBold when active. The active tab is `bg/panel` and joins the panel above; a hovered tab is a separate 20 high `bg/card` pill, never the active tab's shape or colour. Bottom panel: Inspector, 208 high by default with its header, 120 to 60% of the dock (chosen), 34 when collapsed. It starts collapsed when the dock is under 480 high as it opens, until the user expands or collapses it in that window. Chosen in U8.2 from the mockup: header icons 14 in radius 6 buttons, tab and row fills radius 7, rows inset 6, chevrons 12, row icons 14, guide lines 1 px `text/muted` at 40%. `text/secondary` on `bg/inset` is 4.43:1 in Gray, so every tab label takes `text/primary` (UQ1). |
-| UK18 | Agent dock (UD25) | Right of the sheet and left of the instruments strip, 300 wide, not resizable, 6 from both. The sheet keeps at least 480 beside it (chosen; UK11's 320 still holds without it). Header 34 high, as UK17. Text buttons 28 high, or 22 for Disconnect and Undo; radius 7. Request card inset 10, `bg/card`, 1 px `rule`, radius 9. Activity rows: time in Source Code Pro 11 in a 36 px column, text Inter 12.5, detail Inter 11.5. Toolbar badge 14 high, `button/primary` fill, Inter SemiBold 9.5. |
+| UK18 | Agent dock (UD25) | Built by U8.5, except the request card (A6.3). Right of the sheet and left of the instruments strip, 300 wide, not resizable, 6 from both. The sheet keeps at least 480 beside it (chosen; UK11's 320 still holds without it). Header 34 high, as UK17. Text buttons 28 high, or 22 for Disconnect and Undo; radius 7. Request card inset 10, `bg/card`, 1 px `rule`, radius 9. Activity rows: time in Source Code Pro 11 in a 36 px column, text Inter 12.5, detail Inter 11.5. Toolbar badge 14 high, `button/primary` fill, Inter SemiBold 9.5. Chosen in U8.5: the badge reads "9+" above nine; an Activity row is 45 high; the setup command's box grows to show the whole path. |
 
 ### Constants for UD26 (approved by the owner, 2026-12-27)
 
@@ -613,13 +613,16 @@ and `· Graphite`), prototype flows `Gray · Create component` and `Graphite · 
 
 ### UD12 Layout: docks, splitters, and a defined order of giving way. DECIDED
 
-**Approved change (UH6, 2026-12-26):** UD25 adds a right dock. This section describes the app
-until U8.5 builds it and updates it. UD23's part (the toolbar no longer gives way, U8.1) and
-UD24's (the Inspector as a panel of its own, U8.2) are built.
+**Approved change (UH6, 2026-12-26):** UD23 (the toolbar no longer gives way, U8.1), UD24 (the
+Inspector as a panel of its own, U8.2) and UD25 (the right dock, U8.5) are built.
 
 - The Toolbox dock is left of the sheet. Spreadsheet and Results share the bottom dock and sit
   side by side when both are open. Sizes, limits and the sheet's minimum are UK11. Ctrl+1, 2 and
   3 toggle them, as the mockup's toggles show.
+- The Agent dock is right of the sheet, before the instruments strip, and Ctrl+4 toggles it
+  (UD25, UK18). It and the Toolbox take turns when both do not fit beside a 480 px sheet. A
+  Toolbox that gives way to it commits valid Inspector drafts and drops invalid ones, as closing
+  it does, and focus either dock held returns to the sheet.
 - **Toolbox part inspector** (added 2026-12-09; drafts in `design/omnia.figcraft`, section
   `07 · Part inspector (draft)`, Gray and Graphite; Study A refinement in section `08` of
   `Screens · 0.1`, PR #317, is deferred to post-`0.1.0` per the 2026-12-11 `UQ17` freeze; the 2026-12-12 reopening admits only the Test Run 1 fixes). The
@@ -864,6 +867,8 @@ UD24's (the Inspector as a panel of its own, U8.2) are built.
   toolbar. Source: `design/omnia-component-wizard.figcraft`, frame `0 Workspace · Gray`, group
   `Create component` (node 100000), layers `Chip Wizard · outline` and `Chip Wizard · spark`.
   Tabler 3.19.0 has no chip-with-spark glyph. Re-derive it from those layers, never by hand.
+- The Agent glyph (UD25, U8.5) is Omnia's own `ui/agent.svg`, from `design/agent-icon.svg`:
+  24 × 24 viewBox, 1.35 px at 18 px, tinted by the icon token.
 - Brand marks (`UK2`, `UK8`, `UK9`): `brand/omnia-mark.svg` and `brand/omnia-wordmark.svg` are
   served unmodified through the same `AssetSource` under `brand/` and tinted by a token
   (`widgets/brand.rs`: `BrandMark`, `Wordmark`). They are trademarks (BRAND.md), not covered by
@@ -1192,6 +1197,8 @@ agent's edit in it are illustrative.
 
 ### UD25 Agent dock. DECIDED (UH6 and HA6, 2026-12-26)
 
+Built by U8.5, except the request card and the approval headings' icon (A6.3).
+
 - **Why.** An agent can attach to the running app (mcp-plan.md 11.6), but nothing in the window
   shows that one is connected, what it did, or how to connect one.
 - **What it is.** A right dock that shows an attached agent, what it is waiting for and what it
@@ -1205,9 +1212,13 @@ agent's edit in it are illustrative.
   18 px. It is used on the toggle and replaces `cpu` on Tier 1 approval headings, where `cpu`
   resembles the MCU category button.
 - **No agent.** The panel shows how to connect: the command to add to an MCP client, with a copy
-  button. The packages do not put `omnia` on the PATH, so the command shows the full path of
-  the `omnia` beside the running app, quoted for the platform's shell. The mockup's short
-  `omnia mcp --attach` is only right when `omnia` is on the PATH.
+  button. The command shows the full path of the `omnia` beside the running app, quoted for the
+  platform's shell. That names the `omnia` shipped with this app, and works where no package put
+  one on the PATH (the Windows installer does). The mockup's short `omnia mcp --attach` is only
+  right when `omnia` is on the PATH. It is for the client's settings or as the argument of
+  its own "add server" command, not to run by itself: PowerShell would need `&` before a quoted
+  path. A client with separate fields takes the path and `mcp --attach` apart, without the quotes.
+  In PowerShell a path that holds a `$` needs single quotes instead.
 - **Attached.** One block per session with its name, state and Disconnect; the session's
   "Approve undoable edits for this session" checkbox, always visible; the request card; then
   Activity, newest first.
@@ -1219,6 +1230,17 @@ agent's edit in it are illustrative.
   rule), and nothing in it is written to disk.
 - **Focus.** After the sheet and instrument frames, before the instruments strip. A new request
   never takes focus; it is announced to assistive technology as a status.
+- **Chosen in U8.5.** A toggle stays checked while its dock gives way, because it shows the user's
+  choice; pressing it then brings that dock forward instead of closing it. Activating a part whose
+  Toolbox gave way brings the Toolbox forward. With no `omnia` beside the app the panel says so
+  instead of showing a command that cannot run. Until A6.3 the setup text says every edit waits for
+  approval, without saying where. An entry that names no design shows the client instead. Undo
+  first shows the design's tab, then checks the entry again; if it is no longer the last change, a
+  toast says nothing was undone. The second press of a double-click on Disconnect or Undo does
+  nothing, so it cannot act on the row that moved under the pointer. The state line has the status
+  role but is not a live region, which GPUI's stock elements cannot set, so a screen reader may
+  not read a new request out by itself. No chrome button offers a press to assistive technology
+  yet; that needs its own task (see the U8.5 re-check in the log).
 
 ### UD26 Saved project folders on Home. DECIDED (owner, 2026-12-27)
 
@@ -1298,15 +1320,15 @@ Each has a test; the task that adds it is in brackets.
 | UINV9 | No repeating timer or animation-frame request exists while nothing changes. The autosave timer exists only while a document has unsaved, un-autosaved changes; the toast timer only while a toast is shown. [U2.7, U1.10] |
 | UINV10 | Shell files are deterministic: `prefs.ron`, `recent.ron`, `projects.ron` and `window.ron` round-trip byte for byte, and the same state writes the same bytes. [U2.6, U9.1] |
 | UINV11 | Contrast in both themes: each text-on-background pair the shell uses is ≥ 4.5:1 and each meaningful icon or indicator is ≥ 3:1, computed from `omnia-theme` tokens over the list of pairs the shell declares. [U3.6] |
-| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (close button, search field, tree or pane, bottom tabs, then the Inspector's collapse button and fields; a tree is one stop, and the focused row is scrolled into view; UD24, U8.2), sheet, instrument frames, strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
+| UINV12 | Focus order is defined and visible: Tab and Shift+Tab cycle menu bar, toolbar row 1 then row 2, the open Toolbox (close button, search field, tree or pane, bottom tabs, then the Inspector's collapse button and fields; a tree is one stop, and the focused row is scrolled into view; UD24, U8.2), sheet, instrument frames, the open Agent dock (close button, then each session's Disconnect and checkbox or the setup's Copy, then each Undo; U8.5), strip, tabs, status bar, the ERC indicator (U6.2), and every stop stays reachable by Tab; Esc closes the topmost layer (menu, popover, dialog, instrument frame) and returns the key target to where it was before that layer opened (UQ14), and, when keyboard traversal had moved real GPUI focus into a frame or dialog, also returns GPUI focus to the sheet. [U4.5] |
 | UINV13 | While a dialog is open, no action outside its context runs and no mouse event reaches what is beneath. [U2.4] |
 | UINV14 | The shell edits documents only through `SheetCanvas` methods, or `Doc::undo` and `Doc::redo` before U5.1: `omnia-app` outside its tests never calls `Doc::apply` (INV4 holds unchanged). One exception (owner decision 2026-12-07, A4.2): `AppDocHost`'s `DocHost::apply` in `agent_host.rs` makes exactly one call, reached only through `omnia-agent`, which gates it (AINV1, AINV13, AD4; mcp-plan.md 11.6.1). [U2.5, A4.2] |
 | UINV15 | Only the active one of the Toolbox's Hierarchy, Visibility and Project panes is mounted: a hidden pane renders 0 times, exposes no focus stop or accessibility node, and holds no GPUI focus (UD22). A collapsed Inspector renders only its header, whose button is its one stop (UD24). [U7.1, U8.2] |
 | UINV16 | Toolbox view state is not document data: switching Toolbox tabs, expanding, collapsing or searching the Project tree, and toggling or restoring layers change no document's revision, history cursor, modified state or autosave state, nor its ERC or simulation results, and write nothing to `.omnia` (UD22). A tab switch never commits an Inspector draft (UD24); collapsing the Inspector or closing the Toolbox does, as one ordinary edit and undo step (UD22 Hidden focus, UD12). [U7.1, U7.2, U7.3, U8.2] |
 
 Approved with UD23 to UD25 at UH6; each is in force once the task named in it lands. UD24's
-changes to UINV12, UINV15 and UINV16 are made (U8.2), as are UINV12's for the toolbar rows (U8.1).
-U8.5 adds the Agent dock to UINV12 between the instrument frames and the strip.
+changes to UINV12, UINV15 and UINV16 are made (U8.2), as are UINV12's for the toolbar rows (U8.1)
+and the Agent dock (U8.5).
 
 | ID | Rule |
 | --- | --- |
@@ -1418,7 +1440,7 @@ crates/omnia-app/src/
                        inspector.rs: PartInspector (UD12); toolbox.rs: ToolboxPanel,
                        ToolboxTab (U7.1, U8.2); visibility.rs (U7.2); project.rs:
                        ProjectPane, TreeKind (U7.3, U8.2); reveal.rs: focused row
-                       in view (U8.2)
+                       in view (U8.2); agent.rs: AgentPanel (U8.5)
   parts/picker.rs      place-strip popovers, "In use" picker                         (U4.2)
   home/                mod.rs, sidebar.rs, cards.rs, plugins.rs, preview.rs          (U3.4, U4.6)
                        projects.rs (scan, saved projects)                            (U9.2)
@@ -1456,7 +1478,7 @@ pub fn theme(cx: &gpui::App) -> &'static omnia_theme::Theme;
 // ---- actions.rs ----
 gpui::actions!(omnia, [NewDocument, NewProject, Open, Save, SaveAs, CloseTab, Quit, ShowHome, Preferences,
     Undo, Redo, Cut, Copy, Paste, Delete, SelectAll, ZoomIn, ZoomOut, ZoomArea, ZoomFit,
-    ToggleFullScreen, ToggleToolbox, ToggleSpreadsheet, ToggleResults, NextTab, PreviousTab,
+    ToggleFullScreen, ToggleToolbox, ToggleSpreadsheet, ToggleResults, ToggleAgent, NextTab, PreviousTab,
     RunSimulation, PauseSimulation, StopSimulation, ShowShortcuts, About, FocusMenuBar,
     SelectTool,                            // SelectTool: Place > Select, V in Sheet (0.1 pass, UD23)
     PlaceGround]);                         // PlaceGround: Place > Ground (U8.1, UD23)
@@ -1486,6 +1508,7 @@ pub struct CommandState {
     pub modified: bool, pub untitled: bool, pub can_undo: bool, pub can_redo: bool,
     pub has_selection: bool, pub has_clip: bool, pub canvas_edits: CanvasEdits,
     pub toolbox: bool, pub spreadsheet: bool, pub results: bool, pub full_screen: bool,
+    pub agent: bool, pub agent_waiting: usize,      // the Agent dock's toggle and badge (U8.5)
     pub sim: SimState, pub theme: ThemeChoice,
     pub agent_auto_approve: bool,                   // any agent session; fed by Shell (mcp-plan.md A4.6)
 }
@@ -1596,6 +1619,7 @@ pub mod tab_order {                                                      // UINV
     pub const TOOLBOX_BASE: isize = 2_700;
     pub const SHEET: isize = 3_000;
     pub const INSTRUMENT_FRAME_BASE: isize = 4_000;
+    pub const AGENT_BASE: isize = 4_800;                                 // U8.5
     pub const INSTRUMENT_STRIP_BASE: isize = 5_000;
     pub const TAB_BASE: isize = 60_000;
     pub const TAB_NEW: isize = 69_999;
